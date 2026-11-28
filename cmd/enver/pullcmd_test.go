@@ -515,6 +515,31 @@ func TestPullCmdWithoutArgumentsUpdatesAll(t *testing.T) {
 	}
 }
 
+// TestPullCmdPartialFailureKeepsSummary pins that a pull where one record
+// fails still prints what happened to every record: the run fails, and the
+// log shows both the record that was refreshed and the one that was not.
+func TestPullCmdPartialFailureKeepsSummary(t *testing.T) {
+	setNonInteractive(t)
+	f := newPullCmdFixture(t)
+	writePullFile(t, f.globalPath, "remotes:\n  a:\n    url: https://example.invalid/a.yaml\n  b:\n    url: https://example.invalid/b.yaml\n")
+	withPullFlags(t, func(url, ref string) ([]byte, string, error) {
+		if strings.HasSuffix(url, "/b.yaml") {
+			return nil, "", errors.New("boom")
+		}
+		return []byte(pullContent), "", nil
+	})
+
+	out, err := runPull(t)
+	if err == nil {
+		t.Fatal("want the failing record to fail the run")
+	}
+	for _, want := range []string{`✓ remote "a" ←`, "\n✗ ", "boom"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestPullCmdCompletesRecordNames(t *testing.T) {
 	f := newPullCmdFixture(t)
 	writePullFile(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/llm.yaml\n  team-base:\n    url: https://example.com/team.yaml\n")
@@ -614,6 +639,37 @@ func TestPullCmdRefetchTakeoverNeedsForceWhenNonInteractive(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("forced re-fetch misses %q:\n%s", want, out)
 		}
+	}
+}
+
+// TestPullCmdFileTakeoverNeedsForceWhenNonInteractive is the --file twin of
+// TestPullCmdTakeoverNeedsForceWhenNonInteractive: a patch profile in the
+// file itself triggers the takeover gate, and without a TTY the pull refuses
+// and names --force instead of hanging.
+func TestPullCmdFileTakeoverNeedsForceWhenNonInteractive(t *testing.T) {
+	setNonInteractive(t)
+	newPullCmdFixture(t)
+	dir := chdirTemp(t)
+	file := filepath.Join(dir, "team.yaml")
+	writePullFile(t, file, "remotes:\n  llm:\n    url: https://example.com/old.yaml\nprofiles:\n  llm/ollama:\n    env:\n      OLLAMA_API_KEY: sk-live\n")
+	resetFile(t, file)
+	if err := applyGlobalFlags(); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteRemoteContent("llm", []byte(pullContent)); err != nil {
+		t.Fatal(err)
+	}
+	withPullFlags(t, func(string, string) ([]byte, string, error) {
+		return []byte(pullContent), "", nil
+	})
+	pullAs = "llm"
+
+	_, err := runPull(t, "https://example.com/new.yaml")
+	if err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("err = %v, want a non-zero error naming --force", err)
+	}
+	if data, err := os.ReadFile(file); err != nil || strings.Contains(string(data), "new.yaml") {
+		t.Fatalf("the file was rewritten without confirmation: %v\n%s", err, data)
 	}
 }
 
