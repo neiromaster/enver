@@ -99,6 +99,7 @@ closest declaration.`,
 		}
 		summary, err := dispatchPull(opts, args)
 		if err != nil {
+			_, _ = fmt.Fprint(cmd.OutOrStdout(), summary)
 			return err
 		}
 		if summary == "" {
