@@ -251,3 +251,18 @@ func TestValidateMergedDanglingDefault(t *testing.T) {
 		t.Fatalf("exit %d, stdout: %s, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
 	}
 }
+
+// TestValidateStrictCatchesPlaintextURLCredential pins the publish gate on a
+// value that embeds credentials under a generic key: --strict fails and names
+// the key, so a forgotten encrypt cannot ship in a publish file.
+func TestValidateStrictCatchesPlaintextURLCredential(t *testing.T) {
+	s := newSandbox(t)
+	s.writeFile(filepath.Join(s.project, "team.yaml"), "publish: true\nprofiles:\n  work:\n    env:\n      DATABASE_URL: postgres://user:pass@db.internal:5432/app\n")
+	r := s.run("validate", "--strict", "team.yaml")
+	if r.ExitCode != 1 {
+		t.Fatalf("exit = %d, stderr: %s", r.ExitCode, r.Stderr)
+	}
+	if !strings.Contains(r.Stdout, `team.yaml: warning: work: "DATABASE_URL" embeds URL credentials but is stored in plaintext`) {
+		t.Fatalf("stdout misses the warning:\n%s", r.Stdout)
+	}
+}
