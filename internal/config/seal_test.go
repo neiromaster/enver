@@ -1,0 +1,300 @@
+package config
+
+import (
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/neiromaster/enver/internal/envname"
+)
+
+const sealExtra = "profiles:\n  tuned:\n    env:\n      NESTED: \"1\"\n"
+
+// llmPlain has base define LOG_LEVEL in its own env: a file patch that takes
+// the name over and fences LOG_LEVEL holds both the entry and the fence.
+const llmPlain = `profiles:
+  common:
+    env:
+      REGION: eu
+  base:
+    extends: common
+    env:
+      LOG_LEVEL: info
+      OTHER: keep
+remotes:
+  extra:
+    url: https://example.invalid/extra.yaml
+`
+
+// llmFence has base fence REGION, which common defines: a file patch that
+// takes the name over turns that fence into a carried one.
+const llmFence = `profiles:
+  common:
+    env:
+      LOG_LEVEL: info
+      REGION: eu
+  base:
+    extends: common
+    unset: [REGION]
+    env:
+      OTHER: keep
+remotes:
+  extra:
+    url: https://example.invalid/extra.yaml
+`
+
+// sealRoundTrip loads source beside a store, seals it, and loads the sealed
+// file the way every read command would.
+func sealRoundTrip(t *testing.T, source string, store map[string]string) (Config, Config) {
+	t.Helper()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "team.yaml")
+	if err := os.WriteFile(src, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	storeDir := FileStoreDir(src)
+	old := RemotesDir
+	RemotesDir = func() string { return storeDir }
+	t.Cleanup(func() { RemotesDir = old })
+	for name, body := range store {
+		if err := os.MkdirAll(filepath.Dir(RemoteContentPath(name)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(RemoteContentPath(name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := LoadStandalone(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := Seal(before, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed := filepath.Join(dir, "sealed.yaml")
+	if err := os.WriteFile(sealed, out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	after, err := LoadStandalone(sealed)
+	if err != nil {
+		t.Fatalf("sealed file must load: %v\n%s", err, out)
+	}
+	return before, after
+}
+
+// assertSealEquivalent holds the load-bearing invariant: every profile of the
+// source view resolves the same from the sealed file. Layers may collapse to
+// file, so Sources are compared on profile only and Unsets on key set.
+func assertSealEquivalent(t *testing.T, before, after Config) {
+	t.Helper()
+	if !slices.Equal(before.ProfileNames(), after.ProfileNames()) {
+		t.Fatalf("profile names: source %v, sealed %v", before.ProfileNames(), after.ProfileNames())
+	}
+	if before.Default != after.Default {
+		t.Fatalf("default: source %q, sealed %q", before.Default, after.Default)
+	}
+	for _, name := range before.ProfileNames() {
+		want, err := before.ResolveProfile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := after.ResolveProfile(name)
+		if err != nil {
+			t.Fatalf("sealed %s: %v", name, err)
+		}
+		if !maps.Equal(want.Env, got.Env) || !maps.Equal(want.Comments, got.Comments) ||
+			!maps.Equal(want.Marked, got.Marked) || !maps.Equal(want.Encrypted, got.Encrypted) ||
+			!slices.Equal(want.Chain, got.Chain) || !unsetKeysEqual(want.Unsets, got.Unsets) {
+			t.Errorf("%s resolves differently:\nsource %+v\nsealed %+v", name, want, got)
+		}
+	}
+}
+
+func unsetKeysEqual(a, b map[string]Source) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, s := range a {
+		other, ok := b[k]
+		if !ok || other.Profile != s.Profile {
+			return false
+		}
+	}
+	return true
+}
+
+func issueKeys(issues []Issue) []string {
+	keys := make([]string, 0, len(issues))
+	for _, is := range issues {
+		keys = append(keys, is.Profile+"/"+string(is.Kind)+"/"+is.Target)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+var sealCases = []struct {
+	name      string
+	llm       string
+	source    string
+	strictOK  bool
+	wantUnset map[string][]string
+}{
+	{
+		name: "extends, marks, comments, scalars", llm: llmPlain, strictOK: true,
+		wantUnset: map[string][]string{"team/prod": {"REGION"}},
+		source: `default: team/base
+remotes:
+  llm:
+    url: https://example.invalid/llm.yaml
+profiles:
+  team/base:
+    env:
+      ~TEAM_TOKEN: enc:v3:AAAA
+      # the region the team runs in
+      TEAM_REGION: eu-west-1
+      # first line
+      # second line
+      MULTI: x
+      "NO": "1"
+      NOTE: |
+        line one
+        line # two
+  team/prod:
+    extends: [team/base, llm/extra/tuned]
+    unset: [REGION]
+    env:
+      PROD_ONLY: yes-please
+  team/alias:
+    extends: team/base
+`,
+	},
+	{
+		name: "file patch fences a remote-defined key", llm: llmPlain, strictOK: true,
+		wantUnset: map[string][]string{"llm/base": {"LOG_LEVEL"}},
+		source: `remotes:
+  llm:
+    url: https://example.invalid/llm.yaml
+profiles:
+  llm/base:
+    unset: [LOG_LEVEL]
+`,
+	},
+	{
+		name: "carried fence that bites", llm: llmFence, strictOK: true,
+		wantUnset: map[string][]string{"llm/base": {"REGION"}},
+		source: `remotes:
+  llm:
+    url: https://example.invalid/llm.yaml
+profiles:
+  llm/base:
+    env:
+      TEAM_EXTRA: x
+`,
+	},
+	{
+		name: "carried fence resurrected by an own entry", llm: llmFence, strictOK: true,
+		source: `remotes:
+  llm:
+    url: https://example.invalid/llm.yaml
+profiles:
+  llm/base:
+    env:
+      REGION: us
+`,
+	},
+	{
+		name: "carried fence silenced by a closer mention", llm: llmFence, strictOK: true,
+		source: `remotes:
+  llm:
+    url: https://example.invalid/llm.yaml
+profiles:
+  team/near:
+    env:
+      REGION: closer
+  llm/base:
+    extends: [team/near]
+`,
+	},
+	{
+		name: "no-prefix record", llm: llmPlain, strictOK: true,
+		source: `remotes:
+  llm:
+    url: https://example.invalid/llm.yaml
+    no_prefix: true
+profiles:
+  base:
+    env:
+      TEAM_EXTRA: x
+`,
+	},
+	{
+		name: "marked plaintext from the file", llm: llmPlain,
+		source: `remotes:
+  llm:
+    url: https://example.invalid/llm.yaml
+profiles:
+  team/base:
+    env:
+      ~TEAM_NOTE: not-encrypted
+`,
+	},
+}
+
+func TestSealResolvesIdentically(t *testing.T) {
+	for _, c := range sealCases {
+		t.Run(c.name, func(t *testing.T) {
+			before, after := sealRoundTrip(t, c.source, map[string]string{"llm": c.llm, "llm/extra": sealExtra})
+			assertSealEquivalent(t, before, after)
+			if got, want := issueKeys(ValidateOwn(after)), issueKeys(ValidateOwn(before)); !slices.Equal(got, want) {
+				t.Fatalf("sealed findings %v differ from the source's %v", got, want)
+			}
+			for _, is := range ValidateOwn(after) {
+				if is.Kind == KindContradictoryUnset {
+					t.Fatalf("the sealed file contradicts itself: %v", is)
+				}
+			}
+			if c.strictOK && len(ValidateOwn(after)) != 0 {
+				t.Fatalf("a clean source must seal clean: %v", ValidateOwn(after))
+			}
+			for name, want := range c.wantUnset {
+				if got := []string(after.Profiles[name].Unset); !slices.Equal(got, want) {
+					t.Errorf("%s: sealed unset = %q, want %q", name, got, want)
+				}
+				for _, k := range want {
+					if envname.Has(after.Profiles[name].Env, k) {
+						t.Errorf("%s: sealed env still defines fenced %s", name, k)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestSealIsDeterministicAndPlain(t *testing.T) {
+	before, _ := sealRoundTrip(t, "publish: true\nremotes:\n  llm:\n    url: https://example.invalid/llm.yaml\nprofiles:\n  team/base:\n    env:\n      K: v\n", map[string]string{"llm": "profiles:\n  base:\n    env:\n      OTHER: keep\n"})
+	header := []string{"sealed from team.yaml", "llm: https://example.invalid/llm.yaml (commit abc123)"}
+	first, err := Seal(before, header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Seal(before, header)
+	if err != nil || !strings.Contains(string(first), "# sealed from team.yaml\n# llm: https://example.invalid/llm.yaml (commit abc123)\nprofiles:\n") {
+		t.Fatalf("header or document order wrong:\n%s", first)
+	}
+	if !slices.Equal(first, second) {
+		t.Fatalf("sealing the same view twice must give the same bytes")
+	}
+	for _, gone := range []string{"remotes:", "publish:", "pulled-at"} {
+		if strings.Contains(string(first), gone) {
+			t.Errorf("sealed document carries %q:\n%s", gone, first)
+		}
+	}
+	kind, unknown, err := InspectFile(first)
+	if err != nil || kind != FileLocal || len(unknown) != 0 {
+		t.Fatalf("InspectFile(sealed) = %v, %v, %v; want an ordinary local config", kind, unknown, err)
+	}
+}
