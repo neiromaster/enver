@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -126,5 +127,38 @@ func TestHintsSpellCommandsInBackticks(t *testing.T) {
 				t.Errorf("%s:%d spells a suggested command with %%q; spell it in backticks with %%s", rel, i+1)
 			}
 		}
+	}
+}
+
+func TestUnpulledRecords(t *testing.T) {
+	dir := t.TempDir()
+	old := RemotesDir
+	RemotesDir = func() string { return dir }
+	t.Cleanup(func() { RemotesDir = old })
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(RemoteContentPath(name)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(RemoteContentPath(name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := Config{Remotes: map[string]RemoteRecord{
+		"a": {URL: "https://example.invalid/a.yaml"},
+		"b": {URL: "https://example.invalid/b.yaml"},
+	}}
+	write("a", "profiles:\n  x:\n    env:\n      K: v\nremotes:\n  sub:\n    url: https://example.invalid/sub.yaml\n")
+
+	if got := cfg.UnpulledRecords(); !slices.Equal(got, []string{"a/sub", "b"}) {
+		t.Fatalf("UnpulledRecords() = %q, want the nested child before the missing top-level record", got)
+	}
+	write("a/sub", "profiles:\n  y:\n    env:\n      K: v\n")
+	if got := cfg.UnpulledRecords(); !slices.Equal(got, []string{"b"}) {
+		t.Fatalf("UnpulledRecords() = %q, want only b", got)
+	}
+	write("b", "profiles:\n  z:\n    env:\n      K: v\n")
+	if got := cfg.UnpulledRecords(); len(got) != 0 {
+		t.Fatalf("UnpulledRecords() = %q, want none", got)
 	}
 }

@@ -454,28 +454,33 @@ func remoteBase(records map[string]RemoteRecord) (Config, string, []string, erro
 	return base, layers[len(layers)-1].Label, warnings, nil
 }
 
-// reachableRecords collects the record paths the config's declarations reach:
-// every declared top-level record plus every child each reachable record's
-// stored content declares, recursively. It reads declarations only — the plain
-// parse every stored file gets — so a record with no stored content reaches
-// nothing further, and content the load cannot parse ends the walk there,
-// where composition itself refuses the file.
-func reachableRecords(records map[string]RemoteRecord) map[string]bool {
-	reachable := make(map[string]bool, len(records))
+// walkRecords visits every record path the declarations reach: every declared
+// top-level record plus every child each reachable record's stored content
+// declares, recursively. It reads declarations only — the plain parse every
+// stored file gets — so a record with no stored content reaches nothing
+// further, and content the load cannot parse ends the walk there, where
+// composition itself refuses the file. present is true only when the content
+// was read and parsed. Each path is visited at most once, a child after its
+// parent, siblings in sorted order.
+func walkRecords(records map[string]RemoteRecord, visit func(path string, present bool)) {
+	visited := make(map[string]bool, len(records))
 	var walk func(path string)
 	walk = func(path string) {
-		if reachable[path] {
+		if visited[path] {
 			return
 		}
-		reachable[path] = true
+		visited[path] = true
 		data, err := os.ReadFile(RemoteContentPath(path))
 		if err != nil {
+			visit(path, false)
 			return
 		}
 		content, err := parseConfig("stored content", data)
 		if err != nil {
+			visit(path, false)
 			return
 		}
+		visit(path, true)
 		for _, name := range slices.Sorted(maps.Keys(content.Remotes)) {
 			walk(path + "/" + name)
 		}
@@ -483,7 +488,32 @@ func reachableRecords(records map[string]RemoteRecord) map[string]bool {
 	for _, name := range slices.Sorted(maps.Keys(records)) {
 		walk(name)
 	}
+}
+
+// reachableRecords collects the record paths the config's declarations reach:
+// every declared top-level record plus every child each reachable record's
+// stored content declares, recursively. Whatever a path's stored content looks
+// like, reaching it is what lets the orphan scan leave it alone.
+func reachableRecords(records map[string]RemoteRecord) map[string]bool {
+	reachable := make(map[string]bool, len(records))
+	walkRecords(records, func(path string, _ bool) {
+		reachable[path] = true
+	})
 	return reachable
+}
+
+// UnpulledRecords returns the record paths the config declares whose stored
+// content is missing or does not parse, in walk order: top-level records
+// sorted, each present record's declared children sorted, recursively. Empty
+// (nil) when every declared record has content that reads and parses.
+func (c Config) UnpulledRecords() []string {
+	var unpulled []string
+	walkRecords(c.Remotes, func(path string, present bool) {
+		if !present {
+			unpulled = append(unpulled, path)
+		}
+	})
+	return unpulled
 }
 
 // orphanWarnings reports stored entries no declared record reaches: the files
