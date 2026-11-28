@@ -28,3 +28,9 @@ linters:
         text: "G301" # directory permissions
       - linters: [gosec]
         text: "G306" # writefile permissions
+      # Test fixtures hold fake URL credentials (db.internal, example.com) — the
+      # credential-embedding value is the very input the detection under test
+      # must match, so gosec cannot tell the fixture from a leak.
+      - path: _test\.go
+        linters: [gosec]
+        text: "G101" # hardcoded credentials

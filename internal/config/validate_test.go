@@ -120,6 +120,34 @@ func TestValidatePlaintextSecret(t *testing.T) {
 	}
 }
 
+func TestValidateOwnPlaintextURLCredential(t *testing.T) {
+	cfg := Config{Profiles: map[string]Profile{
+		"work": {Env: map[string]string{
+			"DATABASE_URL": "postgres://user:pass@db.internal:5432/app",
+			"API_BASE_URL": "https://api.example.com/v1",
+		}},
+	}}
+	issues := ValidateOwn(cfg)
+	if len(issues) != 1 {
+		t.Fatalf("issues = %+v, want exactly the URL credential", issues)
+	}
+	got := issues[0]
+	if got.Kind != KindPlaintextSecret || got.Severity != SeverityWarning || got.Target != "DATABASE_URL" {
+		t.Fatalf("issue = %+v, want a plaintext-secret warning for DATABASE_URL", got)
+	}
+	if want := `work: "DATABASE_URL" embeds URL credentials but is stored in plaintext`; got.String() != want {
+		t.Fatalf("issue = %q, want %q", got.String(), want)
+	}
+	sealed := Config{Profiles: map[string]Profile{
+		"work": {Env: map[string]string{"DATABASE_URL": "enc:v3:AAAA"}},
+	}}
+	for _, is := range ValidateOwn(sealed) {
+		if is.Kind == KindPlaintextSecret {
+			t.Fatalf("ciphertext flagged as plaintext: %+v", is)
+		}
+	}
+}
+
 func TestValidateGlobalIsolated(t *testing.T) {
 	dir := t.TempDir()
 	globalPath := filepath.Join(dir, "global.yaml")

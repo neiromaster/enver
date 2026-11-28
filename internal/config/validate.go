@@ -25,6 +25,10 @@ const (
 	KindDanglingDefault    IssueKind = "dangling-default"
 )
 
+// detailURLCredentials grades a plaintext-secret issue as a URL credential
+// value rather than a ~-marked key.
+const detailURLCredentials = "url-credentials"
+
 // Severity grades how loudly an Issue surfaces.
 type Severity string
 
@@ -43,7 +47,7 @@ type Issue struct {
 	Kind     IssueKind
 	Severity Severity
 	Target   string // dangling target, unset key
-	Detail   string // cycle detail (chain path)
+	Detail   string // kind-specific detail (cycle chain path, what makes a plaintext value a secret)
 	Hint     string // actionable lead: which remote expects a missing parent, the pull that supplies it
 	File     string // source scope when known (e.g. "global"); "" means the merged view
 }
@@ -72,6 +76,9 @@ func (i Issue) Reason() string {
 	case KindContradictoryUnset:
 		return fmt.Sprintf("unsets %q which it also defines in env", i.Target)
 	case KindPlaintextSecret:
+		if i.Detail == detailURLCredentials {
+			return fmt.Sprintf("%q embeds URL credentials but is stored in plaintext", i.Target)
+		}
 		return fmt.Sprintf("%q is marked secret but stored in plaintext", i.Target)
 	case KindMarkedEmpty:
 		return "marked for publication but declares neither profiles nor remotes"
@@ -82,11 +89,11 @@ func (i Issue) Reason() string {
 }
 
 // ValidateOwn reports the health findings that concern one file's own
-// declarations: an empty profile, a ~-marked key stored in plaintext, and a
-// profile that defines and unsets the same key in one layer. It names no
-// extends relations, so a file that legitimately extends into a record it
-// declares can be checked with it alone; Validate adds the dangling and cycle
-// rules the merged view needs.
+// declarations: an empty profile, a ~-marked key or a URL credential stored
+// in plaintext, and a profile that defines and unsets the same key in one
+// layer. It names no extends relations, so a file that legitimately extends
+// into a record it declares can be checked with it alone; Validate adds the
+// dangling and cycle rules the merged view needs.
 func ValidateOwn(cfg Config) []Issue {
 	var issues []Issue
 	for _, n := range cfg.ProfileNames() {
@@ -95,9 +102,18 @@ func ValidateOwn(cfg Config) []Issue {
 			issues = append(issues, Issue{Profile: n, Kind: KindEmpty, Severity: SeverityWarning})
 		}
 		for _, k := range slices.Sorted(maps.Keys(p.Env)) {
-			if p.Marked[k] && !crypto.IsEncrypted(p.Env[k]) {
-				issues = append(issues, Issue{Profile: n, Kind: KindPlaintextSecret, Severity: SeverityWarning, Target: k})
+			if crypto.IsEncrypted(p.Env[k]) {
+				continue
 			}
+			marked := p.Marked[k]
+			if !marked && !IsSensitive(p.Env[k]) {
+				continue
+			}
+			issue := Issue{Profile: n, Kind: KindPlaintextSecret, Severity: SeverityWarning, Target: k}
+			if !marked {
+				issue.Detail = detailURLCredentials
+			}
+			issues = append(issues, issue)
 		}
 		for _, u := range p.Unset {
 			if !envname.Has(p.Env, u) {
