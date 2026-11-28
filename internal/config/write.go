@@ -80,32 +80,17 @@ func WriteProfile(path, name string, p Profile, setDefault, clearDefault bool) e
 	writeExtendsNode(prof, p.Extends)
 	writeUnsetNode(prof, p.Unset)
 
-	switch {
-	case len(p.Env) == 0:
-		removeKey(prof, "env")
-	default:
+	keyMarks := make(map[string]bool, len(p.Env))
+	if len(p.Env) > 0 {
 		env := ensureMappingEntry(prof, "env")
-		keys := make([]string, 0, len(p.Env))
+		// Every mark is resolved against the entries still in place and the
+		// chain this write declares — the reason extends was written first
+		// and the env is cleared only in writeProfileBody.
 		for k := range p.Env {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		// Every mark is resolved against the entries still in place; clearing
-		// the mapping first would erase the only record of them.
-		keyMarks := make(map[string]bool, len(keys))
-		for _, k := range keys {
 			keyMarks[k] = marks.writeMark(k, env)
 		}
-		env.Content = nil
-		for _, k := range keys {
-			keyNode := &yaml.Node{Kind: yaml.ScalarNode, Value: envname.JoinMarked(k, keyMarks[k]), Tag: "!!str"}
-			valNode := &yaml.Node{Kind: yaml.ScalarNode, Value: p.Env[k], Tag: "!!str"}
-			if c := p.Comments[k]; c != "" {
-				keyNode.HeadComment = c
-			}
-			env.Content = append(env.Content, keyNode, valNode)
-		}
 	}
+	writeProfileBody(prof, p, keyMarks)
 
 	if setDefault {
 		setScalar(body, "default", name)
@@ -119,6 +104,37 @@ func WriteProfile(path, name string, p Profile, setDefault, clearDefault bool) e
 		return err
 	}
 	return writePath(path, out)
+}
+
+// writeProfileBody renders one profile's own declarations into prof: extends
+// and unset in the accepted write forms (omitted when empty), then the env
+// entries in sorted key order, each with its mark from keyMarks and its comment
+// from p.Comments[k]. An empty env leaves no env key. Rendering is idempotent:
+// an extends or unset already written to the same value is left as it stands.
+func writeProfileBody(prof *yaml.Node, p Profile, keyMarks map[string]bool) {
+	writeExtendsNode(prof, p.Extends)
+	writeUnsetNode(prof, p.Unset)
+
+	switch {
+	case len(p.Env) == 0:
+		removeKey(prof, "env")
+	default:
+		env := ensureMappingEntry(prof, "env")
+		keys := make([]string, 0, len(p.Env))
+		for k := range p.Env {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		env.Content = nil
+		for _, k := range keys {
+			keyNode := &yaml.Node{Kind: yaml.ScalarNode, Value: envname.JoinMarked(k, keyMarks[k]), Tag: "!!str"}
+			valNode := &yaml.Node{Kind: yaml.ScalarNode, Value: p.Env[k], Tag: "!!str"}
+			if c := p.Comments[k]; c != "" {
+				keyNode.HeadComment = c
+			}
+			env.Content = append(env.Content, keyNode, valNode)
+		}
+	}
 }
 
 // writePath marshals bytes to path, creating parent dirs (mode 0o755).
