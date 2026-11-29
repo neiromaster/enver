@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"maps"
 	"os"
@@ -281,6 +282,20 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
+}
+
+// WriteFileIfChanged is WriteFileAtomic for an edit that may change nothing: a
+// candidate equal to the bytes already on disk leaves the file, and its
+// modtime, alone. A missing file is written as WriteFileAtomic would.
+func WriteFileIfChanged(path string, data []byte, perm os.FileMode) error {
+	current, err := os.ReadFile(path)
+	switch {
+	case err == nil && bytes.Equal(current, data):
+		return nil
+	case err != nil && !os.IsNotExist(err):
+		return err
+	}
+	return WriteFileAtomic(path, data, perm)
 }
 
 // RemoteLayer is the provenance label the content of remote name carries. It
