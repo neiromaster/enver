@@ -377,7 +377,7 @@ func MergeWithout(base, override Config, baseLabel, overrideLabel, skip string) 
 		out.Profiles = map[string]Profile{}
 	}
 	for name, p := range override.Profiles {
-		if skip != "" && name == skip {
+		if held(skip, name) {
 			continue
 		}
 		bp := out.Profiles[name]
@@ -438,7 +438,7 @@ func MergeWithout(base, override Config, baseLabel, overrideLabel, skip string) 
 	// Profiles without an overriding copy resolve exactly as before; only
 	// their era-declared fences need the same consume-or-carry split.
 	for name := range out.Profiles {
-		if _, overlaid := override.Profiles[name]; overlaid && name != skip {
+		if _, overlaid := override.Profiles[name]; overlaid && !held(skip, name) {
 			continue
 		}
 		bp := out.Profiles[name]
@@ -479,6 +479,15 @@ func MergeWithout(base, override Config, baseLabel, overrideLabel, skip string) 
 		}
 	}
 	return out
+}
+
+// held reports whether a fold holds name back: only a named skip does, so the
+// plain fold keeps every copy and its declared fence. Both fold loops ask this
+// one predicate, so they cannot drift — a name the first loop kept, had it
+// slipped into the second's fence-carry pass, would shed the override's
+// declared fence to Carried.
+func held(skip, name string) bool {
+	return skip != "" && name == skip
 }
 
 // skipFor names the profile a fold holds back: name when the override sits at

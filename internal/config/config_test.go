@@ -1205,6 +1205,40 @@ func TestMergeWithoutTreatsTheNameAsUndeclared(t *testing.T) {
 	}
 }
 
+// TestMergeWithoutEmptySkipHoldsNothingBack pins both fold loops against one
+// hold rule: an empty skip (the plain fold) and a skip naming a different
+// profile never turn a fence the override declares against the base copy into
+// a carried one. Only a genuinely held-back name sheds its declared fence.
+func TestMergeWithoutEmptySkipHoldsNothingBack(t *testing.T) {
+	base := Config{Profiles: map[string]Profile{
+		"": {Env: map[string]string{"X": "base"}},
+	}}
+	override := Config{Profiles: map[string]Profile{
+		"":    {Unset: Unsets{"X"}},
+		"own": {Env: map[string]string{"Y": "o"}},
+	}}
+
+	for _, tc := range []struct {
+		label string
+		got   Config
+	}{
+		{"plain fold", Merge(base, override, "remote:llm", LayerLocal)},
+		{"another name held back", MergeWithout(base, override, "remote:llm", LayerLocal, "own")},
+	} {
+		p := tc.got.Profiles[""]
+		if want := (Unsets{"X"}); !slices.Equal(p.Unset, want) {
+			t.Errorf("%s: declared fence = %v, want %v", tc.label, p.Unset, want)
+			continue
+		}
+		if len(p.Carried) != 0 {
+			t.Errorf("%s: Carried = %v, want none", tc.label, p.Carried)
+		}
+		if got := p.Env["X"]; got != "base" {
+			t.Errorf("%s: env X = %q, want base", tc.label, got)
+		}
+	}
+}
+
 // TestSkipFor pins the hold-back rule: a fold holds a name back only when the
 // override sits at or above dropFrom and both are named; an empty dropFrom or
 // an empty name holds nothing back.
