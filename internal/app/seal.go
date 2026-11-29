@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -40,7 +41,7 @@ func Seal(opts Options, out string, force bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if absOut == absFile {
+	if absOut == absFile || sameFile(out, opts.FilePath) {
 		return "", fmt.Errorf("--out must differ from --file: the sealed file drops the remotes and cannot replace %s", opts.FilePath)
 	}
 	if unpulled := cfg.UnpulledRecords(); len(unpulled) > 0 {
@@ -50,8 +51,13 @@ func Seal(opts Options, out string, force bool) (string, error) {
 		}
 		return "", fmt.Errorf("cannot seal %s: no pulled content for %s; run `%s` first", opts.FilePath, strings.Join(quoted, ", "), config.PullCommand())
 	}
-	if !force && fileExists(out) {
-		return "", fmt.Errorf("%s exists; pass --force to overwrite it, which discards hand edits", out)
+	if info, err := os.Stat(out); err == nil {
+		if info.IsDir() {
+			return "", fmt.Errorf("%s is a directory; --out must name a file", out)
+		}
+		if !force {
+			return "", fmt.Errorf("%s exists; pass --force to overwrite it, which discards hand edits", out)
+		}
 	}
 	data, err := config.Seal(cfg, sealHeader(cfg, opts.FilePath))
 	if err != nil {
@@ -61,6 +67,21 @@ func Seal(opts Options, out string, force bool) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("✓ sealed %d profiles from %s to %s\n", len(cfg.Profiles), opts.FilePath, out), nil
+}
+
+// sameFile reports whether out and file are one file under two names — a case
+// variant on a case-insensitive filesystem, a symlink, a hard link — none of
+// which filepath.Abs can see. A path that does not stat is never the same file.
+func sameFile(out, file string) bool {
+	outInfo, err := os.Stat(out)
+	if err != nil {
+		return false
+	}
+	fileInfo, err := os.Stat(file)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(outInfo, fileInfo)
 }
 
 // sealHeader is the provenance block a sealed file opens with: the file it was
