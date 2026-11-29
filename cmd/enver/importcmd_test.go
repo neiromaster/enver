@@ -731,3 +731,27 @@ func TestImportGlobalCopyOfLocalRecordStaysPlain(t *testing.T) {
 		t.Fatalf("a global copy of a locally declared record must not report a remote:\n%s", out)
 	}
 }
+
+// TestImportGlobalCopyOfVisibleRecordKeepsTheNote pins the affirmative -g
+// direction on an existing copy: when the global file declares the record the
+// name resolves through, patchRemoteFor returns that record, so a -g import
+// into the copy it holds names the remote rather than going plain.
+func TestImportGlobalCopyOfVisibleRecordKeepsTheNote(t *testing.T) {
+	globalPath, _ := remoteLocalOnlyFixture(t)
+	record := "remotes:\n  llm:\n    url: https://example.com/enver.yaml\n"
+	if err := os.WriteFile(globalPath, []byte(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.UpsertProfile(globalPath, "llm/ollama", config.Profile{Env: map[string]string{"MODEL": "llama3"}}, false, true); err != nil {
+		t.Fatal(err)
+	}
+
+	out := captureStdout(t, func() {
+		if err := runImportCmd(t, "TEMP=0.7\n", "llm/ollama"); err != nil {
+			t.Fatalf("a global import over a visible record must not be refused: %v", err)
+		}
+	})
+	if !strings.Contains(out, `patches remote "llm"`) {
+		t.Errorf("a global import over a globally declared record must name the remote:\n%s", out)
+	}
+}

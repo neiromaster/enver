@@ -688,7 +688,8 @@ func LoadStandalone(path string) (Config, error) {
 // LoadStandaloneUnder loads the --file view with profile name left out of the
 // file's fold — the view a write into the file resolves against once the
 // file's own copy is ignored. A name the file does not declare yields the
-// LoadStandalone view itself, advisories and all: an under-view carries none.
+// plain view's profiles: an under-view carries no advisories, whatever folded
+// into it.
 func LoadStandaloneUnder(path, dropFrom, name string) (Config, error) {
 	return loadStandalone(path, dropFrom, name)
 }
