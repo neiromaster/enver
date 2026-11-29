@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/spf13/cobra"
@@ -68,7 +69,7 @@ func TestPublishSetWritesMarkAndValidatesSoftly(t *testing.T) {
 	})
 
 	t.Run("warnings only", func(t *testing.T) {
-		path := writePublishFile(t, "publish: true\n")
+		path := writePublishFile(t, "profiles: {}\n")
 		out, err := runPublish(t, path, true, false)
 		if err != nil {
 			t.Fatal(err)
@@ -124,6 +125,107 @@ func TestPublishClearRemovesMark(t *testing.T) {
 	}
 	if marked, err := config.PublishState(unmarked); err != nil || marked {
 		t.Fatalf("clear on an unmarked file marked it: marked = %v, %v", marked, err)
+	}
+}
+
+func TestPublishClearLeavesAnUnmarkedFileUntouched(t *testing.T) {
+	// The content is already in the renderer's own shape, so clearing an absent
+	// mark renders identical bytes and must not rewrite the file: the bytes and
+	// the modtime both prove no write happened.
+	const content = "profiles:\n    base:\n        env:\n            K: v\n"
+	path := writePublishFile(t, content)
+	past := time.Unix(1700000000, 0)
+	if err := os.Chtimes(path, past, past); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runPublish(t, path, false, true)
+	if err != nil || !strings.Contains(out, "✓ publish mark cleared") {
+		t.Fatalf("clear on an unmarked file = %q, %v", out, err)
+	}
+	got, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(got) != content {
+		t.Fatalf("clear rewrote an unmarked file:\n%s", got)
+	}
+	fi, statErr := os.Stat(path)
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if !fi.ModTime().Equal(past) {
+		t.Fatalf("clear touched the modtime: got %v, want %v", fi.ModTime(), past)
+	}
+}
+
+func TestPublishRefusesMergeKeyMark(t *testing.T) {
+	const content = "shared: &s\n  publish: true\n<<: *s\n"
+	path := writePublishFile(t, content)
+	for _, mode := range []struct {
+		name  string
+		set   bool
+		clear bool
+	}{
+		{"set", true, false},
+		{"clear", false, true},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			_, err := runPublish(t, path, mode.set, mode.clear)
+			if err == nil || !strings.Contains(err.Error(), "merge key") {
+				t.Fatalf("--%s on a merge-supplied mark = %v, want an error naming the merge key", mode.name, err)
+			}
+			got, readErr := os.ReadFile(path)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if string(got) != content {
+				t.Fatalf("--%s rewrote the file:\n%s", mode.name, got)
+			}
+		})
+	}
+}
+
+func TestPublishRefusesEditsItCannotRenderSafely(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		content string
+		wantErr string
+		set     bool
+		clear   bool
+	}{
+		{
+			name:    "second document",
+			content: "publish: true\nprofiles:\n  a:\n    env:\n      K: v\n---\n# second document\nprofiles:\n  b:\n    env:\n      K: w\n",
+			wantErr: "more than one YAML document",
+			set:     true,
+		},
+		{
+			name:    "anchor other keys alias on set",
+			content: "publish: &flag false\nalias: *flag\nprofiles:\n  a:\n    env:\n      K: v\n",
+			wantErr: "&flag",
+			set:     true,
+		},
+		{
+			name:    "anchor other keys alias on clear",
+			content: "publish: &flag true\nalias: *flag\nprofiles:\n  a:\n    env:\n      K: v\n",
+			wantErr: "&flag",
+			clear:   true,
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := writePublishFile(t, c.content)
+			_, err := runPublish(t, path, c.set, c.clear)
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Fatalf("publish = %v, want an error naming %s", err, c.wantErr)
+			}
+			got, readErr := os.ReadFile(path)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if string(got) != c.content {
+				t.Fatalf("the refused edit rewrote the file:\n%s", got)
+			}
+		})
 	}
 }
 
