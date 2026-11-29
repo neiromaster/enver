@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -168,5 +170,152 @@ func TestNotFoundInTargetHintsRemotePatch(t *testing.T) {
 	err = notFoundInTarget(name, config.GlobalPath(globalFlags.configPath), "default")
 	if err == nil || !strings.Contains(err.Error(), "enver add -g "+name) {
 		t.Fatalf("a global-scope miss must hint the scoped patch copy, got %v", err)
+	}
+}
+
+func TestTargetLayer(t *testing.T) {
+	saveGlobalFlags(t)
+	cases := []struct {
+		file   string
+		global bool
+		want   string
+	}{
+		{"", false, config.LayerLocal},
+		{"", true, config.LayerGlobal},
+		{"team.yaml", true, config.LayerFile},
+	}
+	for _, c := range cases {
+		globalFlags.file, globalFlags.global = c.file, c.global
+		if got := targetLayer(); got != c.want {
+			t.Fatalf("targetLayer(file=%q, global=%v) = %q, want %q", c.file, c.global, got, c.want)
+		}
+	}
+}
+
+// TestPatchRemoteForSeesTheRemoteUnderACopy pins the shared seam: a bootstrap
+// names the remote from the merged view, an existing copy from the under-view,
+// and a name nothing provides gets nothing.
+func TestPatchRemoteForSeesTheRemoteUnderACopy(t *testing.T) {
+	_, merged := remoteWriteFixture(t, "profiles:\n  ollama:\n    env:\n      MODEL: glm\n")
+	const name = "llm/ollama"
+	target := config.LocalPath()
+	targetCfg, err := config.LoadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	view, err := underViewFor(merged, name, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if remote, err := patchRemoteFor(view, targetCfg, name, true); err != nil || remote != "llm" {
+		t.Fatalf("bootstrap: remote = %q err = %v, want llm", remote, err)
+	}
+
+	under, err := underLayers(merged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := commitAdd(target, name, nil, []ui.EnvEntry{{Key: "MODEL", Value: "llama3"}}, under, targetCfg, false); err != nil {
+		t.Fatal(err)
+	}
+	merged, err = app.Load(appOpts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := merged.ProfileLayer[name]; got != config.LayerLocal {
+		t.Fatalf("control: the copy must own the name now, layer = %q", got)
+	}
+	targetCfg, err = config.LoadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err = underViewFor(merged, name, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := view.ProfileLayer[name]; got != "remote:llm" {
+		t.Fatalf("under-view layer = %q, want remote:llm", got)
+	}
+	if remote, err := patchRemoteFor(view, targetCfg, name, false); err != nil || remote != "llm" {
+		t.Fatalf("steady: remote = %q err = %v, want llm", remote, err)
+	}
+
+	fresh, err := underViewFor(merged, "fresh", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if remote, err := patchRemoteFor(fresh, targetCfg, "fresh", false); err != nil || remote != "" {
+		t.Fatalf("a name nothing provides: remote = %q err = %v, want none", remote, err)
+	}
+}
+
+// TestPatchRemoteForRefusesOnlyABootstrap pins the --global rule: a record the
+// global file does not declare is refused on a bootstrap and simply yields no
+// base once the global file already holds the copy.
+func TestPatchRemoteForRefusesOnlyABootstrap(t *testing.T) {
+	globalPath, merged := remoteLocalOnlyFixture(t)
+	const name = "llm/ollama"
+	saveGlobalFlags(t)
+	globalFlags.global = true
+
+	targetCfg, err := config.LoadFile(globalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := underViewFor(merged, name, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := patchRemoteFor(view, targetCfg, name, true); err == nil || !strings.Contains(err.Error(), "not declared by the global config") {
+		t.Fatalf("a bootstrap over a locally declared record must be refused, got %v", err)
+	}
+
+	if err := config.UpsertProfile(globalPath, name, config.Profile{Env: map[string]string{"MODEL": "llama3"}}, false, true); err != nil {
+		t.Fatal(err)
+	}
+	targetCfg, err = config.LoadFile(globalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err = app.Load(appOpts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err = underViewFor(merged, name, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if remote, err := patchRemoteFor(view, targetCfg, name, false); err != nil || remote != "" {
+		t.Fatalf("an existing global copy of an invisible record gets no base: remote = %q err = %v", remote, err)
+	}
+}
+
+// TestRemoteBackdropResolvesPatchedParents pins the merged-view ruling for the
+// under-view: with a copy of llm/prod in the target, the base drops that copy
+// alone and resolves the remote's chain through the user's patch of its parent,
+// so the backdrop is the base the copy really overrides.
+func TestRemoteBackdropResolvesPatchedParents(t *testing.T) {
+	remoteWriteFixture(t, "profiles:\n  base:\n    env:\n      HOST: http://remote\n  prod:\n    extends: base\n    env:\n      MODEL: glm\n")
+	if err := os.WriteFile(config.LocalPath(), []byte("profiles:\n  llm/base:\n    env:\n      HOST: http://patched\n  llm/prod:\n    env:\n      MODEL: llama3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	merged, err := app.Load(appOpts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := merged.ProfileLayer["llm/prod"]; got != config.LayerLocal {
+		t.Fatalf("control: the copy must own llm/prod in the merged view, layer = %q", got)
+	}
+	view, err := underViewFor(merged, "llm/prod", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, marked, warns := remoteBackdrop(view, "llm/prod")
+	if env["HOST"] != "http://patched" || env["MODEL"] != "glm" {
+		t.Fatalf("backdrop = %v, want the patched parent's HOST under the remote's MODEL, the copy dropped", env)
+	}
+	if marked != nil || warns != nil {
+		t.Fatalf("a plain backdrop carries no marks or warnings: %v %v", marked, warns)
 	}
 }

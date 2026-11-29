@@ -667,6 +667,78 @@ func TestEditStateDirtyDetectsUnsetChanges(t *testing.T) {
 	}
 }
 
+// TestInheritedViaProbeUnionsBaseAndChain pins the rows of a base session:
+// the remote base first, then the working chain's keys the base lacks, the
+// base winning a shared key, own keys dropped, and a fence honored by both.
+func TestInheritedViaProbeUnionsBaseAndChain(t *testing.T) {
+	cfg := config.Config{Profiles: map[string]config.Profile{
+		"parent": {Env: map[string]string{"B": "99", "C": "3"}},
+		"p":      {},
+	}}
+	s := editState{name: "p", extends: config.Extends{"parent"}, entries: []ui.EnvEntry{{Key: "A", Value: "mine"}}}
+	s.base = &patchBase{env: map[string]string{"A": "1", "B": "2"}, marked: nil}
+
+	keys := func(rows []ui.EnvEntry) []string {
+		var out []string
+		for _, e := range rows {
+			out = append(out, e.Key+"="+e.Value)
+		}
+		return out
+	}
+	got := keys(inheritedViaProbe(cfg, s, true))
+	if want := []string{"A=1", "B=2", "C=3"}; !slices.Equal(got, want) {
+		t.Fatalf("rows = %v, want %v (own A kept out, base B over the parent's 99)", got, want)
+	}
+
+	s.unset = config.Unsets{"B"}
+	if got, want := keys(inheritedViaProbe(cfg, s, true)), []string{"A=1", "C=3"}; !slices.Equal(got, want) {
+		t.Fatalf("resolved view with a fence on B = %v, want %v", got, want)
+	}
+	if got, want := keys(inheritedViaProbe(cfg, s, false)), []string{"A=1", "B=2", "C=3"}; !slices.Equal(got, want) {
+		t.Fatalf("listing with a fence on B = %v, want %v (kept, dimmed elsewhere)", got, want)
+	}
+}
+
+// TestOverrideKeySetUnionsBaseAndChain pins the override marks of a base
+// session: an own entry overrides when it hits a base key or a chain key.
+func TestOverrideKeySetUnionsBaseAndChain(t *testing.T) {
+	cfg := config.Config{Profiles: map[string]config.Profile{
+		"parent": {Env: map[string]string{"C": "3"}},
+		"p":      {},
+	}}
+	s := editState{name: "p", extends: config.Extends{"parent"}, entries: []ui.EnvEntry{{Key: "A"}, {Key: "C"}, {Key: "D"}}}
+	s.base = &patchBase{env: map[string]string{"A": "1", "B": "2"}}
+
+	got := overrideKeySet(cfg, s)
+	if !got["A"] || !got["C"] || got["D"] || len(got) != 2 {
+		t.Fatalf("override set = %v, want exactly A (base) and C (chain)", got)
+	}
+}
+
+// TestMenuOptionsOffersDeleteOnPatchedCopy separates the two flags: a session
+// with a remote base keeps Delete profile as long as the copy exists, and
+// hides it on a bootstrap that has nothing to delete.
+func TestMenuOptionsOffersDeleteOnPatchedCopy(t *testing.T) {
+	s := editState{name: "p", entries: []ui.EnvEntry{{Key: "A", Value: "1"}}}
+	s.base = &patchBase{env: map[string]string{}}
+
+	has := func(bootstrap bool) bool {
+		s.bootstrap = bootstrap
+		for _, o := range s.menuOptions(nil, nil) {
+			if o.Value == actionDeleteProfile {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(false) {
+		t.Fatal("an existing copy must offer Delete profile")
+	}
+	if has(true) {
+		t.Fatal("a bootstrap must hide Delete profile")
+	}
+}
+
 func TestMenuOptionsManageUnsetsRow(t *testing.T) {
 	s := plainState(t, "p", config.Profile{Env: map[string]string{"A": "1"}, Unset: config.Unsets{"X"}}, nil, false)
 	opt := findOption(t, s.menuOptions(nil, nil), actionManageUnsets)
