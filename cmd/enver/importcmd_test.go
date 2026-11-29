@@ -658,3 +658,76 @@ func TestImportRefusesGlobalInvisibleRecord(t *testing.T) {
 		t.Errorf("a global import over a globally declared record must name the remote:\n%s", out)
 	}
 }
+
+// TestImportIntoPatchedCopyKeepsTheNote pins the steady state the first import
+// creates: the second import into the same name still reports the remote the
+// copy patches, because the under-view keeps showing it under the copy.
+func TestImportIntoPatchedCopyKeepsTheNote(t *testing.T) {
+	remoteWriteFixture(t, "profiles:\n  ollama:\n    env:\n      MODEL: glm\n")
+	if err := runImportCmd(t, "MODEL=llama3\n", "llm/ollama"); err != nil {
+		t.Fatal(err)
+	}
+	out := captureStdout(t, func() {
+		if err := runImportCmd(t, "TEMP=0.7\n", "llm/ollama"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(out, `patches remote "llm"`) {
+		t.Fatalf("the second import must still name the remote under the copy:\n%s", out)
+	}
+}
+
+// TestImportIntoPatchedCopyUnderFileKeepsTheNote pins the --file target: the
+// file's own record and copy, the under-view skipping the file fold.
+func TestImportIntoPatchedCopyUnderFileKeepsTheNote(t *testing.T) {
+	dir := chdirTemp(t)
+	saveGlobalFlags(t)
+	store := filepath.Join(dir, ".enver", "team.yaml")
+	if err := os.MkdirAll(store, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(store, "llm.yaml"), []byte("profiles:\n  ollama:\n    env:\n      MODEL: glm\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(store, "llm.meta"), []byte("url: https://example.com/team.yaml\npulled-at: 2026-11-15T10:00:00Z\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "team.yaml")
+	if err := os.WriteFile(file, []byte("remotes:\n  llm:\n    url: https://example.com/team.yaml\nprofiles:\n  llm/ollama:\n    env:\n      MODEL: from-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	globalFlags.file = file
+	prevDir := config.RemotesDir
+	config.RemotesDir = func() string { return config.FileStoreDir(file) }
+	t.Cleanup(func() { config.RemotesDir = prevDir })
+
+	out := captureStdout(t, func() {
+		if err := runImportCmd(t, "TEMP=0.7\n", "llm/ollama"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(out, `patches remote "llm"`) {
+		t.Fatalf("a --file import into an existing copy must name the remote:\n%s", out)
+	}
+}
+
+// TestImportGlobalCopyOfLocalRecordStaysPlain pins the --global rule on an
+// existing copy: no note for a record the global file does not declare, and
+// none of the bootstrap's refusal.
+func TestImportGlobalCopyOfLocalRecordStaysPlain(t *testing.T) {
+	globalPath, _ := remoteLocalOnlyFixture(t)
+	saveGlobalFlags(t)
+	globalFlags.global = true
+	if err := config.UpsertProfile(globalPath, "llm/ollama", config.Profile{Env: map[string]string{"MODEL": "llama3"}}, false, true); err != nil {
+		t.Fatal(err)
+	}
+
+	out := captureStdout(t, func() {
+		if err := runImportCmd(t, "TEMP=0.7\n", "llm/ollama"); err != nil {
+			t.Fatalf("an existing global copy must not be refused: %v", err)
+		}
+	})
+	if strings.Contains(out, "patches remote") {
+		t.Fatalf("a global copy of a locally declared record must not report a remote:\n%s", out)
+	}
+}
