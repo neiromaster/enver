@@ -5,11 +5,13 @@
 - **New:** `enver publish --file <file> [--set|--clear]` shows, sets, and clears
   a named file's `publish: true` mark without opening it in an editor. `--set`
   validates the candidate — the file with the mark applied — by the rules a
-  consumer's pull applies: an error leaves the file untouched, while a warning
-  still writes the mark and prints the `enver validate` line that clears it.
+  consumer's pull applies and by the same health checks `enver validate` runs:
+  an error leaves the file untouched, while a warning still writes the mark and
+  prints the `enver validate --file <file>` line to re-check once it is fixed.
   `--clear` removes the mark without checking. Comments, key order, and every
   other section stay as they were; only a mark supplied through a top-level
-  merge key is refused, since it cannot be rewritten in place.
+  merge key, or one whose anchor other keys alias, is refused, since it cannot
+  be rewritten in place.
 
 ## v0.16.0 - 2026-11-30
 
