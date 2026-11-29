@@ -1334,3 +1334,52 @@ func TestChildEnvForwardInvalidKeyFails(t *testing.T) {
 		t.Fatal("forwarding undecodable key material must fail loudly, not silently drop the key")
 	}
 }
+
+// TestLoadUnderViewIsSilent pins the loader's two promises: the advisories the
+// merged load already reported are not replayed, and the view itself carries
+// none, while the remote under the name shows through.
+func TestLoadUnderViewIsSilent(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	prevDir := config.RemotesDir
+	config.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
+	t.Cleanup(func() { config.RemotesDir = prevDir })
+	if err := os.MkdirAll(filepath.Join(dir, "enver"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "enver", "config.yaml"), []byte("remotes:\n  llm:\n    url: https://example.com/llm.yaml\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteRemoteContent("llm", []byte("profiles:\n  ollama:\n    env:\n      MODEL: glm\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteRemoteContent("stale", []byte("profiles:\n  base:\n    env:\n      K: v\n")); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	prevSink := LoadWarnings
+	LoadWarnings = func([]string) { calls++ }
+	t.Cleanup(func() { LoadWarnings = prevSink })
+
+	merged, err := Load(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || len(merged.Warnings) == 0 {
+		t.Fatalf("control: the merged load must report the orphan content once, calls=%d warnings=%v", calls, merged.Warnings)
+	}
+
+	under, err := LoadUnderView(Options{}, config.LayerLocal, "llm/ollama")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("the under-view load must not replay advisories, sink called %d times", calls)
+	}
+	if under.Warnings != nil {
+		t.Fatalf("the under-view must carry no advisories, got %v", under.Warnings)
+	}
+	if got := under.ProfileLayer["llm/ollama"]; got != "remote:llm" {
+		t.Fatalf("llm/ollama layer = %q, want remote:llm", got)
+	}
+}

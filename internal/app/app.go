@@ -102,6 +102,22 @@ func loadMerged(opts Options, report bool) (config.Config, error) {
 	return cfg, err
 }
 
+// LoadUnderView loads the under-view of the write target through the loader's
+// own options: a FilePath targets the standalone fold, anything else the merged
+// one. It never reports advisories — the merged load that precedes it already
+// did — and returns none for the same reason.
+func LoadUnderView(opts Options, dropFrom, name string) (config.Config, error) {
+	var cfg config.Config
+	var err error
+	if opts.FilePath != "" {
+		cfg, err = config.LoadStandaloneUnder(opts.FilePath, dropFrom, name)
+	} else {
+		cfg, err = config.LoadUnderView(opts.ConfigPath, !opts.NoLocal, dropFrom, name)
+	}
+	cfg.Warnings = nil
+	return cfg, err
+}
+
 // NoProfilesError is the first-run refusal for a config that declares neither
 // profiles nor remotes: nothing can resolve and nothing has been fetched, so
 // the remedy names both ways to create the first profile. A config with
