@@ -1135,6 +1135,43 @@ func TestMergeProfileLayerStamping(t *testing.T) {
 	}
 }
 
+// TestMergeWithoutLeavesTheBaseCopy pins the fold that holds one profile
+// back: the override's copy of the name is ignored as if undeclared, so the
+// base copy survives under its own label and provenance while every other
+// profile folds as usual, and neither input is touched.
+func TestMergeWithoutLeavesTheBaseCopy(t *testing.T) {
+	base := Config{Profiles: map[string]Profile{
+		"llm/x": {Env: map[string]string{"A": "remote"}},
+		"own":   {Env: map[string]string{"B": "b"}},
+	}}
+	base.ProfileLayer = map[string]string{"llm/x": "remote:llm", "own": "remote:llm"}
+	base.Origins = map[string]map[string]string{"llm/x": {"A": "remote:llm"}, "own": {"B": "remote:llm"}}
+	override := Config{Profiles: map[string]Profile{"llm/x": {Env: map[string]string{"A": "mine", "C": "c"}}}}
+
+	if got := Merge(base, override, "remote:llm", LayerLocal).ProfileLayer["llm/x"]; got != LayerLocal {
+		t.Fatalf("control: the plain fold must stamp the copy, got %q", got)
+	}
+	under := MergeWithout(base, override, "remote:llm", LayerLocal, "llm/x")
+	if got := under.ProfileLayer["llm/x"]; got != "remote:llm" {
+		t.Fatalf("held-back name layer = %q, want remote:llm", got)
+	}
+	if want := map[string]string{"A": "remote"}; !maps.Equal(under.Profiles["llm/x"].Env, want) {
+		t.Fatalf("held-back name env = %v, want the base copy alone %v", under.Profiles["llm/x"].Env, want)
+	}
+	if got := under.Origins["llm/x"]["A"]; got != "remote:llm" {
+		t.Fatalf("held-back name origin = %q, want remote:llm", got)
+	}
+	if got := under.ProfileLayer["own"]; got != "remote:llm" {
+		t.Fatalf("an untouched name must keep its layer, got %q", got)
+	}
+	if got := base.Profiles["llm/x"].Env["A"]; got != "remote" {
+		t.Fatalf("base input mutated: A = %q", got)
+	}
+	if _, ok := override.Profiles["llm/x"]; !ok {
+		t.Fatal("override input mutated: llm/x removed")
+	}
+}
+
 // TestMergeExtendsOriginsStamping pins the authorship of each extends target
 // across the fold: projection attributes the references a remote's file
 // declares to that remote, a user patch takes over the profile name without
@@ -1857,6 +1894,98 @@ profiles:
 			t.Fatalf("K reported as unset (%+v) although the user layer defines it", r.Unsets["K"])
 		}
 	})
+}
+
+// TestLoadUnderViewDropsTheTargetCopyAndAbove pins the under-view at the
+// load level: a local write drops the local copy alone, so a global copy
+// surfaces; a global write drops both user copies, so the remote surfaces with
+// its own provenance; other names fold exactly as the merged view folds them,
+// including a user patch on the remote profile's parent; a name no user layer
+// declares yields the merged view itself; no advisories ride along.
+func TestLoadUnderViewDropsTheTargetCopyAndAbove(t *testing.T) {
+	const remoteBody = "profiles:\n  base:\n    env:\n      HOST: http://remote\n  prod:\n    extends: base\n    env:\n      MODEL: glm\n  qwen:\n    env:\n      Q: \"1\"\n"
+	global := remoteRecordsYAML("llm") + "profiles:\n  llm/prod:\n    env:\n      MODEL: from-global\n"
+	local := "profiles:\n  llm/prod:\n    env:\n      MODEL: from-local\n  llm/base:\n    env:\n      HOST: http://patched\n"
+	load := useRemoteFixture(t, global, local, map[string]string{"llm": remoteBody})
+
+	merged := load(true)
+	if got := merged.ProfileLayer["llm/prod"]; got != LayerLocal {
+		t.Fatalf("control: the merged view must name the local copy, got %q", got)
+	}
+
+	localWrite, err := LoadUnderView("", true, LayerLocal, "llm/prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := localWrite.ProfileLayer["llm/prod"]; got != LayerGlobal {
+		t.Fatalf("local write: llm/prod layer = %q, want the global copy global", got)
+	}
+	if got := localWrite.Profiles["llm/prod"].Env["MODEL"]; got != "from-global" {
+		t.Fatalf("local write: MODEL = %q, want the global copy's", got)
+	}
+
+	globalWrite, err := LoadUnderView("", true, LayerGlobal, "llm/prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := globalWrite.ProfileLayer["llm/prod"]; got != "remote:llm" {
+		t.Fatalf("global write: llm/prod layer = %q, want remote:llm", got)
+	}
+	if want := map[string]string{"MODEL": "glm"}; !maps.Equal(globalWrite.Profiles["llm/prod"].Env, want) {
+		t.Fatalf("global write: llm/prod env = %v, want the remote copy alone %v (the parent resolves at read time)", globalWrite.Profiles["llm/prod"].Env, want)
+	}
+	if got := globalWrite.Origins["llm/prod"]["MODEL"]; got != "remote:llm" {
+		t.Fatalf("global write: MODEL origin = %q, want remote:llm", got)
+	}
+	if got := globalWrite.ProfileLayer["llm/base"]; got != LayerLocal {
+		t.Fatalf("another name must keep its copy: llm/base layer = %q, want local", got)
+	}
+	if got := globalWrite.ProfileLayer["llm/qwen"]; got != "remote:llm" {
+		t.Fatalf("llm/qwen layer = %q, want remote:llm", got)
+	}
+	r, err := globalWrite.ResolveProfile("llm/prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Env["HOST"]; got != "http://patched" {
+		t.Fatalf("resolved HOST = %q, want the user's patch of the remote parent", got)
+	}
+	if got := r.Sources["HOST"]; got != (Source{Profile: "llm/base", Layer: LayerLocal}) {
+		t.Fatalf("HOST source = %+v, want the local patch of the parent", got)
+	}
+	if globalWrite.Warnings != nil {
+		t.Fatalf("the under-view must carry no advisories, got %v", globalWrite.Warnings)
+	}
+
+	same, err := LoadUnderView("", true, LayerLocal, "llm/qwen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(same.Profiles, merged.Profiles) || !maps.Equal(same.ProfileLayer, merged.ProfileLayer) || !reflect.DeepEqual(same.Origins, merged.Origins) {
+		t.Fatal("a name no user layer declares must yield the merged view itself")
+	}
+}
+
+// TestLoadStandaloneUnderSkipsTheFileFold pins the --file target: the file's
+// copy of the name is left out and the content it pulled surfaces under it.
+func TestLoadStandaloneUnderSkipsTheFileFold(t *testing.T) {
+	useRemoteFixture(t, "", "", map[string]string{"llm": "profiles:\n  ollama:\n    env:\n      MODEL: glm\n"})
+	path := filepath.Join(t.TempDir(), "team.yaml")
+	body := remoteRecordsYAML("llm") + "profiles:\n  llm/ollama:\n    env:\n      MODEL: from-file\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	under, err := LoadStandaloneUnder(path, LayerFile, "llm/ollama")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := under.ProfileLayer["llm/ollama"]; got != "remote:llm" {
+		t.Fatalf("layer = %q, want remote:llm", got)
+	}
+	if got := under.Profiles["llm/ollama"].Env["MODEL"]; got != "glm" {
+		t.Fatalf("MODEL = %q, want the remote's", got)
+	}
 }
 
 // Content left behind for a record no layer declares can never load and no pull

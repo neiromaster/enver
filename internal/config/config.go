@@ -324,30 +324,41 @@ func findLocal() []string {
 }
 
 // Merge folds override into base under per-call layer labels, baseLabel for
-// the base layer and overrideLabel for the overriding one, so a fold deeper
-// than two layers stamps content with the layer that really authored it
-// instead of positional defaults. The override's env keys and declared unsets
-// carry overrideLabel; base entries no earlier fold attributed — fences, env
-// keys, profile names — carry baseLabel, so a lower base layer keeps its own
-// era rather than reading as the next fold's base. Otherwise override wins
-// for default, per-key env, and remotes by name — an overriding record
-// replaces the inherited one whole, ref included, while a record the override
-// does not redeclare survives — except that an empty override Default never
-// clears the base default: clearing is per-layer, as `enver default --clear`
-// writes the owning file. Extends concatenates as [base…, override…] deduped,
-// so local mixins compose with rather than replace global ones. Unsets are
-// layer-scoped, not unioned: folding a shared profile applies the inherited
-// copy's fence to its own env right here — the overriding copy may refill
-// those keys — while a fence whose target arrives only through extends
-// ancestors moves to Profile.Carried, where resolveEnv applies it era-gated
-// after the inherited fold. The merged profile's declared list is the
-// overriding layer's own, and UnsetOrigins attributes exactly those entries;
-// profiles absent from the override shed their earlier-era declared fences the
-// same way. Warnings describe the view a config was loaded as, so the fold drops
-// them: the merged config's advisories are the merge caller's to compute.
-// Merge never mutates its inputs: the fold writes into clones, so the returned
-// config shares no state with base or override.
+// the base layer and overrideLabel for the overriding one — the plain fold,
+// with nothing held back. The fold contract is MergeWithout's.
 func Merge(base, override Config, baseLabel, overrideLabel string) Config {
+	return MergeWithout(base, override, baseLabel, overrideLabel, "")
+}
+
+// MergeWithout is Merge with the override's copy of skip left out as if
+// undeclared: the base copy survives under its own label and provenance,
+// every other profile folds as usual, an empty skip folds everything, and
+// neither input is ever mutated — the fold writes into clones, so the
+// returned config shares no state with base or override.
+//
+// The fold runs under per-call layer labels, baseLabel for the base layer and
+// overrideLabel for the overriding one, so a fold deeper than two layers stamps
+// content with the layer that really authored it instead of positional defaults.
+// The override's env keys and declared unsets carry overrideLabel; base entries
+// no earlier fold attributed — fences, env keys, profile names — carry
+// baseLabel, so a lower base layer keeps its own era rather than reading as the
+// next fold's base. Otherwise override wins for default, per-key env, and
+// remotes by name — an overriding record replaces the inherited one whole, ref
+// included, while a record the override does not redeclare survives — except
+// that an empty override Default never clears the base default: clearing is
+// per-layer, as `enver default --clear` writes the owning file. Extends
+// concatenates as [base…, override…] deduped, so local mixins compose with
+// rather than replace global ones. Unsets are layer-scoped, not unioned:
+// folding a shared profile applies the inherited copy's fence to its own env
+// right here — the overriding copy may refill those keys — while a fence whose
+// target arrives only through extends ancestors moves to Profile.Carried,
+// where resolveEnv applies it era-gated after the inherited fold. The merged
+// profile's declared list is the overriding layer's own, and UnsetOrigins
+// attributes exactly those entries; profiles absent from the override shed
+// their earlier-era declared fences the same way. Warnings describe the view a
+// config was loaded as, so the fold drops them: the merged config's advisories
+// are the merge caller's to compute.
+func MergeWithout(base, override Config, baseLabel, overrideLabel, skip string) Config {
 	out := base
 	out.Warnings = nil
 	out.Profiles = cloneProfiles(base.Profiles)
@@ -363,6 +374,9 @@ func Merge(base, override Config, baseLabel, overrideLabel string) Config {
 		out.Profiles = map[string]Profile{}
 	}
 	for name, p := range override.Profiles {
+		if name == skip {
+			continue
+		}
 		bp := out.Profiles[name]
 		bp.Extends = mergeExtends(bp.Extends, p.Extends)
 		for _, target := range p.Extends {
@@ -462,6 +476,16 @@ func Merge(base, override Config, baseLabel, overrideLabel string) Config {
 		}
 	}
 	return out
+}
+
+// skipFor names the profile a fold holds back: name when the override sits at
+// or above dropFrom in the fold, nothing below it, so a view can drop a copy
+// together with every layer stacked over it.
+func skipFor(dropFrom, overrideLabel, name string) string {
+	if LayerEra(overrideLabel) >= LayerEra(dropFrom) {
+		return name
+	}
+	return ""
 }
 
 // extendsOrigin records layer as the authoring layer of one extends target,
@@ -580,6 +604,21 @@ func mergeExtends(base, add Extends) Extends {
 // cannot be read, and stored content no record declares. Merge drops warnings by
 // design, so nothing may assign them before the fold is done.
 func LoadMerged(globalOverride string, useLocal bool) (Config, error) {
+	return loadMerged(globalOverride, useLocal, "", "")
+}
+
+// LoadUnderView loads the merged view with profile name left out of the fold
+// of layer dropFrom and every layer above it — the view a write into that
+// layer resolves against once its own copy is ignored. A name no user layer
+// declares yields the merged view itself.
+func LoadUnderView(globalOverride string, useLocal bool, dropFrom, name string) (Config, error) {
+	return loadMerged(globalOverride, useLocal, dropFrom, name)
+}
+
+// loadMerged is LoadMerged and LoadUnderView's body; dropFrom and name name
+// the under-view, the profile left out of the fold of that layer and every
+// layer above it, with an empty dropFrom holding nothing back.
+func loadMerged(globalOverride string, useLocal bool, dropFrom, name string) (Config, error) {
 	global, err := load(GlobalPath(globalOverride))
 	if err != nil {
 		return global, err
@@ -605,9 +644,9 @@ func LoadMerged(globalOverride string, useLocal bool) (Config, error) {
 	if remoteBaseLabel == "" {
 		remoteBaseLabel = LayerGlobal
 	}
-	cfg := Merge(base, global, remoteBaseLabel, LayerGlobal)
+	cfg := MergeWithout(base, global, remoteBaseLabel, LayerGlobal, skipFor(dropFrom, LayerGlobal, name))
 	for _, overlay := range locals {
-		cfg = Merge(cfg, overlay, LayerGlobal, LayerLocal)
+		cfg = MergeWithout(cfg, overlay, LayerGlobal, LayerLocal, skipFor(dropFrom, LayerLocal, name))
 	}
 	cfg.Warnings = slices.Concat(skippedContent, orphanWarnings(records), remoteWarnings(cfg.Remotes))
 	return cfg, nil
@@ -622,6 +661,20 @@ func LoadMerged(globalOverride string, useLocal bool) (Config, error) {
 // LayerFile, the layer every entry of an empty fold belongs to. A missing file
 // yields an empty Config, no error, like any absent layer.
 func LoadStandalone(path string) (Config, error) {
+	return loadStandalone(path, "", "")
+}
+
+// LoadStandaloneUnder loads the --file view with profile name left out of the
+// file's fold — the view a write into the file resolves against once the
+// file's own copy is ignored. A name the file does not declare yields the
+// LoadStandalone view itself.
+func LoadStandaloneUnder(path, dropFrom, name string) (Config, error) {
+	return loadStandalone(path, dropFrom, name)
+}
+
+// loadStandalone is LoadStandalone and LoadStandaloneUnder's body; dropFrom
+// and name name the under-view, as loadMerged's do.
+func loadStandalone(path, dropFrom, name string) (Config, error) {
 	file, err := load(path)
 	if err != nil {
 		return file, err
@@ -633,7 +686,7 @@ func LoadStandalone(path string) (Config, error) {
 	if remoteBaseLabel == "" {
 		remoteBaseLabel = LayerFile
 	}
-	cfg := Merge(base, file, remoteBaseLabel, LayerFile)
+	cfg := MergeWithout(base, file, remoteBaseLabel, LayerFile, skipFor(dropFrom, LayerFile, name))
 	cfg.Warnings = slices.Concat(skippedContent, orphanWarnings(file.Remotes), remoteWarnings(cfg.Remotes))
 	return cfg, nil
 }
