@@ -83,22 +83,23 @@ var importCmd = &cobra.Command{
 				return err
 			}
 		}
-		// A name only remote content provides is a patch target for import as it
-		// is for add: the record's content stays the base, and the summary says
-		// so. A global patch needs the global file to see the record, the guard
-		// add and edit apply.
-		patchRemote := ""
-		if remote, isRemote := config.RemoteName(merged.ProfileLayer[name]); isRemote {
-			if globalFlags.global {
-				_, targetCfg, err := loadTarget()
-				if err != nil {
-					return err
-				}
-				if !config.RemoteRecordVisible(merged, targetCfg, name) {
-					return patchRecordRefusal(name, remote)
-				}
-			}
-			patchRemote = remote
+		// The remote under the name — the merged view on a bootstrap, the
+		// under-view once the target holds a copy — names the base the patch
+		// overrides; a global patch needs the global file to see the record, on
+		// a bootstrap.
+		_, targetCfg, err := loadTarget()
+		if err != nil {
+			return err
+		}
+		_, declared := targetCfg.Profiles[name]
+		bootstrap := !declared
+		view, err := underViewFor(merged, name, bootstrap)
+		if err != nil {
+			return err
+		}
+		patchRemote, err := patchRemoteFor(view, targetCfg, name, bootstrap)
+		if err != nil {
+			return err
 		}
 		// The marks come from the layers this write leaves untouched: the profile
 		// being rewritten cannot see an ancestor that lives below it.

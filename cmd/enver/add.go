@@ -287,6 +287,26 @@ func addPlacement(merged, target config.Config, path, name string) (patchRemote 
 	return "", notFoundInTarget(name, path, "add")
 }
 
+// addReportRemote names the remote the closing summary reports. A placement's
+// answer wins outright — the collector has already based the session's backdrop
+// on it — so it passes through untouched. Otherwise only an existing copy asks
+// the under-view: holding the target's own copy out of the fold shows the
+// remote content the copy overrides. A name the target does not declare reports
+// nothing, without a second load.
+func addReportRemote(merged, targetCfg config.Config, name, placementRemote string) (string, error) {
+	if placementRemote != "" {
+		return placementRemote, nil
+	}
+	if _, ok := targetCfg.Profiles[name]; !ok {
+		return "", nil
+	}
+	view, err := underViewFor(merged, name, false)
+	if err != nil {
+		return "", err
+	}
+	return patchRemoteFor(view, targetCfg, name, false)
+}
+
 // patchRecordRefusal reports a global patch bootstrap the global file cannot see:
 // the name resolves through a record only another layer declares, so the copy
 // would mean something different wherever the global file is the whole story.
@@ -402,6 +422,10 @@ func doAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	reportRemote, err := addReportRemote(merged, targetCfg, name, patchRemote)
+	if err != nil {
+		return err
+	}
 
 	var extends config.Extends
 	if len(names) > 0 {
@@ -473,6 +497,6 @@ func doAdd(cmd *cobra.Command, args []string) error {
 	if err := commitAdd(cfgPath, name, extends, entries, under, targetCfg, setDefault); err != nil {
 		return err
 	}
-	fmt.Print(addSummary(name, cfgPath, patchRemote, setDefault))
+	fmt.Print(addSummary(name, cfgPath, reportRemote, setDefault))
 	return nil
 }

@@ -851,3 +851,41 @@ func TestAddPlacementRefusesGlobalInvisibleRecord(t *testing.T) {
 		t.Fatalf("patchRemote = %q, want llm", patchRemote)
 	}
 }
+
+// TestAddReportRemoteNamesTheRemoteUnderACopy pins add's closing report on an
+// existing copy: it names the remote the copy patches, and nothing for a name
+// nothing provides.
+func TestAddReportRemoteNamesTheRemoteUnderACopy(t *testing.T) {
+	_, merged := remoteWriteFixture(t, "profiles:\n  ollama:\n    env:\n      MODEL: glm\n")
+	target := config.LocalPath()
+	targetCfg, err := config.LoadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	under, err := underLayers(merged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := commitAdd(target, "llm/ollama", nil, []ui.EnvEntry{{Key: "MODEL", Value: "llama3"}}, under, targetCfg, false); err != nil {
+		t.Fatal(err)
+	}
+	merged, err = app.Load(appOpts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetCfg, err = config.LoadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	remote, err := addReportRemote(merged, targetCfg, "llm/ollama", "")
+	if err != nil || remote != "llm" {
+		t.Fatalf("report remote = %q err = %v, want llm", remote, err)
+	}
+	if remote, err := addReportRemote(merged, targetCfg, "llm/ollama", "bootstrap-wins"); err != nil || remote != "bootstrap-wins" {
+		t.Fatalf("a bootstrap placement must pass through: %q %v", remote, err)
+	}
+	if remote, err := addReportRemote(merged, targetCfg, "fresh", ""); err != nil || remote != "" {
+		t.Fatalf("a new name reports no remote: %q %v", remote, err)
+	}
+}
