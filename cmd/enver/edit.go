@@ -1249,12 +1249,12 @@ func probeConfig(cfg config.Config, s editState) config.Config {
 
 // inheritedForState resolves the profile as it would exist if the working copy
 // were committed — the working extends plus the working own env — and returns
-// the inherited env entries it resolves to: the extends chain's rows, behind
-// them the remote base's rows for a session that bases on one. It is recomputed
-// on every menu redraw so a freshly picked extends (or deleting a variable that
-// shadows an inherited one) shows up immediately, without committing and
-// re-entering the editor. A pending extends that would form a cycle yields no
-// inherited entries; commitValidate reports the cycle at commit time.
+// the inherited env entries it resolves to: the remote base's rows, behind
+// them the extends chain's rows the base lacks. It is recomputed on every menu
+// redraw so a freshly picked extends (or deleting a variable that shadows an
+// inherited one) shows up immediately, without committing and re-entering the
+// editor. A pending extends that would form a cycle yields no inherited
+// entries; commitValidate reports the cycle at commit time.
 func inheritedForState(cfg config.Config, s editState) []ui.EnvEntry {
 	return inheritedViaProbe(cfg, s, true)
 }
