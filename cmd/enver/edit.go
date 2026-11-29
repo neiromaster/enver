@@ -1304,13 +1304,13 @@ func unionInherited(base, chain []ui.EnvEntry) []ui.EnvEntry {
 	return out
 }
 
-// inheritedFromBase lists every row of the remote base, the keys the copy
-// owns included: the base row is what the copy's entry overrides, so it stays
-// listed for the entry to sit against. The values arrive already degraded — an
-// unreadable remote value carries the note in place of its secret — so a row a
-// reader cannot resolve still shows what the save leaves in place. A declared
-// fence drops a live row here only when the caller honors fences; the listing
-// keeps it and dims it, as it does for a probed chain.
+// inheritedFromBase lists the rows a bootstrap session inherits: the remote
+// content is the base the patch overrides, so the menu shows it exactly as the
+// resolution does. The values arrive already degraded — an unreadable remote
+// value carries the note in place of its secret — so a row a reader cannot
+// resolve still shows what the save leaves in place. A declared fence drops a
+// live row here only when the caller honors fences; the listing keeps it and
+// dims it, as it does for a probed chain.
 func inheritedFromBase(s editState, honorFences bool) []ui.EnvEntry {
 	env := s.base.env
 	if honorFences {
@@ -1321,5 +1321,5 @@ func inheritedFromBase(s editState, honorFences bool) []ui.EnvEntry {
 			}
 		}
 	}
-	return inheritedEntries(env, s.base.marked, nil)
+	return inheritedEntries(env, s.base.marked, s.envMap())
 }

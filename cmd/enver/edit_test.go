@@ -686,15 +686,15 @@ func TestInheritedViaProbeUnionsBaseAndChain(t *testing.T) {
 		return out
 	}
 	got := keys(inheritedViaProbe(cfg, s, true))
-	if want := []string{"A=1", "B=2", "C=3"}; !slices.Equal(got, want) {
+	if want := []string{"B=2", "C=3"}; !slices.Equal(got, want) {
 		t.Fatalf("rows = %v, want %v (own A kept out, base B over the parent's 99)", got, want)
 	}
 
 	s.unset = config.Unsets{"B"}
-	if got, want := keys(inheritedViaProbe(cfg, s, true)), []string{"A=1", "C=3"}; !slices.Equal(got, want) {
+	if got, want := keys(inheritedViaProbe(cfg, s, true)), []string{"C=3"}; !slices.Equal(got, want) {
 		t.Fatalf("resolved view with a fence on B = %v, want %v", got, want)
 	}
-	if got, want := keys(inheritedViaProbe(cfg, s, false)), []string{"A=1", "B=2", "C=3"}; !slices.Equal(got, want) {
+	if got, want := keys(inheritedViaProbe(cfg, s, false)), []string{"B=2", "C=3"}; !slices.Equal(got, want) {
 		t.Fatalf("listing with a fence on B = %v, want %v (kept, dimmed elsewhere)", got, want)
 	}
 }

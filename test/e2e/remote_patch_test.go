@@ -654,7 +654,6 @@ func TestEditDegradedRowDoesNotWriteNote(t *testing.T) {
 	e.replaceValue("llama3")
 	e.wait("MODEL = llama3")
 
-	e.keys("j") // past the own override, onto the base's MODEL row
 	e.keys("j") // the degraded inherited row
 	e.keys("\r")
 	e.wait("cannot decrypt: no key")
