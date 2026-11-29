@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.17.0 - 2026-11-30
+
 - **New:** `enver publish --file <file> [--set|--clear]` shows, sets, and clears
   a named file's `publish: true` mark without opening it in an editor. `--set`
   validates the candidate — the file with the mark applied — by the rules a
