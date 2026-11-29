@@ -152,6 +152,9 @@ in `$XDG_CONFIG_HOME/enver/remotes/` and the next pull overwrites it.
 - **`enver duplicate <src> [new]`** — make a structural copy of a profile
   (extends, env, and comments). The copy is not made the default.
 - **`enver default [profile]`** — with no argument, print the current default;
-  with a name, set it; `--clear` removes the default. The effective default is
-  the local file's `default` when set, otherwise the global file's — a project
-  can pin its own default while keeping the user-level one as fallback.
+  with a name, set it; `--clear` removes the default from the write target. The
+  effective default is the local file's `default` when set, otherwise the global
+  file's — a project can pin its own default while keeping the user-level one as
+  fallback. When the default that gets printed lives in the other file,
+  `--clear` names that file and the command that reaches it instead of reporting
+  nothing to clear.

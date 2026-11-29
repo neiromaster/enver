@@ -607,3 +607,54 @@ func TestImportExtendsParentFromOtherLayerAccepted(t *testing.T) {
 		t.Fatalf("child.Extends = %q, want gparent", prof.Extends)
 	}
 }
+
+// TestImportIntoRemoteNameNamesIt pins that a name only remote content provides
+// is a patch target for import the way it is for add: the summary says which
+// record it patches. The copy the import writes then owns the name, so the
+// steady state — a base under an existing copy — is the same open item edit has.
+func TestImportIntoRemoteNameNamesIt(t *testing.T) {
+	remoteWriteFixture(t, "profiles:\n  base:\n    env:\n      OTHER: keep\n")
+	out := captureStdout(t, func() {
+		if err := runImportCmd(t, "A=1\n", "llm/base"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(out, `✓ imported 1 var into "llm/base" — created
+→ patches remote "llm": its content stays the base, these keys override it`) {
+		t.Errorf("the import must name the remote it patches:\n%s", out)
+	}
+	if _, _, ok, _ := config.ReadProfile(config.LocalPath(), "llm/base"); !ok {
+		t.Fatal("the patch copy must land in the local target")
+	}
+}
+
+// TestImportRefusesGlobalInvisibleRecord pins the -g guard add and edit apply:
+// a patch copy may land in the global file only when that file declares the
+// record the name resolves through. Import wrote the copy regardless; the
+// refusal is now add's, byte for byte, and the refusal writes nothing.
+func TestImportRefusesGlobalInvisibleRecord(t *testing.T) {
+	globalPath, _ := remoteLocalOnlyFixture(t)
+	err := runImportCmd(t, "A=1\n", "llm/ollama")
+	const want = `profile "llm/ollama" comes from remote "llm" not declared by the global config; a global patch would resolve differently outside this directory — re-run without -g`
+	if err == nil || err.Error() != want {
+		t.Fatalf("a global import over a locally declared record must be refused with %q, got %v", want, err)
+	}
+	if _, _, ok, _ := config.ReadProfile(globalPath, "llm/ollama"); ok {
+		t.Fatal("the refused import must not write the copy")
+	}
+
+	// The same record in the global file makes the copy mean what it means
+	// here, so the import proceeds and names the remote.
+	record := "remotes:\n  llm:\n    url: https://example.com/enver.yaml\n"
+	if err := os.WriteFile(globalPath, []byte(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := captureStdout(t, func() {
+		if err := runImportCmd(t, "A=1\n", "llm/ollama"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(out, `patches remote "llm"`) {
+		t.Errorf("a global import over a globally declared record must name the remote:\n%s", out)
+	}
+}

@@ -28,6 +28,17 @@ var defaultCmd = &cobra.Command{
 				return err
 			}
 			if targetCfg.Default == "" {
+				// Reads print the merged default, so a default the other layer
+				// holds is the one the user saw; the clear cannot reach it from
+				// here, and the note names the command that can.
+				if merged, err := app.Load(appOpts()); err == nil && merged.Default != "" {
+					if globalFlags.global {
+						fmt.Printf("(the default profile %q is set in the local .enver.yaml, not in the global config — run `%s` without --global)\n", merged.Default, config.HintCommand("default", "--clear"))
+						return nil
+					}
+					fmt.Printf("(the default profile %q is set in the global config, not in this file — run `%s`)\n", merged.Default, config.HintCommand("default", "--clear", "-g"))
+					return nil
+				}
 				fmt.Println("(no default set in this file)")
 				return nil
 			}

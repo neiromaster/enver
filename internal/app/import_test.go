@@ -320,3 +320,28 @@ func TestSkippedLineNote(t *testing.T) {
 		})
 	}
 }
+
+// TestImportSummaryNamesTheRemoteBase pins the note a remote-provided name
+// gets: the import writes a patch copy whose other keys keep flowing from the
+// record, which the diff lines alone do not say.
+func TestImportSummaryNamesTheRemoteBase(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+	summary, err := ImportEnv(strings.NewReader("A=1\n"), cfgPath, "llm/base", "", ImportOptions{RemoteBase: "llm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `→ patches remote "llm": its content stays the base, these keys override it`
+	if !strings.Contains(summary, want) {
+		t.Errorf("summary lacks the remote note:\n%s", summary)
+	}
+	if i, j := strings.Index(summary, "imported"), strings.Index(summary, want); j < i {
+		t.Errorf("the note must follow the import line:\n%s", summary)
+	}
+	summary, err = ImportEnv(strings.NewReader("A=1\n"), cfgPath, "plain", "", ImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(summary, "patches remote") {
+		t.Errorf("a local profile must not get the note:\n%s", summary)
+	}
+}

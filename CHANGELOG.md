@@ -16,6 +16,13 @@
   a forgotten `enver encrypt` for `DATABASE_URL`-style values.
 - **Fixed:** `enver pull` prints its per-record summary when one record fails
   partway through, so a CI log shows which records were refreshed.
+- **Fixed:** `enver import` into a name only a remote provides writes the same
+  patch copy `add` and `edit` do, and its summary now says which remote it
+  patches; under `--global` it refuses a record the global file does not
+  declare, as they do, instead of writing the copy regardless.
+- **Fixed:** `enver default --clear` names the file that holds the default the
+  command shows and the command that reaches it, instead of reporting nothing to
+  clear in the write target.
 
 ## v0.15.0 - 2026-11-28
 

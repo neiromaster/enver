@@ -253,13 +253,16 @@ profiles:
       ~OLLAMA_API_KEY: sk-live
 ```
 
-`enver add llm/ollama` and `enver edit llm/ollama` are the bootstrap for this: on
-a name only remote content provides both open on the remote's keys and write the
-patch into the write target instead of refusing, and the closing report says
-which remote it patches. The other mutators — `remove`, `rename`, `duplicate`,
-`default`, `encrypt`, `decrypt` — point at that same patch copy on a remote-only
-name, since remote content is a read-only base, and removing remote content is
-`enver pull --rm`, never `remove`. See
+`enver add llm/ollama`, `enver edit llm/ollama` and
+`enver import vars.env llm/ollama` are the bootstrap for this: on a name only
+remote content provides the two interactive commands open on the remote's keys,
+and all three write the patch into the write target instead of refusing, with a
+closing report that says which remote it patches. Under `--global` the three
+refuse a record the global file does not declare, since the copy would resolve
+differently outside this directory. The other mutators — `remove`, `rename`,
+`duplicate`, `default`, `encrypt`, `decrypt` — point at that same patch copy on
+a remote-only name, since remote content is a read-only base, and removing
+remote content is `enver pull --rm`, never `remove`. See
 [`profiles.md`](./profiles.md#remote-projected-profiles) for the management
 side.
 
