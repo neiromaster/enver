@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.16.0 - 2026-11-30
+
 - **New:** `enver seal --file <file> -o <out> [--force]` writes a config file
   and the content pulled for it as one self-contained config that every read
   command takes with `--file`, offline and with no store beside it — the file
