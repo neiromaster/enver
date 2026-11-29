@@ -28,12 +28,13 @@ configs are not. The file must already exist and be an enver config — one
 that carries an enver section or the mark itself.
 
 --set validates the file as it would be with the mark applied, by the rules a
-consumer's pull applies. Errors leave the file untouched; warnings do not
-block the write and are followed by the validate line that clears them.
---clear does not validate. Comments, key order, and unrelated sections stay as
-they are; only the top-level publish key is added, corrected, or removed. A
-mark supplied through a top-level merge key cannot be rewritten in place and
-is refused.`,
+consumer's pull applies and by the same health checks enver validate runs.
+Errors leave the file untouched; warnings do not block the write, and the
+command prints the enver validate --file <file> line to re-check after they are
+fixed. --clear does not validate. Comments, key order, and unrelated sections
+stay as they are; only the top-level publish key is added, corrected, or
+removed. A mark supplied through a top-level merge key, or by an anchor other
+keys alias, cannot be rewritten in place and is refused.`,
 	Args:          cobra.NoArgs,
 	SilenceUsage:  true,
 	SilenceErrors: true,
@@ -81,7 +82,7 @@ func runPublishClear(w io.Writer, path string) error {
 	if err != nil {
 		return err
 	}
-	if err := config.WriteFileAtomic(path, candidate, 0o600); err != nil {
+	if err := config.WriteFileIfChanged(path, candidate, 0o600); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintln(w, "✓ publish mark cleared")
@@ -90,7 +91,7 @@ func runPublishClear(w io.Writer, path string) error {
 
 // runPublishSet marks the file after a soft check of the candidate bytes: the
 // file is written only when the check reports no error, and warnings are
-// shown with the validate line that clears them.
+// followed by the validate line that re-checks them once they are fixed.
 func runPublishSet(w io.Writer, path string) error {
 	if _, err := config.PublishState(path); err != nil {
 		return err
