@@ -255,14 +255,16 @@ profiles:
 
 `enver add llm/ollama`, `enver edit llm/ollama` and
 `enver import vars.env llm/ollama` are the bootstrap for this: on a name only
-remote content provides the two interactive commands open on the remote's keys,
-and all three write the patch into the write target instead of refusing, with a
-closing report that says which remote it patches. Under `--global` the three
-refuse a record the global file does not declare, since the copy would resolve
-differently outside this directory. The other mutators — `remove`, `rename`,
-`duplicate`, `default`, `encrypt`, `decrypt` — point at that same patch copy on
-a remote-only name, since remote content is a read-only base, and removing
-remote content is `enver pull --rm`, never `remove`. See
+remote content provides, the two interactive commands open on the remote's keys
+and all three write the patch into the write target instead of refusing. Every
+later `edit` of that copy opens on the same keys — the remote's content stays
+listed as inherited, the copy's entries stay marked as overrides — and all three
+keep naming the remote they patch in their closing report. Under `--global` the
+three refuse a record the global file does not declare, since the copy would
+resolve differently outside this directory. The other mutators — `remove`,
+`rename`, `duplicate`, `default`, `encrypt`, `decrypt` — point at that same
+patch copy on a remote-only name, since remote content is a read-only base, and
+removing remote content is `enver pull --rm`, never `remove`. See
 [`profiles.md`](./profiles.md#remote-projected-profiles) for the management
 side.
 
