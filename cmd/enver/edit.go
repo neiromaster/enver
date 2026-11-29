@@ -63,8 +63,10 @@ type editState struct {
 	base *patchBase
 }
 
-// patchBase is the resolved remote content under a patch bootstrap: the env the
-// menu lists as inherited, with the secret marks its winning entries carry.
+// patchBase is the resolved remote content a session bases on — the remote
+// itself under a bootstrap, or the base an existing patch copy overrides. The
+// env is what the menu lists as inherited, with the secret marks its winning
+// entries carry.
 type patchBase struct {
 	env    map[string]string
 	marked map[string]bool
@@ -321,6 +323,9 @@ func chainOverrideKeys(cfg config.Config, s editState) map[string]bool {
 		if envname.Has(pr.Env, e.Key) {
 			out[e.Key] = true
 		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -832,8 +837,10 @@ func doEdit(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, isRemote := config.RemoteName(view.ProfileLayer[name]); bootstrap && !isRemote {
-		return notFoundInTarget(name, path, "edit")
+	if bootstrap {
+		if _, isRemote := config.RemoteName(view.ProfileLayer[name]); !isRemote {
+			return notFoundInTarget(name, path, "edit")
+		}
 	}
 	patchRemote, err := patchRemoteFor(view, targetCfg, name, bootstrap)
 	if err != nil {
@@ -1242,7 +1249,8 @@ func probeConfig(cfg config.Config, s editState) config.Config {
 
 // inheritedForState resolves the profile as it would exist if the working copy
 // were committed — the working extends plus the working own env — and returns
-// the inherited env entries contributed by the extends chain. It is recomputed
+// the inherited env entries it resolves to: the extends chain's rows, behind
+// them the remote base's rows for a session that bases on one. It is recomputed
 // on every menu redraw so a freshly picked extends (or deleting a variable that
 // shadows an inherited one) shows up immediately, without committing and
 // re-entering the editor. A pending extends that would form a cycle yields no
@@ -1290,23 +1298,25 @@ func inheritedFromChain(cfg config.Config, s editState, honorFences bool) []ui.E
 
 // unionInherited appends the chain rows whose keys the base rows do not carry,
 // so a key both provide keeps the base's row and a chain-only key still shows.
+// The carry test goes through envname like every other set here: a base key
+// and its chain twin list once on a case-insensitive platform, base row first.
 func unionInherited(base, chain []ui.EnvEntry) []ui.EnvEntry {
-	carried := make(map[string]bool, len(base))
+	carried := make(map[string]struct{}, len(base))
 	for _, e := range base {
-		carried[e.Key] = true
+		envname.Set(carried, e.Key, struct{}{})
 	}
 	out := base
 	for _, e := range chain {
-		if !carried[e.Key] {
+		if !envname.Has(carried, e.Key) {
 			out = append(out, e)
 		}
 	}
 	return out
 }
 
-// inheritedFromBase lists the rows a bootstrap session inherits: the remote
-// content is the base the patch overrides, so the menu shows it exactly as the
-// resolution does. The values arrive already degraded — an unreadable remote
+// inheritedFromBase lists the rows the session inherits from its remote base:
+// that base is what any patch copy overrides, so the menu shows it exactly as
+// the resolution does. The values arrive already degraded — an unreadable remote
 // value carries the note in place of its secret — so a row a reader cannot
 // resolve still shows what the save leaves in place. A declared fence drops a
 // live row here only when the caller honors fences; the listing keeps it and

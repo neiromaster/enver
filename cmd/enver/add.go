@@ -110,10 +110,11 @@ func isDegradedValue(v string) bool {
 	return strings.HasPrefix(v, degradedValuePrefix) && strings.HasSuffix(v, ")")
 }
 
-// remoteBackdrop resolves the remote-provided name as the inherited base for a
-// patch bootstrap. The saved copy lands as the top user layer, so the backdrop is
-// the merged view of the name — remote profile under any user copies of its
-// parents, which compose into the effective base.
+// remoteBackdrop resolves the remote-provided name into the effective base a
+// saved copy overrides: the merged view while the copy does not exist yet — the
+// copy lands as the top user layer — and the under-view once it does, so the
+// remote keeps showing through the copy. The resolution composes the remote
+// profile under any user copies of its parents.
 // Resolution rides the display seam the show command uses: an undecryptable
 // remote value degrades to a per-key note instead of failing, which is the only
 // honest answer for ciphertext its author may have written under another key.
@@ -121,14 +122,14 @@ func isDegradedValue(v string) bool {
 // value would mask the note, so the mark is dropped for display only) and one
 // warning per key. A resolution failure is a note too: the collector still
 // opens, just without a base, rather than refusing a patch the writer accepts.
-func remoteBackdrop(merged config.Config, name string) (map[string]string, map[string]bool, []string) {
-	if _, ok := config.RemoteName(merged.ProfileLayer[name]); !ok {
+func remoteBackdrop(view config.Config, name string) (map[string]string, map[string]bool, []string) {
+	if _, ok := config.RemoteName(view.ProfileLayer[name]); !ok {
 		return map[string]string{}, nil, nil
 	}
 	opts := appOpts()
 	opts.TolerateMissingKey = true
 	opts.TolerateRemoteWrongKey = true
-	r, err := app.ResolveConfig(merged, []string{name}, opts)
+	r, err := app.ResolveConfig(view, []string{name}, opts)
 	if err != nil {
 		return map[string]string{}, nil, []string{fmt.Sprintf("note: remote base for %q is unresolvable (%v) — its inherited keys are hidden", name, err)}
 	}
