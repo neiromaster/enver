@@ -1,0 +1,79 @@
+package app
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/neiromaster/enver/internal/config"
+)
+
+// Seal writes the --file view to out as one self-contained config that loads
+// without the remote store: every profile with its extends folded in, under a
+// provenance header naming the file it froze and, per record, the source and
+// commit its content came from. Nothing is decrypted or expanded — the document
+// carries the view at rest, so ciphertext stays ciphertext. Every refusal
+// precedes the write, so a refused run leaves out untouched: out cannot be the
+// --file itself, since the sealed copy drops the remotes the view re-pulls
+// through; an unpulled record would freeze a view missing its profiles; and an
+// existing out may hold hand edits, which only --force discards. Returns the
+// summary line the command prints.
+func Seal(opts Options, out string, force bool) (string, error) {
+	if opts.FilePath == "" {
+		return "", errors.New("seal works on one config file; pass --file <path>")
+	}
+	if out == "" {
+		return "", errors.New("--out is required: name the file to write")
+	}
+	cfg, err := Load(opts)
+	if err != nil {
+		return "", err
+	}
+	absOut, err := filepath.Abs(out)
+	if err != nil {
+		return "", err
+	}
+	absFile, err := filepath.Abs(opts.FilePath)
+	if err != nil {
+		return "", err
+	}
+	if absOut == absFile {
+		return "", fmt.Errorf("--out must differ from --file: the sealed file drops the remotes and cannot replace %s", opts.FilePath)
+	}
+	if unpulled := cfg.UnpulledRecords(); len(unpulled) > 0 {
+		quoted := make([]string, len(unpulled))
+		for i, name := range unpulled {
+			quoted[i] = fmt.Sprintf("%q", name)
+		}
+		return "", fmt.Errorf("cannot seal %s: no pulled content for %s; run `%s` first", opts.FilePath, strings.Join(quoted, ", "), config.PullCommand())
+	}
+	if !force && fileExists(out) {
+		return "", fmt.Errorf("%s exists; pass --force to overwrite it, which discards hand edits", out)
+	}
+	data, err := config.Seal(cfg, sealHeader(cfg, opts.FilePath))
+	if err != nil {
+		return "", fmt.Errorf("cannot seal %s: %w", opts.FilePath, err)
+	}
+	if err := config.WriteFileAtomic(out, data, 0o644); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("✓ sealed %d profiles from %s to %s\n", len(cfg.Profiles), opts.FilePath, out), nil
+}
+
+// sealHeader is the provenance block a sealed file opens with: the file it was
+// sealed from, then each record's source in name order, with the commit its
+// content was fetched at when the sidecar pinned one.
+func sealHeader(cfg config.Config, file string) []string {
+	header := []string{"sealed from " + filepath.Base(file)}
+	for _, name := range slices.Sorted(maps.Keys(cfg.Remotes)) {
+		line := name + ": " + recordSource(cfg.Remotes[name])
+		if st, ok := config.ReadRemoteState(name); ok && st.Commit != "" {
+			line += " (commit " + st.Commit + ")"
+		}
+		header = append(header, line)
+	}
+	return header
+}
