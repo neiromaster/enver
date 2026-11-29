@@ -1,0 +1,111 @@
+package config
+
+import (
+	"fmt"
+	"os"
+
+	"gopkg.in/yaml.v3"
+)
+
+// PublishState reports whether the config file at path carries the publish
+// mark. A file with enver sections and no mark is a local config. A missing or
+// unreadable file, a document that is not a mapping, a file that is neither
+// marked nor carries an enver section, and an invalid mark are all errors.
+func PublishState(path string) (bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	kind, _, err := InspectFile(data)
+	if err != nil {
+		return false, err
+	}
+	switch kind {
+	case FilePublish:
+		return true, nil
+	case FileLocal:
+		return false, nil
+	default:
+		return false, fmt.Errorf("config file %s is not an enver config", path)
+	}
+}
+
+// PublishCandidate renders the bytes the config file at path would hold with
+// its top-level publish key set to mark, or removed when mark is false. The
+// file on disk is never touched: the caller writes the candidate once it has
+// been validated. A missing file is an error, not an empty config. A mark that
+// arrives through a top-level merge key is refused, since only a spelled-out
+// key can be set or cleared.
+func PublishCandidate(path string, mark bool) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	kind, _, err := InspectFile(data)
+	if err != nil {
+		return nil, err
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	root := firstRoot(doc)
+	if root == nil || root.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("config file %s is not a mapping", path)
+	}
+	if kind == FilePublish && findIndex(root, "publish") < 0 {
+		return nil, mergeKeyMarkError(path)
+	}
+	writePublishMark(root, mark)
+	out, err := yaml.Marshal(&doc)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkPublishCandidate(path, out, mark); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// writePublishMark sets the top-level publish key to a boolean scalar or
+// removes it, leaving every other key in place.
+func writePublishMark(root *yaml.Node, mark bool) {
+	if !mark {
+		removeKey(root, "publish")
+		return
+	}
+	if idx := findIndex(root, "publish"); idx >= 0 {
+		val := root.Content[idx]
+		val.Kind = yaml.ScalarNode
+		val.Value = "true"
+		val.Tag = "!!bool"
+		val.Alias = nil
+		return
+	}
+	root.Content = append(root.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Value: "publish", Tag: "!!str"},
+		&yaml.Node{Kind: yaml.ScalarNode, Value: "true", Tag: "!!bool"},
+	)
+}
+
+// checkPublishCandidate re-inspects the rendered bytes, so the caller never
+// receives a candidate that does not classify as the mark asked for: a merge
+// key can still supply the mark after a spelled-out key is cleared, or shadow
+// a spelled-out key with its own value.
+func checkPublishCandidate(path string, out []byte, mark bool) error {
+	kind, _, err := InspectFile(out)
+	if err != nil {
+		return fmt.Errorf("config file %s: rendered publish candidate is invalid: %w", path, err)
+	}
+	if (kind == FilePublish) != mark {
+		return mergeKeyMarkError(path)
+	}
+	return nil
+}
+
+// mergeKeyMarkError names the limitation the candidate renderer refuses to
+// paper over: a merge-supplied mark cannot be set or cleared by editing a
+// spelled-out top-level key.
+func mergeKeyMarkError(path string) error {
+	return fmt.Errorf("config file %s: the publish mark arrives through a top-level merge key; only a spelled-out top-level publish key can be set or cleared", path)
+}
