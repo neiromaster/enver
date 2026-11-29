@@ -145,7 +145,7 @@ var sealCases = []struct {
 }{
 	{
 		name: "extends, marks, comments, scalars", llm: llmPlain, strictOK: true,
-		wantUnset: map[string][]string{"team/prod": {"REGION"}},
+		wantUnset: map[string][]string{"team/prod": {"REGION"}, "team/alias": {}},
 		source: `default: team/base
 remotes:
   llm:
@@ -169,7 +169,7 @@ profiles:
     env:
       PROD_ONLY: yes-please
   team/alias:
-    extends: team/base
+    extends: team/prod
 `,
 	},
 	{
