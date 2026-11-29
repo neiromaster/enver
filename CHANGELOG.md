@@ -23,6 +23,10 @@
 - **Fixed:** `enver default --clear` names the file that holds the default the
   command shows and the command that reaches it, instead of reporting nothing to
   clear in the write target.
+- **Fixed:** `enver edit` on an existing patch copy of a remote profile opens
+  on the remote's keys again — listed as inherited, the copy's overrides
+  marked — instead of starting blank, and `edit`, `import` and `add` keep
+  naming the remote they patch after the first save.
 
 ## v0.15.0 - 2026-11-28
 

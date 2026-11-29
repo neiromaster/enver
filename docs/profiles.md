@@ -121,7 +121,9 @@ that carry them, are in [`remotes.md`](./remotes.md).
   open on the remote's keys: they are shown as inherited rows, the entries you
   make override them per key, and the save writes only your entries into the
   write target — the patch the feature exists for. The closing summary says
-  which remote it patches.
+  which remote it patches. Once the copy exists the next `edit` opens on the
+  same rows, and the copy's entries that override a remote key stay marked as
+  overrides.
 - **Remote content is never a write target.** The other mutators (`remove`,
   `rename`, `duplicate`, `default`, `encrypt`, `decrypt`) refuse a remote-only
   name and point at the patch copy; deleting remote content is
