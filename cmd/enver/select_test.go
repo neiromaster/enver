@@ -40,22 +40,34 @@ func TestSeedOptionsAppendsUnmatched(t *testing.T) {
 		{Value: "ci", Label: "ci (extends → base)"},
 	}
 	got := seedOptions(config.Extends{"ci", "ghost", "staging"}, opts)
-	if len(got) != 2 {
-		t.Fatalf("got %d external options, want 2: %+v", len(got), got)
+	if len(got) != 4 {
+		t.Fatalf("got %d options, want the 2 offered plus 2 external: %+v", len(got), got)
+	}
+	if got[0].Value != "base" || got[1].Value != "ci" {
+		t.Fatalf("the offered options must lead, in their order: %+v", got)
 	}
 	for i, want := range []string{"ghost", "staging"} {
-		if got[i].Value != want {
-			t.Fatalf("got[%d] = %q, want %q (seed order kept)", i, got[i].Value, want)
+		if got[i+2].Value != want {
+			t.Fatalf("got[%d] = %q, want %q (seed order kept)", i+2, got[i+2].Value, want)
 		}
-		if got[i].Label != want+" (external)" || !got[i].Dim {
-			t.Fatalf("got[%d] = %+v, want dimmed %q (external) row", i, got[i], want)
+		if got[i+2].Label != want+" (external)" || !got[i+2].Dim {
+			t.Fatalf("got[%d] = %+v, want dimmed %q (external) row", i+2, got[i+2], want)
 		}
 	}
 }
 
-func TestSeedOptionsAllMatchedAddsNothing(t *testing.T) {
+func TestSeedOptionsAllMatchedKeepsOffered(t *testing.T) {
 	opts := []ui.Option{{Value: "base", Label: "base"}}
-	if got := seedOptions(config.Extends{"base"}, opts); len(got) != 0 {
-		t.Fatalf("got %+v, want no extras when every seed is offered", got)
+	got := seedOptions(config.Extends{"base"}, opts)
+	if len(got) != 1 || got[0].Value != "base" {
+		t.Fatalf("got %+v, want the offered option alone when every seed is offered", got)
+	}
+}
+
+func TestSeedOptionsEmptySeedKeepsOffered(t *testing.T) {
+	opts := []ui.Option{{Value: "base", Label: "base"}, {Value: "ci", Label: "ci"}}
+	got := seedOptions(nil, opts)
+	if len(got) != 2 || got[0].Value != "base" || got[1].Value != "ci" {
+		t.Fatalf("got %+v, want every offered option when the chain is empty", got)
 	}
 }

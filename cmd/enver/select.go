@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/neiromaster/enver/internal/config"
@@ -25,15 +26,16 @@ func profileOptions(cfg config.Config, exclude string) []ui.Option {
 	return opts
 }
 
-// seedOptions appends an option for every seed value the picker does not
-// offer — a parent living in the other layer, or one that no longer exists —
-// so the chain keeps it visible and confirming never silently drops it.
+// seedOptions returns the picker options with one row appended for every seed
+// value the picker does not offer — a parent living in the other layer, or one
+// that no longer exists — so the chain keeps it visible and confirming never
+// silently drops it.
 func seedOptions(seed config.Extends, opts []ui.Option) []ui.Option {
 	offered := make(map[string]bool, len(opts))
 	for _, o := range opts {
 		offered[o.Value] = true
 	}
-	var out []ui.Option
+	out := slices.Clone(opts)
 	for _, v := range seed {
 		if offered[v] {
 			continue
