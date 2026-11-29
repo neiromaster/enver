@@ -18,7 +18,10 @@ import (
 // place a secret mark inherited from another layer can come from: nil leaves
 // Profile.Marked nil, so the writer keeps its own in-file fallback.
 // TargetIsGlobal says which layer the target file is, because the stack folds
-// in reader order rather than in argument order.
+// in reader order rather than in argument order. RemoteBase is the record whose
+// content provides the profile in the merged view: the import then patches
+// that content, every unwritten key keeps flowing from it, and the summary says
+// so. Empty for a profile the target owns outright.
 type ImportOptions struct {
 	Replace        bool
 	Force          bool
@@ -26,6 +29,7 @@ type ImportOptions struct {
 	Resolve        func(profile string) (config.Resolved, error)
 	Under          []config.Layer
 	TargetIsGlobal bool
+	RemoteBase     string
 }
 
 // ImportEnv parses .env data from r into profile name at target. Imported
@@ -122,7 +126,7 @@ func ImportEnv(r io.Reader, target, name, extendsFlag string, opts ImportOptions
 			mode = "merge"
 		}
 	}
-	summary := formatImportSummary(name, len(imported), mode, d, extendsToWrite, oldExtends, fencedImportedKeys(opts.Resolve, name, imported))
+	summary := formatImportSummary(name, len(imported), mode, d, extendsToWrite, oldExtends, fencedImportedKeys(opts.Resolve, name, imported), opts.RemoteBase)
 	return summary + skippedLineNote(skips), nil
 }
 
@@ -254,14 +258,19 @@ func extLabel(e config.Extends) string {
 // formatImportSummary renders the import result: a header line, then per-key diff
 // lines (added +, overridden ~, removed -) echoing the values verbatim, and an
 // extends line when the value changed. The data came from the user's own .env,
-// so masking would hide exactly what the diff is meant to confirm.
-func formatImportSummary(name string, n int, mode string, d importDiff, extendsToWrite, oldExtends config.Extends, fenced map[string]bool) string {
+// so masking would hide exactly what the diff is meant to confirm. A profile
+// remote content provides is patched, and the line under the import says so:
+// the diff alone reads as a whole new profile.
+func formatImportSummary(name string, n int, mode string, d importDiff, extendsToWrite, oldExtends config.Extends, fenced map[string]bool, patchRemote string) string {
 	var b strings.Builder
 	vars := "1 var"
 	if n != 1 {
 		vars = fmt.Sprintf("%d vars", n)
 	}
 	fmt.Fprintf(&b, "\n✓ imported %s into %q — %s\n", vars, name, mode)
+	if patchRemote != "" {
+		fmt.Fprintf(&b, "→ patches remote %q: its content stays the base, these keys override it\n", patchRemote)
+	}
 	for _, e := range d.added {
 		if fenced[e.key] {
 			fmt.Fprintf(&b, "  ! %s = %s — fenced by unset; never reaches the resolved env\n", e.key, e.val)

@@ -118,3 +118,64 @@ func TestDefaultClearWithPositionalArgErrors(t *testing.T) {
 		t.Fatalf("default = %q, want prod untouched", cfg.Default)
 	}
 }
+
+// TestDefaultClearNamesTheLayerThatHoldsTheDefault pins the cross-layer dead
+// end: `enver default` prints the merged default while --clear touches one
+// file. When that file holds none and the other layer holds it, the note names
+// the layer and the command that reaches it, and nothing is cleared.
+func TestDefaultClearNamesTheLayerThatHoldsTheDefault(t *testing.T) {
+	global := writeTempConfig(t, "prod", map[string]string{"A": "1"}, nil, true)
+	chdirTemp(t)
+	if err := os.WriteFile(config.LocalPath(), []byte("profiles: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withGlobalConfig(t, global)
+	globalFlags.global = false
+	globalFlags.noLocal = false
+	if err := defaultCmd.Flags().Set("clear", "true"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = defaultCmd.Flags().Set("clear", "false") })
+
+	out := captureStdout(t, func() {
+		if err := defaultCmd.RunE(&cobra.Command{}, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if want := `(the default profile "prod" is set in the global config, not in this file — run ` + "`enver default --clear -g`" + `)`; !strings.Contains(out, want) {
+		t.Errorf("a local clear over a global default:\n%s\nwant %s", out, want)
+	}
+	if cfg, err := config.LoadFile(global); err != nil || cfg.Default != "prod" {
+		t.Errorf("the note must clear nothing in the global file: %v, default %q", err, cfg.Default)
+	}
+
+	globalFlags.global = true
+	out = captureStdout(t, func() {
+		if err := defaultCmd.RunE(&cobra.Command{}, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(out, "✓ cleared default profile") {
+		t.Errorf("-g reaches the global default:\n%s", out)
+	}
+	if cfg, err := config.LoadFile(global); err != nil || cfg.Default != "" {
+		t.Errorf("the global default must be gone: %v, default %q", err, cfg.Default)
+	}
+
+	// The mirror image: the local file holds the default, the target is global.
+	local := "default: dev\nprofiles:\n  dev:\n    env:\n      B: 2\n"
+	if err := os.WriteFile(config.LocalPath(), []byte(local), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out = captureStdout(t, func() {
+		if err := defaultCmd.RunE(&cobra.Command{}, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if want := `(the default profile "dev" is set in the local .enver.yaml, not in the global config — run ` + "`enver default --clear`" + ` without --global)`; !strings.Contains(out, want) {
+		t.Errorf("a global clear over a local default:\n%s\nwant %s", out, want)
+	}
+	if data, err := os.ReadFile(config.LocalPath()); err != nil || string(data) != local {
+		t.Errorf("the note must clear nothing in the local file: %v\n%s", err, data)
+	}
+}
