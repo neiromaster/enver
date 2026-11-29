@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,11 @@ func TestSealCmdRun(t *testing.T) {
 	dir := chdirTemp(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Cleanup(func() { sealOut, sealForce = "", false })
+	// The fixture writes pulled content with no pull state on purpose; keep its
+	// load advisory out of the test log.
+	prevWarnings := loadWarningsOut
+	loadWarningsOut = io.Discard
+	t.Cleanup(func() { loadWarningsOut = prevWarnings })
 	if err := os.WriteFile(filepath.Join(dir, "team.yaml"), []byte("remotes:\n  llm:\n    url: https://example.invalid/llm.yaml\nprofiles:\n  team/base:\n    env:\n      K: v\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
