@@ -335,6 +335,18 @@ A file meant to be published says so itself:
       base:
         env: …
 
+The mark is managed with `enver publish --file <file>`: with neither flag it
+prints the file's state (`publish: true` or `publish: false`), `--set` adds or
+corrects the mark, and `--clear` removes it. `--set` runs the soft check
+itself — the candidate file, mark applied, is judged by the rules a consumer's
+`pull` applies — and writes only when that check reports no error; warnings
+still write the mark and print the `enver validate` line that clears them,
+while an error leaves the file untouched. `--clear` does not check. Only the
+top-level `publish` key changes: comments, key order and every other section
+stay as they were, and a mark that arrives through a top-level merge key is
+refused rather than rewritten. The file must already exist and be an enver
+config; the global and local configs are not publishable units.
+
 `enver validate --strict <file>` checks it offline, by the rules a consumer's
 pull applies; a file without the mark that has an enver section is checked as a
 local config, where a profile may be named `llm/ollama`; a file with neither

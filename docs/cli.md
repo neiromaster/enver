@@ -22,6 +22,7 @@ enver default [profile] [--clear]         Set, show, or clear the default profil
 enver validate [files...] [--strict]      Check config health, or named files by their own rules
 enver pull [<source>|<name>] [--as name]  Fetch a remote config (--local, --no-prefix, --rm, --list, --force)
 enver seal --file <file> -o <out> [--force]  Write the file and its pulled remotes as one self-contained config
+enver publish --file <file> [--set|--clear]  Show, set, or clear the file's publish mark (--set validates softly)
 enver keygen [--random] [--force]         Passphrase-derived key; --random for a random key (CI)
 enver encrypt [profile] [--all]           Encrypt secret candidates (--all: every value)
 enver decrypt [profile]                   Decrypt values back to plaintext
@@ -138,7 +139,7 @@ still honors `--no-mask`).
 
 Profile names may collide with subcommand verbs (`x`, `show`, `export`,
 `dotenv`, `import`, `list`, `add`, `edit`, `remove`, `rename`, `duplicate`,
-`default`, `validate`, `pull`, `seal`, `keygen`, `encrypt`, `decrypt`,
+`default`, `validate`, `pull`, `seal`, `publish`, `keygen`, `encrypt`, `decrypt`,
 `update`, `completion`); `enver x <name> -- <command>` addresses such a profile
 directly.
 
