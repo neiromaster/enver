@@ -599,6 +599,49 @@ func TestEditGlobalCopyOfLocalRecordStaysPlain(t *testing.T) {
 	}
 }
 
+// TestExtendsPickerOffersOtherProfiles pins what the extends pickers list: the
+// config's other profiles as rows, so a parent can be chosen rather than only
+// skipped. A seed the picker does not offer is appended as an external row
+// behind them, never offered instead of them.
+func TestExtendsPickerOffersOtherProfiles(t *testing.T) {
+	s := newSandbox(t)
+	s.writeGlobal("profiles:\n  base:\n    env:\n      A: \"1\"\n  ci:\n    extends: base\n    env:\n      B: \"2\"\n  plain:\n    env:\n      C: \"3\"\ndefault: ci\n")
+
+	a := startAdd(t, s, "fresh")
+	a.wait("Extends")
+	frame := plainScreen(a.screen.String())
+	for _, want := range []string{"base", "ci (extends → base)", "plain"} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("a new profile's extends picker must offer %q:\n%s", want, frame)
+		}
+	}
+	a.keys("\x1b")
+	_ = a.exit()
+
+	e := startTUI(t, s, "edit", "--global", "ci")
+	e.wait("Edit profile: ci")
+	e.keys("g") // the first row: the own variable
+	e.keys("j") // the inherited variable
+	e.keys("j") // Add variable
+	e.keys("j") // Change extends…
+	e.keys("\r")
+	e.wait("Edit extends for ci")
+	frame = plainScreen(e.screen.String())
+	for _, want := range []string{"base", "plain"} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("edit's extends picker must offer %q beside the current parent:\n%s", want, frame)
+		}
+	}
+	if !strings.Contains(frame, "Back") {
+		t.Fatalf("edit's extends picker must keep its Back row:\n%s", frame)
+	}
+	e.keys("\x1b") // back to the menu without a change
+	e.wait("Edit profile: ci")
+	e.keys("G")
+	e.keys("\r")
+	e.finish()
+}
+
 // TestEditPatchBootstrapDegradesUndecryptable pins the display seam in edit:
 // remote ciphertext the configured key cannot read degrades to the note the menu
 // can show instead of failing the session, and the save still writes the patch of
