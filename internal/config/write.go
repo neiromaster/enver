@@ -176,7 +176,7 @@ func WriteRemotes(path string, remotes map[string]RemoteRecord) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(path, out, 0o644)
+	return WriteFileAtomic(path, out, 0o644)
 }
 
 // ValidateRemotes rejects a record set the pull and load paths could not use,

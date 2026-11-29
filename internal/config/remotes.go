@@ -196,7 +196,7 @@ func WriteRemoteState(name string, st RemoteState) error {
 	if err != nil {
 		return fmt.Errorf("remote %q: encode state: %w", name, err)
 	}
-	if err := writeFileAtomic(RemoteStatePath(name), data, 0o600); err != nil {
+	if err := WriteFileAtomic(RemoteStatePath(name), data, 0o600); err != nil {
 		return fmt.Errorf("remote %q: write state: %w", name, err)
 	}
 	return nil
@@ -210,7 +210,7 @@ func WriteRemoteContent(name string, data []byte) error {
 	if !ValidRecordPath(name) {
 		return fmt.Errorf("remote %q: not a valid record path", name)
 	}
-	if err := writeFileAtomic(RemoteContentPath(name), data, 0o600); err != nil {
+	if err := WriteFileAtomic(RemoteContentPath(name), data, 0o600); err != nil {
 		return fmt.Errorf("remote %q: write content: %w", name, err)
 	}
 	return nil
@@ -252,11 +252,12 @@ func removeRemoteFile(name, path, kind string) error {
 	return nil
 }
 
-// writeFileAtomic replaces path with data through a temp file in the same
+// WriteFileAtomic replaces path with data through a temp file in the same
 // directory, so a reader sees either the old bytes or the new ones. A file that
 // already exists keeps its mode: replacing content must never widen or narrow
-// permission a user chose for it. A new file gets perm.
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+// permission a user chose for it. A new file gets perm. The remote writers and
+// WriteRemotes go through it; seal is the second writer of a config file.
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
