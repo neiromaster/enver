@@ -21,6 +21,7 @@ enver duplicate <src> [new]               Copy a profile (extends, env, comments
 enver default [profile] [--clear]         Set, show, or clear the default profile
 enver validate [files...] [--strict]      Check config health, or named files by their own rules
 enver pull [<source>|<name>] [--as name]  Fetch a remote config (--local, --no-prefix, --rm, --list, --force)
+enver seal --file <file> -o <out> [--force]  Write the file and its pulled remotes as one self-contained config
 enver keygen [--random] [--force]         Passphrase-derived key; --random for a random key (CI)
 enver encrypt [profile] [--all]           Encrypt secret candidates (--all: every value)
 enver decrypt [profile]                   Decrypt values back to plaintext
@@ -121,6 +122,9 @@ value already stored as `enc:v3:` stays masked and is skipped by `encrypt`.
 Plain URLs without credentials (`https://api.example.com`) are left alone.
 Masking is text-only: a marked key whose value is still plaintext is masked and
 annotated `~ marked, not encrypted`, while the file itself stays as it is.
+`enver validate` reports a URL credential stored in plaintext the same way it
+reports such a marked key — a `plaintext-secret` warning, which `--strict`
+turns into a failure.
 
 ### Export formats
 
@@ -134,8 +138,9 @@ still honors `--no-mask`).
 
 Profile names may collide with subcommand verbs (`x`, `show`, `export`,
 `dotenv`, `import`, `list`, `add`, `edit`, `remove`, `rename`, `duplicate`,
-`default`, `validate`, `pull`, `keygen`, `encrypt`, `decrypt`, `update`,
-`completion`); `enver x <name> -- <command>` addresses such a profile directly.
+`default`, `validate`, `pull`, `seal`, `keygen`, `encrypt`, `decrypt`,
+`update`, `completion`); `enver x <name> -- <command>` addresses such a profile
+directly.
 
 ## Remotes
 
@@ -192,6 +197,27 @@ accepts it without asking; a re-fetch that would replace content the sidecar
 says came from another source passes the same gate. Records, projection, the pull
 gate, the divergence warning and the patch flow are documented in
 [`remotes.md`](./remotes.md).
+
+## Sealed configs
+
+`enver seal --file team.yaml -o sealed.yaml` writes one config file and the
+content pulled for it as a single self-contained config, so a CI job reads it
+with `--file` offline, with no store beside it. The sealed file is an ordinary,
+editable config; `--force` overwrites an existing target, discarding the hand
+edits in it.
+
+Every read command takes the result with `--file` — `show`, `list`, `x`,
+`export`, `dotenv`, `validate` — and resolves each profile exactly as the
+source did, since every profile of the view is written into it: the local ones
+and the projected ones (`llm/base`) alike, each with the `extends` it resolves
+through and the `unset` fences the view attributes to it. Its provenance
+collapses to one layer (`file`), so the per-record `remote:<name>` annotations
+the source showed are gone, and ciphertext a remote encrypted for its author —
+a per-key `undecryptable` note in the source — becomes a hard error naming the
+key: patch such keys with plaintext in the source before sealing. Values are
+copied as they stand and no key is needed to seal. The refresh cycle, the two
+repository layouts, every refusal and the `validate --strict` gate are in
+[`remotes.md`](./remotes.md#a-self-contained-config-for-ci).
 
 ## Removed forms
 
