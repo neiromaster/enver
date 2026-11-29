@@ -27,6 +27,9 @@
   on the remote's keys again — listed as inherited, the copy's overrides
   marked — instead of starting blank, and `edit`, `import` and `add` keep
   naming the remote they patch after the first save.
+- **Fixed:** the `Extends` pickers in `add` and `edit` list the config's other
+  profiles again, so a parent can be chosen instead of only skipped; a parent
+  the picker cannot offer stays as a dimmed external row behind them.
 
 ## v0.15.0 - 2026-11-28
 
