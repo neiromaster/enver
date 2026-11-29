@@ -154,3 +154,89 @@ func TestPublishCandidateRefusesMergeKeyMark(t *testing.T) {
 		t.Fatalf("PublishCandidate rewrote the file on disk:\n%s", got)
 	}
 }
+
+func TestPublishCandidateRefusesMismatchedRender(t *testing.T) {
+	// A spelled-out mark shadows the merge-supplied one, so the file classifies
+	// as marked and the renderer accepts it. Clearing the spelled key leaves the
+	// merge-supplied mark behind, and the rendered candidate is inspected again
+	// precisely so that this impossible result is refused rather than written.
+	const in = "shared: &s\n  publish: true\n<<: *s\npublish: true\nprofiles:\n  a:\n    env:\n      K: v\n"
+	path := writePublishFile(t, in)
+	before := readPublishFile(t, path)
+	if _, err := PublishCandidate(path, false); err == nil || !strings.Contains(err.Error(), "merge key") {
+		t.Fatalf("PublishCandidate(mark=false) = %v, want an error naming the merge key", err)
+	}
+	if got := readPublishFile(t, path); got != before {
+		t.Fatalf("PublishCandidate rewrote the file on disk:\n%s", got)
+	}
+}
+
+func TestPublishCandidateRefusesMultiDocumentFile(t *testing.T) {
+	const in = "publish: true\nprofiles:\n  a:\n    env:\n      K: v\n---\n# second document\nprofiles:\n  b:\n    env:\n      K: w\n"
+	path := writePublishFile(t, in)
+	before := readPublishFile(t, path)
+	for _, mark := range []bool{true, false} {
+		_, err := PublishCandidate(path, mark)
+		if err == nil || !strings.Contains(err.Error(), "more than one YAML document") {
+			t.Fatalf("PublishCandidate(mark=%v) = %v, want an error naming the extra document", mark, err)
+		}
+	}
+	if got := readPublishFile(t, path); got != before {
+		t.Fatalf("PublishCandidate rewrote the file on disk:\n%s", got)
+	}
+}
+
+func TestPublishCandidateRefusesAnchoredMark(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		in   string
+		mark bool
+	}{
+		{
+			name: "set on a marked value other keys alias",
+			in:   "publish: &flag false\nalias: *flag\nprofiles:\n  a:\n    env:\n      K: v\n",
+			mark: true,
+		},
+		{
+			name: "clear a mark other keys alias",
+			in:   "publish: &flag true\nalias: *flag\nprofiles:\n  a:\n    env:\n      K: v\n",
+			mark: false,
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := writePublishFile(t, c.in)
+			before := readPublishFile(t, path)
+			_, err := PublishCandidate(path, c.mark)
+			if err == nil || !strings.Contains(err.Error(), "&flag") {
+				t.Fatalf("PublishCandidate(mark=%v) = %v, want an error naming the anchor", c.mark, err)
+			}
+			if got := readPublishFile(t, path); got != before {
+				t.Fatalf("PublishCandidate rewrote the file on disk:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestPublishCandidateDropsAnUnusedAnchor(t *testing.T) {
+	set, err := PublishCandidate(writePublishFile(t, "publish: &flag false\nprofiles:\n  a:\n    env:\n      K: v\n"), true)
+	if err != nil {
+		t.Fatalf("PublishCandidate(mark=true) = %v, want the anchor dropped", err)
+	}
+	if strings.Contains(string(set), "&flag") {
+		t.Fatalf("the set candidate kept the anchor:\n%s", set)
+	}
+	if kind, _, err := InspectFile(set); err != nil || kind != FilePublish {
+		t.Fatalf("set candidate = %v, %v; want FilePublish", kind, err)
+	}
+
+	cleared, err := PublishCandidate(writePublishFile(t, "publish: &flag true\nprofiles:\n  a:\n    env:\n      K: v\n"), false)
+	if err != nil {
+		t.Fatalf("PublishCandidate(mark=false) = %v, want the anchored key removed", err)
+	}
+	if strings.Contains(string(cleared), "&flag") {
+		t.Fatalf("the cleared candidate kept the anchor:\n%s", cleared)
+	}
+	if kind, _, err := InspectFile(cleared); err != nil || kind != FileLocal {
+		t.Fatalf("cleared candidate = %v, %v; want FileLocal", kind, err)
+	}
+}
