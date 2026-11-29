@@ -28,7 +28,9 @@ becomes a hard error instead of a per-key note, so patch such keys with
 plaintext before sealing. Values are copied as they stand; no key is needed.
 A record with no pulled content is refused — run enver pull --file first.
 --force overwrites the target and discards hand edits in it. validate --strict
-on the sealed file is the gate before committing it.`,
+on the sealed file is the gate before committing it; it never decrypts, so
+prove the ciphertext with one read command: enver show --file sealed.yaml
+<profile>.`,
 	Args:          cobra.NoArgs,
 	SilenceUsage:  true,
 	SilenceErrors: true,

@@ -255,7 +255,8 @@ directly by the nested calls and keeps key material out of every environment.
 GitHub masks only the secrets it holds. A value enver decrypted from the
 config is not one of them, and it is set only in the child of `enver x`, so
 the mask must be the first thing that command does, before anything prints
-the value: `enver x -- sh -c 'echo "::add-mask::$ANTHROPIC_API_KEY"'`.
+the value: `enver x --file sealed.yaml team/prod -- sh -c 'echo
+"::add-mask::$ANTHROPIC_API_KEY"'`.
 
 **Recovery on a new machine:** clone the encrypted config, then run
 `enver x <profile> -- <command>` (or `enver encrypt` / `enver decrypt`) and

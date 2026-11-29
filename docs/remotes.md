@@ -502,6 +502,10 @@ the source, not in the sealed file: patch the key on the projected profile
 remote's keys and writes the patch copy into team.yaml), encrypt the patch
 (`enver encrypt --file team.yaml llm/base`), and re-seal.
 
+`validate` never decrypts, so the gate cannot vouch for ciphertext: one read
+command, `enver show --file sealed.yaml team/prod`, proves that every value
+decrypts under your key.
+
 A `publish: true` source seals to an ordinary file: the mark is dropped along
 with the `remotes:`, so `enver validate --file sealed.yaml` judges the result
 as a local config, and every read command takes it as one.
