@@ -401,3 +401,107 @@ every file. The hook recipe and the `publish` flow live in
 
 Shell completion for the arguments is the shell's own file completion:
 validate takes files, not profiles.
+
+## A self-contained config for CI
+
+A config repository — `team.yaml` with its records, pulled and patched — does
+not travel by itself. The content pulled for a file lives in the store, which
+is machine-local: under `--file`, in `.enver/<file>/` beside it, a directory
+that belongs in `.gitignore`, and the sidecar beside each record carries
+`pulled-at`. Reads never fetch, so a fresh checkout of the source alone
+resolves nothing from its remotes: the records are declared, their content is
+absent, and a profile that extends a projected name (`llm/base`) fails like any
+missing profile, naming the `enver pull` that supplies it. `enver seal` writes
+the file and the content pulled for it as one self-contained config that every
+read command takes with `--file`, offline, with no store beside it:
+
+    enver seal --file team.yaml -o sealed.yaml
+    enver seal --file team.yaml -o sealed.yaml --force   overwrite
+
+The refresh cycle is two local commands, then a commit:
+
+    enver pull --file team.yaml --force                  refresh the store
+    enver seal --file team.yaml -o sealed.yaml --force   re-seal over the old copy
+
+`pull` is a separate step and stays one: `seal` reads the store offline and
+refuses when a declared record has no pulled content. `--force` on `pull`
+accepts the takeover gate without asking — the only non-interactive way through
+it — and on `seal` lets it replace the previous sealed file. When one record
+fails partway, `pull` still prints its per-record summary, so a CI log shows
+which records were refreshed.
+
+What to commit is your call:
+
+- **Layout A — the source and the sealed file.** CI checks out both and reads
+  the sealed file alone, with no pull, no network and no store:
+  `enver x --file sealed.yaml team/prod -- ./deploy.sh`. The key arrives as
+  `ENVER_KEY` ([`secrets.md`](./secrets.md#the-key-in-ci)). This is the layout
+  for a job that must not reach the sources, and the one that pins what CI
+  runs: the sealed file is a snapshot you reviewed and committed.
+- **Layout B — the source only.** CI runs `enver pull --file team.yaml
+  --force` first, then reads `team.yaml` with `--file`. That needs network
+  access to every source, and the bytes it fetches are whatever the sources
+  serve when the job runs: unpinned, unless the record is pinned to a commit
+  sha. No sealed file to keep in sync, and nothing frozen either.
+
+`seal` never prompts, and every refusal comes before the write, so a refused
+run leaves the target as it was:
+
+- `seal works on one config file; pass --file <path>` — there is no merged
+  mode; `seal` freezes one file's view.
+- `--out is required: name the file to write`.
+- `--out must differ from --file: the sealed file drops the remotes and
+  cannot replace team.yaml` — the sealed file is a different document; it
+  cannot be the source.
+- ``cannot seal team.yaml: no pulled content for "llm"; run `enver pull --file team.yaml` first``
+  — every record named, a nested child included, has no stored content, and
+  sealing would freeze a view missing its profiles. Pull, then seal.
+- `sealed.yaml exists; pass --force to overwrite it, which discards hand
+  edits` — the target is there and may hold edits of yours.
+
+On success it prints `✓ sealed <N> profiles from team.yaml to sealed.yaml`.
+
+The sealed file is an ordinary config. It opens with a comment block naming
+its origin — `# sealed from team.yaml`, then one line per record with its
+source and, when the pull recorded one, the commit its content was fetched at —
+followed by `default:` when the source sets one and `profiles:` with every
+profile of the view: the local ones and the projected ones (`llm/base`) alike,
+each with the `extends` it resolves through, the `unset` fences the view
+attributes to it, and its own `env` entries with fenced keys left out. No
+`remotes:`, no `publish:`, and nothing else from the source's top level. Read,
+edit and validate it with `--file` like any config. Re-sealing writes it again
+from the source; `--force` is what allows that over an existing file, and it
+discards the edits in it, so move into the source whatever must survive a
+re-seal.
+
+Values are copied as they stand, and no key is needed to seal: ciphertext
+stays ciphertext, a `~` mark stays a mark. Two consequences follow from the
+file holding one layer:
+
+- **Provenance collapses.** `show --file sealed.yaml` annotates every value
+  `# from <profile> (file)`; the `remote:llm` layer is gone, so the per-record
+  provenance the source showed is not something a sealed file can tell. The
+  header comment is what remains: which record, which source, which commit.
+- **Foreign ciphertext becomes a hard error.** In the source, a value a
+  remote encrypted for its author degrades per key — `undecryptable` in `show
+  --format json`, exit 0, and a refusal naming the keys from `x`, `export` and
+  `dotenv` ([Encrypted values in remote content](#encrypted-values-in-remote-content)).
+  The sealed file knows no remote, so the same value is ciphertext in your own
+  layer that your key cannot read: every command that decrypts fails, naming
+  the key. Patch such keys with plaintext in the source first, then re-seal.
+
+Before committing the sealed file, gate it: `enver validate --strict --file
+sealed.yaml`. It is the same gate as for the source ([validate](#validate)),
+and a sealed file is judged as a local config. `--strict` fails on a `~`-marked
+value stored in plaintext and on a value that embeds URL credentials, both as
+`plaintext-secret` warnings. Either in the sealed file is a value that arrived
+from a remote: a marked key the author publishes in plaintext carries through
+sealing as it stands, since only its author can encrypt it in place. Fix it in
+the source, not in the sealed file: patch the key on the projected profile
+(`enver edit --file team.yaml llm/base` opens a remote-only name on the
+remote's keys and writes the patch copy into team.yaml), encrypt the patch
+(`enver encrypt --file team.yaml llm/base`), and re-seal.
+
+A `publish: true` source seals to an ordinary file: the mark is dropped along
+with the `remotes:`, so `enver validate --file sealed.yaml` judges the result
+as a local config, and every read command takes it as one.

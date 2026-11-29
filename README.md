@@ -138,6 +138,7 @@ store, inherits like code, and hands the result to a single child process.
 |---|---|
 | Layered configs: remote content ⊕ global store ⊕ project file, per-key overlay, no walk-up | [`config.md`](docs/config.md#layers) |
 | Work on one config file as the whole config (`--file`), with the content pulled for it stored beside it in `.enver/<file>/` | [`config.md`](docs/config.md#working-on-one-file) |
+| Ship a config repository to CI as one self-contained file: `enver seal --file team.yaml -o sealed.yaml` | [`remotes.md`](docs/remotes.md#a-self-contained-config-for-ci) |
 | Check a config before publishing it: `enver validate --strict <file>`, from a pre-commit hook | [`remotes.md`](docs/remotes.md#validate) |
 | Remote configs: `enver pull` a shared YAML, patch its profiles in place, keep working offline | [`remotes.md`](docs/remotes.md#remotes) |
 | Multi-parent `extends`: mixins composed left-to-right, transitive inheritance | [`config.md`](docs/config.md#multiple-parents) |

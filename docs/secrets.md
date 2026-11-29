@@ -72,8 +72,10 @@ marked variable stays a candidate and the next `encrypt` picks it up again.
 Remove the `~` to drop the key from the candidate set for good — a value that is
 already sealed stays sealed and masked until you `decrypt` it, so un-marking is
 not un-encrypting. While a marked key is stored in plaintext, `enver validate`
-reports a warning (`"PROJECT_PATH" is marked secret but stored in plaintext`);
-warnings do not change its exit code.
+reports a warning (`"PROJECT_PATH" is marked secret but stored in plaintext`),
+and the same warning fires for a value that embeds credentials in a URL
+(`"DATABASE_URL" embeds URL credentials but is stored in plaintext`); warnings
+do not change its exit code unless `--strict` is given.
 
 An entry that only reaches a profile through an env-level merge key
 (`env: {<<: *anchor}`) is outside that scope: `enver encrypt` walks the entries
@@ -214,9 +216,45 @@ child (a Makefile calling `enver` inside `enver x -- make`) opt back in with
 `ENVER_FORWARD_KEY=1`: the resolved key — whatever source it came from (`--key`,
 the env var, or the key cache) — is re-exported as the child's `ENVER_KEY`,
 carrying no salt, so nested runs can decrypt but not encrypt. The flag rides
-along with the child, so one opt-in covers the whole process tree. In CI,
-prefer placing the key file at `~/.config/enver/key` instead: children read it
-directly, with no key material in any environment.
+along with the child, so one opt-in covers the whole process tree.
+
+### The key in CI
+
+A CI job gets the key as `ENVER_KEY`: the `key` field of
+`~/.config/enver/key`, already in the base64 the variable takes. Read it once,
+on a machine that holds the key file, and store the output as a secret:
+
+```sh
+jq -r .key ~/.config/enver/key
+```
+
+Then set it at the job level. The steps read the config with `--file` — for a
+config repository, the sealed file `enver seal` wrote
+([`remotes.md`](./remotes.md#a-self-contained-config-for-ci)):
+
+```yaml
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      ENVER_KEY: ${{ secrets.ENVER_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: enver x --file sealed.yaml team/prod -- ./deploy.sh
+```
+
+`ENVER_KEY` decrypts and never encrypts — it carries no salt — so `enver
+encrypt` stays a local step: encrypt on a machine that holds the key file and
+commit the result. `enver x` drops the key from the child and prints a
+one-line note; `ENVER_FORWARD_KEY=1` opts nested enver calls back in. The key
+file is still the right choice in one situation: nested enver calls under `x`
+that must run with no variable set at all. Forwarding puts `ENVER_KEY` into
+every process under the child; a key file at `~/.config/enver/key` is read
+directly by the nested calls and keeps key material out of every environment.
+
+GitHub masks only the secrets it holds. A value enver decrypted from the
+config is not one of them, so a step that prints such a value must mask it
+first: `echo "::add-mask::$ANTHROPIC_API_KEY"`.
 
 **Recovery on a new machine:** clone the encrypted config, then run
 `enver x <profile> -- <command>` (or `enver encrypt` / `enver decrypt`) and

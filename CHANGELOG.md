@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **New:** `enver seal --file <file> -o <out> [--force]` writes a config file
+  and the content pulled for it as one self-contained config that every read
+  command takes with `--file`, offline and with no store beside it — the file
+  a CI job consumes with `ENVER_KEY`. Values are copied as they stand and no
+  key is needed; a record with no pulled content is refused, naming the pull.
+  The sealed file is an ordinary, editable config; `--force` overwrites it.
+- **Fixed:** `enver validate` warns on a value that embeds URL credentials and
+  is stored in plaintext, not only on a `~`-marked one, so `--strict` catches
+  a forgotten `enver encrypt` for `DATABASE_URL`-style values.
+- **Fixed:** `enver pull` prints its per-record summary when one record fails
+  partway through, so a CI log shows which records were refreshed.
+
 ## v0.15.0 - 2026-11-28
 
 - **New:** `enver edit llm/ollama` (and `enver add llm/ollama`) on a name only

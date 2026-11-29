@@ -11,8 +11,9 @@ import (
 )
 
 // TestDocsReconciled pins the statements the docs make about the unset menus,
-// completion and the default check, and keeps their cross-links resolving so a
-// moved section cannot leave a pointer rotting.
+// completion and the default check, the seal command and its CI key recipe,
+// and keeps their cross-links resolving so a moved section cannot leave a
+// pointer rotting.
 func TestDocsReconciled(t *testing.T) {
 	read := func(name string) string {
 		t.Helper()
@@ -40,16 +41,33 @@ func TestDocsReconciled(t *testing.T) {
 		"enver completion <shell>                  Print the completion script for bash, zsh, fish, or powershell",
 		"follow their shell's instructions; Homebrew and",
 		"default file completion",
+		"enver seal --file <file> -o <out> [--force]",
 	} {
 		if !strings.Contains(cliDoc, want) {
 			t.Errorf("docs/cli.md lacks %q", want)
 		}
 	}
+	remotesDoc := read("remotes.md")
+	for _, want := range []string{
+		"enver seal --file team.yaml -o sealed.yaml",
+		"enver pull --file team.yaml --force",
+	} {
+		if !strings.Contains(remotesDoc, want) {
+			t.Errorf("docs/remotes.md lacks %q", want)
+		}
+	}
+	secretsDoc := read("secrets.md")
+	if want := "ENVER_KEY: ${{ secrets.ENVER_KEY }}"; !strings.Contains(secretsDoc, want) {
+		t.Errorf("docs/secrets.md lacks %q", want)
+	}
+	if stale := "prefer placing the key file at"; strings.Contains(secretsDoc, stale) {
+		t.Errorf("docs/secrets.md still says %q", stale)
+	}
 	if want := "default naming no profile"; !strings.Contains(read("profiles.md"), want) {
 		t.Errorf("docs/profiles.md lacks %q", want)
 	}
 
-	for _, name := range []string{"config.md", "cli.md", "profiles.md"} {
+	for _, name := range []string{"config.md", "cli.md", "profiles.md", "remotes.md", "secrets.md"} {
 		checkDocLinks(t, name)
 	}
 }
