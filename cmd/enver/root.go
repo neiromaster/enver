@@ -94,6 +94,7 @@ environment injected, without mutating any tool's own config.
   enver duplicate <src> [new]           copy a profile
   enver default [profile]               set/show the default (--clear to clear)
   enver validate [files...] [--strict]  check config health, or named files by their own rules
+  enver publish --file <file> [--set|--clear]  Set, clear, or show the publish mark of a named config file
   enver pull <source> --as <name>       fetch and register a remote config
   enver update [--check]                update enver to the latest release
   enver keygen | encrypt | decrypt      manage encrypted secrets
@@ -126,7 +127,7 @@ func init() {
 	pf.StringVar(&globalFlags.chdir, "chdir", "", "run as if started from this directory (.enver.yaml, relative --config and relative --file resolve against it)")
 	pf.StringVarP(&globalFlags.file, "file", "f", "", "work on this config file as the whole config (no global or ./.enver.yaml layer); content pulled for it is stored in .enver/<file> beside it")
 
-	rootCmd.AddCommand(xCmd, showCmd, exportCmd, dotenvCmd, importCmd, listCmd, keygenCmd, encryptCmd, decryptCmd, addCmd, defaultCmd, validateCmd, removeCmd, renameCmd, duplicateCmd, editCmd, updateCmd, pullCmd, sealCmd)
+	rootCmd.AddCommand(xCmd, showCmd, exportCmd, dotenvCmd, importCmd, listCmd, keygenCmd, encryptCmd, decryptCmd, addCmd, defaultCmd, validateCmd, publishCmd, removeCmd, renameCmd, duplicateCmd, editCmd, updateCmd, pullCmd, sealCmd)
 
 	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
 		return applyGlobalFlags()
