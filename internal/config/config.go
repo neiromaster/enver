@@ -331,10 +331,13 @@ func Merge(base, override Config, baseLabel, overrideLabel string) Config {
 }
 
 // MergeWithout is Merge with the override's copy of skip left out as if
-// undeclared: the base copy survives under its own label and provenance,
-// every other profile folds as usual, an empty skip folds everything, and
-// neither input is ever mutated — the fold writes into clones, so the
-// returned config shares no state with base or override.
+// undeclared: the override loop skips the copy and the fence-carry pass treats
+// the name as absent from the override, so the base copy survives under its own
+// label and provenance, its declared fences carried era-stamped exactly as a
+// profile the override does not declare. Every other profile folds as usual,
+// an empty skip folds everything, and neither input is ever mutated — the fold
+// writes into clones, so the returned config shares no state with base or
+// override.
 //
 // The fold runs under per-call layer labels, baseLabel for the base layer and
 // overrideLabel for the overriding one, so a fold deeper than two layers stamps
@@ -374,7 +377,7 @@ func MergeWithout(base, override Config, baseLabel, overrideLabel, skip string) 
 		out.Profiles = map[string]Profile{}
 	}
 	for name, p := range override.Profiles {
-		if name == skip {
+		if skip != "" && name == skip {
 			continue
 		}
 		bp := out.Profiles[name]
@@ -435,7 +438,7 @@ func MergeWithout(base, override Config, baseLabel, overrideLabel, skip string) 
 	// Profiles without an overriding copy resolve exactly as before; only
 	// their era-declared fences need the same consume-or-carry split.
 	for name := range out.Profiles {
-		if _, overlaid := override.Profiles[name]; overlaid {
+		if _, overlaid := override.Profiles[name]; overlaid && name != skip {
 			continue
 		}
 		bp := out.Profiles[name]
@@ -480,8 +483,12 @@ func MergeWithout(base, override Config, baseLabel, overrideLabel, skip string) 
 
 // skipFor names the profile a fold holds back: name when the override sits at
 // or above dropFrom in the fold, nothing below it, so a view can drop a copy
-// together with every layer stacked over it.
+// together with every layer stacked over it. An empty dropFrom or an empty
+// name holds nothing back.
 func skipFor(dropFrom, overrideLabel, name string) string {
+	if dropFrom == "" || name == "" {
+		return ""
+	}
 	if LayerEra(overrideLabel) >= LayerEra(dropFrom) {
 		return name
 	}
@@ -610,14 +617,17 @@ func LoadMerged(globalOverride string, useLocal bool) (Config, error) {
 // LoadUnderView loads the merged view with profile name left out of the fold
 // of layer dropFrom and every layer above it — the view a write into that
 // layer resolves against once its own copy is ignored. A name no user layer
-// declares yields the merged view itself.
+// declares yields the merged view itself. The under-view carries no advisories:
+// Warnings describe the plain view, so only that view assigns them.
 func LoadUnderView(globalOverride string, useLocal bool, dropFrom, name string) (Config, error) {
 	return loadMerged(globalOverride, useLocal, dropFrom, name)
 }
 
 // loadMerged is LoadMerged and LoadUnderView's body; dropFrom and name name
 // the under-view, the profile left out of the fold of that layer and every
-// layer above it, with an empty dropFrom holding nothing back.
+// layer above it, with an empty dropFrom holding nothing back. Advisories
+// belong to the plain view: only a dropFrom of "" assigns Warnings, so an
+// under-view returns nil.
 func loadMerged(globalOverride string, useLocal bool, dropFrom, name string) (Config, error) {
 	global, err := load(GlobalPath(globalOverride))
 	if err != nil {
@@ -648,7 +658,9 @@ func loadMerged(globalOverride string, useLocal bool, dropFrom, name string) (Co
 	for _, overlay := range locals {
 		cfg = MergeWithout(cfg, overlay, LayerGlobal, LayerLocal, skipFor(dropFrom, LayerLocal, name))
 	}
-	cfg.Warnings = slices.Concat(skippedContent, orphanWarnings(records), remoteWarnings(cfg.Remotes))
+	if dropFrom == "" {
+		cfg.Warnings = slices.Concat(skippedContent, orphanWarnings(records), remoteWarnings(cfg.Remotes))
+	}
 	return cfg, nil
 }
 
@@ -667,13 +679,14 @@ func LoadStandalone(path string) (Config, error) {
 // LoadStandaloneUnder loads the --file view with profile name left out of the
 // file's fold — the view a write into the file resolves against once the
 // file's own copy is ignored. A name the file does not declare yields the
-// LoadStandalone view itself.
+// LoadStandalone view itself, advisories and all: an under-view carries none.
 func LoadStandaloneUnder(path, dropFrom, name string) (Config, error) {
 	return loadStandalone(path, dropFrom, name)
 }
 
 // loadStandalone is LoadStandalone and LoadStandaloneUnder's body; dropFrom
-// and name name the under-view, as loadMerged's do.
+// and name name the under-view, as loadMerged's do, and advisories ride the
+// plain view alone.
 func loadStandalone(path, dropFrom, name string) (Config, error) {
 	file, err := load(path)
 	if err != nil {
@@ -687,7 +700,9 @@ func loadStandalone(path, dropFrom, name string) (Config, error) {
 		remoteBaseLabel = LayerFile
 	}
 	cfg := MergeWithout(base, file, remoteBaseLabel, LayerFile, skipFor(dropFrom, LayerFile, name))
-	cfg.Warnings = slices.Concat(skippedContent, orphanWarnings(file.Remotes), remoteWarnings(cfg.Remotes))
+	if dropFrom == "" {
+		cfg.Warnings = slices.Concat(skippedContent, orphanWarnings(file.Remotes), remoteWarnings(cfg.Remotes))
+	}
 	return cfg, nil
 }
 

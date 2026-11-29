@@ -1146,10 +1146,16 @@ func TestMergeWithoutLeavesTheBaseCopy(t *testing.T) {
 	}}
 	base.ProfileLayer = map[string]string{"llm/x": "remote:llm", "own": "remote:llm"}
 	base.Origins = map[string]map[string]string{"llm/x": {"A": "remote:llm"}, "own": {"B": "remote:llm"}}
-	override := Config{Profiles: map[string]Profile{"llm/x": {Env: map[string]string{"A": "mine", "C": "c"}}}}
+	override := Config{Profiles: map[string]Profile{
+		"llm/x": {Env: map[string]string{"A": "mine", "C": "c"}},
+		"":      {Env: map[string]string{"E": "e"}},
+	}}
 
 	if got := Merge(base, override, "remote:llm", LayerLocal).ProfileLayer["llm/x"]; got != LayerLocal {
 		t.Fatalf("control: the plain fold must stamp the copy, got %q", got)
+	}
+	if got := Merge(base, override, "remote:llm", LayerLocal).ProfileLayer[""]; got != LayerLocal {
+		t.Fatalf("an empty name must fold as usual, got %q", got)
 	}
 	under := MergeWithout(base, override, "remote:llm", LayerLocal, "llm/x")
 	if got := under.ProfileLayer["llm/x"]; got != "remote:llm" {
@@ -1169,6 +1175,54 @@ func TestMergeWithoutLeavesTheBaseCopy(t *testing.T) {
 	}
 	if _, ok := override.Profiles["llm/x"]; !ok {
 		t.Fatal("override input mutated: llm/x removed")
+	}
+}
+
+// TestMergeWithoutTreatsTheNameAsUndeclared pins the definition across both
+// fold loops: the held-back name goes through the same fence-carry pass as a
+// profile the override does not declare, so a fence its base copy declares on
+// a key arriving through a parent lands era-carried rather than declared, and
+// the whole Profiles map is indistinguishable from the fold of an override
+// that never wrote the name.
+func TestMergeWithoutTreatsTheNameAsUndeclared(t *testing.T) {
+	base := Config{Profiles: map[string]Profile{
+		"llm/parent": {Env: map[string]string{"K": "remote"}},
+		"llm/x":      {Extends: Extends{"llm/parent"}, Unset: Unsets{"K"}},
+	}}
+	override := Config{Profiles: map[string]Profile{"llm/x": {Env: map[string]string{"PATCH": "p"}}}}
+	without := Config{Profiles: map[string]Profile{}}
+
+	held := MergeWithout(base, override, "remote:llm", LayerLocal, "llm/x")
+	genuine := Merge(base, without, "remote:llm", LayerLocal)
+	if !reflect.DeepEqual(held.Profiles, genuine.Profiles) {
+		t.Fatalf("held-back Profiles = %+v, want the genuine no-copy fold %+v", held.Profiles, genuine.Profiles)
+	}
+	if len(held.Profiles["llm/x"].Unset) != 0 {
+		t.Fatalf("held-back fence stayed declared: %v", held.Profiles["llm/x"].Unset)
+	}
+	if want := []CarriedFence{{Key: "K", Layer: "remote:llm"}}; !slices.Equal(held.Profiles["llm/x"].Carried, want) {
+		t.Fatalf("held-back Carried = %v, want the fence era-carried %v", held.Profiles["llm/x"].Carried, want)
+	}
+}
+
+// TestSkipFor pins the hold-back rule: a fold holds a name back only when the
+// override sits at or above dropFrom and both are named; an empty dropFrom or
+// an empty name holds nothing back.
+func TestSkipFor(t *testing.T) {
+	if got := skipFor("", LayerLocal, "llm/prod"); got != "" {
+		t.Fatalf("skipFor(empty dropFrom) = %q, want nothing held back", got)
+	}
+	if got := skipFor(LayerLocal, LayerLocal, ""); got != "" {
+		t.Fatalf("skipFor(empty name) = %q, want nothing held back", got)
+	}
+	if got := skipFor(LayerLocal, LayerGlobal, "llm/prod"); got != "" {
+		t.Fatalf("skipFor(below dropFrom) = %q, want nothing held back", got)
+	}
+	if got := skipFor(LayerLocal, LayerLocal, "llm/prod"); got != "llm/prod" {
+		t.Fatalf("skipFor(at dropFrom) = %q, want the name held back", got)
+	}
+	if got := skipFor(LayerGlobal, LayerGlobal, "llm/prod"); got != "llm/prod" {
+		t.Fatalf("skipFor(at dropFrom) = %q, want the name held back", got)
 	}
 }
 
@@ -1906,16 +1960,22 @@ func TestLoadUnderViewDropsTheTargetCopyAndAbove(t *testing.T) {
 	const remoteBody = "profiles:\n  base:\n    env:\n      HOST: http://remote\n  prod:\n    extends: base\n    env:\n      MODEL: glm\n  qwen:\n    env:\n      Q: \"1\"\n"
 	global := remoteRecordsYAML("llm") + "profiles:\n  llm/prod:\n    env:\n      MODEL: from-global\n"
 	local := "profiles:\n  llm/prod:\n    env:\n      MODEL: from-local\n  llm/base:\n    env:\n      HOST: http://patched\n"
-	load := useRemoteFixture(t, global, local, map[string]string{"llm": remoteBody})
+	load := useRemoteFixture(t, global, local, map[string]string{"llm": remoteBody, "ghost": "profiles:\n  base:\n    env:\n      K: stale\n"})
 
 	merged := load(true)
 	if got := merged.ProfileLayer["llm/prod"]; got != LayerLocal {
 		t.Fatalf("control: the merged view must name the local copy, got %q", got)
 	}
+	if len(merged.Warnings) == 0 {
+		t.Fatal("control: the merged view must report the orphan advisory, got none")
+	}
 
 	localWrite, err := LoadUnderView("", true, LayerLocal, "llm/prod")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if localWrite.Warnings != nil {
+		t.Fatalf("the local-write under-view must carry no advisories, got %v", localWrite.Warnings)
 	}
 	if got := localWrite.ProfileLayer["llm/prod"]; got != LayerGlobal {
 		t.Fatalf("local write: llm/prod layer = %q, want the global copy global", got)
