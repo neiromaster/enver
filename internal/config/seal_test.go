@@ -88,7 +88,7 @@ func sealRoundTrip(t *testing.T, source string, store map[string]string) (Config
 
 // assertSealEquivalent holds the load-bearing invariant: every profile of the
 // source view resolves the same from the sealed file. Layers may collapse to
-// file, so Sources are compared on profile only and Unsets on key set.
+// file, so Sources are not compared; Unsets on key set and declaring profile.
 func assertSealEquivalent(t *testing.T, before, after Config) {
 	t.Helper()
 	if !slices.Equal(before.ProfileNames(), after.ProfileNames()) {
@@ -244,6 +244,16 @@ profiles:
 	},
 }
 
+func TestSealNamesTheSealedProfileInDanglingExtends(t *testing.T) {
+	cfg := Config{Profiles: map[string]Profile{
+		"team/prod": {Extends: []string{"missing"}},
+	}}
+	_, err := Seal(cfg, nil)
+	if err == nil || !strings.Contains(err.Error(), `sealing profile "team/prod": profile "missing" not found`) {
+		t.Fatalf("err = %v, want the dangling extends naming the sealed profile", err)
+	}
+}
+
 func TestSealResolvesIdentically(t *testing.T) {
 	for _, c := range sealCases {
 		t.Run(c.name, func(t *testing.T) {
@@ -276,14 +286,26 @@ func TestSealResolvesIdentically(t *testing.T) {
 
 func TestSealIsDeterministicAndPlain(t *testing.T) {
 	before, _ := sealRoundTrip(t, "publish: true\nremotes:\n  llm:\n    url: https://example.invalid/llm.yaml\nprofiles:\n  team/base:\n    env:\n      K: v\n", map[string]string{"llm": "profiles:\n  base:\n    env:\n      OTHER: keep\n"})
-	header := []string{"sealed from team.yaml", "llm: https://example.invalid/llm.yaml (commit abc123)"}
+	header := []string{
+		"sealed from team.yaml",
+		"llm: https://example.invalid/llm.yaml (commit abc123)",
+		"llm: https://a.example/x\ny",
+	}
 	first, err := Seal(before, header)
 	if err != nil {
 		t.Fatal(err)
 	}
 	second, err := Seal(before, header)
-	if err != nil || !strings.Contains(string(first), "# sealed from team.yaml\n# llm: https://example.invalid/llm.yaml (commit abc123)\nprofiles:\n") {
+	if err != nil || !strings.Contains(string(first), "# sealed from team.yaml\n# llm: https://example.invalid/llm.yaml (commit abc123)\n# llm: https://a.example/x y\nprofiles:\n") {
 		t.Fatalf("header or document order wrong:\n%s", first)
+	}
+	if !strings.Contains(string(first), "# llm: https://a.example/x y\n") {
+		t.Fatalf("a source with a line break must stay one comment line:\n%s", first)
+	}
+	for _, line := range strings.Split(string(first), "\n") {
+		if line == "y" {
+			t.Fatalf("a header line break leaked into the document as YAML:\n%s", first)
+		}
 	}
 	if !slices.Equal(first, second) {
 		t.Fatalf("sealing the same view twice must give the same bytes")

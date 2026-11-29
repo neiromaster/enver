@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -50,6 +51,8 @@ func Seal(cfg Config, header []string) ([]byte, error) {
 	}
 	var block strings.Builder
 	for _, line := range header {
+		// A header line is one comment line, and a source URL may carry a line break because a standalone load does not validate remotes.
+		line = strings.ReplaceAll(strings.ReplaceAll(line, "\n", " "), "\r", " ")
 		block.WriteString("# ")
 		block.WriteString(line)
 		block.WriteByte('\n')
@@ -66,7 +69,7 @@ func sealedProfile(cfg Config, name string) (Profile, error) {
 	p := cfg.Profiles[name]
 	r, err := cfg.ResolveProfile(name)
 	if err != nil {
-		return Profile{}, err
+		return Profile{}, fmt.Errorf("sealing profile %q: %w", name, err)
 	}
 	p.Carried = nil
 	p.Unset = sealedUnset(r.Unsets, name)

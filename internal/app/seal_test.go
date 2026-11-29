@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -89,6 +90,72 @@ func TestSealRefusesOutEqualToSource(t *testing.T) {
 	if _, err := Seal(Options{}, "x.yaml", true); err == nil || !strings.Contains(err.Error(), "seal works on one config file; pass --file") {
 		t.Fatalf("err = %v, want the --file refusal", err)
 	}
+}
+
+func TestSealRefusesSameFileUnderOtherNames(t *testing.T) {
+	source := "remotes:\n  llm:\n    url: https://example.invalid/llm.yaml\nprofiles:\n  p:\n    env:\n      K: v\n"
+	f := newSealFixture(t, source)
+	f.store(t, "llm", sealLLM)
+	t.Run("case variant", func(t *testing.T) {
+		variant := filepath.Join(f.dir, strings.ToUpper(filepath.Base(f.source)))
+		if _, err := os.Stat(variant); err != nil {
+			t.Skip("case-sensitive filesystem")
+		}
+		if _, err := Seal(f.opts, variant, true); err == nil || !strings.Contains(err.Error(), "--out must differ from --file") {
+			t.Fatalf("err = %v, want the same-file refusal", err)
+		}
+		if data, err := os.ReadFile(f.source); err != nil || string(data) != source {
+			t.Fatalf("the source was overwritten:\n%s (%v)", data, err)
+		}
+	})
+	t.Run("symlink", func(t *testing.T) {
+		link := filepath.Join(f.dir, "linked.yaml")
+		if err := os.Symlink(f.source, link); err != nil {
+			t.Skipf("os.Symlink: %v", err)
+		}
+		if _, err := Seal(f.opts, link, true); err == nil || !strings.Contains(err.Error(), "--out must differ from --file") {
+			t.Fatalf("err = %v, want the same-file refusal", err)
+		}
+		if data, err := os.ReadFile(f.source); err != nil || string(data) != source {
+			t.Fatalf("the source was overwritten:\n%s (%v)", data, err)
+		}
+	})
+}
+
+func TestSealRefusesDirectoryTarget(t *testing.T) {
+	f := newSealFixture(t, "remotes:\n  llm:\n    url: https://example.invalid/llm.yaml\nprofiles:\n  p:\n    env:\n      K: v\n")
+	f.store(t, "llm", sealLLM)
+	target := filepath.Join(f.dir, "sealed.yaml")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := dirNames(t, f.dir)
+	for _, force := range []bool{false, true} {
+		_, err := Seal(f.opts, target, force)
+		if err == nil || !strings.Contains(err.Error(), "sealed.yaml is a directory; --out must name a file") {
+			t.Fatalf("force=%v: err = %v, want the directory refusal", force, err)
+		}
+	}
+	if fi, err := os.Stat(target); err != nil || !fi.IsDir() {
+		t.Fatalf("target = %v, %v; want the directory left standing", fi, err)
+	}
+	if after := dirNames(t, f.dir); !slices.Equal(before, after) {
+		t.Fatalf("dir listing changed: before %v, after %v", before, after)
+	}
+}
+
+func dirNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	slices.Sort(names)
+	return names
 }
 
 func TestSealWritesHeaderAndSummary(t *testing.T) {
