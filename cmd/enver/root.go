@@ -314,6 +314,48 @@ func writeTarget() string {
 	return config.LocalPath()
 }
 
+// targetLayer names the config layer the write target is: config.LayerFile
+// under --file, config.LayerGlobal under --global, else config.LayerLocal.
+func targetLayer() string {
+	if globalFlags.file != "" {
+		return config.LayerFile
+	}
+	if globalFlags.global {
+		return config.LayerGlobal
+	}
+	return config.LayerLocal
+}
+
+// underViewFor answers the view a patch session's backdrop resolves against:
+// the merged view while the target holds no copy of name (a bootstrap bases on
+// the merged remote projection), else the under-view that holds the name out of
+// the target layer, so the remote shows through the copy.
+func underViewFor(merged config.Config, name string, bootstrap bool) (config.Config, error) {
+	if bootstrap {
+		return merged, nil
+	}
+	return app.LoadUnderView(appOpts(), targetLayer(), name)
+}
+
+// patchRemoteFor names the remote a patch session bases on, or "" when the name
+// resolves to no remote content. The --global rule for patches lives here: a
+// record the global file does not declare is refused while the target holds no
+// copy, and once it holds one the invisible record simply yields no base, since
+// the copy would mean nothing outside this directory.
+func patchRemoteFor(view, targetCfg config.Config, name string, bootstrap bool) (string, error) {
+	remote, ok := config.RemoteName(view.ProfileLayer[name])
+	if !ok {
+		return "", nil
+	}
+	if globalFlags.global && !config.RemoteRecordVisible(view, targetCfg, name) {
+		if bootstrap {
+			return "", patchRecordRefusal(name, remote)
+		}
+		return "", nil
+	}
+	return remote, nil
+}
+
 // underLayers reads the stack a write sits on, nearest first: the global file
 // under a local write, and every pulled remote below that. Under --file the
 // file replaces the user layers, so only the remotes pulled for it remain. A

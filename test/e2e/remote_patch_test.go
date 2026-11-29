@@ -475,35 +475,127 @@ func TestEditPatchBootstrapOpensOnRemoteBase(t *testing.T) {
 	}
 }
 
-// TestEditPatchBootstrapThenEditIsNormal pins the notice as one-shot: once the
-// copy exists, edit opens on it as a plain session, listing the copy's own rows
-// and reporting no patched remote.
-func TestEditPatchBootstrapThenEditIsNormal(t *testing.T) {
+// TestEditPatchCopyKeepsRemoteBase pins the steady state: once the copy
+// exists, edit still opens on the remote's keys as inherited rows, marks the
+// copy's entry as an override, and reports the patched remote — the bootstrap
+// frame minus the bootstrap wording.
+func TestEditPatchCopyKeepsRemoteBase(t *testing.T) {
 	s := patchSandbox(t)
 	s.writeLocal("remotes:\n  llm:\n    url: " + patchRemoteURL + "\nprofiles:\n  llm/ollama:\n    env:\n      MODEL: llama3\n")
 	e := startEdit(t, s, "llm/ollama")
 
 	e.wait("Edit profile: llm/ollama")
 	frame := plainScreen(e.screen.String())
+	for _, want := range []string{"↳  TEMP = 0.7", "↻  MODEL = llama3", `is a patch over remote "llm"`} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("the steady frame must carry %q:\n%s", want, frame)
+		}
+	}
 	for _, gone := range []string{"comes from remote", "saving writes a patch copy"} {
 		if strings.Contains(frame, gone) {
 			t.Fatalf("an existing copy must not announce a bootstrap (%q):\n%s", gone, frame)
 		}
 	}
-	if strings.Contains(frame, "↳  MODEL") || !strings.Contains(frame, "MODEL = llama3") {
-		t.Fatalf("MODEL must be an own row, not an inherited one:\n%s", frame)
-	}
 
 	e.keys("G") // jump to the last row (Done)
 	e.keys("\r")
+	e.wait("patches remote")
+	screen := e.finish()
+	if !strings.Contains(screen, `patches remote "llm"`) {
+		t.Fatalf("the closing report must name the patched remote:\n%s", screen)
+	}
+	if cfg := s.readLocal(); !strings.Contains(cfg, "MODEL: llama3") || strings.Contains(cfg, "TEMP") {
+		t.Fatalf("the no-op edit must leave the copy alone:\n%s", cfg)
+	}
+}
+
+// TestEditBootstrapThenEditKeepsTheBase pins the transition: the frame after
+// the bootstrap's save lists the same rows the bootstrap did.
+func TestEditBootstrapThenEditKeepsTheBase(t *testing.T) {
+	s := patchSandbox(t)
+	first := startEdit(t, s, "llm/ollama")
+	first.wait("Edit profile: llm/ollama")
+	first.keys("\r") // open MODEL's inherited row
+	first.wait("blank name finishes")
+	first.replaceValue("llama3")
+	first.wait("MODEL = llama3")
+	first.keys("G")
+	first.keys("\r")
+	first.wait("patches remote")
+	first.finish()
+
+	e := startEdit(t, s, "llm/ollama")
+	e.wait("Edit profile: llm/ollama")
+	frame := plainScreen(e.screen.String())
+	for _, want := range []string{"↳  TEMP = 0.7", "↻  MODEL = llama3", `is a patch over remote "llm"`} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("the reopened copy must still carry %q:\n%s", want, frame)
+		}
+	}
+	e.keys("G")
+	e.keys("\r")
+	e.wait("patches remote")
+	e.finish()
+}
+
+// TestEditPatchCopyWithUnresolvableBase pins the one base a session cannot
+// show: the remote's chain is broken, so the notice still prints, the note
+// follows it, no base row is listed, Delete profile stays offered, and Done
+// still reports the remote the copy patches.
+func TestEditPatchCopyWithUnresolvableBase(t *testing.T) {
+	s := patchSandbox(t)
+	// The broken chain must stay inside the remote's own namespace, so the load
+	// accepts the content and the backdrop resolution is what fails: a target
+	// outside the file is a projection refusal before any session opens.
+	s.plantPatchStore(t, "profiles:\n  ollama:\n    extends: loop\n    env:\n      MODEL: glm\n  loop:\n    extends: ollama\n")
+	s.writeLocal("remotes:\n  llm:\n    url: " + patchRemoteURL + "\nprofiles:\n  llm/ollama:\n    env:\n      MODEL: llama3\n")
+	e := startEdit(t, s, "llm/ollama")
+
+	e.wait("Edit profile: llm/ollama")
+	frame := plainScreen(e.screen.String())
+	for _, want := range []string{`is a patch over remote "llm"`, `remote base for "llm/ollama" is unresolvable`, "Delete profile"} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("the frame must carry %q:\n%s", want, frame)
+		}
+	}
+	if strings.Contains(frame, "↳") {
+		t.Fatalf("an unresolvable base must list no inherited rows:\n%s", frame)
+	}
+
+	e.keys("G")
+	e.keys("\r")
+	e.wait("patches remote")
+	screen := e.finish()
+	if !strings.Contains(screen, `patches remote "llm"`) {
+		t.Fatalf("Done must still report the patched remote:\n%s", screen)
+	}
+}
+
+// TestEditGlobalCopyOfLocalRecordStaysPlain pins the --global rule on an
+// existing copy: a record only the local file declares gives the global copy
+// no base — no remote rows, no notice, no report line, and no refusal.
+func TestEditGlobalCopyOfLocalRecordStaysPlain(t *testing.T) {
+	s := patchSandbox(t)
+	s.writeGlobal("profiles:\n  llm/ollama:\n    env:\n      MODEL: llama3\n")
+	e := startTUI(t, s, "edit", "--global", "llm/ollama")
+
+	e.wait("Edit profile: llm/ollama")
+	frame := plainScreen(e.screen.String())
+	for _, gone := range []string{"↳", "patch over remote", "comes from remote"} {
+		if strings.Contains(frame, gone) {
+			t.Fatalf("a global copy of a locally declared record must stay plain (%q):\n%s", gone, frame)
+		}
+	}
+	if !strings.Contains(frame, "MODEL = llama3") {
+		t.Fatalf("the copy's own row must be listed:\n%s", frame)
+	}
+
+	e.keys("G")
+	e.keys("\r")
 	e.wait("updated profile")
 	screen := e.finish()
-
 	if strings.Contains(screen, "patches remote") {
 		t.Fatalf("a plain edit must not report a patched remote:\n%s", screen)
-	}
-	if cfg := s.readLocal(); !strings.Contains(cfg, "MODEL: llama3") {
-		t.Fatalf("the copy must survive the no-op edit:\n%s", cfg)
 	}
 }
 
@@ -562,6 +654,7 @@ func TestEditDegradedRowDoesNotWriteNote(t *testing.T) {
 	e.replaceValue("llama3")
 	e.wait("MODEL = llama3")
 
+	e.keys("j") // past the own override, onto the base's MODEL row
 	e.keys("j") // the degraded inherited row
 	e.keys("\r")
 	e.wait("cannot decrypt: no key")

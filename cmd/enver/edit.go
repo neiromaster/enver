@@ -52,11 +52,14 @@ type editState struct {
 	origEntries   []ui.EnvEntry
 	origUnset     config.Unsets
 
-	// base is the remote content a bootstrap session patches, nil for a session
-	// editing a copy the target holds. The name exists only in the remote layer,
-	// so there is no working chain for the probe to resolve: the inherited rows
-	// and the override marks read this resolution instead. The rows are
-	// display-only — nothing here is written.
+	// bootstrap is true while the target holds no copy of the name yet: the save
+	// is what creates it, so the session has nothing to delete and nothing of
+	// its own to edit from.
+	bootstrap bool
+
+	// base is the remote content under the name — a bootstrap's whole base, or
+	// the base an existing patch copy overrides; nil for a plain session. The
+	// rows are display-only: nothing here is written.
 	base *patchBase
 }
 
@@ -274,28 +277,34 @@ func nameSetsEqual(a, b []string) bool {
 	return slices.Equal(x, y)
 }
 
-// overrideKeySet returns the own keys that shadow a key contributed by the
-// extends chain (parents only), so menuOptions and deleteVarOptions can mark
-// actual overrides. The parent resolution blanks the profile's own env and its
-// working fences (declared and carried) — who contributes a key says nothing
-// about whether it is currently suppressed — so a shadowed key still appears
-// here, unlike inheritedForState, which excludes own keys and honors unsets.
-// A bootstrap session has no chain to resolve, so the remote base answers
-// instead. A profile with no extends, or a pending extends that would cycle,
-// yields nil.
+// overrideKeySet returns the own keys that shadow a key a remote base or the
+// extends chain (parents only) contributes, so menuOptions and deleteVarOptions
+// can mark actual overrides. With a remote base, an own entry counts when it
+// hits a base key or a chain key. Nothing overridden yields nil.
 func overrideKeySet(cfg config.Config, s editState) map[string]bool {
-	if s.base != nil {
-		var out map[string]bool
-		for _, e := range s.entries {
-			if envname.Has(s.base.env, e.Key) {
-				if out == nil {
-					out = map[string]bool{}
-				}
-				out[e.Key] = true
-			}
-		}
+	out := chainOverrideKeys(cfg, s)
+	if s.base == nil {
 		return out
 	}
+	for _, e := range s.entries {
+		if envname.Has(s.base.env, e.Key) {
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[e.Key] = true
+		}
+	}
+	return out
+}
+
+// chainOverrideKeys is the extends-chain half of overrideKeySet: the own keys
+// the parent resolution contributes. The parent resolution blanks the profile's
+// own env and its working fences (declared and carried) — who contributes a key
+// says nothing about whether it is currently suppressed — so a shadowed key
+// still appears here, unlike inheritedForState, which excludes own keys and
+// honors unsets. A profile with no extends, or a pending extends that would
+// cycle, yields nil.
+func chainOverrideKeys(cfg config.Config, s editState) map[string]bool {
 	if len(s.extends) == 0 {
 		return nil
 	}
@@ -441,7 +450,7 @@ func (s editState) menuOptions(inherited []ui.EnvEntry, overrideKeys map[string]
 	)
 	// A bootstrap session has no copy here, so there is nothing for a delete to
 	// remove: offering it would report a removal that never happened.
-	if s.base == nil {
+	if !s.bootstrap {
 		opts = append(opts, ui.Option{Value: actionDeleteProfile, Icon: ui.IconDeleteProf, Label: "Delete profile…"})
 	}
 	opts = append(opts, ui.Option{Value: actionDone, Icon: ui.IconDone, Label: doneLabel(s.dirty())})
@@ -813,17 +822,22 @@ func doEdit(cmd *cobra.Command, args []string) error {
 	// A name only remote content provides is not a miss: the remote's content is
 	// the base of the patch the session writes, so the menu opens on it exactly
 	// as add's collector does. Every other miss — a name the other user layer
-	// owns, or one nothing declares — stays notFoundInTarget's answer.
-	patchRemote := ""
-	if !ok {
-		remote, isRemote := config.RemoteName(cfg.ProfileLayer[name])
-		if !isRemote {
-			return notFoundInTarget(name, path, "edit")
-		}
-		if globalFlags.global && !config.RemoteRecordVisible(cfg, targetCfg, name) {
-			return patchRecordRefusal(name, remote)
-		}
-		patchRemote = remote
+	// owns, or one nothing declares — stays notFoundInTarget's answer. Once the
+	// copy exists the under-view shows the remote under it, and the session opens
+	// on that base again without the bootstrap's refusal — patchRemoteFor owns
+	// that refusal, so the block checks RemoteName only to tell a plain miss
+	// from a patch.
+	bootstrap := !ok
+	view, err := underViewFor(cfg, name, bootstrap)
+	if err != nil {
+		return err
+	}
+	if _, isRemote := config.RemoteName(view.ProfileLayer[name]); bootstrap && !isRemote {
+		return notFoundInTarget(name, path, "edit")
+	}
+	patchRemote, err := patchRemoteFor(view, targetCfg, name, bootstrap)
+	if err != nil {
+		return err
 	}
 	wasDefault := isDefault
 
@@ -836,10 +850,15 @@ func doEdit(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	s.bootstrap = bootstrap
 	if patchRemote != "" {
-		env, marked, warns := remoteBackdrop(cfg, name)
+		env, marked, warns := remoteBackdrop(view, name)
 		s.base = &patchBase{env: env, marked: marked}
-		fmt.Printf("  profile %q comes from remote %q; saving writes a patch copy here that overrides it per key\n", name, patchRemote)
+		if bootstrap {
+			fmt.Printf("  profile %q comes from remote %q; saving writes a patch copy here that overrides it per key\n", name, patchRemote)
+		} else {
+			fmt.Printf("  profile %q is a patch over remote %q: its keys are inherited, the entries here override them per key\n", name, patchRemote)
+		}
 		for _, w := range warns {
 			fmt.Println("  " + w)
 		}
@@ -1242,11 +1261,22 @@ func listedInheritedForState(cfg config.Config, s editState) []ui.EnvEntry {
 
 // inheritedViaProbe resolves the working-copy profile and returns its
 // parent-contributed keys minus own ones; honorFences decides whether declared
-// unsets strip them from that set first.
+// unsets strip them from that set first. A session with a remote base lists the
+// base first and the working chain's keys the base lacks behind it, so a patch
+// copy that also extends a chain sees both.
 func inheritedViaProbe(cfg config.Config, s editState, honorFences bool) []ui.EnvEntry {
-	if s.base != nil {
-		return inheritedFromBase(s, honorFences)
+	chain := inheritedFromChain(cfg, s, honorFences)
+	if s.base == nil {
+		return chain
 	}
+	return unionInherited(inheritedFromBase(s, honorFences), chain)
+}
+
+// inheritedFromChain resolves the working-copy profile against the config's
+// chains and returns its parent-contributed keys minus own ones; honorFences
+// decides whether declared unsets strip them from that set first. A failed
+// resolution yields nil.
+func inheritedFromChain(cfg config.Config, s editState, honorFences bool) []ui.EnvEntry {
 	probe := probeConfig(cfg, s)
 	if !honorFences {
 		probe.Profiles[s.name] = stripWorkingFences(probe.Profiles[s.name])
@@ -1258,13 +1288,29 @@ func inheritedViaProbe(cfg config.Config, s editState, honorFences bool) []ui.En
 	return inheritedEntries(r.Env, r.Marked, s.envMap())
 }
 
-// inheritedFromBase lists the rows a bootstrap session inherits: the remote
-// content is the base the patch overrides, so the menu shows it exactly as the
-// resolution does. The values arrive already degraded — an unreadable remote
-// value carries the note in place of its secret — so a row a reader cannot
-// resolve still shows what the save leaves in place. A declared fence drops a
-// live row here only when the caller honors fences; the listing keeps it and
-// dims it, as it does for a probed chain.
+// unionInherited appends the chain rows whose keys the base rows do not carry,
+// so a key both provide keeps the base's row and a chain-only key still shows.
+func unionInherited(base, chain []ui.EnvEntry) []ui.EnvEntry {
+	carried := make(map[string]bool, len(base))
+	for _, e := range base {
+		carried[e.Key] = true
+	}
+	out := base
+	for _, e := range chain {
+		if !carried[e.Key] {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// inheritedFromBase lists every row of the remote base, the keys the copy
+// owns included: the base row is what the copy's entry overrides, so it stays
+// listed for the entry to sit against. The values arrive already degraded — an
+// unreadable remote value carries the note in place of its secret — so a row a
+// reader cannot resolve still shows what the save leaves in place. A declared
+// fence drops a live row here only when the caller honors fences; the listing
+// keeps it and dims it, as it does for a probed chain.
 func inheritedFromBase(s editState, honorFences bool) []ui.EnvEntry {
 	env := s.base.env
 	if honorFences {
@@ -1275,5 +1321,5 @@ func inheritedFromBase(s editState, honorFences bool) []ui.EnvEntry {
 			}
 		}
 	}
-	return inheritedEntries(env, s.base.marked, s.envMap())
+	return inheritedEntries(env, s.base.marked, nil)
 }
