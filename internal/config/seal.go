@@ -33,7 +33,8 @@ func Seal(cfg Config, header []string) ([]byte, error) {
 				keyMarks[k], _ = envname.Get(p.Marked, k)
 			}
 			prof := &yaml.Node{Kind: yaml.MappingNode}
-			writeProfileBody(prof, p, keyMarks)
+			writeProfileRelations(prof, p)
+			writeProfileEnv(prof, p, keyMarks)
 			profiles.Content = append(profiles.Content,
 				&yaml.Node{Kind: yaml.ScalarNode, Value: name, Tag: "!!str"},
 				prof,

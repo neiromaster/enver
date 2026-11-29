@@ -76,21 +76,20 @@ func WriteProfile(path, name string, p Profile, setDefault, clearDefault bool) e
 
 	prof := ensureMappingEntry(ensureMappingEntry(body, "profiles"), name)
 	marks := newMarkResolver(root, name, p.Marked)
-
-	writeExtendsNode(prof, p.Extends)
-	writeUnsetNode(prof, p.Unset)
+	writeProfileRelations(prof, p)
 
 	keyMarks := make(map[string]bool, len(p.Env))
 	if len(p.Env) > 0 {
 		env := ensureMappingEntry(prof, "env")
 		// Every mark is resolved against the entries still in place and the
-		// chain this write declares — the reason extends was written first
-		// and the env is cleared only in writeProfileBody.
+		// chain as this write now declares it, so the relations go in first
+		// and the env is replaced only after: clearing it earlier would erase
+		// the only record of them.
 		for k := range p.Env {
 			keyMarks[k] = marks.writeMark(k, env)
 		}
 	}
-	writeProfileBody(prof, p, keyMarks)
+	writeProfileEnv(prof, p, keyMarks)
 
 	if setDefault {
 		setScalar(body, "default", name)
@@ -106,15 +105,12 @@ func WriteProfile(path, name string, p Profile, setDefault, clearDefault bool) e
 	return writePath(path, out)
 }
 
-// writeProfileBody renders one profile's own declarations into prof: extends
-// and unset in the accepted write forms (omitted when empty), then the env
-// entries in sorted key order, each with its mark from keyMarks and its comment
-// from p.Comments[k]. An empty env leaves no env key. Rendering is idempotent:
-// an extends or unset already written to the same value is left as it stands.
-func writeProfileBody(prof *yaml.Node, p Profile, keyMarks map[string]bool) {
+func writeProfileRelations(prof *yaml.Node, p Profile) {
 	writeExtendsNode(prof, p.Extends)
 	writeUnsetNode(prof, p.Unset)
+}
 
+func writeProfileEnv(prof *yaml.Node, p Profile, keyMarks map[string]bool) {
 	switch {
 	case len(p.Env) == 0:
 		removeKey(prof, "env")
