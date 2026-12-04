@@ -1,0 +1,9 @@
+$ enver show
+--- stdout
+# profile: base
+API_URL=https://api.example.com  # from base (global)
+DEBUG=1  # from base (global)
+LOCAL_ONLY=here  # from base (local)
+TOKEN=plai…(len=14)  # from base (global) ~ marked, not encrypted
+--- stderr
+--- exit 0

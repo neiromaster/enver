@@ -1,0 +1,7 @@
+$ enver export prod
+--- stdout
+export API_URL='https://prod.example.com'
+export LOCAL_ONLY='here'
+export TOKEN='plain-secret-1'
+--- stderr
+--- exit 0

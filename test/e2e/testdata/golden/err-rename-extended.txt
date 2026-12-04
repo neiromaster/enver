@@ -1,0 +1,5 @@
+$ enver rename base renamed
+--- stdout
+--- stderr
+enver: refusing to rename "base": extended by [prod]; repoint or remove those first
+--- exit 1

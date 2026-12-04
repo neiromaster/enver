@@ -1,0 +1,36 @@
+$ enver show --format json prod
+--- stdout
+{
+  "profile": "prod",
+  "chain": [
+    "prod",
+    "base"
+  ],
+  "env": {
+    "API_URL": "https://prod.example.com",
+    "LOCAL_ONLY": "here",
+    "TOKEN": "plain-secret-1"
+  },
+  "sources": {
+    "API_URL": {
+      "profile": "prod",
+      "layer": "local"
+    },
+    "LOCAL_ONLY": {
+      "profile": "base",
+      "layer": "local"
+    },
+    "TOKEN": {
+      "profile": "base",
+      "layer": "global"
+    }
+  },
+  "unsets": {
+    "DEBUG": {
+      "profile": "prod",
+      "layer": "local"
+    }
+  }
+}
+--- stderr
+--- exit 0

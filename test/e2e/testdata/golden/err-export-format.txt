@@ -1,0 +1,5 @@
+$ enver export --format zsh prod
+--- stdout
+--- stderr
+enver: unsupported export format "zsh" (use bash, fish, or powershell)
+--- exit 1

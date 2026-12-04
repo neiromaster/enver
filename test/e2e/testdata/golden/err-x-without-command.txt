@@ -1,0 +1,5 @@
+$ enver x prod
+--- stdout
+--- stderr
+enver: enver x requires a command after `--`
+--- exit 1

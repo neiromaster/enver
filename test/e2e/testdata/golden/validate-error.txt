@@ -1,0 +1,6 @@
+$ enver validate bad.yaml
+--- stdout
+bad.yaml: error: profile "p" defines invalid env key name "1BAD" (want [A-Za-z_][A-Za-z0-9_]*)
+--- stderr
+enver: 1 of 1 files failed
+--- exit 1

@@ -1,0 +1,5 @@
+$ enver bogus
+--- stdout
+--- stderr
+enver: unknown command "bogus" for "enver"
+--- exit 1

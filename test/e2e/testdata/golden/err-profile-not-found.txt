@@ -1,0 +1,5 @@
+$ enver show nope
+--- stdout
+--- stderr
+enver: profile "nope" not found
+--- exit 1

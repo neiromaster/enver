@@ -1,0 +1,5 @@
+$ enver --bogus
+--- stdout
+--- stderr
+enver: unknown flag: --bogus
+--- exit 1

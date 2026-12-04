@@ -1,0 +1,5 @@
+$ enver --file cycle.yaml show a
+--- stdout
+--- stderr
+enver: extends cycle at "a"
+--- exit 1

@@ -1,0 +1,29 @@
+$ enver list --format json
+--- stdout
+{
+  "profiles": [
+    {
+      "name": "base",
+      "default": true,
+      "vars": 4,
+      "resolved": 4
+    },
+    {
+      "name": "extra",
+      "default": false,
+      "vars": 1,
+      "resolved": 1
+    },
+    {
+      "name": "prod",
+      "default": false,
+      "extends": [
+        "base"
+      ],
+      "vars": 1,
+      "resolved": 3
+    }
+  ]
+}
+--- stderr
+--- exit 0
