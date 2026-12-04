@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Security:** a remote's ref can no longer be `.` or `..`. Path segments
+  were already checked, but the ref is a segment of the raw URL a `github:`
+  source resolves to, so `github:owner/repo@..` (or a record whose ref is
+  `..`) fetched from outside the pinned repository.
+
 - **Security:** `enver update` caps what it reads from the network — 1 MiB
   for release metadata and `checksums.txt`, 64 MiB for the archive — and
   refuses a release whose tag is not a plain version (`v1.2.3`,
