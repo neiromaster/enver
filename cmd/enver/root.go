@@ -78,39 +78,9 @@ var rootCmd = &cobra.Command{
 	Short: "Inject environment variables from layered YAML profiles into a command",
 	Long: `enver — environment profile injector.
 
-Manage named, layered YAML profiles and run commands with a profile's
-environment injected, without mutating any tool's own config.
-
-  enver x [profiles...] -- <command>    run a command with composed profiles
-  enver show [profiles...]              preview resolved env (masked)
-  enver export [profiles...]            print ` + "`export K=V`" + ` for eval
-  enver dotenv [profiles...]            export profiles to a .env file (with comments)
-  enver import <file> [profile]         import a .env file into a profile
-  enver list                            list profiles
-  enver add [name]                      interactively add a profile
-  enver edit [profile]                  edit a profile (vars, extends, default)
-  enver remove [profile]                delete a profile
-  enver rename [old] [new]              rename a profile (+ extends/default refs)
-  enver duplicate <src> [new]           copy a profile
-  enver default [profile]               set/show the default (--clear to clear)
-  enver validate [files...] [--strict]  check config health, or named files by their own rules
-  enver publish --file <file> [--set|--clear]  Set, clear, or show the publish mark of a named config file
-  enver pull <source> --as <name>       fetch and register a remote config
-  enver update [--check]                update enver to the latest release
-  enver keygen | encrypt | decrypt      manage encrypted secrets
-
-Profile names may collide with subcommand verbs; enver x <name> -- <command>
-addresses such a profile directly. Read commands accept several profiles:
-enver x base slot -- cmd composes them left to right (later wins), as an
-anonymous extends.
-
-Pass --file <path> to work on that file as the whole config: no global or
-.enver.yaml layer is read, writers write the file, and the content pulled for
-it is stored in .enver/<file>/ beside it.
-
-Config: $XDG_CONFIG_HOME/enver/config.yaml (default ~/.config/enver/config.yaml),
-plus a local .enver.yaml in the current directory. Mutating commands write to
-the local file by default; pass --global (-g) to write the user config.`,
+Runs commands with environment variables from named, layered YAML profiles —
+the user config ($XDG_CONFIG_HOME/enver/config.yaml) plus ./.enver.yaml in the
+current directory — without touching any tool's own config.`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 }
@@ -137,6 +107,7 @@ func init() {
 	app.PromptPassphrase = ui.Password
 	app.LoadWarnings = renderLoadWarnings
 	app.Notices = renderNotice
+	applyHelpLayout(rootCmd)
 }
 
 // loadWarningsOut is where the advisories a merged load collects are printed:

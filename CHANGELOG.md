@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Changed:** `enver --help` groups the commands under Run, Profiles,
+  Remotes, Secrets and Other instead of a hand-written list, and every command's
+  help now shows example invocations. A subcommand's help lists only its own
+  flags; the global ones are one line away, in `enver --help`.
+
 ## v0.17.1 - 2026-12-04
 
 - **Security:** after recovering the key from your passphrase, enver now
