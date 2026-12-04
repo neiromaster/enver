@@ -139,10 +139,19 @@ func TestApplyFileRefusesDirectoryAndDotEnver(t *testing.T) {
 	if err := applyFile(); err == nil || !strings.Contains(err.Error(), "is not a directory") {
 		t.Fatalf("a .enver file beside X: %v", err)
 	}
-	parent := filepath.Join(t.TempDir(), "missing", "x.yaml")
-	resetFile(t, parent)
-	if err := applyFile(); err == nil || !strings.Contains(err.Error(), "parent directory") {
-		t.Fatalf("a missing parent directory: %v", err)
+	// A missing parent is accepted now — a writer creates it, a reader reports
+	// the missing file — so only a parent path that is a regular file fails.
+	resetFile(t, filepath.Join(t.TempDir(), "missing", "x.yaml"))
+	if err := applyFile(); err != nil {
+		t.Fatalf("a missing parent directory must be accepted: %v", err)
+	}
+	notDir := filepath.Join(t.TempDir(), "plain")
+	if err := os.WriteFile(notDir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resetFile(t, filepath.Join(notDir, "x.yaml"))
+	if err := applyFile(); err == nil || !strings.Contains(err.Error(), "is not a directory") {
+		t.Fatalf("a parent that is a file: %v", err)
 	}
 }
 

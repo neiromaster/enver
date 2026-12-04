@@ -74,6 +74,12 @@ write the file; completion offers its profiles. A relative `--file` resolves
 against the current directory, or against the `--chdir` directory when
 `--chdir` is given.
 
+A file that does not exist yet is created by the first command that writes
+it, along with any missing directories (`enver import --file new/team.yaml
+.env p`, `enver publish --file team.yaml --set`). Commands that only read —
+`x`, `show`, `export`, `dotenv`, `list`, `seal`, `validate` — fail with
+`config file <path> does not exist` instead of reading it as empty.
+
 The layer flags are errors together with `--file`: `--config`, `--no-local`,
 `-g`/`--global`, and `pull --local`. There is one layer, so the flags that
 choose among layers have nothing to choose.

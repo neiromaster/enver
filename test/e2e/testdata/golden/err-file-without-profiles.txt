@@ -1,5 +1,5 @@
 $ enver --file missing.yaml show p
 --- stdout
 --- stderr
-enver: no profiles defined yet; create one with `enver add --file missing.yaml` or `enver import --file missing.yaml <file> <profile>`
+enver: config file missing.yaml does not exist; create it with `enver add --file missing.yaml`
 --- exit 1

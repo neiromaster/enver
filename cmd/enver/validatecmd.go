@@ -318,7 +318,11 @@ func runFileValidate(w io.Writer, paths []string, strict bool) error {
 			if errors.As(err, &pathErr) {
 				err = pathErr.Err
 			}
-			if _, err := fmt.Fprintf(w, "%s: error: cannot read: %v\n", path, err); err != nil {
+			line := fmt.Sprintf("%s: error: cannot read: %v", path, err)
+			if errors.Is(err, fs.ErrNotExist) {
+				line = fmt.Sprintf("%s: error: config file does not exist", path)
+			}
+			if _, err := fmt.Fprintln(w, line); err != nil {
 				return err
 			}
 			checked++

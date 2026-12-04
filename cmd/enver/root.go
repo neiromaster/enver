@@ -101,7 +101,10 @@ func init() {
 	rootCmd.AddCommand(xCmd, showCmd, exportCmd, dotenvCmd, importCmd, listCmd, keygenCmd, encryptCmd, decryptCmd, addCmd, defaultCmd, validateCmd, publishCmd, removeCmd, renameCmd, duplicateCmd, editCmd, updateCmd, pullCmd, sealCmd)
 
 	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
-		return applyGlobalFlags()
+		if err := applyGlobalFlags(); err != nil {
+			return err
+		}
+		return requireReadableFile(cmd)
 	}
 
 	app.Interactive = ui.Interactive
@@ -209,8 +212,18 @@ func applyFile() error {
 	if info, err := os.Stat(abs); err == nil && info.IsDir() {
 		return fmt.Errorf("--file %s is a directory; name a config file", abs)
 	}
-	if info, err := os.Stat(filepath.Dir(abs)); err != nil || !info.IsDir() {
-		return fmt.Errorf("--file %s: parent directory is missing or not a directory", abs)
+	// A missing parent is fine: a writer creates it, and a reader reports the
+	// missing file. Only a parent path that is a file cannot work.
+	for dir := filepath.Dir(abs); ; dir = filepath.Dir(dir) {
+		if info, err := os.Stat(dir); err == nil {
+			if !info.IsDir() {
+				return fmt.Errorf("--file %s: %s is not a directory", abs, dir)
+			}
+			break
+		}
+		if dir == filepath.Dir(dir) {
+			break
+		}
 	}
 	en := filepath.Join(filepath.Dir(abs), ".enver")
 	if info, err := os.Stat(en); err == nil && !info.IsDir() {
@@ -218,6 +231,22 @@ func applyFile() error {
 	}
 	storeDir := store.FileStoreDir(abs)
 	store.RemotesDir = func() string { return storeDir }
+	return nil
+}
+
+// readsFile names the commands that only read the --file config. On a file
+// that does not exist they fail plainly; reading it as an empty config would
+// answer "no profiles defined yet", or seal an empty file.
+var readsFile = map[string]bool{"x": true, "show": true, "export": true, "dotenv": true, "list": true, "seal": true}
+
+// requireReadableFile refuses a read command whose --file does not exist.
+func requireReadableFile(cmd *cobra.Command) error {
+	if globalFlags.file == "" || !readsFile[cmd.Name()] {
+		return nil
+	}
+	if _, err := os.Stat(globalFlags.file); errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("config file %s does not exist; create it with `%s`", globalFlags.file, config.HintCommand("add"))
+	}
 	return nil
 }
 

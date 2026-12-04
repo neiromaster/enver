@@ -148,7 +148,7 @@ func TestRunFileValidateSummary(t *testing.T) {
 		"note.yaml: skipped: not an enver config",
 		"warn.yaml: warning: marked for publication but declares neither profiles nor remotes",
 		`bad.yaml: error: profile "a/b" is not a bare upstream profile name`,
-		"missing.yaml: error: cannot read:",
+		"missing.yaml: error: config file does not exist",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("stdout lacks %q:\n%s", want, out.String())
