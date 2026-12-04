@@ -5,6 +5,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"slices"
@@ -408,14 +409,14 @@ func KeyAvailable(opts Options) bool {
 // callers decide whether that is an error.
 func resolveKey(opts Options) (key, salt []byte, err error) {
 	if opts.KeyPath != "" {
-		return crypto.LoadKey(opts.KeyPath)
+		return store.LoadKey(opts.KeyPath)
 	}
 	if v := os.Getenv("ENVER_KEY"); v != "" {
 		k, err := crypto.DecodeKey(v)
 		return k, nil, err
 	}
-	if path := crypto.KeyFilePath(); fileExists(path) {
-		return crypto.LoadKey(path)
+	if path := store.KeyPath(); fileExists(path) {
+		return store.LoadKey(path)
 	}
 	return nil, nil, nil
 }
@@ -441,8 +442,8 @@ func recoverKey(salt []byte, p crypto.Argon2Params, sample string) ([]byte, erro
 	if _, err := crypto.DecryptValue(sample, key); err != nil {
 		return nil, fmt.Errorf("wrong passphrase")
 	}
-	path := crypto.KeyFilePath()
-	if err := crypto.WriteKeyCache(path, crypto.NewKeyCache(salt, key)); err != nil {
+	path := store.KeyPath()
+	if err := store.WriteKeyCache(path, crypto.NewKeyCache(salt, key)); err != nil {
 		return nil, err
 	}
 	// The cache is a new file holding key material the user only typed a

@@ -277,10 +277,10 @@ func TestResolveLazyKey(t *testing.T) {
 	// key file so the later decrypt step can reuse the same file.
 	dir := t.TempDir()
 	kpath := filepath.Join(dir, "key")
-	if err := crypto.GenerateKey(kpath, true); err != nil {
+	if err := store.GenerateKey(kpath, true); err != nil {
 		t.Fatal(err)
 	}
-	key, salt, err := crypto.LoadKey(kpath)
+	key, salt, err := store.LoadKey(kpath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,10 +312,10 @@ func TestResolveLazyKey(t *testing.T) {
 func TestResolveRecordsEncrypted(t *testing.T) {
 	dir := t.TempDir()
 	kpath := filepath.Join(dir, "key")
-	if err := crypto.GenerateKey(kpath, true); err != nil {
+	if err := store.GenerateKey(kpath, true); err != nil {
 		t.Fatal(err)
 	}
-	key, salt, err := crypto.LoadKey(kpath)
+	key, salt, err := store.LoadKey(kpath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,9 +376,9 @@ func encV3(t *testing.T, value string) string {
 func noKeyFixture(t *testing.T) string {
 	t.Helper()
 	t.Setenv("ENVER_KEY", "")
-	restoreKeyFile := crypto.KeyFilePath
-	crypto.KeyFilePath = func() string { return filepath.Join(t.TempDir(), "missing-key") }
-	t.Cleanup(func() { crypto.KeyFilePath = restoreKeyFile })
+	restoreKeyFile := store.KeyPath
+	store.KeyPath = func() string { return filepath.Join(t.TempDir(), "missing-key") }
+	t.Cleanup(func() { store.KeyPath = restoreKeyFile })
 	restoreInteractive := Interactive
 	Interactive = func() bool { return false }
 	t.Cleanup(func() { Interactive = restoreInteractive })
@@ -460,7 +460,7 @@ func TestResolveFailsWithoutKeyByDefault(t *testing.T) {
 func TestResolveToleranceDoesNotSwallowWrongKey(t *testing.T) {
 	cfgPath := noKeyFixture(t)
 	otherKey := filepath.Join(t.TempDir(), "other-key")
-	if err := crypto.GenerateKey(otherKey, true); err != nil {
+	if err := store.GenerateKey(otherKey, true); err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
 	opts := Options{ConfigPath: cfgPath, NoLocal: true, KeyPath: otherKey, TolerateMissingKey: true}
@@ -477,7 +477,7 @@ func TestResolveToleranceDoesNotSwallowWrongKey(t *testing.T) {
 func wrongKeyFile(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "wrong-key")
-	if err := crypto.GenerateKey(path, true); err != nil {
+	if err := store.GenerateKey(path, true); err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
 	return path
@@ -572,7 +572,7 @@ func TestRemoteWrongKeyDegrades(t *testing.T) {
 func TestOwnWrongKeyOverRemoteBaseHardFails(t *testing.T) {
 	t.Setenv("ENVER_KEY", "")
 	keyPath := wrongKeyFile(t)
-	key, salt, err := crypto.LoadKey(keyPath)
+	key, salt, err := store.LoadKey(keyPath)
 	if err != nil {
 		t.Fatalf("load key: %v", err)
 	}
@@ -749,7 +749,7 @@ func TestResolveKeyFromCache(t *testing.T) {
 	cachePath := filepath.Join(dir, "key")
 	salt := []byte("0123456789abcdef")
 	key := make([]byte, 32)
-	if err := crypto.WriteKeyCache(cachePath, crypto.NewKeyCache(salt, key)); err != nil {
+	if err := store.WriteKeyCache(cachePath, crypto.NewKeyCache(salt, key)); err != nil {
 		t.Fatalf("write cache: %v", err)
 	}
 	got, gotSalt, err := resolveKey(Options{KeyPath: cachePath})
@@ -768,25 +768,25 @@ func TestKeyAvailable(t *testing.T) {
 	t.Setenv("ENVER_KEY", "")
 	dir := t.TempDir()
 	keyFile := filepath.Join(dir, "key")
-	oldKeyFile := crypto.KeyFilePath
-	crypto.KeyFilePath = func() string { return keyFile }
-	t.Cleanup(func() { crypto.KeyFilePath = oldKeyFile })
+	oldKeyFile := store.KeyPath
+	store.KeyPath = func() string { return keyFile }
+	t.Cleanup(func() { store.KeyPath = oldKeyFile })
 
 	if KeyAvailable(Options{}) {
 		t.Fatal("no key file and no ENVER_KEY must report false")
 	}
-	if err := crypto.GenerateKey(keyFile, true); err != nil {
+	if err := store.GenerateKey(keyFile, true); err != nil {
 		t.Fatal(err)
 	}
 	if !KeyAvailable(Options{}) {
 		t.Fatal("a keygen'd key file must report true")
 	}
-	key, _, err := crypto.LoadKey(keyFile)
+	key, _, err := store.LoadKey(keyFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("ENVER_KEY", crypto.EncodeKey(key))
-	crypto.KeyFilePath = func() string { return filepath.Join(dir, "absent") }
+	store.KeyPath = func() string { return filepath.Join(dir, "absent") }
 	if !KeyAvailable(Options{}) {
 		t.Fatal("ENVER_KEY must report true")
 	}
@@ -801,7 +801,7 @@ func TestResolveKeyOrPromptSkipsSourceWhenKeyResolves(t *testing.T) {
 	cachePath := filepath.Join(dir, "key")
 	salt := []byte("0123456789abcdef")
 	key := make([]byte, 32)
-	if err := crypto.WriteKeyCache(cachePath, crypto.NewKeyCache(salt, key)); err != nil {
+	if err := store.WriteKeyCache(cachePath, crypto.NewKeyCache(salt, key)); err != nil {
 		t.Fatalf("write cache: %v", err)
 	}
 	called := false
@@ -822,9 +822,9 @@ func TestResolveKeyOrPromptSkipsSourceWhenKeyResolves(t *testing.T) {
 
 func TestResolveKeyOrPromptNoSaltErrors(t *testing.T) {
 	t.Setenv("ENVER_KEY", "")
-	oldKeyFile := crypto.KeyFilePath
-	crypto.KeyFilePath = func() string { return filepath.Join(t.TempDir(), "absent") }
-	t.Cleanup(func() { crypto.KeyFilePath = oldKeyFile })
+	oldKeyFile := store.KeyPath
+	store.KeyPath = func() string { return filepath.Join(t.TempDir(), "absent") }
+	t.Cleanup(func() { store.KeyPath = oldKeyFile })
 
 	_, _, err := ResolveKeyOrPrompt(Options{}, func() ([]byte, crypto.Argon2Params, string, error) {
 		return nil, crypto.Argon2Params{}, "", nil
@@ -836,9 +836,9 @@ func TestResolveKeyOrPromptNoSaltErrors(t *testing.T) {
 
 func TestResolveRecovery(t *testing.T) {
 	dir := t.TempDir()
-	oldKeyFile := crypto.KeyFilePath
-	crypto.KeyFilePath = func() string { return filepath.Join(dir, "key") }
-	t.Cleanup(func() { crypto.KeyFilePath = oldKeyFile })
+	oldKeyFile := store.KeyPath
+	store.KeyPath = func() string { return filepath.Join(dir, "key") }
+	t.Cleanup(func() { store.KeyPath = oldKeyFile })
 	t.Setenv("ENVER_KEY", "")
 
 	salt := []byte("0123456789abcdef")
@@ -870,7 +870,7 @@ func TestResolveRecovery(t *testing.T) {
 	if r.Env["API_KEY"] != "secret" {
 		t.Fatalf("decrypted = %q, want secret", r.Env["API_KEY"])
 	}
-	if _, err := os.Stat(crypto.KeyFilePath()); err != nil {
+	if _, err := os.Stat(store.KeyPath()); err != nil {
 		t.Fatalf("cache not written: %v", err)
 	}
 }
@@ -879,9 +879,9 @@ func TestResolveRecovery(t *testing.T) {
 // the user where the derived key was cached, and a failed one says nothing.
 func TestResolveRecoveryNotifiesKeyCache(t *testing.T) {
 	dir := t.TempDir()
-	oldKeyFile := crypto.KeyFilePath
-	crypto.KeyFilePath = func() string { return filepath.Join(dir, "key") }
-	t.Cleanup(func() { crypto.KeyFilePath = oldKeyFile })
+	oldKeyFile := store.KeyPath
+	store.KeyPath = func() string { return filepath.Join(dir, "key") }
+	t.Cleanup(func() { store.KeyPath = oldKeyFile })
 	t.Setenv("ENVER_KEY", "")
 
 	salt := []byte("0123456789abcdef")
@@ -921,9 +921,9 @@ func TestResolveRecoveryNotifiesKeyCache(t *testing.T) {
 
 func TestResolveRecoveryWrongPassphrase(t *testing.T) {
 	dir := t.TempDir()
-	oldKeyFile := crypto.KeyFilePath
-	crypto.KeyFilePath = func() string { return filepath.Join(dir, "key") }
-	t.Cleanup(func() { crypto.KeyFilePath = oldKeyFile })
+	oldKeyFile := store.KeyPath
+	store.KeyPath = func() string { return filepath.Join(dir, "key") }
+	t.Cleanup(func() { store.KeyPath = oldKeyFile })
 	t.Setenv("ENVER_KEY", "")
 
 	salt := []byte("0123456789abcdef")
@@ -948,9 +948,9 @@ func TestResolveRecoveryWrongPassphrase(t *testing.T) {
 
 func TestResolveRecoveryNonInteractive(t *testing.T) {
 	dir := t.TempDir()
-	oldKeyFile := crypto.KeyFilePath
-	crypto.KeyFilePath = func() string { return filepath.Join(dir, "key") }
-	t.Cleanup(func() { crypto.KeyFilePath = oldKeyFile })
+	oldKeyFile := store.KeyPath
+	store.KeyPath = func() string { return filepath.Join(dir, "key") }
+	t.Cleanup(func() { store.KeyPath = oldKeyFile })
 	t.Setenv("ENVER_KEY", "")
 
 	salt := []byte("0123456789abcdef")
@@ -986,9 +986,9 @@ func TestResolveForeignEncFailsLoudly(t *testing.T) {
 
 func TestResolveRecoveryUsesEmbeddedParams(t *testing.T) {
 	dir := t.TempDir()
-	oldKeyFile := crypto.KeyFilePath
-	crypto.KeyFilePath = func() string { return filepath.Join(dir, "key") }
-	t.Cleanup(func() { crypto.KeyFilePath = oldKeyFile })
+	oldKeyFile := store.KeyPath
+	store.KeyPath = func() string { return filepath.Join(dir, "key") }
+	t.Cleanup(func() { store.KeyPath = oldKeyFile })
 	t.Setenv("ENVER_KEY", "")
 
 	salt := make([]byte, crypto.SaltSize)
@@ -1075,9 +1075,9 @@ func TestResolveRecoveryConflictingEras(t *testing.T) {
 	// salt by map order would flip recovery between working and failing per
 	// run, so Resolve must report the conflict instead.
 	dir := t.TempDir()
-	oldKeyFile := crypto.KeyFilePath
-	crypto.KeyFilePath = func() string { return filepath.Join(dir, "key") }
-	t.Cleanup(func() { crypto.KeyFilePath = oldKeyFile })
+	oldKeyFile := store.KeyPath
+	store.KeyPath = func() string { return filepath.Join(dir, "key") }
+	t.Cleanup(func() { store.KeyPath = oldKeyFile })
 	t.Setenv("ENVER_KEY", "")
 
 	saltA := []byte("0123456789abcdef")
@@ -1354,10 +1354,10 @@ func TestChildEnvNoticeWhenKeyStripped(t *testing.T) {
 
 func TestChildEnvForwardMaterializesKeyFileKey(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "key")
-	if err := crypto.GenerateKey(path, false); err != nil {
+	if err := store.GenerateKey(path, false); err != nil {
 		t.Fatal(err)
 	}
-	fileKey, _, err := crypto.LoadKey(path)
+	fileKey, _, err := store.LoadKey(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1390,9 +1390,9 @@ func TestChildEnvForwardMaterializesKeyFileKey(t *testing.T) {
 func TestChildEnvForwardWithoutKeyLeavesNone(t *testing.T) {
 	t.Setenv("ENVER_KEY", "")
 	t.Setenv("ENVER_FORWARD_KEY", "1")
-	restore := crypto.KeyFilePath
-	crypto.KeyFilePath = func() string { return filepath.Join(t.TempDir(), "missing") }
-	t.Cleanup(func() { crypto.KeyFilePath = restore })
+	restore := store.KeyPath
+	store.KeyPath = func() string { return filepath.Join(t.TempDir(), "missing") }
+	t.Cleanup(func() { store.KeyPath = restore })
 	env, notice, err := childEnv(Options{}, map[string]string{"ENVER_INJECTED": "yes"})
 	if err != nil {
 		t.Fatalf("forwarding with no key anywhere must not error: %v", err)

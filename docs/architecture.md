@@ -32,13 +32,13 @@ layers.
 
 | Package | Layer | Notes |
 |---|---|---|
-| `internal/crypto` | core | Still reads and writes the key file itself (being moved out) |
+| `internal/crypto` | core | |
 | `internal/varsubst` | core | |
 | `internal/envname` | core | |
 | `internal/remote/source` | core | |
 | `internal/dotenv` | core | `.env` codec, no I/O; not yet covered by the lint rules |
 | `internal/runner` | adapter | |
-| `internal/store` | adapter | Config and remote paths, the one atomic file writer |
+| `internal/store` | adapter | Config, remote and key paths; the one atomic file writer; key file I/O |
 | `internal/update` | adapter | |
 | `internal/xdg` | adapter | |
 | `internal/config` | mixed | Model, loading, layer merge, YAML editing, and the remotes store; being split into core and adapters |
@@ -62,8 +62,8 @@ layers above; the other rows follow as packages move into place.
 | TUI and output | file store, network fetch, `runner` |
 | `cmd/enver` | — (but no domain logic) |
 
-Existing violations are listed as exclusions marked `debt:` in
-`.golangci.yaml`. New violations fail lint; the list only shrinks.
+Existing violations, when there are any, are listed as exclusions marked
+`debt:` in `.golangci.yaml`. New violations fail lint; the list only shrinks.
 
 ## Principles
 

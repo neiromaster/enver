@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1113,11 +1114,11 @@ func TestEditOverrideResealsInheritedCiphertext(t *testing.T) {
 	saveGlobalFlags(t)
 	t.Setenv("ENVER_KEY", "")
 	keyPath := filepath.Join(dir, "key")
-	if err := crypto.GenerateKey(keyPath, true); err != nil {
+	if err := store.GenerateKey(keyPath, true); err != nil {
 		t.Fatal(err)
 	}
 	globalFlags.keyPath = keyPath
-	key, _, err := crypto.LoadKey(keyPath)
+	key, _, err := store.LoadKey(keyPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1556,7 +1557,7 @@ func TestSecretsEncryptRunsAfterCommit(t *testing.T) {
 	saveGlobalFlags(t)
 	t.Setenv("ENVER_KEY", "")
 	keyPath := filepath.Join(dir, "key")
-	if err := crypto.GenerateKey(keyPath, true); err != nil {
+	if err := store.GenerateKey(keyPath, true); err != nil {
 		t.Fatal(err)
 	}
 	globalFlags.keyPath = keyPath
@@ -1594,7 +1595,7 @@ func TestSecretsEncryptRunsAfterCommit(t *testing.T) {
 	if !crypto.IsEncrypted(got.Env["TOKEN"]) {
 		t.Fatalf("the marked value stayed plaintext: %#v", got.Env)
 	}
-	key, _, err := crypto.LoadKey(keyPath)
+	key, _, err := store.LoadKey(keyPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1617,9 +1618,9 @@ func TestSecretsEncryptWithoutKeyKeepsMarks(t *testing.T) {
 	dir := t.TempDir()
 	saveGlobalFlags(t)
 	t.Setenv("ENVER_KEY", "")
-	prevKeyFile := crypto.KeyFilePath
-	crypto.KeyFilePath = func() string { return filepath.Join(dir, "missing-key") }
-	t.Cleanup(func() { crypto.KeyFilePath = prevKeyFile })
+	prevKeyFile := store.KeyPath
+	store.KeyPath = func() string { return filepath.Join(dir, "missing-key") }
+	t.Cleanup(func() { store.KeyPath = prevKeyFile })
 	prevInteractive := app.Interactive
 	app.Interactive = func() bool { return false }
 	t.Cleanup(func() { app.Interactive = prevInteractive })
@@ -1652,9 +1653,9 @@ func TestSecretsEncryptCancelledPassphraseKeepsMarks(t *testing.T) {
 	dir := t.TempDir()
 	saveGlobalFlags(t)
 	t.Setenv("ENVER_KEY", "")
-	prevKeyFile := crypto.KeyFilePath
-	crypto.KeyFilePath = func() string { return filepath.Join(dir, "missing-key") }
-	t.Cleanup(func() { crypto.KeyFilePath = prevKeyFile })
+	prevKeyFile := store.KeyPath
+	store.KeyPath = func() string { return filepath.Join(dir, "missing-key") }
+	t.Cleanup(func() { store.KeyPath = prevKeyFile })
 	prevInteractive := app.Interactive
 	app.Interactive = func() bool { return true }
 	t.Cleanup(func() { app.Interactive = prevInteractive })
@@ -1920,9 +1921,9 @@ func TestEditCrypterNeedsNoKey(t *testing.T) {
 	dir := t.TempDir()
 	saveGlobalFlags(t)
 	t.Setenv("ENVER_KEY", "")
-	prevKeyFile := crypto.KeyFilePath
-	crypto.KeyFilePath = func() string { return filepath.Join(dir, "missing-key") }
-	t.Cleanup(func() { crypto.KeyFilePath = prevKeyFile })
+	prevKeyFile := store.KeyPath
+	store.KeyPath = func() string { return filepath.Join(dir, "missing-key") }
+	t.Cleanup(func() { store.KeyPath = prevKeyFile })
 	prevInteractive := app.Interactive
 	app.Interactive = func() bool { return false }
 	t.Cleanup(func() { app.Interactive = prevInteractive })

@@ -190,7 +190,7 @@ func TestShowWrongKeyRemote(t *testing.T) {
 	cfgPath := filepath.Join(dir, "config.yaml")
 	writeDoc(t, cfgPath, "remotes:\n  llm:\n    url: https://example.com/enver.yaml\n")
 	keyPath := filepath.Join(dir, "wrong-key")
-	if err := crypto.GenerateKey(keyPath, true); err != nil {
+	if err := store.GenerateKey(keyPath, true); err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
 
