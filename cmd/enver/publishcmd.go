@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"io"
 	"strings"
 
@@ -82,7 +83,7 @@ func runPublishClear(w io.Writer, path string) error {
 	if err != nil {
 		return err
 	}
-	if err := config.WriteFileIfChanged(path, candidate, 0o600); err != nil {
+	if err := store.WriteIfChanged(path, candidate, store.Config); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintln(w, "✓ publish mark cleared")
@@ -111,7 +112,7 @@ func runPublishSet(w io.Writer, path string) error {
 	if verdict.failed {
 		return fmt.Errorf("the file was left unchanged; make sure it is intact and is a valid enver config")
 	}
-	if err := config.WriteFileAtomic(path, candidate, 0o600); err != nil {
+	if err := store.Write(path, candidate, store.Config); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(w, "✓ publish mark set"); err != nil {

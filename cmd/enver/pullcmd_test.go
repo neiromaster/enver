@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"github.com/neiromaster/enver/internal/store"
 	"io"
 	"os"
 	"path/filepath"
@@ -43,9 +44,9 @@ func newPullCmdFixture(t *testing.T) *pullCmdFixture {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	remotes := t.TempDir()
-	prevDir := config.RemotesDir
-	config.RemotesDir = func() string { return remotes }
-	t.Cleanup(func() { config.RemotesDir = prevDir })
+	prevDir := store.RemotesDir
+	store.RemotesDir = func() string { return remotes }
+	t.Cleanup(func() { store.RemotesDir = prevDir })
 
 	globalFlags.configPath = filepath.Join(dir, "config.yaml")
 	globalFlags.noLocal = false
@@ -59,7 +60,7 @@ func newPullCmdFixture(t *testing.T) *pullCmdFixture {
 
 	return &pullCmdFixture{
 		globalPath: globalFlags.configPath,
-		localPath:  config.LocalPath(),
+		localPath:  store.LocalPath(),
 		remotesDir: remotes,
 	}
 }
@@ -150,7 +151,7 @@ func TestPullCmdRegistersRemote(t *testing.T) {
 	if _, ok := pullRemotes(t, f.localPath)["llm"]; ok {
 		t.Fatal("registration must default to the global layer")
 	}
-	if _, err := os.Stat(config.RemoteContentPath("llm")); err != nil {
+	if _, err := os.Stat(store.RemoteContentPath("llm")); err != nil {
 		t.Fatalf("content not stored: %v", err)
 	}
 	if st, ok := config.ReadRemoteState("llm"); !ok || st.Commit != "9f2c1ab" {
@@ -205,7 +206,7 @@ func TestPullCmdRemoveBothLayers(t *testing.T) {
 		if _, ok := pullRemotes(t, f.globalPath)["llm"]; !ok {
 			t.Fatal("the global declaration must survive")
 		}
-		if _, err := os.Stat(config.RemoteContentPath("llm")); err != nil {
+		if _, err := os.Stat(store.RemoteContentPath("llm")); err != nil {
 			t.Fatalf("content must survive a surviving declaration: %v", err)
 		}
 		for _, want := range []string{`remote "llm"`, "global", "https://example.com/global.yaml", "enver pull llm"} {
@@ -231,7 +232,7 @@ func TestPullCmdRemoveBothLayers(t *testing.T) {
 		if _, ok := pullRemotes(t, f.localPath)["llm"]; !ok {
 			t.Fatal("an explicit layer must leave the other layer alone")
 		}
-		if _, err := os.Stat(config.RemoteContentPath("llm")); err != nil {
+		if _, err := os.Stat(store.RemoteContentPath("llm")); err != nil {
 			t.Fatalf("content must survive the remaining local declaration: %v", err)
 		}
 		if !strings.Contains(out, "local") {
@@ -273,10 +274,10 @@ func TestPullCmdRemoveBothLayers(t *testing.T) {
 		if err != nil {
 			t.Fatalf("pull --rm: %v", err)
 		}
-		if _, err := os.Stat(config.RemoteContentPath("llm")); !os.IsNotExist(err) {
+		if _, err := os.Stat(store.RemoteContentPath("llm")); !os.IsNotExist(err) {
 			t.Fatalf("content must be deleted with the last declaration: %v", err)
 		}
-		if _, err := os.Stat(config.RemoteStatePath("llm")); !os.IsNotExist(err) {
+		if _, err := os.Stat(store.RemoteStatePath("llm")); !os.IsNotExist(err) {
 			t.Fatalf("sidecar must be deleted with the content: %v", err)
 		}
 		for _, want := range []string{"llm/ollama", "no longer inherits"} {
@@ -353,10 +354,10 @@ func TestPullCmdRemoveNoLocalSeesTheProjectFile(t *testing.T) {
 	if _, ok := pullRemotes(t, f.localPath)["llm"]; !ok {
 		t.Fatal("the local declaration must survive --no-local")
 	}
-	if _, err := os.Stat(config.RemoteContentPath("llm")); err != nil {
+	if _, err := os.Stat(store.RemoteContentPath("llm")); err != nil {
 		t.Fatalf("content must survive the surviving local declaration: %v", err)
 	}
-	if _, err := os.Stat(config.RemoteStatePath("llm")); err != nil {
+	if _, err := os.Stat(store.RemoteStatePath("llm")); err != nil {
 		t.Fatalf("sidecar must survive the surviving local declaration: %v", err)
 	}
 	if !strings.Contains(out, "local") {
@@ -391,10 +392,10 @@ func TestPullCmdRemoveNoLocalTargetsGlobal(t *testing.T) {
 	if _, ok := pullRemotes(t, f.localPath)["llm"]; !ok {
 		t.Fatal("the project file's declaration is out of view and must survive")
 	}
-	if _, err := os.Stat(config.RemoteContentPath("llm")); err != nil {
+	if _, err := os.Stat(store.RemoteContentPath("llm")); err != nil {
 		t.Fatalf("content must survive a declaration the hidden layer still needs: %v", err)
 	}
-	if _, err := os.Stat(config.RemoteStatePath("llm")); err != nil {
+	if _, err := os.Stat(store.RemoteStatePath("llm")); err != nil {
 		t.Fatalf("sidecar must survive a declaration the hidden layer still needs: %v", err)
 	}
 	if !strings.Contains(out, "still declared in the local") {
@@ -581,7 +582,7 @@ func TestPullCmdFetchFailureKeepsEverything(t *testing.T) {
 	if _, err := runPull(t, "llm"); err == nil || !strings.Contains(err.Error(), "connection reset") {
 		t.Fatalf("err = %v, want the fetch failure", err)
 	}
-	content, err := os.ReadFile(config.RemoteContentPath("llm"))
+	content, err := os.ReadFile(store.RemoteContentPath("llm"))
 	if err != nil || string(content) != pullContent {
 		t.Fatalf("content = %q, %v; want the previous bytes", content, err)
 	}
@@ -724,7 +725,7 @@ func TestPullCmdListsFreshness(t *testing.T) {
 	if after, err := os.ReadFile(f.globalPath); err != nil || !bytes.Equal(after, before) {
 		t.Fatalf("a listing must not rewrite the config: %v", err)
 	}
-	if _, err := os.Stat(config.RemoteContentPath("team")); !os.IsNotExist(err) {
+	if _, err := os.Stat(store.RemoteContentPath("team")); !os.IsNotExist(err) {
 		t.Fatalf("a listing must not fetch: team content = %v", err)
 	}
 }

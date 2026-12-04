@@ -1,6 +1,7 @@
 package config
 
 import (
+	"github.com/neiromaster/enver/internal/store"
 	"slices"
 
 	"github.com/neiromaster/enver/internal/envname"
@@ -235,5 +236,5 @@ func UpsertProfile(path, name string, p Profile, setDefault, forceExtends bool) 
 	if err != nil {
 		return err
 	}
-	return writePath(path, out)
+	return store.Write(path, out, store.Config)
 }

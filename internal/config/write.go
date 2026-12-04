@@ -2,9 +2,9 @@ package config
 
 import (
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -102,7 +102,7 @@ func WriteProfile(path, name string, p Profile, setDefault, clearDefault bool) e
 	if err != nil {
 		return err
 	}
-	return writePath(path, out)
+	return store.Write(path, out, store.Config)
 }
 
 func writeProfileRelations(prof *yaml.Node, p Profile) {
@@ -131,16 +131,6 @@ func writeProfileEnv(prof *yaml.Node, p Profile, keyMarks map[string]bool) {
 			env.Content = append(env.Content, keyNode, valNode)
 		}
 	}
-}
-
-// writePath marshals bytes to path, creating parent dirs (mode 0o755).
-func writePath(path string, out []byte) error {
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
-	}
-	return os.WriteFile(path, out, 0o644)
 }
 
 // WriteRemotes replaces the config file's remotes: section wholesale: records
@@ -176,7 +166,7 @@ func WriteRemotes(path string, remotes map[string]RemoteRecord) error {
 	if err != nil {
 		return err
 	}
-	return WriteFileAtomic(path, out, 0o644)
+	return store.Write(path, out, store.Config)
 }
 
 // ValidateRemotes rejects a record set the pull and load paths could not use,
@@ -272,5 +262,5 @@ func DeleteProfile(path, name string) error {
 	if err != nil {
 		return err
 	}
-	return writePath(path, out)
+	return store.Write(path, out, store.Config)
 }

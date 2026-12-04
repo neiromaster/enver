@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"io"
 	"os"
 	"path/filepath"
@@ -173,9 +174,9 @@ func TestShowWrongKeyRemote(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("ENVER_KEY", "")
-	prevDir := config.RemotesDir
-	config.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
-	t.Cleanup(func() { config.RemotesDir = prevDir })
+	prevDir := store.RemotesDir
+	store.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
+	t.Cleanup(func() { store.RemotesDir = prevDir })
 	savedFormat := showFormat
 	t.Cleanup(func() { showFormat = savedFormat })
 
@@ -237,9 +238,9 @@ func TestShowWrongKeyRemote(t *testing.T) {
 func TestUnpulledRemoteReferenceNamesPull(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
-	prevDir := config.RemotesDir
-	config.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
-	t.Cleanup(func() { config.RemotesDir = prevDir })
+	prevDir := store.RemotesDir
+	store.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
+	t.Cleanup(func() { store.RemotesDir = prevDir })
 	cfgPath := filepath.Join(dir, "config.yaml")
 	writeDoc(t, cfgPath, "remotes:\n  other:\n    url: https://example.com/other.yaml\n")
 	// The fixture declares an unpulled record on purpose; keep its load advisory

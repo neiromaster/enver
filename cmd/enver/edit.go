@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"slices"
@@ -804,7 +805,7 @@ func doEdit(cmd *cobra.Command, args []string) error {
 	}
 	pickerCfg := cfg
 	if globalFlags.global {
-		pickerCfg, err = config.LoadFile(config.GlobalPath(globalFlags.configPath))
+		pickerCfg, err = config.LoadFile(store.GlobalPath(globalFlags.configPath))
 		if err != nil {
 			return err
 		}

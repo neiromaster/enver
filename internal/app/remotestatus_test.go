@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"strings"
@@ -106,7 +107,7 @@ func TestRemoteStatusesReadOnly(t *testing.T) {
 	snapshot := func(t *testing.T) map[string]string {
 		t.Helper()
 		out := map[string]string{}
-		paths := []string{f.globalPath, f.localPath, config.RemoteContentPath("llm"), config.RemoteStatePath("llm")}
+		paths := []string{f.globalPath, f.localPath, store.RemoteContentPath("llm"), store.RemoteStatePath("llm")}
 		entries, err := os.ReadDir(f.remotesDir)
 		if err != nil {
 			t.Fatal(err)

@@ -41,6 +41,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"io"
 	"os"
 	"path/filepath"
@@ -215,8 +216,8 @@ func applyFile() error {
 	if info, err := os.Stat(en); err == nil && !info.IsDir() {
 		return fmt.Errorf("%s exists but is not a directory, so no content can be stored beside %s", en, abs)
 	}
-	store := config.FileStoreDir(abs)
-	config.RemotesDir = func() string { return store }
+	storeDir := store.FileStoreDir(abs)
+	store.RemotesDir = func() string { return storeDir }
 	return nil
 }
 
@@ -288,9 +289,9 @@ func writeTarget() string {
 		return globalFlags.file
 	}
 	if globalFlags.global {
-		return config.GlobalPath(globalFlags.configPath)
+		return store.GlobalPath(globalFlags.configPath)
 	}
-	return config.LocalPath()
+	return store.LocalPath()
 }
 
 // targetLayer names the config layer the write target is: config.LayerFile
@@ -351,7 +352,7 @@ func underLayers(merged config.Config) ([]config.Layer, error) {
 	}
 	under := make([]config.Layer, 0, len(remotes)+1)
 	if globalFlags.file == "" && !globalFlags.global {
-		global, err := config.LoadFile(config.GlobalPath(globalFlags.configPath))
+		global, err := config.LoadFile(store.GlobalPath(globalFlags.configPath))
 		if err != nil {
 			return nil, err
 		}
@@ -404,7 +405,7 @@ func requireWriteTargetProfile(profile, verb string) (string, error) {
 // extend a global one), global-only under --global.
 func pickerConfig(merged config.Config) (config.Config, error) {
 	if globalFlags.global {
-		return config.LoadFile(config.GlobalPath(globalFlags.configPath))
+		return config.LoadFile(store.GlobalPath(globalFlags.configPath))
 	}
 	return merged, nil
 }
@@ -415,9 +416,9 @@ func pickerConfig(merged config.Config) (config.Config, error) {
 // there is no other user layer to point at, so only the remote hint remains.
 func notFoundInTarget(name, target, verb string) error {
 	if globalFlags.file == "" {
-		other := config.LocalPath()
+		other := store.LocalPath()
 		if target == other {
-			other = config.GlobalPath(globalFlags.configPath)
+			other = store.GlobalPath(globalFlags.configPath)
 		}
 		if c, err := config.LoadFile(other); err == nil {
 			if _, ok := c.Profiles[name]; ok {
@@ -495,9 +496,9 @@ func completionTarget(cmd *cobra.Command) (config.Config, error) {
 	g, _ := cmd.Flags().GetBool("global")
 	cfgPath, _ := cmd.Flags().GetString("config")
 	if g {
-		return config.LoadFile(config.GlobalPath(cfgPath))
+		return config.LoadFile(store.GlobalPath(cfgPath))
 	}
-	return config.LoadFile(config.LocalPath())
+	return config.LoadFile(store.LocalPath())
 }
 
 // osArgs is the seam completion tests use to fake the raw __complete line.

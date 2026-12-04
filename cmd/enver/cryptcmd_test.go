@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -67,7 +68,7 @@ func TestEncryptWithoutKeyNamesWhatItBlocked(t *testing.T) {
 	app.Interactive = func() bool { return false }
 	t.Cleanup(func() { app.Interactive = prevInteractive })
 
-	writeDoc(t, config.LocalPath(), fmt.Sprintf(
+	writeDoc(t, store.LocalPath(), fmt.Sprintf(
 		"profiles:\n  work:\n    env:\n      TOKEN: %s\n      OTHER: %s\n  extra:\n    env:\n      HIDDEN: %s\n",
 		ciphertextV3(t, "a"), ciphertextV3(t, "b"), ciphertextV3(t, "c")))
 
@@ -97,11 +98,11 @@ func TestKeygenRandomIgnoresBrokenConfigs(t *testing.T) {
 	keygenRandom = true
 	t.Cleanup(func() { keygenRandom = prev })
 
-	global := config.GlobalPath(globalFlags.configPath)
+	global := store.GlobalPath(globalFlags.configPath)
 	if err := os.WriteFile(global, []byte("profiles:\n  p:\n    env:\n      TOKEN: enc:v2:YWJj\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(config.LocalPath(), []byte("[1, 2"), 0o644); err != nil {
+	if err := os.WriteFile(store.LocalPath(), []byte("[1, 2"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -132,7 +133,7 @@ func TestKeygenForceRejectsForeignEnc(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = keygenCmd.Flags().Set("force", "false") })
 
-	global := config.GlobalPath(globalFlags.configPath)
+	global := store.GlobalPath(globalFlags.configPath)
 	cfgContent := "profiles:\n  p:\n    env:\n      TOKEN: enc:v2:YWJj\n"
 	if err := os.WriteFile(global, []byte(cfgContent), 0o644); err != nil {
 		t.Fatal(err)
@@ -163,7 +164,7 @@ func TestKeygenForceRejectsCorruptConfig(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = keygenCmd.Flags().Set("force", "false") })
 
-	global := config.GlobalPath(globalFlags.configPath)
+	global := store.GlobalPath(globalFlags.configPath)
 	if err := os.WriteFile(global, []byte("profiles: [\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +194,7 @@ func TestKeygenReusesParamsFromConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	global := config.GlobalPath(globalFlags.configPath)
+	global := store.GlobalPath(globalFlags.configPath)
 	cfgContent := "profiles:\n  p:\n    env:\n      TOKEN: " + enc + "\n"
 	if err := os.WriteFile(global, []byte(cfgContent), 0o644); err != nil {
 		t.Fatal(err)
@@ -254,7 +255,7 @@ func TestKeygenVerifiesPassphraseAgainstConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	global := config.GlobalPath(globalFlags.configPath)
+	global := store.GlobalPath(globalFlags.configPath)
 	if err := os.WriteFile(global, []byte("profiles:\n  p:\n    env:\n      TOKEN: "+enc+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +311,7 @@ func TestKeygenDeclinedConfirmAbortsCleanly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(config.GlobalPath(globalFlags.configPath), []byte("profiles:\n  p:\n    env:\n      TOKEN: "+enc+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(store.GlobalPath(globalFlags.configPath), []byte("profiles:\n  p:\n    env:\n      TOKEN: "+enc+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := crypto.GenerateKey(globalFlags.keyPath, true); err != nil {
@@ -377,7 +378,7 @@ func TestKeygenForceMatchingPassphraseSkipsStrandingConfirm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	global := config.GlobalPath(globalFlags.configPath)
+	global := store.GlobalPath(globalFlags.configPath)
 	if err := os.WriteFile(global, []byte("profiles:\n  p:\n    env:\n      TOKEN: "+enc+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +431,7 @@ func TestKeygenForceWrongPassphraseConfirmsStranding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(config.GlobalPath(globalFlags.configPath), []byte("profiles:\n  p:\n    env:\n      TOKEN: "+enc+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(store.GlobalPath(globalFlags.configPath), []byte("profiles:\n  p:\n    env:\n      TOKEN: "+enc+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := crypto.GenerateKey(globalFlags.keyPath, true); err != nil {

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"path/filepath"
@@ -48,22 +49,22 @@ remotes:
 
 // sealRoundTrip loads source beside a store, seals it, and loads the sealed
 // file the way every read command would.
-func sealRoundTrip(t *testing.T, source string, store map[string]string) (Config, Config) {
+func sealRoundTrip(t *testing.T, source string, storeFiles map[string]string) (Config, Config) {
 	t.Helper()
 	dir := t.TempDir()
 	src := filepath.Join(dir, "team.yaml")
 	if err := os.WriteFile(src, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	storeDir := FileStoreDir(src)
-	old := RemotesDir
-	RemotesDir = func() string { return storeDir }
-	t.Cleanup(func() { RemotesDir = old })
-	for name, body := range store {
-		if err := os.MkdirAll(filepath.Dir(RemoteContentPath(name)), 0o700); err != nil {
+	storeDir := store.FileStoreDir(src)
+	old := store.RemotesDir
+	store.RemotesDir = func() string { return storeDir }
+	t.Cleanup(func() { store.RemotesDir = old })
+	for name, body := range storeFiles {
+		if err := os.MkdirAll(filepath.Dir(store.RemoteContentPath(name)), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(RemoteContentPath(name), []byte(body), 0o600); err != nil {
+		if err := os.WriteFile(store.RemoteContentPath(name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

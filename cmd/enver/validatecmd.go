@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"io"
 	"io/fs"
 	"os"
@@ -86,13 +87,18 @@ func validateMerged(w io.Writer) error {
 		return err
 	}
 	// Isolated-global catches a global profile extending a local-only name.
-	globalIssues, err := config.ValidateGlobal(config.GlobalPath(globalFlags.configPath))
+	globalIssues, err := config.ValidateGlobal(store.GlobalPath(globalFlags.configPath))
 	if err != nil {
 		return err
 	}
-	issues := dedupIssues(append(
+	accessIssues, err := fileAccessIssues()
+	if err != nil {
+		return err
+	}
+	issues := dedupIssues(slices.Concat(
 		config.Validate(cfg),
-		globalIssues...,
+		globalIssues,
+		accessIssues,
 	))
 	hasErr, hasWarn := false, false
 	for _, is := range issues {
@@ -124,6 +130,25 @@ func validateMerged(w io.Writer) error {
 		return errors.New("config has warnings treated as errors (--strict)")
 	}
 	return nil
+}
+
+// fileAccessIssues checks the global and local files the merged view reads
+// for plaintext secrets others can read. Each file is judged by what it
+// declares itself, not by what it inherits.
+func fileAccessIssues() ([]config.Issue, error) {
+	files := []struct{ path, label string }{{store.GlobalPath(globalFlags.configPath), "global"}}
+	if !globalFlags.noLocal {
+		files = append(files, struct{ path, label string }{store.LocalPath(), "local"})
+	}
+	var issues []config.Issue
+	for _, f := range files {
+		cfg, err := config.LoadFile(f.path)
+		if err != nil {
+			return nil, err
+		}
+		issues = append(issues, config.ValidateFileAccess(f.path, f.label, cfg)...)
+	}
+	return issues, nil
 }
 
 // fileVerdict is one named file's full outcome: the lines to print for it, and
@@ -200,6 +225,9 @@ func checkFileVerdict(path string, data []byte, strict bool) fileVerdict {
 		}
 		for _, is := range config.ValidateOwn(cfg) {
 			emit(config.SeverityWarning, is.String())
+		}
+		for _, is := range config.ValidateFileAccess(path, "", cfg) {
+			emit(is.Severity, is.String())
 		}
 		// A default governs the commands that fall back to it, so only a local
 		// config is judged by it: Project drops a remote's default, so a publish

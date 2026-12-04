@@ -3,14 +3,13 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
-
-	"github.com/neiromaster/enver/internal/config"
 )
 
 // writeDoc drops a YAML document at path for a dispatch test.
@@ -143,7 +142,7 @@ func TestUnsetLayersShowMatrix(t *testing.T) {
 			globalPath := filepath.Join(dir, "global.yaml")
 			writeDoc(t, globalPath, tc.global)
 			if tc.local != "" {
-				writeDoc(t, filepath.Join(dir, config.LocalFilename), tc.local)
+				writeDoc(t, filepath.Join(dir, store.LocalFilename), tc.local)
 			}
 			out, err := runCommand(t, "--config", globalPath, "--chdir", dir, "show", tc.profile)
 			if err != nil {

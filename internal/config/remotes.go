@@ -1,8 +1,8 @@
 package config
 
 import (
-	"bytes"
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"path/filepath"
@@ -13,7 +13,6 @@ import (
 	"unicode"
 
 	"github.com/neiromaster/enver/internal/remote/source"
-	"github.com/neiromaster/enver/internal/xdg"
 	"gopkg.in/yaml.v3"
 )
 
@@ -104,37 +103,6 @@ type RemoteState struct {
 	PulledAt time.Time `yaml:"pulled-at"`
 }
 
-// RemotesDir is the directory holding a remote's pristine content and its state
-// sidecar, one <name>.yaml and one <name>.meta per record, where a record name
-// may be a slash path whose segments become nested directories. A var so tests
-// and callers embedding enver can redirect it.
-var RemotesDir = func() string {
-	return filepath.Join(xdg.ConfigHome(), "enver", "remotes")
-}
-
-// RemoteContentPath is the file holding name's pristine pulled content. A path
-// name becomes a directory chain, so the record ollama/claude mirrors to
-// remotes/ollama/claude.yaml.
-func RemoteContentPath(name string) string {
-	return filepath.Join(RemotesDir(), filepath.FromSlash(name)) + ".yaml"
-}
-
-// RemoteStatePath is the sidecar recording what name's content was fetched from.
-// Callers that need to inspect or remove the file use this rather than build the
-// name themselves, so the layout stays in one place.
-func RemoteStatePath(name string) string {
-	return filepath.Join(RemotesDir(), filepath.FromSlash(name)) + ".meta"
-}
-
-// FileStoreDir is where the stored content of the records a standalone config
-// declares lives: next to the file, under .enver, named after the file, so a
-// file checked into a repo carries its own remote store instead of writing into
-// the user's machine-wide one, and two files in one directory keep their stores
-// apart. Callers point RemotesDir here before a standalone load or pull.
-func FileStoreDir(file string) string {
-	return filepath.Join(filepath.Dir(file), ".enver", filepath.Base(file))
-}
-
 // HintFlags holds the flag text every command-line hint carries after
 // `enver <verb>`: whichever of the --chdir, --config and --file flags is set,
 // and empty when none is. The CLI sets it once per process, so a hint suggests
@@ -171,7 +139,7 @@ func ReadRemoteState(name string) (RemoteState, bool) {
 	if !ValidRecordPath(name) {
 		return RemoteState{}, false
 	}
-	data, err := os.ReadFile(RemoteStatePath(name))
+	data, err := os.ReadFile(store.RemoteStatePath(name))
 	if err != nil {
 		return RemoteState{}, false
 	}
@@ -197,7 +165,7 @@ func WriteRemoteState(name string, st RemoteState) error {
 	if err != nil {
 		return fmt.Errorf("remote %q: encode state: %w", name, err)
 	}
-	if err := WriteFileAtomic(RemoteStatePath(name), data, 0o600); err != nil {
+	if err := store.Write(store.RemoteStatePath(name), data, store.Config); err != nil {
 		return fmt.Errorf("remote %q: write state: %w", name, err)
 	}
 	return nil
@@ -211,7 +179,7 @@ func WriteRemoteContent(name string, data []byte) error {
 	if !ValidRecordPath(name) {
 		return fmt.Errorf("remote %q: not a valid record path", name)
 	}
-	if err := WriteFileAtomic(RemoteContentPath(name), data, 0o600); err != nil {
+	if err := store.Write(store.RemoteContentPath(name), data, store.Config); err != nil {
 		return fmt.Errorf("remote %q: write content: %w", name, err)
 	}
 	return nil
@@ -224,10 +192,10 @@ func WriteRemoteContent(name string, data []byte) error {
 // the call reports that no content is left, which is what a pull dropping a
 // record's last declaration wants.
 func RemoveRemoteContent(name string) error {
-	if err := removeRemoteFile(name, RemoteContentPath(name), "content"); err != nil {
+	if err := removeRemoteFile(name, store.RemoteContentPath(name), "content"); err != nil {
 		return err
 	}
-	dir := filepath.Join(RemotesDir(), filepath.FromSlash(name))
+	dir := filepath.Join(store.RemotesDir(), filepath.FromSlash(name))
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("remote %q: remove content directory: %w", name, err)
 	}
@@ -237,7 +205,7 @@ func RemoveRemoteContent(name string) error {
 // RemoveRemoteState deletes name's state sidecar, with the same absent-is-done
 // contract as RemoveRemoteContent.
 func RemoveRemoteState(name string) error {
-	return removeRemoteFile(name, RemoteStatePath(name), "state")
+	return removeRemoteFile(name, store.RemoteStatePath(name), "state")
 }
 
 // removeRemoteFile deletes one of name's remote files, treating an already
@@ -251,51 +219,6 @@ func removeRemoteFile(name, path, kind string) error {
 		return fmt.Errorf("remote %q: remove %s: %w", name, kind, err)
 	}
 	return nil
-}
-
-// WriteFileAtomic replaces path with data through a temp file in the same
-// directory, so a reader sees either the old bytes or the new ones. A file that
-// already exists keeps its mode: replacing content must never widen or narrow
-// permission a user chose for it. A new file gets perm. The remote writers and
-// WriteRemotes go through it; seal is the second writer of a config file.
-func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	if fi, err := os.Stat(path); err == nil {
-		perm = fi.Mode().Perm()
-	}
-	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp.Name(), perm); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
-}
-
-// WriteFileIfChanged is WriteFileAtomic for an edit that may change nothing: a
-// candidate equal to the bytes already on disk leaves the file, and its
-// modtime, alone. A missing file is written as WriteFileAtomic would.
-func WriteFileIfChanged(path string, data []byte, perm os.FileMode) error {
-	current, err := os.ReadFile(path)
-	switch {
-	case err == nil && bytes.Equal(current, data):
-		return nil
-	case err != nil && !os.IsNotExist(err):
-		return err
-	}
-	return WriteFileAtomic(path, data, perm)
 }
 
 // RemoteLayer is the provenance label the content of remote name carries. It
@@ -430,9 +353,9 @@ func RemoteLayers(records map[string]RemoteRecord) ([]Layer, []string, error) {
 	var warnings []string
 	owner := map[string]string{}
 	read := func(path string) ([]byte, bool) {
-		data, err := os.ReadFile(RemoteContentPath(path))
+		data, err := os.ReadFile(store.RemoteContentPath(path))
 		if err != nil {
-			if _, statErr := os.Stat(RemoteContentPath(path)); statErr != nil {
+			if _, statErr := os.Stat(store.RemoteContentPath(path)); statErr != nil {
 				return nil, false
 			}
 			warnings = append(warnings, fmt.Sprintf("remote %q: stored content cannot be read (%v), so none of its profiles are loaded; fix its permissions or run `%s` to re-fetch it", path, err, PullCommand(path)))
@@ -486,7 +409,7 @@ func walkRecords(records map[string]RemoteRecord, visit func(path string, presen
 			return
 		}
 		visited[path] = true
-		data, err := os.ReadFile(RemoteContentPath(path))
+		data, err := os.ReadFile(store.RemoteContentPath(path))
 		if err != nil {
 			visit(path, false)
 			return
@@ -545,11 +468,11 @@ func orphanWarnings(records map[string]RemoteRecord) []string {
 	reachable := reachableRecords(records)
 	reported := map[string]bool{}
 	var out []string
-	_ = filepath.Walk(RemotesDir(), func(path string, info os.FileInfo, err error) error {
+	_ = filepath.Walk(store.RemotesDir(), func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return nil
 		}
-		rel, err := filepath.Rel(RemotesDir(), path)
+		rel, err := filepath.Rel(store.RemotesDir(), path)
 		if err != nil {
 			return nil
 		}
@@ -789,14 +712,14 @@ func remoteWarnings(records map[string]RemoteRecord) []string {
 // needs the file itself, and unreadable or unparseable content ends the walk
 // there, where the read seam and composition report the file.
 func divergenceWarnings(path string, rec RemoteRecord, pullTarget string) []string {
-	if _, err := os.Stat(RemoteContentPath(path)); err != nil {
+	if _, err := os.Stat(store.RemoteContentPath(path)); err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
 		return []string{fmt.Sprintf("remote %q: stored content cannot be inspected (%v); run `%s` to re-fetch it", path, err, PullCommand(pullTarget))}
 	}
 	out := stateDivergenceWarning(path, rec, pullTarget)
-	data, err := os.ReadFile(RemoteContentPath(path))
+	data, err := os.ReadFile(store.RemoteContentPath(path))
 	if err != nil {
 		return out
 	}

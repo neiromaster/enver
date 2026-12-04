@@ -7,6 +7,12 @@ Global config lives at `$XDG_CONFIG_HOME/enver/config.yaml`
 (default `~/.config/enver/config.yaml`). See
 [`config.example.yaml`](../config.example.yaml) for a commented skeleton.
 
+enver writes every file atomically (a temp file renamed into place) and
+creates new config files with mode `0600` and new directories with `0700`,
+since a config may hold plaintext secrets. Rewriting an existing file keeps
+its mode, and a symlinked config is written at its target. `enver validate`
+warns when a file other users can read holds `~`-marked values in plaintext.
+
 ```yaml
 default: anth
 

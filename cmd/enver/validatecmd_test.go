@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"slices"
@@ -180,7 +181,7 @@ func TestValidateMergedStrictFailsOnWarning(t *testing.T) {
 	chdirTemp(t)
 	saveGlobalFlags(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	if err := os.WriteFile(config.LocalPath(), []byte("profiles:\n  e:\n"), 0o600); err != nil {
+	if err := os.WriteFile(store.LocalPath(), []byte("profiles:\n  e:\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	validateStrict = true

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,7 +48,7 @@ func TestNotFoundInTarget(t *testing.T) {
 	}
 
 	global := filepath.Join(dir, "global.yaml")
-	local := config.LocalPath()
+	local := store.LocalPath()
 	if err := config.UpsertProfile(global, "dev", config.Profile{Env: map[string]string{"A": "1"}}, false, false); err != nil {
 		t.Fatal(err)
 	}

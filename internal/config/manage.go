@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 
 	"gopkg.in/yaml.v3"
 )
@@ -61,7 +62,7 @@ func RenameProfile(path, old, new string) error {
 	if err != nil {
 		return err
 	}
-	return writePath(path, out)
+	return store.Write(path, out, store.Config)
 }
 
 // SetDefault sets the top-level default to name.
@@ -89,5 +90,5 @@ func setOrClearDefault(path string, name *string) error {
 	if err != nil {
 		return err
 	}
-	return writePath(path, out)
+	return store.Write(path, out, store.Config)
 }

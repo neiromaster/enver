@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/neiromaster/enver/internal/store"
 	"io"
 	"os"
 	"path/filepath"
@@ -607,15 +608,15 @@ func TestPromptProfileNameAbortsOnReadFailure(t *testing.T) {
 
 // remoteWriteFixture lands a pulled remote's content together with a global file
 // declaring its record, and returns the merged view a writer answers against. The
-// cwd is the fixture's directory, so the local layer is config.LocalPath() and the
+// cwd is the fixture's directory, so the local layer is store.LocalPath() and the
 // remote's content sits where a re-pull would look for it.
 func remoteWriteFixture(t *testing.T, content string) (cfgPath string, merged config.Config) {
 	t.Helper()
 	dir := chdirTemp(t)
 	saveGlobalFlags(t)
-	prevDir := config.RemotesDir
-	config.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
-	t.Cleanup(func() { config.RemotesDir = prevDir })
+	prevDir := store.RemotesDir
+	store.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
+	t.Cleanup(func() { store.RemotesDir = prevDir })
 
 	if err := config.WriteRemoteContent("llm", []byte(content)); err != nil {
 		t.Fatalf("write remote content: %v", err)
@@ -654,7 +655,7 @@ func TestAddBootstrapOverRemote(t *testing.T) {
 	if !config.IsRemoteLayer(merged.ProfileLayer[name]) {
 		t.Fatalf("fixture premise: %q must be remote-provided, layer = %q", name, merged.ProfileLayer[name])
 	}
-	target := config.LocalPath()
+	target := store.LocalPath()
 	targetCfg, err := config.LoadFile(target)
 	if err != nil {
 		t.Fatal(err)
@@ -700,7 +701,7 @@ func TestAddBootstrapOverRemote(t *testing.T) {
 		t.Fatalf("the summary must say the copy patches remote content:\n%s", sum)
 	}
 
-	pulled, err := os.ReadFile(config.RemoteContentPath("llm"))
+	pulled, err := os.ReadFile(store.RemoteContentPath("llm"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -779,9 +780,9 @@ func remoteLocalOnlyFixture(t *testing.T) (globalPath string, merged config.Conf
 	t.Helper()
 	dir := chdirTemp(t)
 	saveGlobalFlags(t)
-	prevDir := config.RemotesDir
-	config.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
-	t.Cleanup(func() { config.RemotesDir = prevDir })
+	prevDir := store.RemotesDir
+	store.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
+	t.Cleanup(func() { store.RemotesDir = prevDir })
 
 	if err := config.WriteRemoteContent("llm", []byte("profiles:\n  ollama:\n    env:\n      MODEL: llama\n")); err != nil {
 		t.Fatalf("write remote content: %v", err)
@@ -790,7 +791,7 @@ func remoteLocalOnlyFixture(t *testing.T) (globalPath string, merged config.Conf
 		t.Fatalf("write remote state: %v", err)
 	}
 	record := "remotes:\n  llm:\n    url: https://example.com/enver.yaml\n"
-	if err := os.WriteFile(config.LocalPath(), []byte(record), 0o600); err != nil {
+	if err := os.WriteFile(store.LocalPath(), []byte(record), 0o600); err != nil {
 		t.Fatalf("write local config: %v", err)
 	}
 	globalPath = filepath.Join(dir, "global.yaml")
@@ -857,7 +858,7 @@ func TestAddPlacementRefusesGlobalInvisibleRecord(t *testing.T) {
 // nothing provides.
 func TestAddReportRemoteNamesTheRemoteUnderACopy(t *testing.T) {
 	_, merged := remoteWriteFixture(t, "profiles:\n  ollama:\n    env:\n      MODEL: glm\n")
-	target := config.LocalPath()
+	target := store.LocalPath()
 	targetCfg, err := config.LoadFile(target)
 	if err != nil {
 		t.Fatal(err)

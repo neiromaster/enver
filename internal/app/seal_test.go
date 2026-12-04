@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,9 +28,9 @@ func newSealFixture(t *testing.T, source string) *sealFixture {
 	if err := os.WriteFile(source0, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	old := config.RemotesDir
-	config.RemotesDir = func() string { return config.FileStoreDir(source0) }
-	t.Cleanup(func() { config.RemotesDir = old })
+	old := store.RemotesDir
+	store.RemotesDir = func() string { return store.FileStoreDir(source0) }
+	t.Cleanup(func() { store.RemotesDir = old })
 	oldFlags := config.HintFlags
 	config.HintFlags = "--file team.yaml"
 	t.Cleanup(func() { config.HintFlags = oldFlags })

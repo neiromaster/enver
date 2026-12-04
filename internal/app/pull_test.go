@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,9 +40,9 @@ func newPullFixture(t *testing.T) *pullFixture {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	remotes := t.TempDir()
-	prev := config.RemotesDir
-	config.RemotesDir = func() string { return remotes }
-	t.Cleanup(func() { config.RemotesDir = prev })
+	prev := store.RemotesDir
+	store.RemotesDir = func() string { return remotes }
+	t.Cleanup(func() { store.RemotesDir = prev })
 
 	proj := t.TempDir()
 	wd, err := os.Getwd()
@@ -60,7 +61,7 @@ func newPullFixture(t *testing.T) *pullFixture {
 	}
 	return &pullFixture{
 		globalPath: filepath.Join(xdg, "enver", "config.yaml"),
-		localPath:  filepath.Join(proj, config.LocalFilename),
+		localPath:  filepath.Join(proj, store.LocalFilename),
 		remotesDir: remotes,
 	}
 }
@@ -162,7 +163,7 @@ func TestPullRegistersAndFetches(t *testing.T) {
 			t.Fatalf("record = %+v, want url github:someone/llm-profiles, ref v2, prefixed", rec)
 		}
 
-		content, ok := readOrMissing(t, config.RemoteContentPath("llm"))
+		content, ok := readOrMissing(t, store.RemoteContentPath("llm"))
 		if !ok {
 			t.Fatal("content file not written")
 		}
@@ -485,7 +486,7 @@ func TestPullRepointTakeoverConfirm(t *testing.T) {
 	// way.
 	t.Run("mode change prompts like a re-point", func(t *testing.T) {
 		f := setup(t)
-		before, _ := readOrMissing(t, config.RemoteContentPath("llm"))
+		before, _ := readOrMissing(t, store.RemoteContentPath("llm"))
 		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
 			return []byte("profiles:\n  ollama:\n    env:\n      OLLAMA_HOST: http://localhost:11434\n"), "", nil
 		})
@@ -511,7 +512,7 @@ func TestPullRepointTakeoverConfirm(t *testing.T) {
 		if !strings.Contains(summary, "pull mode changed from prefixed names to bare names") {
 			t.Errorf("summary misses the mode change:\n%s", summary)
 		}
-		if after, _ := readOrMissing(t, config.RemoteContentPath("llm")); after == before {
+		if after, _ := readOrMissing(t, store.RemoteContentPath("llm")); after == before {
 			t.Fatal("the accepted mode change must store the fetched content")
 		}
 		if rec := f.remotes(t, f.globalPath)["llm"]; !rec.NoPrefix {
@@ -659,7 +660,7 @@ func TestPullGateFailureAtomic(t *testing.T) {
 	snapshot := func(t *testing.T, f *pullFixture) [3]string {
 		t.Helper()
 		var out [3]string
-		for i, path := range []string{f.globalPath, config.RemoteContentPath("llm"), config.RemoteStatePath("llm")} {
+		for i, path := range []string{f.globalPath, store.RemoteContentPath("llm"), store.RemoteStatePath("llm")} {
 			data, ok := readOrMissing(t, path)
 			if !ok {
 				data = "\x00missing"
@@ -732,7 +733,7 @@ func TestPullRemoveScopesContent(t *testing.T) {
 		if _, ok := f.remotes(t, f.globalPath)["llm"]; !ok {
 			t.Fatal("the surviving global declaration must stay")
 		}
-		if _, ok := readOrMissing(t, config.RemoteContentPath("llm")); !ok {
+		if _, ok := readOrMissing(t, store.RemoteContentPath("llm")); !ok {
 			t.Fatal("content must survive while a visible layer declares the record")
 		}
 		for _, want := range []string{`remote "llm"`, "local", "still declared in the global config", "https://example.com/global.yaml", "enver pull llm"} {
@@ -764,7 +765,7 @@ func TestPullRemoveScopesContent(t *testing.T) {
 		if _, ok := f.remotes(t, f.localPath)["llm"]; !ok {
 			t.Fatal("an explicit layer must not touch the other one")
 		}
-		if _, ok := readOrMissing(t, config.RemoteContentPath("llm")); !ok {
+		if _, ok := readOrMissing(t, store.RemoteContentPath("llm")); !ok {
 			t.Fatal("content must survive while the local layer still declares the record")
 		}
 	})
@@ -788,10 +789,10 @@ func TestPullRemoveScopesContent(t *testing.T) {
 		if len(f.remotes(t, f.globalPath)) != 0 {
 			t.Fatal("the last declaration must be removed")
 		}
-		if _, ok := readOrMissing(t, config.RemoteContentPath("llm")); ok {
+		if _, ok := readOrMissing(t, store.RemoteContentPath("llm")); ok {
 			t.Fatal("content must be deleted with the last declaration")
 		}
-		if _, ok := readOrMissing(t, config.RemoteStatePath("llm")); ok {
+		if _, ok := readOrMissing(t, store.RemoteStatePath("llm")); ok {
 			t.Fatal("sidecar must be deleted with the last declaration")
 		}
 		for _, want := range []string{"llm/ollama", "no longer inherits", `remote "llm"`} {
@@ -1014,10 +1015,10 @@ func TestPullRejectsUnusableRecordNames(t *testing.T) {
 		if after, _ := readOrMissing(t, f.globalPath); after != beforeConfig {
 			t.Fatal("the target config must be unchanged")
 		}
-		if _, ok := readOrMissing(t, config.RemoteContentPath("llm")); ok {
+		if _, ok := readOrMissing(t, store.RemoteContentPath("llm")); ok {
 			t.Fatal("no content may be stored for a record that was never registered")
 		}
-		if _, ok := readOrMissing(t, config.RemoteStatePath("llm")); ok {
+		if _, ok := readOrMissing(t, store.RemoteStatePath("llm")); ok {
 			t.Fatal("no sidecar may be stored for a record that was never registered")
 		}
 	})
@@ -1044,7 +1045,7 @@ func TestPullRefusesOtherRecordTarget(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "outside this file") || !strings.Contains(err.Error(), `"other/base"`) {
 		t.Fatalf("err = %v, want a refusal naming the out-of-namespace target", err)
 	}
-	if _, ok := readOrMissing(t, config.RemoteContentPath("svc")); ok {
+	if _, ok := readOrMissing(t, store.RemoteContentPath("svc")); ok {
 		t.Fatal("a refused pull must not store content")
 	}
 	if _, ok := f.remotes(t, f.globalPath)["svc"]; ok {
@@ -1071,7 +1072,7 @@ func TestPullReplacesStoredContentWhole(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PullUpdate: %v", err)
 	}
-	content, ok := readOrMissing(t, config.RemoteContentPath("llm"))
+	content, ok := readOrMissing(t, store.RemoteContentPath("llm"))
 	if !ok || content != goodRemoteContent {
 		t.Fatalf("content = %q, want the fetched bytes verbatim", content)
 	}
@@ -1385,7 +1386,7 @@ func TestPullFetchesNestedTree(t *testing.T) {
 		"ollama":        nestedOllamaContent,
 		"ollama/claude": nestedClaudeContent,
 	} {
-		content, ok := readOrMissing(t, config.RemoteContentPath(path))
+		content, ok := readOrMissing(t, store.RemoteContentPath(path))
 		if !ok || content != want {
 			t.Fatalf("content for %s = %q ok=%v, want the fetched bytes verbatim", path, content, ok)
 		}
@@ -1448,12 +1449,12 @@ func TestPullAsRenamesSubtree(t *testing.T) {
 		"my-ollama":        nestedOllamaContent,
 		"my-ollama/claude": nestedClaudeContent,
 	} {
-		content, ok := readOrMissing(t, config.RemoteContentPath(path))
+		content, ok := readOrMissing(t, store.RemoteContentPath(path))
 		if !ok || content != want {
 			t.Fatalf("content for %s = %q ok=%v, want the served bytes unchanged", path, content, ok)
 		}
 	}
-	if _, ok := readOrMissing(t, config.RemoteContentPath("ollama")); ok {
+	if _, ok := readOrMissing(t, store.RemoteContentPath("ollama")); ok {
 		t.Fatal("the pull stored content under a name it was not registered as")
 	}
 	merged, err := Load(Options{})
@@ -1518,7 +1519,7 @@ func TestPullCycleRefused(t *testing.T) {
 			t.Fatalf("Pull: %v", err)
 		}
 		for _, want := range []string{"top/one/shared", "top/two/shared"} {
-			if _, ok := readOrMissing(t, config.RemoteContentPath(want)); !ok {
+			if _, ok := readOrMissing(t, store.RemoteContentPath(want)); !ok {
 				t.Fatalf("record %s not stored as its own copy", want)
 			}
 			if !strings.Contains(summary, want) {
@@ -1642,7 +1643,7 @@ func TestPullNestedNameNotCallable(t *testing.T) {
 	if _, err := Pull("https://example.com/ollama.yaml", "ollama", opts); err != nil {
 		t.Fatalf("Pull: %v", err)
 	}
-	before, _ := readOrMissing(t, config.RemoteContentPath("ollama/claude"))
+	before, _ := readOrMissing(t, store.RemoteContentPath("ollama/claude"))
 	update := f.options(t, true, func(string, string) ([]byte, string, error) {
 		t.Error("an update by a nested record path must not fetch")
 		return nil, "", nil
@@ -1655,7 +1656,7 @@ func TestPullNestedNameNotCallable(t *testing.T) {
 	if !strings.Contains(err.Error(), "enver pull ollama") {
 		t.Fatalf("err = %v, want the hint to refresh through the parent", err)
 	}
-	if after, _ := readOrMissing(t, config.RemoteContentPath("ollama/claude")); after != before {
+	if after, _ := readOrMissing(t, store.RemoteContentPath("ollama/claude")); after != before {
 		t.Fatal("the refused update must leave the nested content untouched")
 	}
 }
@@ -1681,7 +1682,7 @@ func TestPullNoPrefixTreeCollisions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Pull: %v", err)
 	}
-	if _, ok := readOrMissing(t, config.RemoteContentPath("team/child")); !ok {
+	if _, ok := readOrMissing(t, store.RemoteContentPath("team/child")); !ok {
 		t.Fatal("the no-prefix child was not stored under its parent's directory")
 	}
 	for _, want := range []string{
@@ -1773,7 +1774,7 @@ func TestPullSyncAddsAndRemovesChildren(t *testing.T) {
 		"tree":       syncParentFirst,
 		"tree/first": syncChildFirst,
 	} {
-		content, ok := readOrMissing(t, config.RemoteContentPath(path))
+		content, ok := readOrMissing(t, store.RemoteContentPath(path))
 		if !ok || content != want {
 			t.Errorf("content for %s = %q ok=%v, want the fetched bytes verbatim", path, content, ok)
 		}
@@ -1790,13 +1791,13 @@ func TestPullSyncAddsAndRemovesChildren(t *testing.T) {
 	if fetches["https://example.com/second.yaml"] != 1 {
 		t.Errorf("the added child was fetched %d times, want 1", fetches["https://example.com/second.yaml"])
 	}
-	if _, ok := readOrMissing(t, config.RemoteContentPath("tree/first")); ok {
+	if _, ok := readOrMissing(t, store.RemoteContentPath("tree/first")); ok {
 		t.Error("the dropped child's content survived the re-pull")
 	}
-	if _, ok := readOrMissing(t, config.RemoteStatePath("tree/first")); ok {
+	if _, ok := readOrMissing(t, store.RemoteStatePath("tree/first")); ok {
 		t.Error("the dropped child's sidecar survived the re-pull")
 	}
-	content, ok := readOrMissing(t, config.RemoteContentPath("tree/second"))
+	content, ok := readOrMissing(t, store.RemoteContentPath("tree/second"))
 	if !ok || content != syncChildSecond {
 		t.Errorf("content for tree/second = %q ok=%v, want the fetched bytes verbatim", content, ok)
 	}
@@ -1840,8 +1841,8 @@ func TestPullSyncKeepsUnchangedChild(t *testing.T) {
 	if _, err := Pull("https://example.com/ollama.yaml", "ollama", f.options(t, true, seam)); err != nil {
 		t.Fatalf("Pull: %v", err)
 	}
-	contentPath := config.RemoteContentPath("ollama/claude")
-	statePath := config.RemoteStatePath("ollama/claude")
+	contentPath := store.RemoteContentPath("ollama/claude")
+	statePath := store.RemoteStatePath("ollama/claude")
 	beforeContent, ok := readOrMissing(t, contentPath)
 	if !ok {
 		t.Fatal("the first pull did not store the child")
@@ -1950,7 +1951,7 @@ remotes:
 	if !ok || st.URL != "https://example.com/claude.yaml" {
 		t.Errorf("state = %+v ok=%v, want the new source recorded", st, ok)
 	}
-	content, ok := readOrMissing(t, config.RemoteContentPath("ollama/claude"))
+	content, ok := readOrMissing(t, store.RemoteContentPath("ollama/claude"))
 	if !ok || content != nestedClaudeContent {
 		t.Errorf("content = %q ok=%v, want the freshly fetched bytes", content, ok)
 	}
@@ -2011,13 +2012,13 @@ remotes:
 	if err != nil {
 		t.Fatalf("PullUpdate: %v", err)
 	}
-	if _, ok := readOrMissing(t, config.RemoteContentPath("tree/mid/leaf")); ok {
+	if _, ok := readOrMissing(t, store.RemoteContentPath("tree/mid/leaf")); ok {
 		t.Fatal("the dropped grandchild's content survived the re-pull")
 	}
-	if _, ok := readOrMissing(t, config.RemoteStatePath("tree/mid/leaf")); ok {
+	if _, ok := readOrMissing(t, store.RemoteStatePath("tree/mid/leaf")); ok {
 		t.Fatal("the dropped grandchild's sidecar survived the re-pull")
 	}
-	if _, ok := readOrMissing(t, config.RemoteContentPath("tree/mid")); !ok {
+	if _, ok := readOrMissing(t, store.RemoteContentPath("tree/mid")); !ok {
 		t.Fatal("the re-pointed child itself must stay stored")
 	}
 	removedAt := strings.Index(summary, `removed stored content "tree/mid/leaf"`)
@@ -2079,7 +2080,7 @@ remotes:
 	if _, err := Pull("https://example.com/ollama.yaml", "ollama", f.options(t, true, seam)); err != nil {
 		t.Fatalf("Pull: %v", err)
 	}
-	if _, ok := readOrMissing(t, config.RemoteContentPath("ollama/Claude")); !ok {
+	if _, ok := readOrMissing(t, store.RemoteContentPath("ollama/Claude")); !ok {
 		t.Fatal("the first pull did not store the child")
 	}
 
@@ -2107,7 +2108,7 @@ remotes:
 	if !slices.Equal(names, []string{"claude.meta", "claude.yaml"}) {
 		t.Errorf("the record directory holds %q, want the declared spelling only", names)
 	}
-	content, ok := readOrMissing(t, config.RemoteContentPath("ollama/claude"))
+	content, ok := readOrMissing(t, store.RemoteContentPath("ollama/claude"))
 	if !ok || content != nestedClaudeContent {
 		t.Errorf("content for ollama/claude = %q ok=%v, want the fetched bytes under the declared spelling", content, ok)
 	}
