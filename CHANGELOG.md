@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Security:** the TUI renders values it does not control — a remote or gist
+  profile's values reach the edit screens as they were fetched. `x/ansi` is
+  bumped to v0.12.0, which bounds-checks the escape-sequence parser: a CSI
+  sequence with more than 32 parameters used to panic the renderer with an
+  index-out-of-range error, so one crafted line in a fetched config could crash
+  `enver edit` or an `enver x` run. `bubbles` moves to v2.2.2 as well;
+  `bubbletea` stays at v2.1.2 because v2.2.0 and v2.1.3 add a 500ms terminal
+  query drain on shutdown that the pty tests cannot answer.
+
 ## v0.17.0 - 2026-11-30
 
 - **New:** `enver publish --file <file> [--set|--clear]` shows, sets, and clears
