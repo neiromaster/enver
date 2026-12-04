@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **New:** the TUI's Name/Value/Comment form masks the value of a secret —
+  an entry already marked, or a name typed with `~` — so it is not on screen
+  while you edit it. `ctrl+r` shows and hides it.
+
 - **New:** `enver show` and `enver validate` end with a hint when your own
   files hold `~`-marked values in plaintext:
   `hint: run "enver encrypt -g" to encrypt 1 marked value(s)` — naming

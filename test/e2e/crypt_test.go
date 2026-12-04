@@ -356,6 +356,13 @@ func TestEditDecryptsAndReencrypts(t *testing.T) {
 	}
 
 	typeKeys(t, ptmx, "\r") // open TOKEN's card
+	// The card masks a marked value until ctrl+r reveals it, so the decrypted
+	// text appears only after the toggle.
+	waitForScreen(t, screen, "ctrl+r show/hide value")
+	if strings.Contains(screen.String(), "plainvalue1") {
+		t.Fatalf("the card showed the secret before ctrl+r:\n%s", screen.String())
+	}
+	typeKeys(t, ptmx, "\x12") // ctrl+r
 	waitForScreen(t, screen, "plainvalue1")
 	typeKeys(t, ptmx, "\t") // name → value
 	typeKeys(t, ptmx, "Z")  // append to the decrypted text
