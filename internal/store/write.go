@@ -3,9 +3,11 @@ package store
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 // Kind tells Write what a file holds, which decides how its mode is treated.
@@ -19,11 +21,19 @@ const (
 	// Secret always holds secret material — the key cache, a decrypted
 	// export — so an existing file that others can read is tightened too.
 	Secret
+	// Remote is fetched content and its state sidecar under RemotesDir. The
+	// store can sit in a cloned repository, so its symlinks are not the
+	// user's: a link at the target is replaced, not followed, and a link
+	// among the store's directories is refused.
+	Remote
 )
 
 func (k Kind) String() string {
-	if k == Secret {
+	switch k {
+	case Secret:
 		return "secret"
+	case Remote:
+		return "remote"
 	}
 	return "config"
 }
@@ -40,12 +50,19 @@ const (
 //
 // A new file is created 0600 and missing directories 0700. An existing file
 // keeps its mode, except that a Secret file others can read is narrowed to
-// 0600. A symlink at path is followed: the link's target is written and the
-// link stays, so a config kept in a dotfiles repo is not replaced by a copy.
+// 0600. For Config and Secret, a symlink at path is followed: the link's
+// target is written and the link stays, so a config kept in a dotfiles repo
+// is not replaced by a copy. Remote writes never follow links (see Remote).
 func Write(path string, data []byte, kind Kind) error {
-	path, err := resolveLink(path)
-	if err != nil {
-		return err
+	if kind == Remote {
+		if err := refuseStoreLinks(path); err != nil {
+			return err
+		}
+	} else {
+		var err error
+		if path, err = resolveLink(path); err != nil {
+			return err
+		}
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, newDirMode); err != nil {
@@ -135,6 +152,36 @@ func resolveLink(path string) (string, error) {
 		path = target
 	}
 	return "", errors.New("too many levels of symbolic links: " + path)
+}
+
+// refuseStoreLinks rejects a symlink among the directories between a remote
+// file and RemotesDir, RemotesDir itself, and the .enver directory a
+// per-file store sits in: following one would let a cloned repository steer
+// fetched content to any path the user can write. A link at the file itself
+// is fine — the rename replaces it.
+func refuseStoreLinks(path string) error {
+	root := filepath.Clean(RemotesDir())
+	dirs := []string{root}
+	for d := filepath.Dir(filepath.Clean(path)); d != root; d = filepath.Dir(d) {
+		rel, err := filepath.Rel(root, d)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			break
+		}
+		dirs = append(dirs, d)
+	}
+	if parent := filepath.Dir(root); filepath.Base(parent) == ".enver" {
+		dirs = append(dirs, parent)
+	}
+	for _, d := range dirs {
+		fi, err := os.Lstat(d)
+		if err != nil {
+			continue
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to write remote content through the symlink %s", d)
+		}
+	}
+	return nil
 }
 
 func syncDir(dir string) error {
