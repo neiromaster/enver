@@ -216,7 +216,10 @@ child (a Makefile calling `enver` inside `enver x -- make`) opt back in with
 `ENVER_FORWARD_KEY=1`: the resolved key — whatever source it came from (`--key`,
 the env var, or the key cache) — is re-exported as the child's `ENVER_KEY`,
 carrying no salt, so nested runs can decrypt but not encrypt. The flag rides
-along with the child, so one opt-in covers the whole process tree.
+along with the child, so one opt-in covers the whole process tree. `$VAR`
+interpolation never sees `ENVER_*` variables, forwarded or not: a profile
+value like `"${ENVER_KEY}"` expands to an empty string, so no layer can copy
+the key into another variable.
 
 ### The key in CI
 

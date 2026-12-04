@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Security:** `$VAR` interpolation no longer sees enver's own `ENVER_*`
+  variables. A profile value such as `TOKEN: "${ENVER_KEY}"` used to expand to
+  the decryption key and hand it to the child under another name, even though
+  `enver x` withholds `ENVER_KEY` itself; it now expands to an empty string.
+  The note `enver x` prints when it drops the key says so. A profile's own
+  `ENVER_`-prefixed keys can still be referenced.
 - **Security:** the TUI renders values it does not control — a remote or gist
   profile's values reach the edit screens as they were fetched. `x/ansi` is
   bumped to v0.12.0, which bounds-checks the escape-sequence parser: a CSI

@@ -659,13 +659,54 @@ func TestResolveExpandsAndNoExpand(t *testing.T) {
 	}
 }
 
+// TestResolveHidesEnverVarsFromInterpolation pins that enver's own variables,
+// the decryption key above all, never reach a profile through $VAR: a layer
+// could otherwise copy ENVER_KEY into a plain child variable even though the
+// child never receives ENVER_KEY itself. The rest of the shell stays visible,
+// and a profile's own ENVER_-prefixed key is still referable.
+func TestResolveHidesEnverVarsFromInterpolation(t *testing.T) {
+	t.Setenv("ENVER_KEY", "sk-hidden-key")
+	t.Setenv("ENVER_FORWARD_KEY", "1")
+	t.Setenv("ENVER_ANYTHING", "hidden")
+	t.Setenv("HOME", "/home/u")
+
+	cfg := config.Config{Profiles: map[string]config.Profile{
+		"p": {Env: map[string]string{
+			"K":         "a${ENVER_KEY}b",
+			"F":         "a${ENVER_FORWARD_KEY}b",
+			"A":         "a${ENVER_ANYTHING}b",
+			"H":         "${HOME}/x",
+			"ENVER_OWN": "mine",
+			"OWN":       "${ENVER_OWN}",
+		}},
+	}}
+	got, err := resolve(cfg, []string{"p"}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]string{"K": "ab", "F": "ab", "A": "ab", "H": "/home/u/x", "OWN": "mine"} {
+		if got.Env[k] != want {
+			t.Errorf("%s = %q, want %q", k, got.Env[k], want)
+		}
+	}
+
+	// Unreadable ciphertext elsewhere in the profile takes the other
+	// expansion path; it must hide the same variables.
+	out := expandReadable(map[string]string{"K": "a${ENVER_KEY}b", "H": "${HOME}", "S": "enc:v3:x"}, map[string]bool{"S": true})
+	if out["K"] != "ab" || out["H"] != "/home/u" || out["S"] != "enc:v3:x" {
+		t.Errorf("expandReadable = %v", out)
+	}
+}
+
 func TestResolveExpansionSeesShellThroughUnset(t *testing.T) {
 	// An unset key is simply absent from the resolved env, so the shell value
 	// passes through: expansion sees the same shell env the child will get.
-	t.Setenv("ENVER_TEST_TOKEN_SRC", "live-value")
+	// The name avoids the ENVER_ prefix: those variables are hidden from
+	// interpolation altogether.
+	t.Setenv("TEST_TOKEN_SRC", "live-value")
 
 	fenced := config.Config{Profiles: map[string]config.Profile{
-		"p": {Env: map[string]string{"DERIVED": "${ENVER_TEST_TOKEN_SRC}"}, Unset: config.Unsets{"ENVER_TEST_TOKEN_SRC"}},
+		"p": {Env: map[string]string{"DERIVED": "${TEST_TOKEN_SRC}"}, Unset: config.Unsets{"TEST_TOKEN_SRC"}},
 	}}
 	got, err := resolve(fenced, []string{"p"}, Options{})
 	if err != nil {
@@ -674,7 +715,7 @@ func TestResolveExpansionSeesShellThroughUnset(t *testing.T) {
 	if got.Env["DERIVED"] != "live-value" {
 		t.Fatalf("DERIVED = %q, want live-value: the shell value passes through an unset", got.Env["DERIVED"])
 	}
-	if _, ok := got.Env["ENVER_TEST_TOKEN_SRC"]; ok {
+	if _, ok := got.Env["TEST_TOKEN_SRC"]; ok {
 		t.Fatalf("unset key leaked into the resolved env: %v", got.Env)
 	}
 }

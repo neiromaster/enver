@@ -198,6 +198,23 @@ func TestXStripsEnverKeyFromChild(t *testing.T) {
 	}
 }
 
+func TestXKeepsEnverKeyOutOfInterpolation(t *testing.T) {
+	s := newSandbox(t)
+	s.writeLocal("profiles:\n  p:\n    env:\n      X: \"a${ENVER_KEY}b\"\n")
+	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	s.setEnv("ENVER_KEY", key)
+	r := s.run(append([]string{"x", "p", "--"}, childPrinter("X")...)...)
+	if r.ExitCode != 0 {
+		t.Fatalf("exit = %d, stderr: %s", r.ExitCode, r.Stderr)
+	}
+	if strings.Contains(r.Stdout, key) || strings.TrimSpace(r.Stdout) != "ab" {
+		t.Fatalf("ENVER_KEY must not be reachable through interpolation, child X = %q", r.Stdout)
+	}
+	if !strings.Contains(r.Stderr, "not available to $VAR interpolation") {
+		t.Fatalf("the strip notice must mention interpolation, stderr: %s", r.Stderr)
+	}
+}
+
 func TestXForwardKeyMaterializesKeyFileKey(t *testing.T) {
 	s := newSandbox(t)
 	s.writeLocal("profiles:\n  p:\n    env:\n      ~TOKEN: plainvalue1\n")

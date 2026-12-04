@@ -146,3 +146,14 @@ func TestSortedUnion(t *testing.T) {
 		t.Errorf("SortedUnion(nil, nil) = %v, want empty non-nil", got)
 	}
 }
+
+// TestHasPrefix pins the prefix match to the same platform split as Equal:
+// a lower-case spelling carries the prefix on Windows only.
+func TestHasPrefix(t *testing.T) {
+	if !HasPrefix("ENVER_KEY", "ENVER_") || HasPrefix("ENVER", "ENVER_") || HasPrefix("MY_ENVER_KEY", "ENVER_") {
+		t.Fatal("HasPrefix must match only a leading prefix")
+	}
+	if got, want := HasPrefix("enver_key", "ENVER_"), runtime.GOOS == "windows"; got != want {
+		t.Fatalf("HasPrefix(enver_key) = %v, want %v on %s", got, want, runtime.GOOS)
+	}
+}

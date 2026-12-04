@@ -151,6 +151,8 @@ applies; `.env` files never carry the mark.
 `$VAR` interpolation sees the shell's live value through an unset: a key enver
 does not set is simply absent from the resolved env, so a reference to it
 expands to whatever the shell exports — matching what the child process gets.
+enver's own `ENVER_*` variables are the exception: interpolation never sees
+them, so `${ENVER_KEY}` expands to an empty string.
 
 Unsets are layered like everything else, but lists are never unioned across
 copies of a profile: each copy applies its own unset at its turn — the global

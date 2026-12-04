@@ -193,7 +193,7 @@ func resolve(cfg config.Config, profiles []string, opts Options) (config.Resolve
 	}
 	if !hasEncrypted(r.Env) {
 		if !opts.NoExpand {
-			r.Env = varsubst.Expand(r.Env, osEnvMap())
+			r.Env = varsubst.Expand(r.Env, interpolationEnv())
 		}
 		return r, nil
 	}
@@ -254,7 +254,7 @@ func resolve(cfg config.Config, profiles []string, opts Options) (config.Resolve
 		return r, nil
 	}
 	if !opts.NoExpand {
-		r.Env = varsubst.Expand(r.Env, osEnvMap())
+		r.Env = varsubst.Expand(r.Env, interpolationEnv())
 	}
 	return r, nil
 }
@@ -497,7 +497,7 @@ func expandReadable(env map[string]string, unreadable map[string]bool) map[strin
 		}
 		seed[k] = v
 	}
-	out := varsubst.Expand(seed, osEnvMap())
+	out := varsubst.Expand(seed, interpolationEnv())
 	for k := range unreadable {
 		out[k] = env[k]
 	}
@@ -521,11 +521,27 @@ func osEnvMap() map[string]string {
 	return m
 }
 
+// interpolationEnv is the process environment as $VAR interpolation sees it:
+// everything except enver's own ENVER_* variables. ENVER_KEY is the
+// decryption credential; letting a layer write "${ENVER_KEY}" into a plain
+// variable would hand it to the child even though childEnv withholds the
+// variable itself. A profile's own ENVER_-prefixed keys stay referable — only
+// the process environment is filtered.
+func interpolationEnv() map[string]string {
+	m := osEnvMap()
+	for k := range m {
+		if envname.HasPrefix(k, "ENVER_") {
+			delete(m, k)
+		}
+	}
+	return m
+}
+
 // childEnv merges the process environment with the resolved profile env for
 // the exec path, dropping ENVER_KEY first: enver's own decryption credential
 // must not ride along into every child process, unlike the user's shell
-// exports. Interpolation still sees it — a profile may reference it
-// explicitly. ENVER_FORWARD_KEY (any non-empty value) opts out so nested enver
+// exports. Interpolation never sees it either (see interpolationEnv).
+// ENVER_FORWARD_KEY (any non-empty value) opts out so nested enver
 // invocations can decrypt. The returned notice, when non-empty, is printed to
 // stderr before exec: dropping a key the user set is the one silent behavior
 // change worth announcing.
@@ -549,7 +565,7 @@ func childEnv(opts Options, profileEnv map[string]string) (env []string, notice 
 		return runner.MergedEnv(m, profileEnv), "", nil
 	}
 	if os.Getenv("ENVER_KEY") != "" {
-		notice = "ENVER_KEY is not passed to the child; set ENVER_FORWARD_KEY=1 to forward it"
+		notice = "ENVER_KEY is not passed to the child and is not available to $VAR interpolation; set ENVER_FORWARD_KEY=1 to forward it"
 	}
 	envname.Delete(m, "ENVER_KEY")
 	return runner.MergedEnv(m, profileEnv), notice, nil
