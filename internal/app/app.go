@@ -79,6 +79,17 @@ var PromptPassphrase func(prompt string) (string, error)
 // which is what a shell completion wants.
 var LoadWarnings func(warnings []string)
 
+// Notices receives one-line notes about side effects the user did not ask
+// for by name, such as a key cached after passphrase recovery. The CLI wires
+// it to stderr; nil drops them.
+var Notices func(msg string)
+
+func notify(msg string) {
+	if Notices != nil {
+		Notices(msg)
+	}
+}
+
 // Load resolves the global config plus any local .enver.yaml layers, and reports
 // the advisories the merged view raises.
 func Load(opts Options) (config.Config, error) {
@@ -408,9 +419,13 @@ func recoverKey(salt []byte, p crypto.Argon2Params, sample string) ([]byte, erro
 	if _, err := crypto.DecryptValue(sample, key); err != nil {
 		return nil, fmt.Errorf("wrong passphrase")
 	}
-	if err := crypto.WriteKeyCache(crypto.KeyFilePath(), crypto.NewKeyCache(salt, key)); err != nil {
+	path := crypto.KeyFilePath()
+	if err := crypto.WriteKeyCache(path, crypto.NewKeyCache(salt, key)); err != nil {
 		return nil, err
 	}
+	// The cache is a new file holding key material the user only typed a
+	// passphrase for: say where it went so they can remove it.
+	notify(fmt.Sprintf("key cached at %s (mode 0600); delete it to forget the key", path))
 	return key, nil
 }
 
