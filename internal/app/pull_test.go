@@ -3,7 +3,6 @@ package app
 import (
 	"errors"
 	"fmt"
-	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/store"
 )
 
 // goodRemoteContent is a minimal valid remote: two profiles, one extending the

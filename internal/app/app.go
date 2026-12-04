@@ -5,7 +5,6 @@ package app
 import (
 	"errors"
 	"fmt"
-	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"slices"
@@ -15,6 +14,7 @@ import (
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/envname"
 	"github.com/neiromaster/enver/internal/runner"
+	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/varsubst"
 )
 

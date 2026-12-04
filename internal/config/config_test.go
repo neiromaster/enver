@@ -2,7 +2,6 @@ package config
 
 import (
 	"errors"
-	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/store"
 	"gopkg.in/yaml.v3"
 )
 

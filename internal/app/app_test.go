@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,6 +17,7 @@ import (
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/envname"
 	"github.com/neiromaster/enver/internal/runner"
+	"github.com/neiromaster/enver/internal/store"
 )
 
 func TestParseProfilesAndCmd(t *testing.T) {

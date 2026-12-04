@@ -1,13 +1,14 @@
 package config
 
 import (
-	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/neiromaster/enver/internal/store"
 )
 
 func TestFileStoreDir(t *testing.T) {

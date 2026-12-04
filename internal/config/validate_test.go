@@ -1,7 +1,6 @@
 package config
 
 import (
-	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/store"
 )
 
 func TestValidateFindsDanglingAndCycle(t *testing.T) {

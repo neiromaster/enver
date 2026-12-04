@@ -3,13 +3,14 @@ package main
 import (
 	"bytes"
 	"fmt"
-	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/neiromaster/enver/internal/store"
 )
 
 // writeDoc drops a YAML document at path for a dispatch test.

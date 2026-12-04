@@ -1,7 +1,6 @@
 package config
 
 import (
-	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"path/filepath"
@@ -10,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/store"
 )
 
 const sealExtra = "profiles:\n  tuned:\n    env:\n      NESTED: \"1\"\n"

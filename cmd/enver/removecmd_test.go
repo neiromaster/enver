@@ -1,13 +1,13 @@
 package main
 
 import (
-	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/store"
 )
 
 func TestGuardRemovable(t *testing.T) {

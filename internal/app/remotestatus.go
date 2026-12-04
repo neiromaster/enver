@@ -1,7 +1,6 @@
 package app
 
 import (
-	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"slices"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/remote"
+	"github.com/neiromaster/enver/internal/store"
 	"gopkg.in/yaml.v3"
 )
 

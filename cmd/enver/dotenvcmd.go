@@ -2,13 +2,13 @@ package main
 
 import (
 	"fmt"
-	"github.com/neiromaster/enver/internal/store"
 	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/dotenv"
+	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/spf13/cobra"
 )
