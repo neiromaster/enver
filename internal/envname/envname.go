@@ -22,6 +22,12 @@ func Equal(a, b string) bool {
 	return a == b
 }
 
+// HasPrefix reports whether name starts with prefix by Equal semantics:
+// byte-exact on POSIX, case-insensitive on Windows.
+func HasPrefix(name, prefix string) bool {
+	return len(name) >= len(prefix) && Equal(name[:len(prefix)], prefix)
+}
+
 // Has reports whether m carries key by Equal semantics, so readers see
 // resolutions the way resolveEnv writes them.
 func Has[V any](m map[string]V, key string) bool {
