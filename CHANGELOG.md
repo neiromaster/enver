@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Security:** writing pulled content refuses a Windows directory junction
+  inside the remote store, as it already refused a symlink there.
+
 - **New:** the TUI's Name/Value/Comment form masks the value of a secret —
   an entry already marked, or a name typed with `~` — so it is not on screen
   while you edit it. `ctrl+r` shows and hides it.

@@ -177,8 +177,10 @@ func refuseStoreLinks(path string) error {
 		if err != nil {
 			continue
 		}
-		if fi.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("refusing to write remote content through the symlink %s", d)
+		// Go reports a Windows junction or other reparse point as irregular
+		// rather than as a symlink; it redirects just the same.
+		if fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			return fmt.Errorf("refusing to write remote content through the link %s", d)
 		}
 	}
 	return nil
