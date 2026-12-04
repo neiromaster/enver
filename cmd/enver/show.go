@@ -43,13 +43,19 @@ var showCmd = &cobra.Command{
 			return printEnvJSON(cmd.OutOrStdout(), p, r.Chain, r.Env, r.Sources, r.Unsets, r.Undecryptable)
 		}
 		out := cmd.OutOrStdout()
-		return printEnv(out, r.Env, r.Chain, r.Sources, r.Unsets, envRender{
+		if err := printEnv(out, r.Env, r.Chain, r.Sources, r.Unsets, envRender{
 			unmasked:      showNoMask,
 			color:         colorEnabled(out),
 			marked:        r.Marked,
 			encrypted:     r.Encrypted,
 			undecryptable: r.Undecryptable,
-		})
+		}); err != nil {
+			return err
+		}
+		if hint := encryptHint(r.Marked, r.Encrypted, r.Sources, keyAvailable()); hint != "" {
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), hint)
+		}
+		return nil
 	},
 }
 

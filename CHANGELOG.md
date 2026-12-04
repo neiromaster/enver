@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **New:** `enver show` and `enver validate` end with a hint when your own
+  files hold `~`-marked values in plaintext:
+  `hint: run "enver encrypt -g" to encrypt 1 marked value(s)` — naming
+  `enver encrypt` for the local file, `-g` for the global one, and starting
+  with `enver keygen` when there is no key yet. It goes to stderr.
+
 - **Fixed:** `enver x` errors no longer repeat the binary name:
   ``enver: enver x: no `--` before the command`` is now
   ``enver: no `--` before the command``.

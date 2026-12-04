@@ -6,4 +6,5 @@ API_URL=https://prod.example.com  # from prod (local)
 LOCAL_ONLY=here  # from base (local)
 TOKEN=plai…(len=14)  # from base (global) ~ marked, not encrypted
 --- stderr
+hint: run "enver keygen", then "enver encrypt -g", to encrypt 1 marked value(s)
 --- exit 0

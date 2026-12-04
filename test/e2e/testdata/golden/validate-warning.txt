@@ -2,4 +2,5 @@ $ enver validate
 --- stdout
 global: warning: base: "TOKEN" is marked secret but stored in plaintext
 --- stderr
+hint: run "enver keygen", then "enver encrypt -g", to encrypt 1 marked value(s)
 --- exit 0
