@@ -8,6 +8,7 @@ import (
 	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1467,5 +1468,19 @@ func TestLoadUnderViewIsSilent(t *testing.T) {
 	}
 	if got := under.ProfileLayer["llm/ollama"]; got != "remote:llm" {
 		t.Fatalf("llm/ollama layer = %q, want remote:llm", got)
+	}
+}
+
+func TestWithProfileVarReplacesProfileValue(t *testing.T) {
+	in := map[string]string{"A": "1", "ENVER_PROFILE": "mine"}
+	out := withProfileVar(in, "a+b")
+	if out["ENVER_PROFILE"] != "a+b" || out["A"] != "1" || in["ENVER_PROFILE"] != "mine" {
+		t.Fatalf("withProfileVar = %v (input %v)", out, in)
+	}
+	if runtime.GOOS == "windows" {
+		out = withProfileVar(map[string]string{"enver_profile": "mine"}, "p")
+		if len(out) != 1 || out["ENVER_PROFILE"] != "p" {
+			t.Fatalf("a case variant must be replaced on Windows: %v", out)
+		}
 	}
 }
