@@ -395,6 +395,35 @@ func TestPrintExportPowerShell(t *testing.T) {
 	}
 }
 
+// TestPSQuoteAllSingleQuotes pins that every character PowerShell treats as a
+// single quote is doubled with itself: the apostrophe and the four typographic
+// quotes U+2018..U+201B. Doubling only the apostrophe let a value close the
+// string early with a curly quote and run code under "| iex".
+func TestPSQuoteAllSingleQuotes(t *testing.T) {
+	cases := map[string]string{
+		"it's":                                "it''s",
+		"a\u2018b":                            "a\u2018\u2018b",
+		"a\u2019b":                            "a\u2019\u2019b",
+		"a\u201ab":                            "a\u201a\u201ab",
+		"a\u201bb":                            "a\u201b\u201bb",
+		"\u2019\u2018'":                       "\u2019\u2019\u2018\u2018''",
+		"a\u2019; Write-Output PWNED; \u2019": "a\u2019\u2019; Write-Output PWNED; \u2019\u2019",
+		"\u201cdouble\u201d":                  "\u201cdouble\u201d",
+	}
+	for in, want := range cases {
+		if got := psQuote(in); got != want {
+			t.Errorf("psQuote(%q) = %q, want %q", in, got, want)
+		}
+	}
+	var exp bytes.Buffer
+	if err := printExport(&exp, map[string]string{"V": "x\u2019y"}, "powershell"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(exp.String()); got != "$env:V = 'x\u2019\u2019y'" {
+		t.Errorf("powershell export = %q", got)
+	}
+}
+
 func TestPrintExportFish(t *testing.T) {
 	env := map[string]string{
 		"API_KEY": "sk-ant-secret-1234567890",
