@@ -22,6 +22,7 @@ type envCardModel struct {
 	keyErr    bool
 	secret    bool // carries EnvEntry.Secret: no text field can express it
 	encrypted bool // carries EnvEntry.Encrypted, likewise
+	revealed  bool // ctrl+r shows a secret's value instead of the mask
 }
 
 func newEnvCardModel(e EnvEntry) *envCardModel {
@@ -34,7 +35,20 @@ func newEnvCardModel(e EnvEntry) *envCardModel {
 		m.fields[i] = ti
 	}
 	m.fields[0].Focus()
+	m.syncMask()
 	return m
+}
+
+// syncMask masks the Value field while the entry is a secret — marked
+// already, or named with the ~ mark as typed — unless ctrl+r revealed it, so
+// a secret is not on screen just because it is being edited.
+func (m *envCardModel) syncMask() {
+	_, typedMark := envname.SplitMarked(strings.TrimSpace(m.fields[0].Value()))
+	if (m.secret || typedMark) && !m.revealed {
+		m.fields[1].EchoMode = textinput.EchoPassword
+	} else {
+		m.fields[1].EchoMode = textinput.EchoNormal
+	}
 }
 
 // termWidth returns the usable terminal width, falling back to 80 when the
@@ -99,6 +113,10 @@ func (m *envCardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case k.Code == tea.KeyTab:
 			m.advance(1)
 			return m, nil
+		case k.Mod == tea.ModCtrl && k.Code == 'r':
+			m.revealed = !m.revealed
+			m.syncMask()
+			return m, nil
 		}
 	}
 	if m.cursor == 0 && !m.submitted && !m.canceled {
@@ -106,6 +124,7 @@ func (m *envCardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	var cmd tea.Cmd
 	m.fields[m.cursor], cmd = m.fields[m.cursor].Update(msg)
+	m.syncMask()
 	return m, cmd
 }
 
@@ -138,7 +157,11 @@ func (m *envCardModel) View() tea.View {
 		b.WriteString(m.theme.help.Render("invalid name: want [A-Za-z_][A-Za-z0-9_]* or ~NAME (blank finishes)"))
 		b.WriteString("\n")
 	}
-	b.WriteString(m.theme.help.Render("tab next · shift+tab prev · enter submit · blank name finishes · esc cancel"))
+	help := "tab next · shift+tab prev · enter submit · blank name finishes · esc cancel"
+	if m.fields[1].EchoMode == textinput.EchoPassword || m.revealed {
+		help += " · ctrl+r show/hide value"
+	}
+	b.WriteString(m.theme.help.Render(help))
 	return tea.NewView(b.String())
 }
 

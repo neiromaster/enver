@@ -298,3 +298,41 @@ func TestEnvCardCollectingSharesTheRule(t *testing.T) {
 		t.Fatal("collecting variant must refuse an invalid key too")
 	}
 }
+
+func viewText(m *envCardModel) string { return m.View().Content }
+
+// TestEnvCardMasksSecretValue pins that a secret's value is never on screen
+// by default: a marked entry, or a name typed with the ~ mark, masks the
+// Value field, ctrl+r reveals it and hides it again, and the stored value is
+// untouched either way.
+func TestEnvCardMasksSecretValue(t *testing.T) {
+	m := newEnvCardModel(EnvEntry{Key: "TOKEN", Value: "sk-visible-123", Secret: true})
+	if strings.Contains(viewText(m), "sk-visible-123") {
+		t.Fatal("a marked entry's value is on screen")
+	}
+	m = updCard(m, tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
+	if !strings.Contains(viewText(m), "sk-visible-123") {
+		t.Fatal("ctrl+r must reveal the value")
+	}
+	m = updCard(m, tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
+	if strings.Contains(viewText(m), "sk-visible-123") {
+		t.Fatal("a second ctrl+r must hide the value again")
+	}
+	if m.result().Value != "sk-visible-123" {
+		t.Fatalf("masking changed the value: %q", m.result().Value)
+	}
+
+	plain := newEnvCardModel(EnvEntry{Key: "HOST", Value: "example.com"})
+	if !strings.Contains(viewText(plain), "example.com") {
+		t.Fatal("an unmarked value must stay visible")
+	}
+	plain = updCard(plain, tea.KeyPressMsg{Code: tea.KeyHome})
+	plain = updCard(plain, tea.KeyPressMsg{Text: "~"})
+	if strings.Contains(viewText(plain), "example.com") {
+		t.Fatal("typing the ~ mark into the name must mask the value")
+	}
+	plain = updCard(plain, tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if !strings.Contains(viewText(plain), "example.com") {
+		t.Fatal("removing the typed mark must unmask the value")
+	}
+}
