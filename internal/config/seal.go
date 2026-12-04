@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
 )
 
@@ -20,10 +21,10 @@ func Seal(cfg Config, header []string) ([]byte, error) {
 	root := &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode}}}
 	body := root.Content[0]
 	if cfg.Default != "" {
-		setScalar(body, "default", cfg.Default)
+		yamldoc.SetScalar(body, "default", cfg.Default)
 	}
 	if names := cfg.ProfileNames(); len(names) > 0 {
-		profiles := ensureMappingEntry(body, "profiles")
+		profiles := yamldoc.EnsureMapping(body, "profiles")
 		for _, name := range names {
 			p, err := sealedProfile(cfg, name)
 			if err != nil {

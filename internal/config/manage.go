@@ -2,8 +2,8 @@ package config
 
 import (
 	"fmt"
-	"github.com/neiromaster/enver/internal/store"
 
+	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
 )
 
@@ -20,14 +20,14 @@ func RenameProfile(path, old, new string) error {
 		return err
 	}
 	body := root.Content[0]
-	pm := profilesMapping(body)
+	pm := yamldoc.ProfilesMapping(body)
 	if pm == nil {
 		return fmt.Errorf("profile %q not found", old)
 	}
-	if findIndex(pm, new) >= 0 {
+	if yamldoc.FindIndex(pm, new) >= 0 {
 		return fmt.Errorf("profile %q already exists", new)
 	}
-	idx := findIndex(pm, old)
+	idx := yamldoc.FindIndex(pm, old)
 	if idx < 0 {
 		return fmt.Errorf("profile %q not found", old)
 	}
@@ -35,7 +35,7 @@ func RenameProfile(path, old, new string) error {
 
 	for i := 0; i+1 < len(pm.Content); i += 2 {
 		profNode := pm.Content[i+1]
-		ev := findIndex(profNode, "extends")
+		ev := yamldoc.FindIndex(profNode, "extends")
 		if ev < 0 {
 			continue
 		}
@@ -54,15 +54,11 @@ func RenameProfile(path, old, new string) error {
 		}
 	}
 
-	if dv := findIndex(body, "default"); dv >= 0 && body.Content[dv].Value == old {
+	if dv := yamldoc.FindIndex(body, "default"); dv >= 0 && body.Content[dv].Value == old {
 		body.Content[dv].Value = new
 	}
 
-	out, err := yaml.Marshal(root)
-	if err != nil {
-		return err
-	}
-	return store.Write(path, out, store.Config)
+	return saveRoot(path, root)
 }
 
 // SetDefault sets the top-level default to name.
@@ -82,13 +78,9 @@ func setOrClearDefault(path string, name *string) error {
 	}
 	body := root.Content[0]
 	if name == nil {
-		removeKey(body, "default")
+		yamldoc.RemoveKey(body, "default")
 	} else {
-		setScalar(body, "default", *name)
+		yamldoc.SetScalar(body, "default", *name)
 	}
-	out, err := yaml.Marshal(root)
-	if err != nil {
-		return err
-	}
-	return store.Write(path, out, store.Config)
+	return saveRoot(path, root)
 }

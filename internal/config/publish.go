@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
 )
 
@@ -54,11 +55,11 @@ func PublishCandidate(path string, mark bool) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	root := firstRoot(*doc)
+	root := yamldoc.FirstRoot(*doc)
 	if root == nil || root.Kind != yaml.MappingNode {
 		return nil, fmt.Errorf("config file %s is not a mapping", path)
 	}
-	if kind == FilePublish && findIndex(root, "publish") < 0 {
+	if kind == FilePublish && yamldoc.FindIndex(root, "publish") < 0 {
 		return nil, mergeKeyMarkError(path)
 	}
 	if err := writePublishMark(path, doc, root, mark); err != nil {
@@ -104,7 +105,7 @@ func singleDocument(path string, data []byte) (*yaml.Node, error) {
 // refused instead — rewriting the anchored value would flip every alias with
 // it, and removing the key would leave them dangling.
 func writePublishMark(path string, doc, root *yaml.Node, mark bool) error {
-	idx := findIndex(root, "publish")
+	idx := yamldoc.FindIndex(root, "publish")
 	if idx < 0 {
 		if mark {
 			root.Content = append(root.Content,
@@ -119,7 +120,7 @@ func writePublishMark(path string, doc, root *yaml.Node, mark bool) error {
 		return anchoredMarkError(path, val.Anchor)
 	}
 	if !mark {
-		removeKey(root, "publish")
+		yamldoc.RemoveKey(root, "publish")
 		return nil
 	}
 	root.Content[idx] = &yaml.Node{

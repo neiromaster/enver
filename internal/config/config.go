@@ -4,7 +4,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"regexp"
@@ -12,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/store"
+	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
 )
 
@@ -56,7 +57,7 @@ func (p *Profile) UnmarshalYAML(value *yaml.Node) error {
 		unset = appendUniq(unset, name)
 	}
 	p.Unset = unset
-	env := envMapping(value)
+	env := yamldoc.EnvMapping(value)
 	if env == nil {
 		// The decoder resolved an env the node walk cannot see; a silent drop
 		// would lose the whole environment, so refuse the shape instead.
@@ -80,7 +81,7 @@ func (p *Profile) UnmarshalYAML(value *yaml.Node) error {
 // override is what a merge is for. A plain override clears a merged mark, the
 // same way any later mention of a key wins.
 func (p *Profile) applyEnvMapping(env *yaml.Node) error {
-	sources := mergeSources(env)
+	sources := yamldoc.MergeSources(env)
 	for i := len(sources) - 1; i >= 0; i-- {
 		if err := p.applyEnvMapping(sources[i]); err != nil {
 			return err

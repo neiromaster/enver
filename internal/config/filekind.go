@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 
+	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
 )
 
@@ -29,7 +30,7 @@ func InspectFile(data []byte) (kind FileKind, unknownKeys []string, err error) {
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return FileNotEnver, nil, err
 	}
-	root := firstRoot(doc)
+	root := yamldoc.FirstRoot(doc)
 	if root == nil || root.Kind != yaml.MappingNode {
 		return FileNotEnver, nil, nil
 	}
@@ -38,7 +39,7 @@ func InspectFile(data []byte) (kind FileKind, unknownKeys []string, err error) {
 	}
 	s := fileScan{mergeLeft: countMergeKeys(root)}
 	s.mapping(root)
-	mark := deref(s.mark)
+	mark := yamldoc.Deref(s.mark)
 	if s.hasMark && mark.Tag != "!!bool" {
 		return FileNotEnver, nil, errors.New("publish: want the boolean true")
 	}
@@ -134,7 +135,7 @@ func publishInsideProfile(root *yaml.Node) error {
 	var profiles *yaml.Node
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		if root.Content[i].Value == "profiles" {
-			profiles = deref(root.Content[i+1])
+			profiles = yamldoc.Deref(root.Content[i+1])
 			break
 		}
 	}
@@ -142,7 +143,7 @@ func publishInsideProfile(root *yaml.Node) error {
 		return nil
 	}
 	for i := 0; i+1 < len(profiles.Content); i += 2 {
-		p := deref(profiles.Content[i+1])
+		p := yamldoc.Deref(profiles.Content[i+1])
 		if p.Kind != yaml.MappingNode {
 			continue
 		}
@@ -153,22 +154,4 @@ func publishInsideProfile(root *yaml.Node) error {
 		}
 	}
 	return nil
-}
-
-// deref resolves an alias node to the node it names; every other node is
-// returned as itself, and so is nil.
-func deref(n *yaml.Node) *yaml.Node {
-	if n != nil && n.Kind == yaml.AliasNode && n.Alias != nil {
-		return n.Alias
-	}
-	return n
-}
-
-// firstRoot returns the single node a document node wraps, or nil for the zero
-// node an empty or comment-only document decodes to.
-func firstRoot(doc yaml.Node) *yaml.Node {
-	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
-		return nil
-	}
-	return doc.Content[0]
 }

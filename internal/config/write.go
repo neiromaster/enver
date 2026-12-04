@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"slices"
@@ -10,17 +9,10 @@ import (
 
 	"github.com/neiromaster/enver/internal/envname"
 	"github.com/neiromaster/enver/internal/remote/source"
+	"github.com/neiromaster/enver/internal/store"
+	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
 )
-
-// requireMappingRoot rejects a parsed document whose root is not a mapping,
-// so every reader and writer fails identically on the same input.
-func requireMappingRoot(path string, root *yaml.Node) error {
-	if len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
-		return fmt.Errorf("config file %s is not a mapping", path)
-	}
-	return nil
-}
 
 // loadOrInitRoot reads the YAML document at path into a node tree, synthesising an
 // empty mapping document when the file is missing or empty. It is the shared
@@ -28,32 +20,25 @@ func requireMappingRoot(path string, root *yaml.Node) error {
 func loadOrInitRoot(path string) (*yaml.Node, error) {
 	data, err := os.ReadFile(path)
 	switch {
-	case err == nil:
-		if len(data) == 0 {
-			return &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode}}}, nil
-		}
-		var root yaml.Node
-		if err := yaml.Unmarshal(data, &root); err != nil {
-			return nil, err
-		}
-		if err := requireMappingRoot(path, &root); err != nil {
-			return nil, err
-		}
-		return &root, nil
 	case os.IsNotExist(err):
-		return &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode}}}, nil
-	default:
+		return yamldoc.New().Root(), nil
+	case err != nil:
 		return nil, err
 	}
+	doc, err := yamldoc.Parse(path, data)
+	if err != nil {
+		return nil, err
+	}
+	return doc.Root(), nil
 }
 
-// removeKey deletes the key/value pair named key from a mapping node.
-func removeKey(mapping *yaml.Node, key string) {
-	idx := findIndex(mapping, key)
-	if idx < 0 {
-		return
+// saveRoot renders root and writes it to path through the common writer.
+func saveRoot(path string, root *yaml.Node) error {
+	out, err := yaml.Marshal(root)
+	if err != nil {
+		return err
 	}
-	mapping.Content = append(mapping.Content[:idx-1], mapping.Content[idx+1:]...)
+	return store.Write(path, out, store.Config)
 }
 
 // WriteProfile replaces a profile's own env wholesale (keys absent from p.Env are
@@ -74,13 +59,13 @@ func WriteProfile(path, name string, p Profile, setDefault, clearDefault bool) e
 	}
 	body := root.Content[0]
 
-	prof := ensureMappingEntry(ensureMappingEntry(body, "profiles"), name)
+	prof := yamldoc.EnsureMapping(yamldoc.EnsureMapping(body, "profiles"), name)
 	marks := newMarkResolver(root, name, p.Marked)
 	writeProfileRelations(prof, p)
 
 	keyMarks := make(map[string]bool, len(p.Env))
 	if len(p.Env) > 0 {
-		env := ensureMappingEntry(prof, "env")
+		env := yamldoc.EnsureMapping(prof, "env")
 		// Every mark is resolved against the entries still in place and the
 		// chain as this write now declares it, so the relations go in first
 		// and the env is replaced only after: clearing it earlier would erase
@@ -92,17 +77,13 @@ func WriteProfile(path, name string, p Profile, setDefault, clearDefault bool) e
 	writeProfileEnv(prof, p, keyMarks)
 
 	if setDefault {
-		setScalar(body, "default", name)
+		yamldoc.SetScalar(body, "default", name)
 	}
 	if clearDefault {
-		removeKey(body, "default")
+		yamldoc.RemoveKey(body, "default")
 	}
 
-	out, err := yaml.Marshal(root)
-	if err != nil {
-		return err
-	}
-	return store.Write(path, out, store.Config)
+	return saveRoot(path, root)
 }
 
 func writeProfileRelations(prof *yaml.Node, p Profile) {
@@ -113,9 +94,9 @@ func writeProfileRelations(prof *yaml.Node, p Profile) {
 func writeProfileEnv(prof *yaml.Node, p Profile, keyMarks map[string]bool) {
 	switch {
 	case len(p.Env) == 0:
-		removeKey(prof, "env")
+		yamldoc.RemoveKey(prof, "env")
 	default:
-		env := ensureMappingEntry(prof, "env")
+		env := yamldoc.EnsureMapping(prof, "env")
 		keys := make([]string, 0, len(p.Env))
 		for k := range p.Env {
 			keys = append(keys, k)
@@ -154,19 +135,15 @@ func WriteRemotes(path string, remotes map[string]RemoteRecord) error {
 	}
 	body := root.Content[0]
 	if len(remotes) == 0 {
-		removeKey(body, "remotes")
+		yamldoc.RemoveKey(body, "remotes")
 	} else {
-		section := ensureMappingEntry(body, "remotes")
+		section := yamldoc.EnsureMapping(body, "remotes")
 		section.Content = nil
 		for _, name := range slices.Sorted(maps.Keys(remotes)) {
 			section.Content = append(section.Content, remoteEntry(name, remotes[name])...)
 		}
 	}
-	out, err := yaml.Marshal(root)
-	if err != nil {
-		return err
-	}
-	return store.Write(path, out, store.Config)
+	return saveRoot(path, root)
 }
 
 // ValidateRemotes rejects a record set the pull and load paths could not use,
@@ -250,17 +227,13 @@ func DeleteProfile(path, name string) error {
 		return err
 	}
 	body := root.Content[0]
-	pm := profilesMapping(body)
+	pm := yamldoc.ProfilesMapping(body)
 	if pm == nil {
 		return nil
 	}
-	removeKey(pm, name)
-	if dv := findIndex(body, "default"); dv >= 0 && body.Content[dv].Value == name {
-		removeKey(body, "default")
+	yamldoc.RemoveKey(pm, name)
+	if dv := yamldoc.FindIndex(body, "default"); dv >= 0 && body.Content[dv].Value == name {
+		yamldoc.RemoveKey(body, "default")
 	}
-	out, err := yaml.Marshal(root)
-	if err != nil {
-		return err
-	}
-	return store.Write(path, out, store.Config)
+	return saveRoot(path, root)
 }
