@@ -1,7 +1,6 @@
 package main
 
 import (
-	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/store"
 )
 
 // File-flag tests: --file points every command at one config file as the whole

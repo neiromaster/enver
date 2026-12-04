@@ -1,7 +1,6 @@
 package app
 
 import (
-	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +8,7 @@ import (
 	"time"
 
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/store"
 )
 
 // TestRemoteStatuses pins the freshness rows enver pull --list renders: sorted

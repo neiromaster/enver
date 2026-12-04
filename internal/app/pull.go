@@ -3,7 +3,6 @@ package app
 import (
 	"errors"
 	"fmt"
-	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/remote"
+	"github.com/neiromaster/enver/internal/store"
 	"gopkg.in/yaml.v3"
 )
 

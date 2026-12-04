@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/neiromaster/enver/internal/remote/source"
+	"github.com/neiromaster/enver/internal/store"
 	"gopkg.in/yaml.v3"
 )
 

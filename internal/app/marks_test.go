@@ -1,10 +1,10 @@
 package app
 
 import (
-	"github.com/neiromaster/enver/internal/store"
 	"testing"
 
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/store"
 )
 
 // projectedRemote lands one record's content in a temporary remotes directory and

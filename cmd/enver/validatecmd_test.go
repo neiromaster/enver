@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/store"
 	"github.com/spf13/cobra"
 )
 

@@ -1,7 +1,6 @@
 package config
 
 import (
-	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"path/filepath"
@@ -10,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/neiromaster/enver/internal/store"
 )
 
 func TestRemotesRecordMerge(t *testing.T) {

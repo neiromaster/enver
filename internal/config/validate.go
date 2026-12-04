@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"slices"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/store"
 )
 
 // IssueKind labels the class of a config-health finding.

@@ -5,11 +5,11 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"github.com/neiromaster/enver/internal/store"
 	"os"
 
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/store"
 )
 
 // ErrAborted reports a declined destructive confirm. The CLI layer maps it to
