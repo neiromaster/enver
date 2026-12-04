@@ -1,0 +1,7 @@
+$ enver export --format fish prod
+--- stdout
+set -gx API_URL 'https://prod.example.com'
+set -gx LOCAL_ONLY 'here'
+set -gx TOKEN 'plain-secret-1'
+--- stderr
+--- exit 0

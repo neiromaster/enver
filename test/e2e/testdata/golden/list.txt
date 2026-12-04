@@ -1,0 +1,10 @@
+$ enver list
+--- stdout
+     PROFILE EXTENDS VARS
+*    base    -       4
+     extra   -       1
+     prod    base    1 (→3)
+
+* = default
+--- stderr
+--- exit 0

@@ -1,0 +1,5 @@
+$ enver validate
+--- stdout
+global: warning: base: "TOKEN" is marked secret but stored in plaintext
+--- stderr
+--- exit 0
