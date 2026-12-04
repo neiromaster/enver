@@ -31,7 +31,10 @@ func TestExportPowerShellCurlyQuotesStayData(t *testing.T) {
 		if err := os.WriteFile(script, []byte("\uFEFF"+r.Stdout), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		check := ". '" + script + "'\n" +
+		// The check lives in a file too: "-Command -" runs stdin line by
+		// line, so a multi-line block fed that way never executes.
+		check := filepath.Join(dir, "check.ps1")
+		body := ". '" + script + "'\n" +
 			"$codes = @(0x27, 0x2018, 0x2019, 0x201A, 0x201B)\n" +
 			"for ($i = 0; $i -lt 5; $i++) {\n" +
 			"  $q = [string][char]$codes[$i]\n" +
@@ -39,7 +42,10 @@ func TestExportPowerShellCurlyQuotesStayData(t *testing.T) {
 			"  $got = [Environment]::GetEnvironmentVariable('V' + $i)\n" +
 			"  if ($got -ceq $want) { \"OK$i\" } else { \"MISMATCH$i\" }\n" +
 			"}\n"
-		out, err := runPowerShell(t, engine, "", check, nil)
+		if err := os.WriteFile(check, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runPowerShell(t, engine, "", ". '"+check+"'\n", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Security:** `enver export --format powershell` now escapes every
+  character PowerShell accepts as a single quote. Only the apostrophe used to
+  be doubled, so a value containing a typographic quote (`‘ ’ ‚ ‛`) could end
+  the string early and run the rest as code under `| iex`. Each of them is now
+  doubled like the apostrophe.
+
 - **Security:** `enver dotenv` escapes every `$` in a quoted value except
   the reference forms enver expands (`$VAR`, `${VAR}`, `${VAR:-x}` and the
   other operators), and escapes backticks. `$(…)` and backticks used to be
