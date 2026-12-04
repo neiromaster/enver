@@ -285,3 +285,53 @@ func TestRenderParseIgnoresTombstones(t *testing.T) {
 		t.Errorf("render→parse:\ngot  %+v\nwant %+v", got, want)
 	}
 }
+
+// TestFormatEscapesCommandSubstitution pins that a rendered value can never
+// run a command when a shell sources the file ("set -a; . .env"): backticks
+// and "$(" are escaped inside the double quotes, while $VAR references stay
+// raw for the consumer to expand.
+func TestFormatEscapesCommandSubstitution(t *testing.T) {
+	env := map[string]string{"V": "x $(echo P1) `echo P2` $HOME"}
+	got := string(Format(env, nil, nil, Options{}))
+	want := "V=\"x \\$(echo P1) \\`echo P2\\` $HOME\"\n"
+	if got != want {
+		t.Fatalf("Format = %q, want %q", got, want)
+	}
+}
+
+// TestFormatRoundTripShellMetacharacters pins Parse(Format(v)) == v for the
+// characters the shell treats specially inside double quotes. "$$(" is the
+// one form that comes back spelled differently: it and "$(" both mean a
+// literal "$(" to enver, and the parser canonicalizes to the shorter one.
+func TestFormatRoundTripShellMetacharacters(t *testing.T) {
+	values := map[string]string{
+		"BT":    "a`b`c",
+		"SUB":   "$(echo hi)",
+		"VAR":   "$HOME/x",
+		"BRACE": "${HOME}/x",
+		"LIT":   "price$$5",
+		"MIX":   "`$(${A}$B$$)`",
+	}
+	back := roundTrip(t, values)
+	for k, v := range values {
+		if back[k] != v {
+			t.Errorf("round-trip %s: got %q, want %q", k, back[k], v)
+		}
+	}
+	if got := roundTrip(t, map[string]string{"D": "$$(x)"})["D"]; got != "$(x)" {
+		t.Errorf("round-trip $$(: got %q, want %q", got, "$(x)")
+	}
+}
+
+func roundTrip(t *testing.T, env map[string]string) map[string]string {
+	t.Helper()
+	got, _, err := Parse(Format(env, nil, nil, Options{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	back := map[string]string{}
+	for _, e := range got {
+		back[e.Key] = e.Value
+	}
+	return back
+}

@@ -29,6 +29,11 @@ enver import prod.env staging          # import into a new profile (merged)
 enver import prod.env prod --replace   # reset prod to exactly prod.env (confirms)
 ```
 
+The exported file is data. Values carrying `$` are double-quoted with
+`$VAR`/`${VAR}` references left raw, so a consumer that expands them — or a
+shell loading the file with `set -a; . prod.env` — resolves them at load time.
+Backticks and `$(` are escaped, so sourcing the file never runs a command.
+
 Imported values are stored **raw** — `$VAR` references stay as templates, not
 expanded — so layered profiles survive the round-trip. `import` **merges** by
 default (imported keys override existing same-named keys); `--replace` wipes

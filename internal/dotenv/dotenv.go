@@ -31,8 +31,11 @@ func needsQuote(v string) bool {
 
 // formatExpandable emits a value containing $ as a dotenvx double-quoted string:
 // $$ becomes \$ (literal $ in double quotes), \ and " are escaped, and $VAR/${...}
-// are left intact so the consumer expands them. This is the reverse of Parse's
-// double-quote bridge, making dotenv output round-trip through import.
+// are left intact so the consumer expands them. Backticks and $( are escaped
+// too: a shell sourcing the file ("set -a; . .env") would otherwise run them
+// as command substitutions. The file is data; only references expand. This is
+// the reverse of Parse's double-quote bridge, making dotenv output round-trip
+// through import.
 func formatExpandable(v string) string {
 	var b strings.Builder
 	b.WriteByte('"')
@@ -43,11 +46,16 @@ func formatExpandable(v string) string {
 			b.WriteString(`\\`)
 		case '"':
 			b.WriteString(`\"`)
+		case '`':
+			b.WriteString("\\`")
 		case '$':
-			if i+1 < len(v) && v[i+1] == '$' {
+			switch {
+			case i+1 < len(v) && v[i+1] == '$':
 				b.WriteString(`\$`)
 				i++
-			} else {
+			case i+1 < len(v) && v[i+1] == '(':
+				b.WriteString(`\$`)
+			default:
 				b.WriteByte('$')
 			}
 		default:
