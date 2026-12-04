@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Fixed:** `enver x` sends the `claude code` terminal title, which switches
+  VS Code's terminal into agent mode, only when the command is `claude`.
+  Other commands get just the profile title.
+
 - **New:** `enver x` sets `ENVER_PROFILE` in the child's environment to the
   profile label (`work`, or `base+slot` for a composition), so a status line
   or prompt can show the active profile; `docs/cli.md` has recipes for the
