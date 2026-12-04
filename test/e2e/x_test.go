@@ -140,6 +140,9 @@ func TestXMultiProfileNoDashErrors(t *testing.T) {
 	if !strings.Contains(r.Stderr, "no `--` before the command") {
 		t.Fatalf("stderr must explain the missing --, got: %s", r.Stderr)
 	}
+	if strings.HasPrefix(r.Stderr, "enver: enver") {
+		t.Fatalf("the error must not repeat the binary name, got: %s", r.Stderr)
+	}
 }
 
 // TestXMissingDashCompositionHint pins the dropped-token stderr end to end:
