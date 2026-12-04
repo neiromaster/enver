@@ -173,14 +173,16 @@ func TestDotenvSourcedByZshEvaluatesNoSubscript(t *testing.T) {
 	s := newSandbox(t)
 	s.writeLocal("profiles:\n  p:\n    env:\n" +
 		"      X: \"path[$(touch pwned)]\"\n" +
-		"      Y: \"$HOME[X]\"\n")
+		"      Y: \"$HOME[X]\"\n" +
+		"      Z: \"$HOMEé[X]\"\n")
 	r := s.run("dotenv", "p", "-o", "p.env")
 	if r.ExitCode != 0 {
 		t.Fatalf("exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
-	cmd := exec.Command(zsh, "-f", "-c", `set -a; . ./p.env; print -rn -- "$Y"`)
+	cmd := exec.Command(zsh, "-f", "-c", `set -a; . ./p.env; print -rn -- "$Y|$Z"`)
 	cmd.Dir = s.project
-	cmd.Env = append(os.Environ(), "HOME=/h")
+	// A UTF-8 locale is what makes zsh read é as part of a name.
+	cmd.Env = append(os.Environ(), "HOME=/h", "LC_ALL=en_US.UTF-8")
 	out, err := cmd.CombinedOutput()
 	if _, statErr := os.Stat(filepath.Join(s.project, "pwned")); statErr == nil {
 		t.Fatalf("sourcing the file ran a command; file:\n%s", s.readFile(filepath.Join(s.project, "p.env")))
@@ -188,7 +190,7 @@ func TestDotenvSourcedByZshEvaluatesNoSubscript(t *testing.T) {
 	if err != nil {
 		t.Fatalf("zsh: %v: %s", err, out)
 	}
-	if string(out) != "/h[X]" {
-		t.Fatalf("sourced Y = %q, want /h[X]", out)
+	if string(out) != "/h[X]|/hé[X]" {
+		t.Fatalf("sourced Y|Z = %q, want /h[X]|/hé[X]", out)
 	}
 }
