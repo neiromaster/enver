@@ -34,7 +34,9 @@ command prints the enver validate --file <file> line to re-check after they are
 fixed. --clear does not validate. Comments, key order, and unrelated sections
 stay as they are; only the top-level publish key is added, corrected, or
 removed. A mark supplied through a top-level merge key, or by an anchor other
-keys alias, cannot be rewritten in place and is refused.`,
+keys alias, cannot be rewritten in place and is refused, as is a file holding
+more than one YAML document: rewriting it would drop every document after the
+first.`,
 	Args:          cobra.NoArgs,
 	SilenceUsage:  true,
 	SilenceErrors: true,
