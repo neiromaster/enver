@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"errors"
+	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,7 +32,7 @@ func TestKeygenRisk(t *testing.T) {
 	if risk {
 		t.Fatal("no existing key file must not be a risk")
 	}
-	if err := crypto.WriteKeyCache(keyPath, crypto.NewKeyCache(make([]byte, 16), keyA)); err != nil {
+	if err := store.WriteKeyCache(keyPath, crypto.NewKeyCache(make([]byte, 16), keyA)); err != nil {
 		t.Fatal(err)
 	}
 	if risk, err = keygenRisk(false, keyPath, keyA, enc); err != nil {
@@ -107,10 +108,10 @@ func TestKeygenDeclinedConfirmReturnsErrAborted(t *testing.T) {
 	keyPath := filepath.Join(dir, "key")
 	// A valid key cache must already sit at path: a corrupt one is refused in
 	// the risk gate before the confirm is ever reached.
-	if err := crypto.GenerateKey(keyPath, true); err != nil {
+	if err := store.GenerateKey(keyPath, true); err != nil {
 		t.Fatal(err)
 	}
-	staleKey, _, err := crypto.LoadKey(keyPath)
+	staleKey, _, err := store.LoadKey(keyPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +138,7 @@ func TestKeygenDeclinedConfirmReturnsErrAborted(t *testing.T) {
 	if !errors.Is(err, ErrAborted) {
 		t.Fatalf("Keygen decline = %v, want ErrAborted", err)
 	}
-	keptKey, _, err := crypto.LoadKey(keyPath)
+	keptKey, _, err := store.LoadKey(keyPath)
 	if err != nil || !bytes.Equal(staleKey, keptKey) {
 		t.Fatal("a declined keygen must not touch the key file")
 	}

@@ -5,9 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -278,63 +275,6 @@ func TestIsEncrypted(t *testing.T) {
 	}
 }
 
-func TestGenerateKeyRefusesOverwrite(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "key")
-	if err := GenerateKey(path, false); err != nil {
-		t.Fatalf("first keygen: %v", err)
-	}
-	if err := GenerateKey(path, false); err == nil {
-		t.Fatal("second keygen without --force should fail")
-	}
-	if err := GenerateKey(path, true); err != nil {
-		t.Fatalf("keygen --force: %v", err)
-	}
-}
-
-func TestGenerateKeyPermissions(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "sub", "key")
-	if err := GenerateKey(path, false); err != nil {
-		t.Fatalf("keygen: %v", err)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Windows has no Unix permission bits; os.WriteFile's mode is not preserved.
-	if runtime.GOOS != "windows" {
-		if perm := info.Mode().Perm(); perm != 0o600 {
-			t.Fatalf("key file perm = %o, want 0600", perm)
-		}
-	}
-}
-
-func TestLoadKeyRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "key")
-	if err := GenerateKey(path, false); err != nil {
-		t.Fatal(err)
-	}
-	loaded, salt, err := LoadKey(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(loaded) != keySize {
-		t.Fatalf("loaded key len = %d, want %d", len(loaded), keySize)
-	}
-	if len(salt) != saltSize {
-		t.Fatalf("loaded salt len = %d, want %d", len(salt), saltSize)
-	}
-	enc, err := EncryptValueWithParams("secret", loaded, salt, CurrentParams)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := DecryptValue(enc, loaded); err != nil {
-		t.Fatalf("round-trip via loaded key: %v", err)
-	}
-}
-
 func TestDecodeKeyInvalid(t *testing.T) {
 	if _, err := DecodeKey("!!!not-base64!!!"); err == nil {
 		t.Fatal("invalid base64 should error")
@@ -451,32 +391,18 @@ func TestKeyCacheRejectsInvalid(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run("parse "+tc.name, func(t *testing.T) {
-			if _, err := parseKeyCache(tc.data); err == nil {
-				t.Fatal("parseKeyCache accepted invalid cache data")
-			}
-		})
-		t.Run("load "+tc.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "key")
-			if err := os.WriteFile(path, tc.data, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			key, salt, err := LoadKey(path)
-			if err == nil {
-				t.Fatalf("LoadKey returned (%d-byte key, %d-byte salt, nil), want an error", len(key), len(salt))
+			if _, err := ParseKeyCache(tc.data); err == nil {
+				t.Fatal("ParseKeyCache accepted invalid cache data")
 			}
 		})
 	}
 
-	// A well-formed cache must still load.
-	path := filepath.Join(t.TempDir(), "key")
-	if err := os.WriteFile(path, mustMarshalJSON(t, valid), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	key, salt, err := LoadKey(path)
+	// A well-formed cache must still parse.
+	got, err := ParseKeyCache(mustMarshalJSON(t, valid))
 	if err != nil {
 		t.Fatalf("valid cache: %v", err)
 	}
-	if !bytes.Equal(key, valid.Key) || !bytes.Equal(salt, valid.Salt) {
+	if !bytes.Equal(got.Key, valid.Key) || !bytes.Equal(got.Salt, valid.Salt) {
 		t.Fatal("valid cache round-trip mismatch")
 	}
 }
@@ -488,73 +414,6 @@ func mustMarshalJSON(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return b
-}
-
-// TestWriteKeyCacheTightensExistingMode pins the key-cache permission
-// contract: the cache holds a live AES key, so overwriting an existing file
-// must end at 0600 — os.WriteFile applies its mode only at creation and would
-// leave a looser pre-existing mode in place.
-func TestWriteKeyCacheTightensExistingMode(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "key")
-	if err := os.WriteFile(path, []byte("stale"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	salt := []byte("0123456789abcdef")
-	key := make([]byte, keySize)
-	if err := WriteKeyCache(path, NewKeyCache(salt, key)); err != nil {
-		t.Fatalf("write cache: %v", err)
-	}
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Windows has no POSIX mode bits — Go maps chmod onto the read-only
-	// attribute — so the 0600 contract is a unix-only assertion.
-	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
-		t.Fatalf("key cache mode = %v, want 0600 over a looser existing file", fi.Mode().Perm())
-	}
-}
-
-func TestKeyCacheRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "key")
-	salt := []byte("0123456789abcdef")
-	key := make([]byte, keySize)
-	if err := WriteKeyCache(path, NewKeyCache(salt, key)); err != nil {
-		t.Fatalf("write cache: %v", err)
-	}
-	got, gotSalt, err := LoadKey(path)
-	if err != nil {
-		t.Fatalf("load cache: %v", err)
-	}
-	if !bytes.Equal(got, key) || !bytes.Equal(gotSalt, salt) {
-		t.Fatal("cache round-trip mismatch")
-	}
-}
-
-func TestLoadKeyReadsOldCacheFormat(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "key")
-	old := `{"v":1,"kdf":"argon2id","t":3,"m":65536,"p":4,"salt":"` +
-		base64.StdEncoding.EncodeToString(make([]byte, SaltSize)) +
-		`","key":"` + base64.StdEncoding.EncodeToString(make([]byte, keySize)) + `"}`
-	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := LoadKey(path); err != nil {
-		t.Fatalf("old cache must load: %v", err)
-	}
-}
-
-func TestLoadKeyRejectsRawKeyFile(t *testing.T) {
-	// Raw base64 key files were the enc:v1 era format; only JSON caches load now.
-	rawPath := filepath.Join(t.TempDir(), "raw")
-	key := make([]byte, keySize)
-	if err := os.WriteFile(rawPath, []byte(base64.StdEncoding.EncodeToString(key)), 0o600); err != nil {
-		t.Fatalf("write raw: %v", err)
-	}
-	if _, _, err := LoadKey(rawPath); err == nil {
-		t.Fatal("raw base64 key file must not load; want an invalid key cache error")
-	}
 }
 
 func TestForeignEncPrefix(t *testing.T) {

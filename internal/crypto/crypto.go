@@ -14,12 +14,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
-	"github.com/neiromaster/enver/internal/xdg"
 	"golang.org/x/crypto/argon2"
 )
 
@@ -50,6 +47,9 @@ const (
 // SaltSize is the length of the argon2id salt in bytes.
 const SaltSize = saltSize
 
+// KeySize is the length of a key in bytes.
+const KeySize = keySize
+
 // Argon2Params are the argon2id parameters carried in every enc:v3 value.
 type Argon2Params struct {
 	Time    uint32
@@ -59,44 +59,6 @@ type Argon2Params struct {
 
 // CurrentParams are the compile-time parameters new values are encrypted with.
 var CurrentParams = Argon2Params{kdfTime, kdfMemory, kdfThreads}
-
-// KeyFilePath is the default location for the enver key file. A var so tests
-// can redirect it.
-var KeyFilePath = func() string {
-	return filepath.Join(xdg.ConfigHome(), "enver", "key")
-}
-
-// GenerateKey writes a fresh key cache (random key and salt) to path as JSON
-// with 0600 perms. Refuses to overwrite an existing file unless force is true.
-func GenerateKey(path string, force bool) error {
-	if !force {
-		if _, err := os.Stat(path); err == nil {
-			return fmt.Errorf("key already exists at %s (use --force to overwrite)", path)
-		}
-	}
-	key := make([]byte, keySize)
-	if _, err := rand.Read(key); err != nil {
-		return err
-	}
-	salt := make([]byte, saltSize)
-	if _, err := rand.Read(salt); err != nil {
-		return err
-	}
-	return WriteKeyCache(path, NewKeyCache(salt, key))
-}
-
-// LoadKey reads the key cache at path, returning the key and its salt.
-func LoadKey(path string) (key, salt []byte, err error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	c, err := parseKeyCache(data)
-	if err != nil {
-		return nil, nil, err
-	}
-	return c.Key, c.Salt, nil
-}
 
 // DecodeKey base64-decodes an inline key string (e.g. from ENVER_KEY).
 func DecodeKey(s string) ([]byte, error) {
@@ -338,26 +300,27 @@ func NewKeyCache(salt, key []byte) KeyCache {
 	return KeyCache{Version: 1, Salt: salt, Key: key}
 }
 
-// WriteKeyCache writes c to path as JSON with 0600 perms — tightened on
-// overwrite too, since WriteFile's perm applies only at creation and the
-// cache holds a live AES key.
-func WriteKeyCache(path string, c KeyCache) error {
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return err
-		}
-	}
-	data, err := json.Marshal(c)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		return err
-	}
-	return os.Chmod(path, 0o600)
+// Marshal renders c as the JSON a key file holds.
+func (c KeyCache) Marshal() ([]byte, error) {
+	return json.Marshal(c)
 }
 
-func parseKeyCache(data []byte) (KeyCache, error) {
+// NewRandomKeyCache returns a cache holding a fresh random key and salt, for a
+// key that no passphrase derives.
+func NewRandomKeyCache() (KeyCache, error) {
+	key := make([]byte, keySize)
+	if _, err := rand.Read(key); err != nil {
+		return KeyCache{}, err
+	}
+	salt := make([]byte, saltSize)
+	if _, err := rand.Read(salt); err != nil {
+		return KeyCache{}, err
+	}
+	return NewKeyCache(salt, key), nil
+}
+
+// ParseKeyCache decodes the bytes of a key file and checks their shape.
+func ParseKeyCache(data []byte) (KeyCache, error) {
 	var c KeyCache
 	if err := json.Unmarshal(data, &c); err != nil {
 		return KeyCache{}, fmt.Errorf("invalid key cache: %w", err)

@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/config"
-	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/spf13/cobra"
 )
 
@@ -215,7 +214,7 @@ func TestEncryptWriteTarget(t *testing.T) {
 	dir := chdirTemp(t)
 	saveGlobalFlags(t)
 	keyPath := filepath.Join(dir, "key")
-	if err := crypto.GenerateKey(keyPath, true); err != nil {
+	if err := store.GenerateKey(keyPath, true); err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
 	globalFlags.keyPath = keyPath

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"os"
 
 	"github.com/neiromaster/enver/internal/config"
@@ -64,7 +65,7 @@ func Keygen(opts KeygenOptions) error {
 		if risk {
 			fmt.Fprintf(os.Stderr, "warning: overwriting the key makes existing encrypted values unreadable; run `%s` with the old key first to migrate\n", config.HintCommand("decrypt"))
 		}
-		return crypto.GenerateKey(opts.Path, opts.Force)
+		return store.GenerateKey(opts.Path, opts.Force)
 	}
 	if !Interactive() {
 		return fmt.Errorf("keygen requires a terminal; use --random for a non-interactive key")
@@ -131,7 +132,7 @@ func Keygen(opts KeygenOptions) error {
 			return ErrAborted
 		}
 	}
-	return crypto.WriteKeyCache(opts.Path, crypto.NewKeyCache(salt, key))
+	return store.WriteKeyCache(opts.Path, crypto.NewKeyCache(salt, key))
 }
 
 // keygenRisk reports whether force-overwriting the key at path with newKey
@@ -147,7 +148,7 @@ func keygenRisk(force bool, path string, newKey []byte, wouldStrand func() (bool
 	if !force {
 		return false, nil
 	}
-	old, _, err := crypto.LoadKey(path)
+	old, _, err := store.LoadKey(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return false, nil // no existing key file: nothing to strand

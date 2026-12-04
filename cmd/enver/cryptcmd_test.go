@@ -60,9 +60,9 @@ func TestEncryptShortNamesSecretCandidates(t *testing.T) {
 func TestEncryptWithoutKeyNamesWhatItBlocked(t *testing.T) {
 	dir := chdirTemp(t)
 	saveGlobalFlags(t)
-	prevKeyFile := crypto.KeyFilePath
-	crypto.KeyFilePath = func() string { return filepath.Join(dir, "missing-key") }
-	t.Cleanup(func() { crypto.KeyFilePath = prevKeyFile })
+	prevKeyFile := store.KeyPath
+	store.KeyPath = func() string { return filepath.Join(dir, "missing-key") }
+	t.Cleanup(func() { store.KeyPath = prevKeyFile })
 	t.Setenv("ENVER_KEY", "")
 	prevInteractive := app.Interactive
 	app.Interactive = func() bool { return false }
@@ -125,7 +125,7 @@ func TestKeygenForceRejectsForeignEnc(t *testing.T) {
 	keygenRandom = true
 	t.Cleanup(func() { keygenRandom = prev })
 
-	if err := crypto.GenerateKey(globalFlags.keyPath, true); err != nil {
+	if err := store.GenerateKey(globalFlags.keyPath, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := keygenCmd.Flags().Set("force", "true"); err != nil {
@@ -156,7 +156,7 @@ func TestKeygenForceRejectsCorruptConfig(t *testing.T) {
 	keygenRandom = true
 	t.Cleanup(func() { keygenRandom = prev })
 
-	if err := crypto.GenerateKey(globalFlags.keyPath, true); err != nil {
+	if err := store.GenerateKey(globalFlags.keyPath, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := keygenCmd.Flags().Set("force", "true"); err != nil {
@@ -282,7 +282,7 @@ func TestKeygenVerifiesPassphraseAgainstConfig(t *testing.T) {
 	if err := keygenCmd.RunE(keygenCmd, nil); err != nil {
 		t.Fatalf("keygen with right passphrase: %v", err)
 	}
-	key, _, err := crypto.LoadKey(globalFlags.keyPath)
+	key, _, err := store.LoadKey(globalFlags.keyPath)
 	if err != nil {
 		t.Fatalf("load written key: %v", err)
 	}
@@ -314,10 +314,10 @@ func TestKeygenDeclinedConfirmAbortsCleanly(t *testing.T) {
 	if err := os.WriteFile(store.GlobalPath(globalFlags.configPath), []byte("profiles:\n  p:\n    env:\n      TOKEN: "+enc+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := crypto.GenerateKey(globalFlags.keyPath, true); err != nil {
+	if err := store.GenerateKey(globalFlags.keyPath, true); err != nil {
 		t.Fatal(err)
 	}
-	staleKey, _, err := crypto.LoadKey(globalFlags.keyPath)
+	staleKey, _, err := store.LoadKey(globalFlags.keyPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ func TestKeygenDeclinedConfirmAbortsCleanly(t *testing.T) {
 	if !strings.Contains(out.String(), "aborted") {
 		t.Fatalf("output = %q, want the abort notice", out.String())
 	}
-	keptKey, _, err := crypto.LoadKey(globalFlags.keyPath)
+	keptKey, _, err := store.LoadKey(globalFlags.keyPath)
 	if err != nil || !bytes.Equal(staleKey, keptKey) {
 		t.Fatal("declined confirm must leave the old key in place")
 	}
@@ -353,7 +353,7 @@ func TestKeygenDeclinedConfirmAbortsCleanly(t *testing.T) {
 func TestKeygenPath(t *testing.T) {
 	saveGlobalFlags(t)
 	globalFlags.keyPath = ""
-	if got, want := keygenPath(), crypto.KeyFilePath(); got != want {
+	if got, want := keygenPath(), store.KeyPath(); got != want {
 		t.Fatalf("default keygen path = %q, want %q", got, want)
 	}
 	globalFlags.keyPath = "/custom/key"
@@ -384,7 +384,7 @@ func TestKeygenForceMatchingPassphraseSkipsStrandingConfirm(t *testing.T) {
 	}
 	// A stale random key cache: force-overwriting it with the matching
 	// passphrase key is recovery, not stranding.
-	if err := crypto.GenerateKey(globalFlags.keyPath, true); err != nil {
+	if err := store.GenerateKey(globalFlags.keyPath, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -406,7 +406,7 @@ func TestKeygenForceMatchingPassphraseSkipsStrandingConfirm(t *testing.T) {
 	if err := keygenCmd.RunE(keygenCmd, nil); err != nil {
 		t.Fatalf("keygen --force with matching passphrase: %v", err)
 	}
-	key, _, err := crypto.LoadKey(globalFlags.keyPath)
+	key, _, err := store.LoadKey(globalFlags.keyPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +434,7 @@ func TestKeygenForceWrongPassphraseConfirmsStranding(t *testing.T) {
 	if err := os.WriteFile(store.GlobalPath(globalFlags.configPath), []byte("profiles:\n  p:\n    env:\n      TOKEN: "+enc+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := crypto.GenerateKey(globalFlags.keyPath, true); err != nil {
+	if err := store.GenerateKey(globalFlags.keyPath, true); err != nil {
 		t.Fatal(err)
 	}
 

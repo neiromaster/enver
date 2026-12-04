@@ -53,7 +53,7 @@ func keygenPath() string {
 	if globalFlags.keyPath != "" {
 		return globalFlags.keyPath
 	}
-	return crypto.KeyFilePath()
+	return store.KeyPath()
 }
 
 // scanCryptForApp adapts the salt scan to the app.Keygen seam: the global and

@@ -81,16 +81,9 @@ linters:
               desc: "adapters must not depend on the shell"
   exclusions:
     rules:
-      # Layering debt: existing violations of the depguard rules above. New
-      # violations are not allowed; this list only shrinks.
-      # debt: crypto must not resolve paths; remove once the key path moves to the file store.
-      - path: internal/crypto/
-        linters: [depguard]
-        text: "internal/xdg"
-      # debt: crypto reads and writes the key file itself; remove once that I/O moves to the file store.
-      - path: internal/crypto/
-        linters: [depguard]
-        text: "import 'os' is not allowed"
+      # Layering debt: existing violations of the depguard rules above would be
+      # listed here as exclusions marked "debt:". New violations are not
+      # allowed; the list only shrinks. It is empty.
       # enver's job is to exec user-supplied commands and read user-supplied
       # config paths — these gosec findings are false positives for that design.
       - linters: [gosec]

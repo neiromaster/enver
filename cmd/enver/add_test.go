@@ -486,10 +486,10 @@ func TestCommitAddMergesTypedMarks(t *testing.T) {
 func TestAddRefusesToClobberCiphertextWithoutKey(t *testing.T) {
 	dir := t.TempDir()
 	kpath := filepath.Join(dir, "key")
-	if err := crypto.GenerateKey(kpath, true); err != nil {
+	if err := store.GenerateKey(kpath, true); err != nil {
 		t.Fatal(err)
 	}
-	key, salt, err := crypto.LoadKey(kpath)
+	key, salt, err := store.LoadKey(kpath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,9 +507,9 @@ func TestAddRefusesToClobberCiphertextWithoutKey(t *testing.T) {
 	savedKeyPath := globalFlags.keyPath
 	t.Cleanup(func() { globalFlags.keyPath = savedKeyPath })
 	globalFlags.keyPath = ""
-	savedKeyFile := crypto.KeyFilePath
-	crypto.KeyFilePath = func() string { return filepath.Join(dir, "absent") }
-	t.Cleanup(func() { crypto.KeyFilePath = savedKeyFile })
+	savedKeyFile := store.KeyPath
+	store.KeyPath = func() string { return filepath.Join(dir, "absent") }
+	t.Cleanup(func() { store.KeyPath = savedKeyFile })
 
 	if err := ciphertextClobberError(path, "work", entries); err != nil {
 		t.Fatalf("a profile holding no ciphertext has nothing to clobber: %v", err)
