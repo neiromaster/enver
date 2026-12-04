@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Breaking:** new config files are created private: `config.yaml`,
+  `.enver.yaml`, pulled remote content and its directories get mode `0600`
+  (`0700` for directories, `~/.config/enver` included) instead of `0644`/`0755`.
+  Existing files keep their mode. To tighten files created before, run
+  `chmod 600 ~/.config/enver/config.yaml .enver.yaml` and
+  `chmod 700 ~/.config/enver`; `enver validate` now warns when a file others
+  can read holds `~`-marked values in plaintext.
+- **Changed:** every config write is atomic and synced to disk (a temp file
+  renamed into place), so a crash mid-write leaves the previous file. A
+  symlinked config is written at its target instead of being replaced by a
+  regular file.
+
 - **New:** a mistyped profile name gets a suggestion —
   `profile "prdo" not found; did you mean "prod"?` — or, when nothing is
   close and there are at most ten profiles, the list of available ones.

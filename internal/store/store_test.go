@@ -186,8 +186,9 @@ func TestOthersCanRead(t *testing.T) {
 }
 
 func TestPaths(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(string(filepath.Separator), "cfg"))
-	if got, want := GlobalPath(""), filepath.Join(string(filepath.Separator), "cfg", "enver", "config.yaml"); got != want {
+	cfg := t.TempDir() // absolute on every OS; xdg ignores a relative value
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	if got, want := GlobalPath(""), filepath.Join(cfg, "enver", "config.yaml"); got != want {
 		t.Errorf("GlobalPath = %q, want %q", got, want)
 	}
 	if got := GlobalPath("x.yaml"); got != "x.yaml" {
