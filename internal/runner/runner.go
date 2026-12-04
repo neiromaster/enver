@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -55,7 +56,7 @@ func Run(cmdArgs []string, env []string, name, profile string) int {
 		return 127
 	}
 	if term.IsTerminal(int(os.Stdout.Fd())) {
-		_, _ = os.Stdout.WriteString(launchTitleOSC(profile))
+		_, _ = os.Stdout.WriteString(launchTitleOSC(cmdArgs[0], profile))
 	}
 	return execChild(path, cmdArgs, env, name)
 }
@@ -70,9 +71,15 @@ func mergedPath(env []string) string {
 	return ""
 }
 
-// launchTitleOSC primes the terminal title before exec: the first OSC 0 locks
-// VS Code's agent mode (matched by /claude\s*code/i), the second shows the
+// launchTitleOSC primes the terminal title before exec. When the command is
+// claude, a first OSC 0 locks VS Code's agent mode (matched by
+// /claude\s*code/i); other commands must not trip it. The second shows the
 // profile name until the child overwrites it with its own titles.
-func launchTitleOSC(profile string) string {
-	return "\x1b]0;claude code\x07\x1b]0;" + profile + "\x07"
+func launchTitleOSC(argv0, profile string) string {
+	title := "\x1b]0;" + profile + "\x07"
+	base := filepath.Base(argv0)
+	if strings.EqualFold(strings.TrimSuffix(base, filepath.Ext(base)), "claude") {
+		return "\x1b]0;claude code\x07" + title
+	}
+	return title
 }

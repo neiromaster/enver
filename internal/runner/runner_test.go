@@ -72,11 +72,30 @@ func TestRunMissingCommandReturns127(t *testing.T) {
 	}
 }
 
+// TestLaunchTitleOSC pins the title priming: the "claude code" title that
+// switches VS Code into agent mode is sent only when the command is claude,
+// so other commands do not trip it; the profile title is always sent.
 func TestLaunchTitleOSC(t *testing.T) {
-	got := launchTitleOSC("anth")
-	want := "\x1b]0;claude code\x07\x1b]0;anth\x07"
-	if got != want {
-		t.Fatalf("launchTitleOSC = %q, want %q", got, want)
+	agent := "\x1b]0;claude code\x07"
+	cases := map[string]bool{
+		"claude":                       true,
+		"/usr/local/bin/claude":        true,
+		"claude.exe":                   true,
+		"Claude.cmd":                   true,
+		"claude-code":                  false,
+		"make":                         false,
+		"/opt/claude/bin/node":         false,
+		filepath.Join("bin", "claude"): true,
+	}
+	for argv0, wantAgent := range cases {
+		got := launchTitleOSC(argv0, "anth")
+		want := "\x1b]0;anth\x07"
+		if wantAgent {
+			want = agent + want
+		}
+		if got != want {
+			t.Errorf("launchTitleOSC(%q) = %q, want %q", argv0, got, want)
+		}
 	}
 }
 
