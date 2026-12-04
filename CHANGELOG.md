@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Changed:** reading a `--file` that does not exist is an error:
+  `x`, `show`, `export`, `dotenv`, `list`, `seal` and `validate <file>` say
+  `config file <path> does not exist` instead of treating it as an empty
+  config (`seal` used to write an empty sealed file). Writers create the file
+  and any missing directories: `publish --file new.yaml --set` creates a
+  marked file with an empty `profiles:` section instead of failing, and
+  `publish --clear` on a missing file has nothing to do.
+
 - **Security:** writing pulled content refuses a Windows directory junction
   inside the remote store, as it already refused a symlink there.
 

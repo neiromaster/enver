@@ -126,16 +126,18 @@ func TestFileRelativeToChdir(t *testing.T) {
 	}
 }
 
-// TestFileMissingStaysMissingOnRead pins the read side of a missing file: it
-// reads as empty and no command creates it as a side effect.
+// TestFileMissingStaysMissingOnRead pins the read side of a missing file: a
+// read command reports that the file does not exist (it used to read it as
+// an empty config), points at the command that creates it, and creates
+// nothing itself.
 func TestFileMissingStaysMissingOnRead(t *testing.T) {
 	s := newSandbox(t)
 	r := s.run("list", "--file", "new.yaml")
-	if r.ExitCode != 0 || !strings.Contains(r.Stdout, "(no profiles defined)") {
+	if r.ExitCode != 1 || !strings.Contains(r.Stderr, "config file new.yaml does not exist") {
 		t.Fatalf("exit %d, stdout: %s, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
 	}
-	if !strings.Contains(r.Stdout, "enver add --file new.yaml") {
-		t.Fatalf("the hint must reproduce the --file view, stdout: %s", r.Stdout)
+	if !strings.Contains(r.Stderr, "enver add --file new.yaml") {
+		t.Fatalf("the hint must reproduce the --file view, stderr: %s", r.Stderr)
 	}
 	if _, err := os.Stat(filepath.Join(s.project, "new.yaml")); !os.IsNotExist(err) {
 		t.Fatal("a read created the file")

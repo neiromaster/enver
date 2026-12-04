@@ -1,9 +1,11 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"github.com/neiromaster/enver/internal/store"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/neiromaster/enver/internal/config"
@@ -25,8 +27,9 @@ var publishCmd = &cobra.Command{
   enver publish --file team.yaml --clear     remove the mark
 
 Only a file named with --file is a publishable unit: the global and local
-configs are not. The file must already exist and be an enver config — one
-that carries an enver section or the mark itself.
+configs are not. An existing file must be an enver config — one that carries
+an enver section or the mark itself; --set on a file that does not exist
+creates it with the mark and an empty profiles section.
 
 --set validates the file as it would be with the mark applied, by the rules a
 consumer's pull applies and by the same health checks enver validate runs.
@@ -47,6 +50,9 @@ keys alias, cannot be rewritten in place and is refused.`,
 			return fmt.Errorf("publish requires --file <path>")
 		}
 		path := globalFlags.file
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			return runPublishMissing(cmd.OutOrStdout(), path)
+		}
 		switch {
 		case publishClear:
 			return runPublishClear(cmd.OutOrStdout(), path)
@@ -60,6 +66,27 @@ keys alias, cannot be rewritten in place and is refused.`,
 func init() {
 	publishCmd.Flags().BoolVar(&publishSet, "set", false, "add or correct the publish: true mark")
 	publishCmd.Flags().BoolVar(&publishClear, "clear", false, "remove the publish mark")
+}
+
+// newPublishFile is what --set writes when the file does not exist yet: the
+// mark and an empty profiles section to fill in.
+const newPublishFile = "publish: true\nprofiles: {}\n"
+
+// runPublishMissing handles a file that does not exist: --set creates it
+// marked, --clear has nothing to do, and showing the mark is an error.
+func runPublishMissing(w io.Writer, path string) error {
+	switch {
+	case publishClear:
+		_, err := fmt.Fprintf(w, "%s does not exist; nothing to clear\n", path)
+		return err
+	case publishSet:
+		if err := store.Write(path, []byte(newPublishFile), store.Config); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(w, "✓ created %s with the publish mark; add profiles or remotes to it\n", path)
+		return err
+	}
+	return fmt.Errorf("config file %s does not exist", path)
 }
 
 // runPublishShow prints the file's mark. PublishState classifies the file, so a

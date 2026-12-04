@@ -221,7 +221,8 @@ func TestValidateUnreadablePathsDoNotStopTheRest(t *testing.T) {
 	r := s.run("validate", s.project, "missing.yaml", "ok.yaml")
 	if r.ExitCode != 1 ||
 		!strings.Contains(r.Stdout, s.project+": error: cannot read:") ||
-		!strings.Contains(r.Stdout, "missing.yaml: error: cannot read:") ||
+		// A missing file says so plainly; other read failures keep the OS text.
+		!strings.Contains(r.Stdout, "missing.yaml: error: config file does not exist") ||
 		!strings.Contains(r.Stdout, "ok.yaml: ✓ valid as a local config") ||
 		!strings.Contains(r.Stderr, "2 of 3 files failed") {
 		t.Fatalf("exit %d, stdout: %s, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
