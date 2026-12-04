@@ -55,7 +55,9 @@ func TestFormatQuoting(t *testing.T) {
 		map[string]string{"APP_NAME": "My App", "GREETING": "Cost: $5", "EMPTY": ""},
 		nil, nil, Options{Header: false},
 	))
-	want := "APP_NAME=\"My App\"\nEMPTY=\"\"\nGREETING=\"Cost: $5\"\n"
+	// "$5" is literal text to enver, but a shell sourcing the file would read
+	// "$5" as a positional parameter, so the $ is written escaped.
+	want := "APP_NAME=\"My App\"\nEMPTY=\"\"\nGREETING=\"Cost: \\$5\"\n"
 	if got != want {
 		t.Errorf("Format quoting:\ngot:  %q\nwant: %q", got, want)
 	}
@@ -320,6 +322,34 @@ func TestFormatRoundTripShellMetacharacters(t *testing.T) {
 	}
 	if got := roundTrip(t, map[string]string{"D": "$$(x)"})["D"]; got != "$(x)" {
 		t.Errorf("round-trip $$(: got %q, want %q", got, "$(x)")
+	}
+}
+
+// TestFormatEscapesEverythingButPlainReferences pins the allowlist: only the
+// reference forms enver itself expands — $NAME, ${NAME} and ${NAME} with the
+// :-, -, :+, + operators — stay raw. Every other $ is escaped, because bash
+// evaluates arithmetic in $[...], $((...)), ${X:off} and ${X[i]}, and an
+// array subscript there runs command substitutions found in a variable value.
+func TestFormatEscapesEverythingButPlainReferences(t *testing.T) {
+	cases := map[string]string{
+		"$A $_b ${C} ${D:-x} ${E-x} ${F:+x} ${G+x}": `"$A $_b ${C} ${D:-x} ${E-x} ${F:+x} ${G+x}"`,
+		"${D:-$(id)}":  `"${D:-\$(id)}"`,
+		"$[A]":         `"\$[A]"`,
+		"$((1+1))":     `"\$((1+1))"`,
+		"${X:A}":       `"\${X:A}"`,
+		"${X[A]}":      `"\${X[A]}"`,
+		"${!A}":        `"\${!A}"`,
+		"${#A}":        `"\${#A}"`,
+		"${A":          `"\${A"`,
+		"${A:-x":       `"\${A:-x"`,
+		"$5 $@ $? $":   `"\$5 \$@ \$? \$"`,
+		"${A:-${B:1}}": `"${A:-\${B:1}}"`,
+	}
+	for in, want := range cases {
+		got := string(Format(map[string]string{"V": in}, nil, nil, Options{}))
+		if got != "V="+want+"\n" {
+			t.Errorf("Format(%q) = %q, want V=%s", in, got, want)
+		}
 	}
 }
 

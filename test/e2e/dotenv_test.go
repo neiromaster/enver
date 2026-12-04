@@ -128,3 +128,35 @@ func TestDotenvSourcedByShellRunsNothing(t *testing.T) {
 		t.Fatalf("sourced V = %q, want %q", out, value)
 	}
 }
+
+// TestDotenvSourcedByShellEvaluatesNoArithmetic covers the subtler route:
+// bash evaluates a variable's value as an arithmetic expression in $[A] or
+// ${X:A}, and an array subscript inside it runs a command substitution. Such
+// forms must reach the file escaped, so sourcing it creates no marker file.
+func TestDotenvSourcedByShellEvaluatesNoArithmetic(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not found")
+	}
+	s := newSandbox(t)
+	s.writeLocal("profiles:\n  p:\n    env:\n" +
+		"      A: \"a[$(touch pwned)]\"\n" +
+		"      B: \"$[A]\"\n" +
+		"      C: \"${B:A}\"\n")
+	r := s.run("dotenv", "p", "-o", "p.env")
+	if r.ExitCode != 0 {
+		t.Fatalf("exit = %d, stderr: %s", r.ExitCode, r.Stderr)
+	}
+	cmd := exec.Command(bash, "-c", `set -a; . ./p.env; printf '%s|%s' "$B" "$C"`)
+	cmd.Dir = s.project
+	out, err := cmd.CombinedOutput()
+	if _, statErr := os.Stat(filepath.Join(s.project, "pwned")); statErr == nil {
+		t.Fatalf("sourcing the file ran a command; file:\n%s", s.readFile(filepath.Join(s.project, "p.env")))
+	}
+	if err != nil {
+		t.Fatalf("bash: %v: %s", err, out)
+	}
+	if string(out) != "$[A]|${B:A}" {
+		t.Fatalf("sourced B|C = %q, want the literal forms", out)
+	}
+}
