@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **New:** `enver completion install` writes the completion script where
+  your shell loads it from — bash's `bash-completion/completions`, the first
+  writable `$fpath` directory for zsh (else `~/.zfunc`, with the line to add),
+  fish's `completions`, or a script dot-sourced from PowerShell's `$PROFILE`.
+  The shell comes from `$SHELL` unless `--shell` names it; `--print-path`
+  only shows the path. Running it again just refreshes the script.
+
 - **Changed:** reading a `--file` that does not exist is an error:
   `x`, `show`, `export`, `dotenv`, `list`, `seal` and `validate <file>` say
   `config file <path> does not exist` instead of treating it as an empty

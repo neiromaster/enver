@@ -3,6 +3,7 @@ package e2e
 import (
 	"encoding/base64"
 	"encoding/json"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -302,5 +303,25 @@ func TestXExportsEnverProfile(t *testing.T) {
 		if c.warn == "" && strings.Contains(r.Stderr, "ENVER_PROFILE") {
 			t.Fatalf("enver %v must not warn, stderr: %s", c.args, r.Stderr)
 		}
+	}
+}
+
+// TestCompletionInstallBash installs the bash script into the sandbox data
+// directory and runs it again: the second run changes nothing.
+func TestCompletionInstallBash(t *testing.T) {
+	s := newSandbox(t)
+	data := filepath.Join(s.home, "data")
+	s.setEnv("XDG_DATA_HOME", data)
+	want := filepath.Join(data, "bash-completion", "completions", "enver")
+	if r := s.run("completion", "install", "--shell", "bash", "--print-path"); strings.TrimSpace(r.Stdout) != want {
+		t.Fatalf("--print-path = %q, stderr %s", r.Stdout, r.Stderr)
+	}
+	for range 2 {
+		if r := s.run("completion", "install", "--shell", "bash"); r.ExitCode != 0 || !strings.Contains(r.Stdout, want) {
+			t.Fatalf("install: exit %d, %s%s", r.ExitCode, r.Stdout, r.Stderr)
+		}
+	}
+	if !strings.Contains(s.readFile(want), "complete") {
+		t.Fatal("the installed file is not a bash completion script")
 	}
 }

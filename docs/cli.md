@@ -28,13 +28,17 @@ enver encrypt [profile] [--all]           Encrypt secret candidates (--all: ever
 enver decrypt [profile]                   Decrypt values back to plaintext
 enver update [--check]                    Update the enver binary; --check reports (0/1/2 exit codes)
 enver completion <shell>                  Print the completion script for bash, zsh, fish, or powershell
+enver completion install [--shell <shell>] [--print-path]  Install the completion script for your shell
 ```
 
 Aliases: `run` = `x`, `ls` = `list`, `rm` = `remove`, `mv` = `rename`,
 `cp` = `duplicate`.
 
-Go install, npm and `install.sh` users generate completions once with
-`enver completion <shell>` and follow their shell's instructions; Homebrew and
+Go install, npm and `install.sh` users run `enver completion install` once:
+it writes the script for the shell in `$SHELL` where that shell loads it
+from (`--shell` picks another, `--print-path` only shows the path). To wire
+`enver completion <shell>` by hand instead, users
+follow their shell's instructions; Homebrew and
 `install.ps1` wire them automatically.
 
 On an interactive terminal, `enver x` primes the tab title with the profile
