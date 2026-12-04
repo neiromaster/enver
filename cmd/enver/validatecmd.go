@@ -68,7 +68,7 @@ file the way a consumer's pull will.`,
 		}
 		paths = append(paths, args...)
 		if len(paths) == 0 {
-			return validateMerged(cmd.OutOrStdout())
+			return validateMerged(cmd.OutOrStdout(), cmd.ErrOrStderr())
 		}
 		return runFileValidate(cmd.OutOrStdout(), paths, validateStrict)
 	},
@@ -81,7 +81,7 @@ func init() {
 // validateMerged is the no-files mode: the health of the merged config of the
 // current directory. The checks are the merged view's own, so an extends edge
 // that crosses layers is judged where it resolves.
-func validateMerged(w io.Writer) error {
+func validateMerged(w, errW io.Writer) error {
 	cfg, err := app.Load(appOpts())
 	if err != nil {
 		return err
@@ -122,6 +122,9 @@ func validateMerged(w io.Writer) error {
 		if _, err := fmt.Fprintln(w, "✓ config is valid"); err != nil {
 			return err
 		}
+	}
+	if hint := markedPlaintextHint(cfg); hint != "" {
+		_, _ = fmt.Fprintln(errW, hint)
 	}
 	if hasErr {
 		return errors.New("config has errors")

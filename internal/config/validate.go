@@ -149,14 +149,28 @@ func ValidateFileAccess(path, label string, cfg Config) []Issue {
 }
 
 func hasMarkedPlaintext(cfg Config) bool {
-	for _, p := range cfg.Profiles {
-		for k, v := range p.Env {
-			if p.Marked[k] && !crypto.IsEncrypted(v) {
-				return true
+	return len(MarkedPlaintext(cfg)) > 0
+}
+
+// MarkedPlaintext lists the ~-marked values cfg still holds in plaintext,
+// each with the layer whose file carries it, so a caller can say which file
+// to encrypt.
+func MarkedPlaintext(cfg Config) []MarkedValue {
+	var out []MarkedValue
+	for _, n := range cfg.ProfileNames() {
+		p := cfg.Profiles[n]
+		for _, k := range slices.Sorted(maps.Keys(p.Env)) {
+			if p.Marked[k] && !crypto.IsEncrypted(p.Env[k]) {
+				out = append(out, MarkedValue{Profile: n, Key: k, Layer: cfg.layerOf(n, k)})
 			}
 		}
 	}
-	return false
+	return out
+}
+
+// MarkedValue is one marked plaintext value and the layer that holds it.
+type MarkedValue struct {
+	Profile, Key, Layer string
 }
 
 // ValidateDefault reports a top-level default no profile answers to. A default
