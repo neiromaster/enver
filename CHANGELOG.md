@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.18.0 - 2026-12-05
+
 - **New:** `enver completion install` writes the completion script where
   your shell loads it from — bash's `bash-completion/completions`, the first
   writable `$fpath` directory for zsh (else `~/.zfunc`, with the line to add),
