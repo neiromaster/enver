@@ -1,5 +1,5 @@
 $ enver x prod
 --- stdout
 --- stderr
-enver: enver x requires a command after `--`
+enver: a command is required after `--`: enver x [profiles...] -- <command>
 --- exit 1

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Fixed:** `enver x` errors no longer repeat the binary name:
+  ``enver: enver x: no `--` before the command`` is now
+  ``enver: no `--` before the command``.
+
 - **Fixed:** `enver x` sends the `claude code` terminal title, which switches
   VS Code's terminal into agent mode, only when the command is `claude`.
   Other commands get just the profile title.

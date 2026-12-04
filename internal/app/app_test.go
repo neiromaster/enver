@@ -192,7 +192,9 @@ func TestRunRequiresCommand(t *testing.T) {
 			if err == nil {
 				t.Fatal("Run returned nil, want an error")
 			}
-			if !strings.Contains(err.Error(), "requires a command") {
+			// The text no longer opens with the command name: main adds the
+			// "enver: " prefix, so starting with "enver x" printed it twice.
+			if !strings.HasPrefix(err.Error(), "a command is required after `--`") {
 				t.Fatalf("unexpected error: %v", err)
 			}
 		})
