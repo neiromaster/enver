@@ -1,0 +1,73 @@
+# Architecture
+
+enver is organized as a functional core wrapped in adapters, driven by use
+cases, with a thin shell on top. Dependencies point inward only: the shell may
+use anything below it, the core uses nothing above it.
+
+```
+┌────────────────────────────────────────────────────────────┐
+│ Shell        cmd/enver · internal/ui (TUI) · output         │
+├────────────────────────────────────────────────────────────┤
+│ Use cases    internal/app                                   │
+├────────────────────────────────────────────────────────────┤
+│ Adapters     files and paths · YAML editing · network ·     │
+│              key sources · exec · self-update               │
+├────────────────────────────────────────────────────────────┤
+│ Core         domain types · layer resolution · remote rules │
+│              · crypto primitives · interpolation · names    │
+└────────────────────────────────────────────────────────────┘
+```
+
+| Layer | Does | Must not |
+|---|---|---|
+| **Core** | Pure logic: types, resolving a stack of layers with provenance, remote source and projection rules, encryption primitives, `$VAR` interpolation, env-name semantics | Touch the filesystem, network, or processes; import adapters, use cases, or the shell |
+| **Adapters** | All I/O: config and key files, paths, YAML documents with comments, HTTP fetches, running the child, replacing the binary | Import use cases or the shell |
+| **Use cases** | One scenario each (run, profiles, remotes, secrets, dotenv, publish); return structs and typed errors | Print, prompt, or import the shell |
+| **Shell** | Flags, TUI screens, formatting output, exit codes | Hold domain logic |
+
+## Packages today
+
+The code is moving toward this layout step by step; some packages still mix
+layers.
+
+| Package | Layer | Notes |
+|---|---|---|
+| `internal/crypto` | core | Still reads and writes the key file itself (being moved out) |
+| `internal/varsubst` | core | |
+| `internal/envname` | core | |
+| `internal/remote/source` | core | |
+| `internal/dotenv` | core | `.env` codec, no I/O; not yet covered by the lint rules |
+| `internal/runner` | adapter | |
+| `internal/update` | adapter | |
+| `internal/xdg` | adapter | |
+| `internal/config` | mixed | Model, loading, layer merge, YAML editing, and the remotes store; being split into core and adapters |
+| `internal/remote` | mixed | Fetching plus remote rules |
+| `internal/app` | use cases | |
+| `cmd/enver` | shell | Still carries some domain logic |
+| `internal/ui` | shell | |
+| `internal/version` | — | Build metadata |
+
+## Dependency rules
+
+These are the target rules. `golangci-lint` already enforces the core and
+adapter rows with `depguard` (`.golangci.yaml`) for the packages in those
+layers above; the other rows follow as packages move into place.
+
+| Package | May not import |
+|---|---|
+| core | `os`, `net/http`, `os/exec`, adapters, use cases, the shell, `cobra` |
+| adapters | use cases, the shell, `cobra` |
+| use cases | the shell, `cobra` |
+| TUI and output | file store, network fetch, `runner` |
+| `cmd/enver` | — (but no domain logic) |
+
+Existing violations are listed as exclusions marked `debt:` in
+`.golangci.yaml`. New violations fail lint; the list only shrinks.
+
+## Principles
+
+- An interface is declared by its consumer, and only at an I/O boundary.
+- No package-level mutable state outside `internal/version`; test seams are
+  struct fields.
+- Use cases do not print; only the shell renders output.
+- A package is created when real code moves into it, not in advance.

@@ -4,6 +4,9 @@ enver is a thin, domain-agnostic shim by design — features that encode
 knowledge of the launched command (e.g. API health probes) belong elsewhere.
 Bug reports, docs and tests are welcome.
 
+How the code is layered and which package may import which is described in
+[`architecture.md`](./architecture.md).
+
 ## Local checks
 
 ```sh
