@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.17.1 - 2026-12-04
+
 - **Security:** after recovering the key from your passphrase, enver now
   says where it cached it: `enver: key cached at <path> (mode 0600); delete it
   to forget the key`. The cache used to appear silently, leaving key material
