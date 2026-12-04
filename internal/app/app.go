@@ -305,7 +305,10 @@ func Run(args []string, dashAt int, opts Options) error {
 	if err != nil {
 		return err
 	}
-	env, notice, err := childEnv(opts, r.Env)
+	if envname.Has(r.Env, profileVar) {
+		fmt.Fprintf(os.Stderr, "%s: warning: profile sets %s; enver sets it to %q for the child\n", opts.Name, profileVar, label)
+	}
+	env, notice, err := childEnv(opts, withProfileVar(r.Env, label))
 	if err != nil {
 		return err
 	}
@@ -316,6 +319,23 @@ func Run(args []string, dashAt int, opts Options) error {
 		os.Exit(code)
 	}
 	return nil
+}
+
+// profileVar tells the child which profiles it runs under — the same label
+// the tab title carries, "base+slot" for a composition — so a prompt or a
+// status line can show it.
+const profileVar = "ENVER_PROFILE"
+
+// withProfileVar returns env plus profileVar=label, replacing any spelling of
+// it the profile set: enver's own value is the one that describes the run.
+func withProfileVar(env map[string]string, label string) map[string]string {
+	out := make(map[string]string, len(env)+1)
+	for k, v := range env {
+		out[k] = v
+	}
+	envname.Delete(out, profileVar)
+	out[profileVar] = label
+	return out
 }
 
 // profilesOrDefault applies the config default to an empty profile list and

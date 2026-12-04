@@ -62,6 +62,35 @@ directly-installed binary from GitHub releases after verifying its SHA-256.
 Exit codes: 0 up to date, 1 update available (`--check`), 2 error. The new
 binary is used on the next launch.
 
+## Showing the active profile
+
+`enver x` sets `ENVER_PROFILE` in the child's environment to the profile
+label — `work`, or `base+slotA` for a composition — the same text the tab
+title shows. If a profile defines `ENVER_PROFILE` itself, enver's value wins
+and a warning is printed. Anything the child starts inherits it, so a status
+line or prompt can show which profile is active.
+
+Claude Code status line (`~/.claude/settings.json`); the command runs under
+the `claude` that `enver x work -- claude` started, so it sees the variable:
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "printf '%s' \"${ENVER_PROFILE:+enver: $ENVER_PROFILE}\""
+  }
+}
+```
+
+[starship](https://starship.rs) prompt (`~/.config/starship.toml`), for a
+shell started with `enver x work -- $SHELL`:
+
+```toml
+[env_var.ENVER_PROFILE]
+format = "[enver:$env_value]($style) "
+style = "bold yellow"
+```
+
 ## Global flags
 
 ```

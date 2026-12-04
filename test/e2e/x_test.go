@@ -273,3 +273,31 @@ func TestAliasesKeepProfileNamesAddressable(t *testing.T) {
 		t.Fatal("rm did not remove the profile")
 	}
 }
+
+// TestXExportsEnverProfile pins that the child learns which profiles it runs
+// under, as the same label the tab title carries, and that enver's value
+// beats one the profile sets itself, with a warning.
+func TestXExportsEnverProfile(t *testing.T) {
+	s := newSandbox(t)
+	s.writeLocal("default: a\nprofiles:\n  a:\n    env:\n      A: \"1\"\n  b:\n    env:\n      ENVER_PROFILE: mine\n")
+	cases := []struct {
+		args       []string
+		want, warn string
+	}{
+		{[]string{"x", "--"}, "a", ""},
+		{[]string{"x", "a", "b", "--"}, "a+b", "profile sets ENVER_PROFILE"},
+	}
+	for _, c := range cases {
+		s.setEnv("ENVER_PROFILE", "from-shell")
+		r := s.run(append(c.args, childPrinter("ENVER_PROFILE")...)...)
+		if r.ExitCode != 0 || strings.TrimSpace(r.Stdout) != c.want {
+			t.Fatalf("enver %v: exit %d, ENVER_PROFILE = %q, stderr: %s", c.args, r.ExitCode, r.Stdout, r.Stderr)
+		}
+		if c.warn != "" && !strings.Contains(r.Stderr, c.warn) {
+			t.Fatalf("enver %v must warn %q, stderr: %s", c.args, c.warn, r.Stderr)
+		}
+		if c.warn == "" && strings.Contains(r.Stderr, "ENVER_PROFILE") {
+			t.Fatalf("enver %v must not warn, stderr: %s", c.args, r.Stderr)
+		}
+	}
+}

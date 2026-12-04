@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **New:** `enver x` sets `ENVER_PROFILE` in the child's environment to the
+  profile label (`work`, or `base+slot` for a composition), so a status line
+  or prompt can show the active profile; `docs/cli.md` has recipes for the
+  Claude Code status line and starship. A profile's own `ENVER_PROFILE` is
+  overridden, with a warning.
+
 - **Breaking:** new config files are created private: `config.yaml`,
   `.enver.yaml`, pulled remote content and its directories get mode `0600`
   (`0700` for directories, `~/.config/enver` included) instead of `0644`/`0755`.
