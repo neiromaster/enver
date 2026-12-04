@@ -6,6 +6,7 @@ run:
 linters:
   default: none
   enable:
+    - depguard
     - errcheck
     - gocritic
     - gosec
@@ -13,8 +14,82 @@ linters:
     - ineffassign
     - staticcheck
     - unused
+  settings:
+    depguard:
+      # The layering rules in docs/architecture.md. Production code only:
+      # tests may use the filesystem and helpers freely.
+      rules:
+        core:
+          list-mode: lax
+          files:
+            - "!$test"
+            - "**/internal/crypto/*.go"
+            - "**/internal/envname/*.go"
+            - "**/internal/remote/source/*.go"
+            - "**/internal/varsubst/*.go"
+          deny:
+            - pkg: "os"
+              desc: "core packages do no I/O; take data or an io.Reader/io.Writer from the caller"
+            - pkg: "net/http"
+              desc: "core packages do no I/O"
+            - pkg: "github.com/neiromaster/enver/internal/runner"
+              desc: "core must not depend on an adapter"
+            - pkg: "github.com/neiromaster/enver/internal/update"
+              desc: "core must not depend on an adapter"
+            - pkg: "github.com/neiromaster/enver/internal/xdg"
+              desc: "core must not depend on an adapter"
+            - pkg: "github.com/neiromaster/enver/internal/store"
+              desc: "core must not depend on an adapter"
+            - pkg: "github.com/neiromaster/enver/internal/yamldoc"
+              desc: "core must not depend on an adapter"
+            - pkg: "github.com/neiromaster/enver/internal/keys"
+              desc: "core must not depend on an adapter"
+            - pkg: "github.com/neiromaster/enver/internal/remote/fetch"
+              desc: "core must not depend on an adapter"
+            - pkg: "github.com/neiromaster/enver/internal/app"
+              desc: "core must not depend on use cases"
+            - pkg: "github.com/neiromaster/enver/internal/workspace"
+              desc: "core must not depend on use cases"
+            - pkg: "github.com/neiromaster/enver/internal/ui"
+              desc: "core must not depend on the shell"
+            - pkg: "github.com/neiromaster/enver/internal/tui"
+              desc: "core must not depend on the shell"
+            - pkg: "github.com/neiromaster/enver/internal/render"
+              desc: "core must not depend on the shell"
+            - pkg: "github.com/spf13/cobra"
+              desc: "core must not depend on the shell"
+        adapters:
+          list-mode: lax
+          files:
+            - "!$test"
+            - "**/internal/runner/*.go"
+            - "**/internal/update/*.go"
+            - "**/internal/xdg/*.go"
+          deny:
+            - pkg: "github.com/neiromaster/enver/internal/app"
+              desc: "adapters must not depend on use cases"
+            - pkg: "github.com/neiromaster/enver/internal/workspace"
+              desc: "adapters must not depend on use cases"
+            - pkg: "github.com/neiromaster/enver/internal/ui"
+              desc: "adapters must not depend on the shell"
+            - pkg: "github.com/neiromaster/enver/internal/tui"
+              desc: "adapters must not depend on the shell"
+            - pkg: "github.com/neiromaster/enver/internal/render"
+              desc: "adapters must not depend on the shell"
+            - pkg: "github.com/spf13/cobra"
+              desc: "adapters must not depend on the shell"
   exclusions:
     rules:
+      # Layering debt: existing violations of the depguard rules above. New
+      # violations are not allowed; this list only shrinks.
+      # debt: crypto must not resolve paths; remove once the key path moves to the file store.
+      - path: internal/crypto/
+        linters: [depguard]
+        text: "internal/xdg"
+      # debt: crypto reads and writes the key file itself; remove once that I/O moves to the file store.
+      - path: internal/crypto/
+        linters: [depguard]
+        text: "import 'os' is not allowed"
       # enver's job is to exec user-supplied commands and read user-supplied
       # config paths — these gosec findings are false positives for that design.
       - linters: [gosec]
