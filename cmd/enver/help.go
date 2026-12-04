@@ -117,8 +117,8 @@ var commandHelp = map[string]helpEntry{
 		"enver update --check",
 	}},
 	"completion": {"other", []string{
+		"enver completion install              # for the shell in $SHELL",
 		`enver completion zsh > "${fpath[1]}/_enver"`,
-		"enver completion bash > ~/.local/share/bash-completion/completions/enver",
 		"enver completion fish > ~/.config/fish/completions/enver.fish",
 	}},
 }
@@ -175,6 +175,9 @@ func applyHelpLayout(root *cobra.Command) {
 	root.SetHelpCommandGroupID("other")
 	root.SetCompletionCommandGroupID("other")
 	root.InitDefaultCompletionCmd()
+	if c, _, err := root.Find([]string{"completion"}); err == nil && c.Name() == "completion" {
+		c.AddCommand(completionInstallCmd)
+	}
 	root.SetUsageTemplate(usageTemplate)
 	for _, c := range root.Commands() {
 		h, ok := commandHelp[c.Name()]
