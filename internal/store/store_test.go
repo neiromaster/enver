@@ -206,3 +206,62 @@ func TestPaths(t *testing.T) {
 		t.Errorf("LocalPath = %q", LocalPath())
 	}
 }
+
+// TestRemoteWriteNeverFollowsLinks pins that fetched content cannot be
+// steered out of the store by symlinks a cloned repository plants: a link at
+// the file is replaced, and a link among the store's directories, or at the
+// .enver directory around a per-file store, is refused.
+func TestRemoteWriteNeverFollowsLinks(t *testing.T) {
+	base := t.TempDir()
+	victim := filepath.Join(base, "victim")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "proj", ".enver", "team.yaml")
+	old := RemotesDir
+	RemotesDir = func() string { return root }
+	t.Cleanup(func() { RemotesDir = old })
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	link := filepath.Join(root, "llm.yaml")
+	if err := os.Symlink(victim, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := Write(link, []byte("fetched"), Remote); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(victim); string(data) != "keep" {
+		t.Fatalf("remote write followed the link into %s", victim)
+	}
+	if fi, _ := os.Lstat(link); fi.Mode()&os.ModeSymlink != 0 {
+		t.Fatal("the link at the target was not replaced")
+	}
+
+	outside := filepath.Join(base, "outside")
+	if err := os.MkdirAll(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "acme")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(filepath.Join(root, "acme", "x.yaml"), []byte("fetched"), Remote); err == nil {
+		t.Fatal("a symlinked directory inside the store must be refused")
+	}
+
+	enverLinked := filepath.Join(base, "proj2", ".enver")
+	if err := os.MkdirAll(filepath.Dir(enverLinked), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, enverLinked); err != nil {
+		t.Fatal(err)
+	}
+	RemotesDir = func() string { return filepath.Join(enverLinked, "team.yaml") }
+	if err := Write(filepath.Join(enverLinked, "team.yaml", "r.yaml"), []byte("fetched"), Remote); err == nil {
+		t.Fatal("a symlinked .enver directory must be refused")
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Fatalf("content landed outside the store: %v", entries)
+	}
+}

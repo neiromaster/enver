@@ -165,7 +165,7 @@ func WriteRemoteState(name string, st RemoteState) error {
 	if err != nil {
 		return fmt.Errorf("remote %q: encode state: %w", name, err)
 	}
-	if err := store.Write(store.RemoteStatePath(name), data, store.Config); err != nil {
+	if err := store.Write(store.RemoteStatePath(name), data, store.Remote); err != nil {
 		return fmt.Errorf("remote %q: write state: %w", name, err)
 	}
 	return nil
@@ -179,7 +179,7 @@ func WriteRemoteContent(name string, data []byte) error {
 	if !ValidRecordPath(name) {
 		return fmt.Errorf("remote %q: not a valid record path", name)
 	}
-	if err := store.Write(store.RemoteContentPath(name), data, store.Config); err != nil {
+	if err := store.Write(store.RemoteContentPath(name), data, store.Remote); err != nil {
 		return fmt.Errorf("remote %q: write content: %w", name, err)
 	}
 	return nil
