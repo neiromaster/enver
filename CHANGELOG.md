@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Security:** after recovering the key from your passphrase, enver now
+  says where it cached it: `enver: key cached at <path> (mode 0600); delete it
+  to forget the key`. The cache used to appear silently, leaving key material
+  on a machine — a shared or borrowed one, say — without the user knowing.
+
 - **Security:** a remote's ref can no longer be `.` or `..`. Path segments
   were already checked, but the ref is a segment of the raw URL a `github:`
   source resolves to, so `github:owner/repo@..` (or a record whose ref is

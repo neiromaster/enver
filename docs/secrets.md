@@ -265,6 +265,7 @@ the value: `enver x --file sealed.yaml team/prod -- sh -c 'echo
 `enver x <profile> -- <command>` (or `enver encrypt` / `enver decrypt`) and
 enter the passphrase when prompted — the key is derived from the salt embedded
 in your values, verified against them, and cached to `~/.config/enver/key`.
+enver prints one line naming the cache file; delete it to forget the key.
 From then on `enver x` runs without prompting.
 
 > Commit the encrypted config; never commit the key file. Encryption protects

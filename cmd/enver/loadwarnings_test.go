@@ -44,6 +44,16 @@ func captureLoadWarnings(t *testing.T) *bytes.Buffer {
 	return &buf
 }
 
+// TestRenderNoticeGoesToStderrSink pins the notice line format: one line on
+// the same stderr sink as load warnings, prefixed like CLI errors.
+func TestRenderNoticeGoesToStderrSink(t *testing.T) {
+	buf := captureLoadWarnings(t)
+	renderNotice("key cached at /k (mode 0600); delete it to forget the key")
+	if got := buf.String(); got != "enver: key cached at /k (mode 0600); delete it to forget the key\n" {
+		t.Fatalf("notice = %q", got)
+	}
+}
+
 func TestLoadWarningsRenderOnReadCommands(t *testing.T) {
 	commands := map[string]func(out io.Writer) error{
 		"show": func(out io.Writer) error {

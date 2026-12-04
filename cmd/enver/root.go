@@ -136,6 +136,7 @@ func init() {
 	app.Interactive = ui.Interactive
 	app.PromptPassphrase = ui.Password
 	app.LoadWarnings = renderLoadWarnings
+	app.Notices = renderNotice
 }
 
 // loadWarningsOut is where the advisories a merged load collects are printed:
@@ -151,6 +152,12 @@ func renderLoadWarnings(warnings []string) {
 	for _, warning := range warnings {
 		_, _ = fmt.Fprintf(loadWarningsOut, "warning: %s\n", warning)
 	}
+}
+
+// renderNotice prints a one-line note from app on stderr (loadWarningsOut),
+// prefixed like the CLI's own errors.
+func renderNotice(msg string) {
+	_, _ = fmt.Fprintf(loadWarningsOut, "enver: %s\n", msg)
 }
 
 func main() {

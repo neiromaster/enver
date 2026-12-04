@@ -871,6 +871,50 @@ func TestResolveRecovery(t *testing.T) {
 	}
 }
 
+// TestResolveRecoveryNotifiesKeyCache pins that a successful recovery tells
+// the user where the derived key was cached, and a failed one says nothing.
+func TestResolveRecoveryNotifiesKeyCache(t *testing.T) {
+	dir := t.TempDir()
+	oldKeyFile := crypto.KeyFilePath
+	crypto.KeyFilePath = func() string { return filepath.Join(dir, "key") }
+	t.Cleanup(func() { crypto.KeyFilePath = oldKeyFile })
+	t.Setenv("ENVER_KEY", "")
+
+	salt := []byte("0123456789abcdef")
+	key, err := crypto.DeriveKey("hunter2", salt, crypto.CurrentParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := crypto.EncryptValueWithParams("secret", key, salt, crypto.CurrentParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Profiles: map[string]config.Profile{"e": {Env: map[string]string{"API_KEY": enc}}}}
+
+	var notices []string
+	oldPrompt, oldInteractive, oldNotices := PromptPassphrase, Interactive, Notices
+	Interactive = func() bool { return true }
+	Notices = func(msg string) { notices = append(notices, msg) }
+	t.Cleanup(func() { PromptPassphrase, Interactive, Notices = oldPrompt, oldInteractive, oldNotices })
+
+	PromptPassphrase = func(string) (string, error) { return "wrong", nil }
+	if _, err := resolve(cfg, []string{"e"}, Options{}); err == nil {
+		t.Fatal("a wrong passphrase must fail")
+	}
+	if len(notices) != 0 {
+		t.Fatalf("a failed recovery must not notify, got %q", notices)
+	}
+
+	PromptPassphrase = func(string) (string, error) { return "hunter2", nil }
+	if _, err := resolve(cfg, []string{"e"}, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	want := "key cached at " + filepath.Join(dir, "key") + " (mode 0600); delete it to forget the key"
+	if len(notices) != 1 || notices[0] != want {
+		t.Fatalf("notices = %q, want [%q]", notices, want)
+	}
+}
+
 func TestResolveRecoveryWrongPassphrase(t *testing.T) {
 	dir := t.TempDir()
 	oldKeyFile := crypto.KeyFilePath

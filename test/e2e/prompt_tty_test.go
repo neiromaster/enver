@@ -79,3 +79,87 @@ func TestPromptFramesStayOffStdoutRedirect(t *testing.T) {
 		t.Fatalf("rename did not complete: %s", s.readLocal())
 	}
 }
+
+// runInPTY runs enver with stdin, stdout and stderr on one pty, typing each
+// input after a pause so the prompt is up before the keys arrive, and
+// returns everything the terminal showed.
+func runInPTY(t *testing.T, s *sandbox, inputs []string, args ...string) (string, int) {
+	t.Helper()
+	ptmx, tty, err := pty.Open()
+	if err != nil {
+		t.Skipf("no pty available: %v", err)
+	}
+	defer func() { _ = ptmx.Close() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, enverBin, args...)
+	cmd.Dir = s.project
+	cmd.Env = s.env
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	_ = tty.Close()
+
+	var screen strings.Builder
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		buf := make([]byte, 4096)
+		for {
+			n, err := ptmx.Read(buf)
+			screen.Write(buf[:n])
+			if err != nil {
+				return
+			}
+		}
+	}()
+	for _, in := range inputs {
+		time.Sleep(700 * time.Millisecond)
+		_, _ = ptmx.Write([]byte(in))
+	}
+	err = cmd.Wait()
+	if ctx.Err() != nil {
+		t.Fatalf("enver %v hung past the timeout; screen:\n%s", args, screen.String())
+	}
+	_ = ptmx.Close()
+	<-done
+	code := 0
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		code = ee.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return screen.String(), code
+}
+
+// TestPassphraseRecoveryReportsKeyCache pins that recovering the key from
+// the passphrase says where the key now lives: the cache is a new file
+// holding key material, and the user should know it exists to delete it.
+func TestPassphraseRecoveryReportsKeyCache(t *testing.T) {
+	s := newSandbox(t)
+	s.writeLocal("profiles:\n  p:\n    env:\n      ~TOKEN: plainvalue1\n")
+	if screen, code := runInPTY(t, s, []string{"pass-phrase-1\r", "pass-phrase-1\r"}, "keygen"); code != 0 {
+		t.Fatalf("keygen exited %d; screen:\n%s", code, screen)
+	}
+	if r := s.run("encrypt", "p"); r.ExitCode != 0 {
+		t.Fatalf("encrypt failed: %s", r.Stderr)
+	}
+	if err := os.Remove(s.keyPath()); err != nil {
+		t.Fatal(err)
+	}
+
+	screen, code := runInPTY(t, s, []string{"pass-phrase-1\r"}, "x", "p", "--", "true")
+	if code != 0 {
+		t.Fatalf("x exited %d; screen:\n%s", code, screen)
+	}
+	want := "enver: key cached at " + s.keyPath() + " (mode 0600); delete it to forget the key"
+	if !strings.Contains(screen, want) {
+		t.Fatalf("recovery must report the key cache %q; screen:\n%s", want, screen)
+	}
+	if _, err := os.Stat(s.keyPath()); err != nil {
+		t.Fatalf("key cache not written: %v", err)
+	}
+}
