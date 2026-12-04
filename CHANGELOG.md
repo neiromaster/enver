@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Security:** `enver update` caps what it reads from the network — 1 MiB
+  for release metadata and `checksums.txt`, 64 MiB for the archive — and
+  refuses a release whose tag is not a plain version (`v1.2.3`,
+  `v1.2.3-rc.1`). A hostile or broken server could otherwise make it buffer an
+  unbounded response, or steer download URLs with a tag like `../x`.
+
 - **Security:** `enver export --format powershell` now escapes every
   character PowerShell accepts as a single quote. Only the apostrophe used to
   be doubled, so a value containing a typographic quote (`‘ ’ ‚ ‛`) could end

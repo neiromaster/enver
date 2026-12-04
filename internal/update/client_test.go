@@ -1,9 +1,11 @@
 package update
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -92,5 +94,77 @@ func TestChecksumsAndDownload(t *testing.T) {
 	}
 	if string(data) != "binary-data" {
 		t.Errorf("Download = %q, want binary-data", data)
+	}
+}
+
+// TestGetRejectsOversizedBodies pins the response caps: release metadata and
+// checksums.txt stop at 1 MiB, archives at maxArchiveBytes. A hostile or
+// broken server cannot make enver buffer an unbounded body.
+func TestGetRejectsOversizedBodies(t *testing.T) {
+	big := strings.Repeat("x", 1<<20+1)
+	hits := 0
+	base := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		_, _ = fmt.Fprint(w, big)
+	}))
+	c := NewClient(base, base)
+	if _, err := c.LatestVersion(); err == nil || !strings.Contains(err.Error(), "response exceeds 1 MiB") {
+		t.Fatalf("LatestVersion err = %v, want the 1 MiB cap", err)
+	}
+	if hits != 1 {
+		t.Errorf("an oversized body must not be retried, attempts = %d", hits)
+	}
+	if _, err := c.Checksums("v1.0.0"); err == nil || !strings.Contains(err.Error(), "response exceeds 1 MiB") {
+		t.Fatalf("Checksums err = %v, want the 1 MiB cap", err)
+	}
+
+	old := maxArchiveBytes
+	maxArchiveBytes = 1 << 20
+	t.Cleanup(func() { maxArchiveBytes = old })
+	if _, err := c.Download("v1.0.0", "a.tar.gz"); err == nil || !strings.Contains(err.Error(), "response exceeds 1 MiB") {
+		t.Fatalf("Download err = %v, want the archive cap", err)
+	}
+	maxArchiveBytes = 2 << 20
+	if b, err := c.Download("v1.0.0", "a.tar.gz"); err != nil || len(b) != len(big) {
+		t.Fatalf("Download under the cap = %d bytes, %v", len(b), err)
+	}
+}
+
+func TestArchiveCapIs64MiB(t *testing.T) {
+	if maxArchiveBytes != 64<<20 {
+		t.Fatalf("maxArchiveBytes = %d, want 64 MiB", maxArchiveBytes)
+	}
+}
+
+// TestLatestVersionValidatesTag pins that the tag is checked before it is
+// used to build download URLs: anything but a plain semver tag is refused
+// instead of being quietly mapped to some version.
+func TestLatestVersionValidatesTag(t *testing.T) {
+	cases := map[string]bool{
+		"v1.2.3":          true,
+		"1.2.3":           true,
+		"v1.2.3-rc.1":     true,
+		"v1.2.3-beta-2.x": true,
+		"../x":            false,
+		"v1.2.3/../../":   false,
+		"v1.2":            false,
+		"v1.2.3\t":        false,
+		"v1.2.3-":         false,
+		"v1.2.3-rc/1":     false,
+		"v1.2.3\nv9.9.9":  false,
+		"v1.2.3+build.7":  false,
+	}
+	for tag, ok := range cases {
+		base := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, _ := json.Marshal(map[string]string{"tag_name": tag})
+			_, _ = w.Write(b)
+		}))
+		got, err := NewClient(base, base).LatestVersion()
+		if ok && err != nil {
+			t.Errorf("tag %q: unexpected error %v", tag, err)
+		}
+		if !ok && (err == nil || !strings.Contains(err.Error(), "invalid tag_name")) {
+			t.Errorf("tag %q: got %q, %v; want an invalid tag_name error", tag, got, err)
+		}
 	}
 }
