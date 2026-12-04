@@ -160,3 +160,35 @@ func TestDotenvSourcedByShellEvaluatesNoArithmetic(t *testing.T) {
 		t.Fatalf("sourced B|C = %q, want the literal forms", out)
 	}
 }
+
+// TestDotenvSourcedByZshEvaluatesNoSubscript covers zsh, which reads "$A[X]"
+// as a subscript and evaluates X as arithmetic: X naming an element of one of
+// zsh's own arrays (path) with a command substitution in the index used to
+// run it.
+func TestDotenvSourcedByZshEvaluatesNoSubscript(t *testing.T) {
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("zsh not found")
+	}
+	s := newSandbox(t)
+	s.writeLocal("profiles:\n  p:\n    env:\n" +
+		"      X: \"path[$(touch pwned)]\"\n" +
+		"      Y: \"$HOME[X]\"\n")
+	r := s.run("dotenv", "p", "-o", "p.env")
+	if r.ExitCode != 0 {
+		t.Fatalf("exit = %d, stderr: %s", r.ExitCode, r.Stderr)
+	}
+	cmd := exec.Command(zsh, "-f", "-c", `set -a; . ./p.env; print -rn -- "$Y"`)
+	cmd.Dir = s.project
+	cmd.Env = append(os.Environ(), "HOME=/h")
+	out, err := cmd.CombinedOutput()
+	if _, statErr := os.Stat(filepath.Join(s.project, "pwned")); statErr == nil {
+		t.Fatalf("sourcing the file ran a command; file:\n%s", s.readFile(filepath.Join(s.project, "p.env")))
+	}
+	if err != nil {
+		t.Fatalf("zsh: %v: %s", err, out)
+	}
+	if string(out) != "/h[X]" {
+		t.Fatalf("sourced Y = %q, want /h[X]", out)
+	}
+}

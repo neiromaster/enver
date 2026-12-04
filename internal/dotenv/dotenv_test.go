@@ -333,17 +333,18 @@ func TestFormatRoundTripShellMetacharacters(t *testing.T) {
 func TestFormatEscapesEverythingButPlainReferences(t *testing.T) {
 	cases := map[string]string{
 		"$A $_b ${C} ${D:-x} ${E-x} ${F:+x} ${G+x}": `"$A $_b ${C} ${D:-x} ${E-x} ${F:+x} ${G+x}"`,
-		"${D:-$(id)}":  `"${D:-\$(id)}"`,
-		"$[A]":         `"\$[A]"`,
-		"$((1+1))":     `"\$((1+1))"`,
-		"${X:A}":       `"\${X:A}"`,
-		"${X[A]}":      `"\${X[A]}"`,
-		"${!A}":        `"\${!A}"`,
-		"${#A}":        `"\${#A}"`,
-		"${A":          `"\${A"`,
-		"${A:-x":       `"\${A:-x"`,
-		"$5 $@ $? $":   `"\$5 \$@ \$? \$"`,
-		"${A:-${B:1}}": `"${A:-\${B:1}}"`,
+		"${D:-$(id)}":   `"${D:-\$(id)}"`,
+		"$[A]":          `"\$[A]"`,
+		"$((1+1))":      `"\$((1+1))"`,
+		"${X:A}":        `"\${X:A}"`,
+		"${X[A]}":       `"\${X[A]}"`,
+		"${!A}":         `"\${!A}"`,
+		"${#A}":         `"\${#A}"`,
+		"${A":           `"\${A"`,
+		"${A:-x":        `"\${A:-x"`,
+		"$5 $@ $? $":    `"\$5 \$@ \$? \$"`,
+		"${A:-${B:1}}":  `"${A:-\${B:1}}"`,
+		"$A[X] ${B}[X]": `"${A}[X] ${B}[X]"`,
 	}
 	for in, want := range cases {
 		got := string(Format(map[string]string{"V": in}, nil, nil, Options{}))

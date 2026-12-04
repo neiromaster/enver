@@ -35,7 +35,8 @@ func needsQuote(v string) bool {
 // consumer expands them. Every other $ is written as \$: $$ (enver's literal
 // $), $(…), and the forms bash evaluates as arithmetic ($[…], $((…)),
 // ${X:off}, ${X[i]}), where an array subscript runs any command substitution
-// found in a variable's value. A shell sourcing the file ("set -a; . .env")
+// found in a variable's value. A bare $NAME directly before [ is written as
+// ${NAME}, since zsh subscripts "$NAME[…]" the same way. A shell sourcing the file ("set -a; . .env")
 // therefore resolves references and nothing else. This is the reverse of
 // Parse's double-quote bridge, making dotenv output round-trip through import.
 func formatExpandable(v string) string {
@@ -52,7 +53,13 @@ func formatExpandable(v string) string {
 			b.WriteString("\\`")
 		case '$':
 			if n := referenceHead(v[i+1:]); n > 0 {
-				b.WriteString(v[i : i+1+n])
+				if v[i+1] != '{' && i+1+n < len(v) && v[i+1+n] == '[' {
+					// zsh reads "$A[i]" as a subscript and evaluates i as
+					// arithmetic; braces end the name before the bracket.
+					b.WriteString("${" + v[i+1:i+1+n] + "}")
+				} else {
+					b.WriteString(v[i : i+1+n])
+				}
 				i += n
 				continue
 			}
