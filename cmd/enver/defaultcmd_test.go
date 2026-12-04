@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,7 +127,7 @@ func TestDefaultClearWithPositionalArgErrors(t *testing.T) {
 func TestDefaultClearNamesTheLayerThatHoldsTheDefault(t *testing.T) {
 	global := writeTempConfig(t, "prod", map[string]string{"A": "1"}, nil, true)
 	chdirTemp(t)
-	if err := os.WriteFile(config.LocalPath(), []byte("profiles: {}\n"), 0o600); err != nil {
+	if err := os.WriteFile(store.LocalPath(), []byte("profiles: {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	withGlobalConfig(t, global)
@@ -164,7 +165,7 @@ func TestDefaultClearNamesTheLayerThatHoldsTheDefault(t *testing.T) {
 
 	// The mirror image: the local file holds the default, the target is global.
 	local := "default: dev\nprofiles:\n  dev:\n    env:\n      B: 2\n"
-	if err := os.WriteFile(config.LocalPath(), []byte(local), 0o600); err != nil {
+	if err := os.WriteFile(store.LocalPath(), []byte(local), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out = captureStdout(t, func() {
@@ -175,7 +176,7 @@ func TestDefaultClearNamesTheLayerThatHoldsTheDefault(t *testing.T) {
 	if want := `(the default profile "dev" is set in the local .enver.yaml, not in the global config — run ` + "`enver default --clear`" + ` without --global)`; !strings.Contains(out, want) {
 		t.Errorf("a global clear over a local default:\n%s\nwant %s", out, want)
 	}
-	if data, err := os.ReadFile(config.LocalPath()); err != nil || string(data) != local {
+	if data, err := os.ReadFile(store.LocalPath()); err != nil || string(data) != local {
 		t.Errorf("the note must clear nothing in the local file: %v\n%s", err, data)
 	}
 }

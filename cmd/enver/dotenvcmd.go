@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"io"
 	"os"
 	"path/filepath"
@@ -82,10 +83,8 @@ func writeDotenvFile(stdout io.Writer, path string, content []byte, force bool, 
 			}
 		}
 	}
-	if err := os.WriteFile(path, content, 0o600); err != nil {
-		return err
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
+	// The export holds decrypted values: secret, so never readable by others.
+	if err := store.Write(path, content, store.Secret); err != nil {
 		return err
 	}
 	count := fmt.Sprintf("%d vars", n)

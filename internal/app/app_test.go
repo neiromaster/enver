@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"slices"
@@ -139,9 +140,9 @@ func TestResolveProfilesDanglingDefaultOnEmptyConfig(t *testing.T) {
 // and an unnamed request keeps the plain no-profile error.
 func TestResolveProfilesRecordsOnlyKeepsPullHint(t *testing.T) {
 	dir := t.TempDir()
-	prevDir := config.RemotesDir
-	config.RemotesDir = func() string { return dir }
-	t.Cleanup(func() { config.RemotesDir = prevDir })
+	prevDir := store.RemotesDir
+	store.RemotesDir = func() string { return dir }
+	t.Cleanup(func() { store.RemotesDir = prevDir })
 	prevFlags := config.HintFlags
 	config.HintFlags = ""
 	t.Cleanup(func() { config.HintFlags = prevFlags })
@@ -485,9 +486,9 @@ func wrongKeyFile(t *testing.T) string {
 func remoteFixture(t *testing.T, content, userBody string) string {
 	t.Helper()
 	dir := t.TempDir()
-	prev := config.RemotesDir
-	config.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
-	t.Cleanup(func() { config.RemotesDir = prev })
+	prev := store.RemotesDir
+	store.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
+	t.Cleanup(func() { store.RemotesDir = prev })
 
 	if err := config.WriteRemoteContent("llm", []byte(content)); err != nil {
 		t.Fatalf("write remote content: %v", err)
@@ -1206,13 +1207,13 @@ func TestMatchingProfiles(t *testing.T) {
 // reaches a list that already refuses it.
 func TestMatchingRemoteProfiles(t *testing.T) {
 	dir := t.TempDir()
-	prev := config.RemotesDir
-	config.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
-	t.Cleanup(func() { config.RemotesDir = prev })
-	if err := os.MkdirAll(config.RemotesDir(), 0o700); err != nil {
+	prev := store.RemotesDir
+	store.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
+	t.Cleanup(func() { store.RemotesDir = prev })
+	if err := os.MkdirAll(store.RemotesDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(config.RemoteContentPath("llm"), []byte("profiles:\n  ollama:\n    env:\n      A: \"1\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(store.RemoteContentPath("llm"), []byte("profiles:\n  ollama:\n    env:\n      A: \"1\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfgPath := filepath.Join(dir, "config.yaml")
@@ -1239,13 +1240,13 @@ func TestMatchingRemoteProfiles(t *testing.T) {
 // projects.
 func TestMatchingRemoteProfilesForTarget(t *testing.T) {
 	dir := t.TempDir()
-	prev := config.RemotesDir
-	config.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
-	t.Cleanup(func() { config.RemotesDir = prev })
-	if err := os.MkdirAll(config.RemotesDir(), 0o700); err != nil {
+	prev := store.RemotesDir
+	store.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
+	t.Cleanup(func() { store.RemotesDir = prev })
+	if err := os.MkdirAll(store.RemotesDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(config.RemoteContentPath("llm"), []byte("profiles:\n  ollama:\n    env:\n      A: \"1\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(store.RemoteContentPath("llm"), []byte("profiles:\n  ollama:\n    env:\n      A: \"1\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfgPath := filepath.Join(dir, "config.yaml")
@@ -1426,9 +1427,9 @@ func TestChildEnvForwardInvalidKeyFails(t *testing.T) {
 func TestLoadUnderViewIsSilent(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
-	prevDir := config.RemotesDir
-	config.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
-	t.Cleanup(func() { config.RemotesDir = prevDir })
+	prevDir := store.RemotesDir
+	store.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
+	t.Cleanup(func() { store.RemotesDir = prevDir })
 	if err := os.MkdirAll(filepath.Join(dir, "enver"), 0o755); err != nil {
 		t.Fatal(err)
 	}

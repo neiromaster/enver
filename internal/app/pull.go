@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"path/filepath"
@@ -768,10 +769,10 @@ func syncChild(path string, rec config.RemoteRecord, url, ref string) (content [
 	if !exact {
 		return nil, "", "", "", false
 	}
-	if fi, err := os.Stat(config.RemoteContentPath(path)); err != nil || fi.IsDir() {
+	if fi, err := os.Stat(store.RemoteContentPath(path)); err != nil || fi.IsDir() {
 		return nil, "", "", "", false
 	}
-	data, err := os.ReadFile(config.RemoteContentPath(path))
+	data, err := os.ReadFile(store.RemoteContentPath(path))
 	if err != nil {
 		return nil, "", "", "", false
 	}
@@ -788,7 +789,7 @@ func syncChild(path string, rec config.RemoteRecord, url, ref string) (content [
 // with no old spelling, which leaves the classification to the sidecar.
 func storedSpelling(path string) (exact bool, old string) {
 	segments := strings.Split(path, "/")
-	dir := config.RemotesDir()
+	dir := store.RemotesDir()
 	for _, segment := range segments[:len(segments)-1] {
 		entries, err := os.ReadDir(dir)
 		if err != nil || !hasEntry(entries, segment) {
@@ -958,7 +959,7 @@ func sweepStale(root *pulledRecord) error {
 	}
 	collect(root)
 
-	base := filepath.Join(config.RemotesDir(), filepath.FromSlash(root.path))
+	base := filepath.Join(store.RemotesDir(), filepath.FromSlash(root.path))
 	stale := map[string]bool{}
 	_ = filepath.Walk(base, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {

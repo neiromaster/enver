@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"slices"
@@ -23,6 +24,7 @@ const (
 	KindPlaintextSecret    IssueKind = "plaintext-secret"
 	KindMarkedEmpty        IssueKind = "marked-empty"
 	KindDanglingDefault    IssueKind = "dangling-default"
+	KindReadableSecrets    IssueKind = "readable-secrets"
 )
 
 // detailURLCredentials grades a plaintext-secret issue as a URL credential
@@ -84,6 +86,8 @@ func (i Issue) Reason() string {
 		return "marked for publication but declares neither profiles nor remotes"
 	case KindDanglingDefault:
 		return fmt.Sprintf("default %q names no profile", i.Target)
+	case KindReadableSecrets:
+		return fmt.Sprintf("%s is readable by other users (mode %s) and holds plaintext secrets; run `chmod 600 %s` or `%s`", i.Target, i.Detail, i.Target, HintCommand("encrypt"))
 	}
 	return string(i.Kind)
 }
@@ -129,6 +133,30 @@ func ValidateOwn(cfg Config) []Issue {
 		}
 	}
 	return issues
+}
+
+// ValidateFileAccess reports a config file that users other than its owner
+// can read while it holds ~-marked values in plaintext. enver creates its
+// files private, but one written by an older version or by hand may not be.
+// label names the file in the report ("global", "local", or "" for a named
+// file). Never reported on Windows, where mode bits say nothing about access.
+func ValidateFileAccess(path, label string, cfg Config) []Issue {
+	mode, open := store.OthersCanRead(path)
+	if !open || !hasMarkedPlaintext(cfg) {
+		return nil
+	}
+	return []Issue{{Kind: KindReadableSecrets, Severity: SeverityWarning, Target: path, Detail: fmt.Sprintf("%04o", uint32(mode)), File: label}}
+}
+
+func hasMarkedPlaintext(cfg Config) bool {
+	for _, p := range cfg.Profiles {
+		for k, v := range p.Env {
+			if p.Marked[k] && !crypto.IsEncrypted(v) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ValidateDefault reports a top-level default no profile answers to. A default
@@ -200,7 +228,7 @@ func Validate(cfg Config) []Issue {
 // the merged pass. A load or parse failure is returned as an error, not reported
 // as a valid file.
 func ValidateGlobal(globalPath string) ([]Issue, error) {
-	global, err := load(GlobalPath(globalPath))
+	global, err := load(store.GlobalPath(globalPath))
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +268,7 @@ func (c Config) pullHint(parent string) string {
 	if _, declared := c.Remotes[name]; !declared {
 		return ""
 	}
-	if fi, err := os.Stat(RemoteContentPath(name)); err == nil && !fi.IsDir() {
+	if fi, err := os.Stat(store.RemoteContentPath(name)); err == nil && !fi.IsDir() {
 		return ""
 	}
 	return fmt.Sprintf("remote %q is declared but its content is not pulled, so run `%s` to fetch it", name, PullCommand(name))

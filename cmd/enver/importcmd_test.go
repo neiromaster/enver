@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"github.com/neiromaster/enver/internal/store"
 	"io"
 	"os"
 	"path/filepath"
@@ -601,7 +602,7 @@ func TestImportExtendsParentFromOtherLayerAccepted(t *testing.T) {
 	if err := runImportCmd(t, "OWN=2\n", "child", "--extends", "gparent"); err != nil {
 		t.Fatalf("merged-view parent rejected: %v", err)
 	}
-	local := config.LocalPath()
+	local := store.LocalPath()
 	prof, _, _, _ := config.ReadProfile(local, "child")
 	if !prof.Extends.Has("gparent") {
 		t.Fatalf("child.Extends = %q, want gparent", prof.Extends)
@@ -623,7 +624,7 @@ func TestImportIntoRemoteNameNamesIt(t *testing.T) {
 → patches remote "llm": its content stays the base, these keys override it`) {
 		t.Errorf("the import must name the remote it patches:\n%s", out)
 	}
-	if _, _, ok, _ := config.ReadProfile(config.LocalPath(), "llm/base"); !ok {
+	if _, _, ok, _ := config.ReadProfile(store.LocalPath(), "llm/base"); !ok {
 		t.Fatal("the patch copy must land in the local target")
 	}
 }
@@ -682,14 +683,14 @@ func TestImportIntoPatchedCopyKeepsTheNote(t *testing.T) {
 func TestImportIntoPatchedCopyUnderFileKeepsTheNote(t *testing.T) {
 	dir := chdirTemp(t)
 	saveGlobalFlags(t)
-	store := filepath.Join(dir, ".enver", "team.yaml")
-	if err := os.MkdirAll(store, 0o755); err != nil {
+	storeDir := filepath.Join(dir, ".enver", "team.yaml")
+	if err := os.MkdirAll(storeDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(store, "llm.yaml"), []byte("profiles:\n  ollama:\n    env:\n      MODEL: glm\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(storeDir, "llm.yaml"), []byte("profiles:\n  ollama:\n    env:\n      MODEL: glm\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(store, "llm.meta"), []byte("url: https://example.com/team.yaml\npulled-at: 2026-11-15T10:00:00Z\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(storeDir, "llm.meta"), []byte("url: https://example.com/team.yaml\npulled-at: 2026-11-15T10:00:00Z\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(dir, "team.yaml")
@@ -697,9 +698,9 @@ func TestImportIntoPatchedCopyUnderFileKeepsTheNote(t *testing.T) {
 		t.Fatal(err)
 	}
 	globalFlags.file = file
-	prevDir := config.RemotesDir
-	config.RemotesDir = func() string { return config.FileStoreDir(file) }
-	t.Cleanup(func() { config.RemotesDir = prevDir })
+	prevDir := store.RemotesDir
+	store.RemotesDir = func() string { return store.FileStoreDir(file) }
+	t.Cleanup(func() { store.RemotesDir = prevDir })
 
 	out := captureStdout(t, func() {
 		if err := runImportCmd(t, "TEMP=0.7\n", "llm/ollama"); err != nil {

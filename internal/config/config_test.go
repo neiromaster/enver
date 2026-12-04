@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"path/filepath"
@@ -264,15 +265,15 @@ func TestGlobalPath(t *testing.T) {
 	// branch.
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
-	if got, want := GlobalPath(""), filepath.Join(xdg, "enver", "config.yaml"); got != want {
+	if got, want := store.GlobalPath(""), filepath.Join(xdg, "enver", "config.yaml"); got != want {
 		t.Fatalf("XDG path = %q, want %q", got, want)
 	}
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("HOME", "/home/user")
-	if got, want := GlobalPath(""), filepath.Join("/home/user", ".config", "enver", "config.yaml"); got != want {
+	if got, want := store.GlobalPath(""), filepath.Join("/home/user", ".config", "enver", "config.yaml"); got != want {
 		t.Fatalf("HOME path = %q, want %q", got, want)
 	}
-	if got := GlobalPath("/custom/path.yaml"); got != "/custom/path.yaml" {
+	if got := store.GlobalPath("/custom/path.yaml"); got != "/custom/path.yaml" {
 		t.Fatalf("override ignored: %q", got)
 	}
 }
@@ -1774,14 +1775,14 @@ func useRemoteFixture(t *testing.T, global, local string, content map[string]str
 	}
 	write(filepath.Join(xdg, "enver", "config.yaml"), global)
 	for name, body := range content {
-		write(RemoteContentPath(name), body)
+		write(store.RemoteContentPath(name), body)
 		if err := WriteRemoteState(name, RemoteState{URL: remoteContentSource(name)}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if local != "" {
 		proj := t.TempDir()
-		write(filepath.Join(proj, LocalFilename), local)
+		write(filepath.Join(proj, store.LocalFilename), local)
 		t.Cleanup(chdir(t, proj))
 	}
 	return func(useLocal bool) Config {
@@ -2213,10 +2214,10 @@ func TestLoadMergedUnreadableContentFile(t *testing.T) {
 	}
 	load := useRemoteFixture(t, remoteRecordsYAML("llm"), "",
 		map[string]string{"llm": "profiles:\n  base:\n    env:\n      K: v\n"})
-	if err := os.Chmod(RemoteContentPath("llm"), 0o000); err != nil {
+	if err := os.Chmod(store.RemoteContentPath("llm"), 0o000); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.ReadFile(RemoteContentPath("llm")); err == nil {
+	if _, err := os.ReadFile(store.RemoteContentPath("llm")); err == nil {
 		t.Skip("the filesystem granted the read despite mode 000 (running as root?)")
 	}
 

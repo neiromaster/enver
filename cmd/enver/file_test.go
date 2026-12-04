@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,8 +19,8 @@ import (
 func resetFile(t *testing.T, file string) string {
 	t.Helper()
 	old := globalFlags
-	oldDir := config.RemotesDir
-	t.Cleanup(func() { globalFlags = old; config.RemotesDir = oldDir; config.HintFlags = "" })
+	oldDir := store.RemotesDir
+	t.Cleanup(func() { globalFlags = old; store.RemotesDir = oldDir; config.HintFlags = "" })
 	globalFlags = globalOptions{}
 	if file != "" {
 		globalFlags.file = file
@@ -120,7 +121,7 @@ func TestApplyFileResolvesAgainstChdir(t *testing.T) {
 	if err := applyGlobalFlags(); err != nil {
 		t.Fatal(err)
 	}
-	if got := config.RemotesDir(); got != filepath.Join(dir, "sub", ".enver", "team.yaml") {
+	if got := store.RemotesDir(); got != filepath.Join(dir, "sub", ".enver", "team.yaml") {
 		t.Fatalf("store = %q", got)
 	}
 }

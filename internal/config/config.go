@@ -4,15 +4,14 @@ package config
 import (
 	"errors"
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/neiromaster/enver/internal/envname"
-	"github.com/neiromaster/enver/internal/xdg"
 	"gopkg.in/yaml.v3"
 )
 
@@ -221,16 +220,6 @@ type Config struct {
 	ExtendsOrigins map[string]map[string]string `yaml:"-"`
 }
 
-// GlobalPath resolves the user-level config location:
-// $XDG_CONFIG_HOME/enver/config.yaml, falling back to ~/.config/enver/config.yaml.
-// A non-empty override is returned as-is.
-func GlobalPath(override string) string {
-	if override != "" {
-		return override
-	}
-	return filepath.Join(xdg.ConfigHome(), "enver", "config.yaml")
-}
-
 // load reads a single YAML file. A missing file yields an empty Config, no error.
 func load(path string) (Config, error) {
 	data, err := os.ReadFile(path)
@@ -303,20 +292,9 @@ func checkProfileEnvNames(name string, p Profile) error {
 	return nil
 }
 
-const LocalFilename = ".enver.yaml"
-
-// LocalPath is the local layer: LocalFilename in cwd. No walk-up.
-func LocalPath() string {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return LocalFilename
-	}
-	return filepath.Join(cwd, LocalFilename)
-}
-
 // findLocal reports the local layer as a 0-or-1-element slice for LoadMerged.
 func findLocal() []string {
-	p := LocalPath()
+	p := store.LocalPath()
 	if _, err := os.Stat(p); err != nil {
 		return nil
 	}
@@ -638,7 +616,7 @@ func LoadUnderView(globalOverride string, useLocal bool, dropFrom, name string) 
 // belong to the plain view: only a dropFrom of "" assigns Warnings, so an
 // under-view returns nil.
 func loadMerged(globalOverride string, useLocal bool, dropFrom, name string) (Config, error) {
-	global, err := load(GlobalPath(globalOverride))
+	global, err := load(store.GlobalPath(globalOverride))
 	if err != nil {
 		return global, err
 	}

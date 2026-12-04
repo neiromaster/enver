@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"slices"
@@ -60,7 +61,7 @@ func RemoteStatuses(cfg config.Config) []RemoteStatus {
 		}
 		seen[path] = true
 		out = append(out, remoteStatus(path, rec, depth))
-		data, err := os.ReadFile(config.RemoteContentPath(path))
+		data, err := os.ReadFile(store.RemoteContentPath(path))
 		if err != nil {
 			return
 		}
@@ -96,7 +97,7 @@ func remoteStatus(name string, rec config.RemoteRecord, depth int) RemoteStatus 
 			status.Source = rec.URL
 		}
 	}
-	if _, err := os.Stat(config.RemoteContentPath(name)); err == nil || !os.IsNotExist(err) {
+	if _, err := os.Stat(store.RemoteContentPath(name)); err == nil || !os.IsNotExist(err) {
 		status.Stored = true
 	}
 	st, ok := config.ReadRemoteState(name)

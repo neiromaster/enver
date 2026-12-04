@@ -1,0 +1,150 @@
+package store
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+)
+
+// Kind tells Write what a file holds, which decides how its mode is treated.
+type Kind int
+
+const (
+	// Config is a config file or remote content: it may hold plaintext
+	// secrets, so a new one is private, but an existing file keeps whatever
+	// mode its owner chose.
+	Config Kind = iota
+	// Secret always holds secret material — the key cache, a decrypted
+	// export — so an existing file that others can read is tightened too.
+	Secret
+)
+
+func (k Kind) String() string {
+	if k == Secret {
+		return "secret"
+	}
+	return "config"
+}
+
+const (
+	newFileMode os.FileMode = 0o600
+	newDirMode  os.FileMode = 0o700
+)
+
+// Write replaces path with data atomically: the bytes go to a temp file in
+// the same directory, which is synced and renamed over the target, and the
+// directory is synced after (not on Windows). A reader sees the old content
+// or the new, never a torn file, and a failed write leaves the old content.
+//
+// A new file is created 0600 and missing directories 0700. An existing file
+// keeps its mode, except that a Secret file others can read is narrowed to
+// 0600. A symlink at path is followed: the link's target is written and the
+// link stays, so a config kept in a dotfiles repo is not replaced by a copy.
+func Write(path string, data []byte, kind Kind) error {
+	path, err := resolveLink(path)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, newDirMode); err != nil {
+		return err
+	}
+	mode := newFileMode
+	if fi, err := os.Stat(path); err == nil {
+		mode = fi.Mode().Perm()
+		if kind == Secret && mode&0o077 != 0 {
+			mode = newFileMode
+		}
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), mode); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	committed = true
+	return syncDir(dir)
+}
+
+// WriteIfChanged is Write for an edit that may change nothing: data equal to
+// the bytes already on disk leaves the file, and its modtime, alone.
+func WriteIfChanged(path string, data []byte, kind Kind) error {
+	current, err := os.ReadFile(path)
+	switch {
+	case err == nil && bytes.Equal(current, data):
+		return nil
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return err
+	}
+	return Write(path, data, kind)
+}
+
+// OthersCanRead reports a file's mode and whether users other than its owner
+// can read it. Always false on Windows, where POSIX mode bits say nothing
+// about access, and for a file that cannot be stat'ed.
+func OthersCanRead(path string) (os.FileMode, bool) {
+	if runtime.GOOS == "windows" {
+		return 0, false
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0, false
+	}
+	mode := fi.Mode().Perm()
+	return mode, mode&0o044 != 0
+}
+
+// resolveLink follows a chain of symlinks at path to the file they name,
+// which may not exist yet. A path that is not a link is returned unchanged.
+func resolveLink(path string) (string, error) {
+	for range 40 {
+		fi, err := os.Lstat(path)
+		if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			return path, nil
+		}
+		target, err := os.Readlink(path)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(path), target)
+		}
+		path = target
+	}
+	return "", errors.New("too many levels of symbolic links: " + path)
+}
+
+func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	return d.Sync()
+}

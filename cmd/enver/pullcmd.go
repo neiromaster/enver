@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"slices"
 	"strings"
@@ -148,7 +149,7 @@ func pullOptions() (app.PullOptions, error) {
 	if err != nil {
 		return app.PullOptions{}, err
 	}
-	target, other := config.GlobalPath(globalFlags.configPath), config.LocalPath()
+	target, other := store.GlobalPath(globalFlags.configPath), store.LocalPath()
 	label := ""
 	if pullLocal {
 		target, other = other, target

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"path/filepath"
@@ -156,9 +157,9 @@ func TestRemotesInvalidRecordName(t *testing.T) {
 // remotesDirIn points the remotes directory at dir for one test and returns the
 // restore func.
 func remotesDirIn(dir string) func() {
-	prev := RemotesDir
-	RemotesDir = func() string { return dir }
-	return func() { RemotesDir = prev }
+	prev := store.RemotesDir
+	store.RemotesDir = func() string { return dir }
+	return func() { store.RemotesDir = prev }
 }
 
 func TestRemoteStateRoundtrip(t *testing.T) {
@@ -178,7 +179,7 @@ func TestRemoteStateRoundtrip(t *testing.T) {
 	if err := WriteRemoteState("llm", st); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(RemoteStatePath("llm")); err != nil {
+	if _, err := os.Stat(store.RemoteStatePath("llm")); err != nil {
 		t.Fatalf("sidecar not written next to the content: %v", err)
 	}
 	got, ok := ReadRemoteState("llm")
@@ -203,7 +204,7 @@ func TestRemoteStateWithoutSourceIsNotState(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			defer remotesDirIn(dir)()
-			if err := os.WriteFile(RemoteStatePath("llm"), []byte(tc.body), 0o644); err != nil {
+			if err := os.WriteFile(store.RemoteStatePath("llm"), []byte(tc.body), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			if _, ok := ReadRemoteState("llm"); ok {
@@ -295,8 +296,8 @@ func TestRemoteContentNestedRoundtrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantPath := filepath.Join(dir, "ollama", "claude.yaml")
-	if RemoteContentPath("ollama/claude") != wantPath {
-		t.Fatalf("RemoteContentPath = %q, want %q", RemoteContentPath("ollama/claude"), wantPath)
+	if store.RemoteContentPath("ollama/claude") != wantPath {
+		t.Fatalf("RemoteContentPath = %q, want %q", store.RemoteContentPath("ollama/claude"), wantPath)
 	}
 	got, err := os.ReadFile(wantPath)
 	if err != nil {
@@ -499,7 +500,7 @@ func TestDivergenceWarning(t *testing.T) {
 			useLocal := tc.local != ""
 			if useLocal {
 				proj := t.TempDir()
-				if err := os.WriteFile(filepath.Join(proj, LocalFilename), []byte(tc.local), 0o644); err != nil {
+				if err := os.WriteFile(filepath.Join(proj, store.LocalFilename), []byte(tc.local), 0o644); err != nil {
 					t.Fatal(err)
 				}
 				defer chdir(t, proj)()
@@ -809,7 +810,7 @@ func storeContent(t *testing.T, name, body string) {
 // drive ComposeTree directly against stored fixtures.
 func diskContentOf() func(string) ([]byte, bool) {
 	return func(path string) ([]byte, bool) {
-		data, err := os.ReadFile(RemoteContentPath(path))
+		data, err := os.ReadFile(store.RemoteContentPath(path))
 		if err != nil {
 			return nil, false
 		}
@@ -1492,7 +1493,7 @@ func TestDivergenceRecursesIntoChildren(t *testing.T) {
 
 	t.Run("a child with no sidecar asks for a re-pull", func(t *testing.T) {
 		load := declaredChildFixture(t, "remotes:\n  claude:\n    url: "+remoteContentSource("ollama/claude")+"\n")
-		if err := os.Remove(RemoteStatePath("ollama/claude")); err != nil {
+		if err := os.Remove(store.RemoteStatePath("ollama/claude")); err != nil {
 			t.Fatal(err)
 		}
 		cfg := load(false)

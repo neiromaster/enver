@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 	"maps"
 	"os"
 	"path/filepath"
@@ -63,7 +64,7 @@ func Seal(opts Options, out string, force bool) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("cannot seal %s: %w", opts.FilePath, err)
 	}
-	if err := config.WriteFileAtomic(out, data, 0o644); err != nil {
+	if err := store.Write(out, data, store.Config); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("✓ sealed %d profiles from %s to %s\n", len(cfg.Profiles), opts.FilePath, out), nil

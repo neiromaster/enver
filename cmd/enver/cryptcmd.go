@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"github.com/neiromaster/enver/internal/store"
 
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/config"
@@ -62,7 +63,7 @@ func keygenPath() string {
 // the configs; the wrap here would only repeat it.
 func scanCryptForApp() (app.CryptScan, error) {
 	var salts crypto.SaltScan
-	paths := []string{config.GlobalPath(globalFlags.configPath), config.LocalPath()}
+	paths := []string{store.GlobalPath(globalFlags.configPath), store.LocalPath()}
 	if globalFlags.file != "" {
 		paths = append(paths, globalFlags.file)
 	}

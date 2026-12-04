@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/neiromaster/enver/internal/store"
 	"testing"
 
 	"github.com/neiromaster/enver/internal/config"
@@ -11,9 +12,9 @@ import (
 func projectedRemote(t *testing.T, name, content string) config.Layer {
 	t.Helper()
 	dir := t.TempDir()
-	prev := config.RemotesDir
-	config.RemotesDir = func() string { return dir }
-	t.Cleanup(func() { config.RemotesDir = prev })
+	prev := store.RemotesDir
+	store.RemotesDir = func() string { return dir }
+	t.Cleanup(func() { store.RemotesDir = prev })
 
 	if err := config.WriteRemoteContent(name, []byte(content)); err != nil {
 		t.Fatalf("write remote content: %v", err)

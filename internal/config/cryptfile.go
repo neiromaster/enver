@@ -3,7 +3,7 @@ package config
 import (
 	"bytes"
 	"fmt"
-	"os"
+	"github.com/neiromaster/enver/internal/store"
 
 	"github.com/neiromaster/enver/internal/crypto"
 	"gopkg.in/yaml.v3"
@@ -257,7 +257,7 @@ func EncryptFile(path string, key, salt []byte, profile string, all bool) (int, 
 	if err != nil {
 		return count, err
 	}
-	return count, os.WriteFile(path, out, 0o644)
+	return count, store.Write(path, out, store.Config)
 }
 
 // DecryptFile reverses EncryptFile for the encrypted values it finds. The key is pre-verified against the first encrypted value in the target profiles, so a wrong key fails once with the recovery path instead of mid-run. Foreign enc: values fail loudly in every profile, filtered or not. The rewritten file is left 0600 — it now holds plaintext secrets, and WriteFile's perm only applies at creation. Returns the count of decrypted values.
@@ -333,10 +333,9 @@ func DecryptFile(path string, key []byte, profile string) (int, error) {
 	if err != nil {
 		return count, err
 	}
-	if err := os.WriteFile(path, out, 0o600); err != nil {
-		return count, err
-	}
-	return count, os.Chmod(path, 0o600)
+	// Decrypted values sit in plaintext now: the file is treated as secret, so
+	// a copy others could read is narrowed to the owner.
+	return count, store.Write(path, out, store.Secret)
 }
 
 // ScanCrypt walks every env value in the config at path through salts.Add.

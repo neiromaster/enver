@@ -1,6 +1,7 @@
 package config
 
 import (
+	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -416,7 +417,7 @@ func TestValidateGlobalOverRemotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	proj := t.TempDir()
-	if err := os.WriteFile(filepath.Join(proj, LocalFilename), []byte("profiles:\n  localprov:\n    env:\n      L: v\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(proj, store.LocalFilename), []byte("profiles:\n  localprov:\n    env:\n      L: v\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(chdir(t, proj))

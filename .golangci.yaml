@@ -63,6 +63,7 @@ linters:
           files:
             - "!$test"
             - "**/internal/runner/*.go"
+            - "**/internal/store/*.go"
             - "**/internal/update/*.go"
             - "**/internal/xdg/*.go"
           deny:
@@ -96,12 +97,14 @@ linters:
         text: "G204" # subprocess launched with variable
       - linters: [gosec]
         text: "G304" # file inclusion via variable
-      # Config files/dirs are intentionally permissive: secrets are AES-256-GCM
-      # encrypted at rest, not protected by file perms. The secret key file is
-      # written 0600 in internal/crypto/crypto.go.
-      - linters: [gosec]
+      # Test fixtures create files and directories with ordinary modes; the
+      # product writes everything through internal/store, which creates 0600
+      # files and 0700 directories.
+      - path: _test\.go
+        linters: [gosec]
         text: "G301" # directory permissions
-      - linters: [gosec]
+      - path: _test\.go
+        linters: [gosec]
         text: "G306" # writefile permissions
       # Test fixtures hold fake URL credentials (db.internal, example.com) — the
       # credential-embedding value is the very input the detection under test

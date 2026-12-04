@@ -1,6 +1,7 @@
 package config
 
 import (
+	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,8 +15,8 @@ func TestFileStoreDir(t *testing.T) {
 		{filepath.Join("repo", "team.yaml"), filepath.Join("repo", ".enver", "team.yaml")},
 		{filepath.Join("repo", "a.yml"), filepath.Join("repo", ".enver", "a.yml")},
 	} {
-		if got := FileStoreDir(c.file); got != c.want {
-			t.Errorf("FileStoreDir(%q) = %q, want %q", c.file, got, c.want)
+		if got := store.FileStoreDir(c.file); got != c.want {
+			t.Errorf("store.FileStoreDir(%q) = %q, want %q", c.file, got, c.want)
 		}
 	}
 }
@@ -26,11 +27,11 @@ func TestLoadStandalone(t *testing.T) {
 	if err := os.WriteFile(file, []byte("profiles:\n  base:\n    env:\n      K: v\nremotes:\n  r:\n    url: https://example.invalid/r.yaml\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	store := FileStoreDir(file)
-	if err := os.MkdirAll(store, 0o700); err != nil {
+	storeDir := store.FileStoreDir(file)
+	if err := os.MkdirAll(storeDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(store, "r.yaml"), []byte("profiles:\n  default:\n    env:\n      R: from-store\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(storeDir, "r.yaml"), []byte("profiles:\n  default:\n    env:\n      R: from-store\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	xdg := t.TempDir()
@@ -41,9 +42,9 @@ func TestLoadStandalone(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(xdg, "enver", "config.yaml"), []byte("profiles:\n  ghost:\n    env:\n      G: 1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	old := RemotesDir
-	RemotesDir = func() string { return store }
-	t.Cleanup(func() { RemotesDir = old })
+	old := store.RemotesDir
+	store.RemotesDir = func() string { return storeDir }
+	t.Cleanup(func() { store.RemotesDir = old })
 	cfg, err := LoadStandalone(file)
 	if err != nil {
 		t.Fatal(err)
@@ -132,15 +133,15 @@ func TestHintsSpellCommandsInBackticks(t *testing.T) {
 
 func TestUnpulledRecords(t *testing.T) {
 	dir := t.TempDir()
-	old := RemotesDir
-	RemotesDir = func() string { return dir }
-	t.Cleanup(func() { RemotesDir = old })
+	old := store.RemotesDir
+	store.RemotesDir = func() string { return dir }
+	t.Cleanup(func() { store.RemotesDir = old })
 	write := func(name, body string) {
 		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(RemoteContentPath(name)), 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(store.RemoteContentPath(name)), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(RemoteContentPath(name), []byte(body), 0o600); err != nil {
+		if err := os.WriteFile(store.RemoteContentPath(name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

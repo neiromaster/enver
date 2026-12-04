@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,12 +35,12 @@ func TestWriteTarget(t *testing.T) {
 
 	globalFlags.configPath = ""
 	globalFlags.global = false
-	if got, want := writeTarget(), filepath.Join(dir, config.LocalFilename); got != want {
+	if got, want := writeTarget(), filepath.Join(dir, store.LocalFilename); got != want {
 		t.Fatalf("local target = %q, want %q", got, want)
 	}
 
 	globalFlags.global = true
-	if got, want := writeTarget(), config.GlobalPath(""); got != want {
+	if got, want := writeTarget(), store.GlobalPath(""); got != want {
 		t.Fatalf("global target = %q, want %q", got, want)
 	}
 
@@ -81,7 +82,7 @@ func TestApplyChdir(t *testing.T) {
 	if got, _ := os.Getwd(); got != dir {
 		t.Fatalf("cwd = %q, want %q", got, dir)
 	}
-	if got, want := config.LocalPath(), filepath.Join(dir, config.LocalFilename); got != want {
+	if got, want := store.LocalPath(), filepath.Join(dir, store.LocalFilename); got != want {
 		t.Fatalf("LocalPath after chdir = %q, want %q", got, want)
 	}
 
@@ -107,7 +108,7 @@ func TestCompletionAppliesChdir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := config.UpsertProfile(filepath.Join(proj, config.LocalFilename), "projdev", config.Profile{Env: map[string]string{"A": "1"}}, false, false); err != nil {
+	if err := config.UpsertProfile(filepath.Join(proj, store.LocalFilename), "projdev", config.Profile{Env: map[string]string{"A": "1"}}, false, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -150,7 +151,7 @@ func TestNotFoundInTargetHintsRemotePatch(t *testing.T) {
 		t.Fatalf("fixture premise: %q must resolve through the remote projection (%v)", name, merged.ProfileNames())
 	}
 
-	err := notFoundInTarget(name, config.LocalPath(), "default")
+	err := notFoundInTarget(name, store.LocalPath(), "default")
 	if err == nil {
 		t.Fatal("a remote-only name must not resolve in the write target")
 	}
@@ -160,14 +161,14 @@ func TestNotFoundInTargetHintsRemotePatch(t *testing.T) {
 		}
 	}
 
-	if err := notFoundInTarget("ghost", config.LocalPath(), "default"); err == nil || err.Error() != `profile "ghost" not found` {
+	if err := notFoundInTarget("ghost", store.LocalPath(), "default"); err == nil || err.Error() != `profile "ghost" not found` {
 		t.Fatalf("a name no layer provides must keep the plain miss, got %v", err)
 	}
 
 	// The patch copy lands in the write target, so the hint carries the scope
 	// flag the refused write carried.
 	globalFlags.global = true
-	err = notFoundInTarget(name, config.GlobalPath(globalFlags.configPath), "default")
+	err = notFoundInTarget(name, store.GlobalPath(globalFlags.configPath), "default")
 	if err == nil || !strings.Contains(err.Error(), "enver add -g "+name) {
 		t.Fatalf("a global-scope miss must hint the scoped patch copy, got %v", err)
 	}
@@ -198,7 +199,7 @@ func TestTargetLayer(t *testing.T) {
 func TestPatchRemoteForSeesTheRemoteUnderACopy(t *testing.T) {
 	_, merged := remoteWriteFixture(t, "profiles:\n  ollama:\n    env:\n      MODEL: glm\n")
 	const name = "llm/ollama"
-	target := config.LocalPath()
+	target := store.LocalPath()
 	targetCfg, err := config.LoadFile(target)
 	if err != nil {
 		t.Fatal(err)
@@ -297,7 +298,7 @@ func TestPatchRemoteForRefusesOnlyABootstrap(t *testing.T) {
 // so the backdrop is the base the copy really overrides.
 func TestRemoteBackdropResolvesPatchedParents(t *testing.T) {
 	remoteWriteFixture(t, "profiles:\n  base:\n    env:\n      HOST: http://remote\n  prod:\n    extends: base\n    env:\n      MODEL: glm\n")
-	if err := os.WriteFile(config.LocalPath(), []byte("profiles:\n  llm/base:\n    env:\n      HOST: http://patched\n  llm/prod:\n    env:\n      MODEL: llama3\n"), 0o600); err != nil {
+	if err := os.WriteFile(store.LocalPath(), []byte("profiles:\n  llm/base:\n    env:\n      HOST: http://patched\n  llm/prod:\n    env:\n      MODEL: llama3\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	merged, err := app.Load(appOpts())

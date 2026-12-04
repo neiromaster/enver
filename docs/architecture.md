@@ -38,6 +38,7 @@ layers.
 | `internal/remote/source` | core | |
 | `internal/dotenv` | core | `.env` codec, no I/O; not yet covered by the lint rules |
 | `internal/runner` | adapter | |
+| `internal/store` | adapter | Config and remote paths, the one atomic file writer |
 | `internal/update` | adapter | |
 | `internal/xdg` | adapter | |
 | `internal/config` | mixed | Model, loading, layer merge, YAML editing, and the remotes store; being split into core and adapters |

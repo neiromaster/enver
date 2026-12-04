@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/neiromaster/enver/internal/store"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,7 +52,7 @@ func twoLayers(t *testing.T) (globalPath, localPath string) {
 	dir := chdirTemp(t)
 	saveGlobalFlags(t)
 	globalPath = filepath.Join(dir, "global.yaml")
-	localPath = config.LocalPath()
+	localPath = store.LocalPath()
 	if err := config.UpsertProfile(globalPath, "p", config.Profile{Env: map[string]string{"A": "g"}}, false, false); err != nil {
 		t.Fatalf("global upsert: %v", err)
 	}
@@ -220,7 +221,7 @@ func TestEncryptWriteTarget(t *testing.T) {
 	globalFlags.keyPath = keyPath
 
 	gPath := filepath.Join(dir, "global.yaml")
-	lPath := config.LocalPath()
+	lPath := store.LocalPath()
 	if err := config.UpsertProfile(gPath, "p", config.Profile{Env: map[string]string{"A": "g"}}, false, false); err != nil {
 		t.Fatal(err)
 	}
