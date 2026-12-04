@@ -1,0 +1,176 @@
+package main
+
+import (
+	"strings"
+
+	"github.com/spf13/cobra"
+)
+
+// Command groups for the root help, in display order.
+var helpGroups = []*cobra.Group{
+	{ID: "run", Title: "Run:"},
+	{ID: "profiles", Title: "Profiles:"},
+	{ID: "remotes", Title: "Remotes:"},
+	{ID: "secrets", Title: "Secrets:"},
+	{ID: "other", Title: "Other:"},
+}
+
+// helpEntry is where a command sits in the root help and the invocations
+// its own help shows as examples.
+type helpEntry struct {
+	group    string
+	examples []string
+}
+
+// commandHelp keys on the command name. Every subcommand must have an entry;
+// a test enforces it.
+var commandHelp = map[string]helpEntry{
+	"x": {"run", []string{
+		"enver x work -- claude",
+		"enver x base eu -- make deploy        # compose profiles; later wins",
+		"enver x --file team.yaml ci -- ./test.sh",
+	}},
+	"show": {"run", []string{
+		"enver show work",
+		"enver show base eu                    # the composed result",
+		"enver show work --format json",
+		"enver show work --no-mask",
+	}},
+	"export": {"run", []string{
+		`eval "$(enver export work)"`,
+		"enver export work --format fish | source",
+		"enver export work --format powershell | Invoke-Expression",
+	}},
+	"dotenv": {"run", []string{
+		"enver dotenv work -o .env",
+		"enver dotenv work --no-header > app.env",
+	}},
+	"add": {"profiles", []string{
+		"enver add",
+		"enver add work -g                     # into the global config",
+	}},
+	"edit": {"profiles", []string{
+		"enver edit",
+		"enver edit work",
+	}},
+	"remove": {"profiles", []string{
+		"enver remove old",
+		"enver remove old -y",
+	}},
+	"rename": {"profiles", []string{
+		"enver rename",
+		"enver rename work work-eu",
+	}},
+	"duplicate": {"profiles", []string{
+		"enver duplicate work work-eu",
+		"enver duplicate work -g",
+	}},
+	"default": {"profiles", []string{
+		"enver default",
+		"enver default work",
+		"enver default --clear",
+	}},
+	"import": {"profiles", []string{
+		"enver import .env work",
+		"enver import prod.env prod --replace",
+		"enver import staging.env staging --extends base",
+	}},
+	"list": {"profiles", []string{
+		"enver list",
+		"enver list --format json",
+	}},
+	"pull": {"remotes", []string{
+		"enver pull github:acme/presets --as acme",
+		"enver pull acme                       # refresh a registered remote",
+		"enver pull --list",
+		"enver pull acme --rm",
+	}},
+	"publish": {"remotes", []string{
+		"enver publish --file team.yaml",
+		"enver publish --file team.yaml --set",
+		"enver publish --file team.yaml --clear",
+	}},
+	"seal": {"remotes", []string{
+		"enver seal --file team.yaml -o sealed.yaml",
+		"enver seal --file team.yaml -o sealed.yaml --force",
+	}},
+	"validate": {"remotes", []string{
+		"enver validate",
+		"enver validate --strict",
+		"enver validate team.yaml",
+	}},
+	"keygen": {"secrets", []string{
+		"enver keygen",
+		"enver keygen --random                 # for CI",
+	}},
+	"encrypt": {"secrets", []string{
+		"enver encrypt",
+		"enver encrypt work",
+		"enver encrypt work --all",
+	}},
+	"decrypt": {"secrets", []string{
+		"enver decrypt",
+		"enver decrypt work",
+	}},
+	"update": {"other", []string{
+		"enver update",
+		"enver update --check",
+	}},
+	"completion": {"other", []string{
+		`enver completion zsh > "${fpath[1]}/_enver"`,
+		"enver completion bash > ~/.local/share/bash-completion/completions/enver",
+		"enver completion fish > ~/.config/fish/completions/enver.fish",
+	}},
+}
+
+// usageTemplate is cobra's default usage template with the inherited
+// (global) flags folded into one pointer line: they are the same on every
+// subcommand and drowned out the command's own flags.
+const usageTemplate = `Usage:{{if .Runnable}}
+  {{.UseLine}}{{end}}{{if .HasAvailableSubCommands}}
+  {{.CommandPath}} [command]{{end}}{{if gt (len .Aliases) 0}}
+
+Aliases:
+  {{.NameAndAliases}}{{end}}{{if .HasExample}}
+
+Examples:
+{{.Example}}{{end}}{{if .HasAvailableSubCommands}}{{$cmds := .Commands}}{{if eq (len .Groups) 0}}
+
+Available Commands:{{range $cmds}}{{if (or .IsAvailableCommand (eq .Name "help"))}}
+  {{rpad .Name .NamePadding }} {{.Short}}{{end}}{{end}}{{else}}{{range $group := .Groups}}
+
+{{.Title}}{{range $cmds}}{{if (and (eq .GroupID $group.ID) (or .IsAvailableCommand (eq .Name "help")))}}
+  {{rpad .Name .NamePadding }} {{.Short}}{{end}}{{end}}{{end}}{{if not .AllChildCommandsHaveGroup}}
+
+Additional Commands:{{range $cmds}}{{if (and (eq .GroupID "") (or .IsAvailableCommand (eq .Name "help")))}}
+  {{rpad .Name .NamePadding }} {{.Short}}{{end}}{{end}}{{end}}{{end}}{{end}}{{if .HasAvailableLocalFlags}}
+
+Flags:
+{{.LocalFlags.FlagUsages | trimTrailingWhitespaces}}{{end}}{{if .HasAvailableInheritedFlags}}
+
+Global flags: see "enver --help"{{end}}{{if .HasHelpSubCommands}}
+
+Additional help topics:{{range .Commands}}{{if .IsAdditionalHelpTopicCommand}}
+  {{rpad .CommandPath .CommandPathPadding}} {{.Short}}{{end}}{{end}}{{end}}{{if .HasAvailableSubCommands}}
+
+Use "{{.CommandPath}} [command] --help" for more information about a command.{{end}}
+`
+
+// applyHelpLayout groups the subcommands, attaches their examples, and
+// installs the usage template. Called once from init after every command is
+// registered.
+func applyHelpLayout(root *cobra.Command) {
+	root.AddGroup(helpGroups...)
+	root.SetHelpCommandGroupID("other")
+	root.SetCompletionCommandGroupID("other")
+	root.InitDefaultCompletionCmd()
+	root.SetUsageTemplate(usageTemplate)
+	for _, c := range root.Commands() {
+		h, ok := commandHelp[c.Name()]
+		if !ok {
+			continue
+		}
+		c.GroupID = h.group
+		c.Example = "  " + strings.Join(h.examples, "\n  ")
+	}
+}
