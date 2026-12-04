@@ -32,7 +32,9 @@ enver import prod.env prod --replace   # reset prod to exactly prod.env (confirm
 The exported file is data. Values carrying `$` are double-quoted with
 `$VAR`/`${VAR}` references left raw, so a consumer that expands them — or a
 shell loading the file with `set -a; . prod.env` — resolves them at load time.
-Backticks and `$(` are escaped, so sourcing the file never runs a command.
+Only the reference forms enver itself expands stay raw (`$VAR`, `${VAR}`,
+`${VAR:-default}` and the other `-`, `:+`, `+` operators); every other `$`,
+and every backtick, is escaped, so sourcing the file never runs a command.
 
 Imported values are stored **raw** — `$VAR` references stay as templates, not
 expanded — so layered profiles survive the round-trip. `import` **merges** by

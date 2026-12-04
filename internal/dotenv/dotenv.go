@@ -30,12 +30,14 @@ func needsQuote(v string) bool {
 }
 
 // formatExpandable emits a value containing $ as a dotenvx double-quoted string:
-// $$ becomes \$ (literal $ in double quotes), \ and " are escaped, and $VAR/${...}
-// are left intact so the consumer expands them. Backticks and $( are escaped
-// too: a shell sourcing the file ("set -a; . .env") would otherwise run them
-// as command substitutions. The file is data; only references expand. This is
-// the reverse of Parse's double-quote bridge, making dotenv output round-trip
-// through import.
+// \, " and ` are escaped, and only the reference forms enver itself expands —
+// $NAME, ${NAME}, and ${NAME} with the :-, -, :+, + operators — stay raw so the
+// consumer expands them. Every other $ is written as \$: $$ (enver's literal
+// $), $(…), and the forms bash evaluates as arithmetic ($[…], $((…)),
+// ${X:off}, ${X[i]}), where an array subscript runs any command substitution
+// found in a variable's value. A shell sourcing the file ("set -a; . .env")
+// therefore resolves references and nothing else. This is the reverse of
+// Parse's double-quote bridge, making dotenv output round-trip through import.
 func formatExpandable(v string) string {
 	var b strings.Builder
 	b.WriteByte('"')
@@ -49,14 +51,14 @@ func formatExpandable(v string) string {
 		case '`':
 			b.WriteString("\\`")
 		case '$':
-			switch {
-			case i+1 < len(v) && v[i+1] == '$':
-				b.WriteString(`\$`)
+			if n := referenceHead(v[i+1:]); n > 0 {
+				b.WriteString(v[i : i+1+n])
+				i += n
+				continue
+			}
+			b.WriteString(`\$`)
+			if i+1 < len(v) && v[i+1] == '$' {
 				i++
-			case i+1 < len(v) && v[i+1] == '(':
-				b.WriteString(`\$`)
-			default:
-				b.WriteByte('$')
 			}
 		default:
 			b.WriteByte(c)
@@ -64,6 +66,67 @@ func formatExpandable(v string) string {
 	}
 	b.WriteByte('"')
 	return b.String()
+}
+
+// referenceHead reports how many bytes after a $ belong to the head of a
+// reference that may stay raw: NAME for $NAME, or {NAME plus its operator for
+// a well-formed ${…} whose closing brace exists. The operand, if any, is not
+// part of the head — formatExpandable scans it with the same rules. 0 means
+// the $ does not start an allowed reference and must be escaped.
+func referenceHead(s string) int {
+	if n := nameLen(s); n > 0 {
+		return n
+	}
+	if len(s) == 0 || s[0] != '{' {
+		return 0
+	}
+	end := closingBrace(s[1:])
+	if end < 0 {
+		return 0
+	}
+	inner := s[1 : 1+end]
+	n := nameLen(inner)
+	if n == 0 {
+		return 0
+	}
+	rest := inner[n:]
+	switch {
+	case rest == "":
+		return 1 + n
+	case strings.HasPrefix(rest, ":-"), strings.HasPrefix(rest, ":+"):
+		return 1 + n + 2
+	case strings.HasPrefix(rest, "-"), strings.HasPrefix(rest, "+"):
+		return 1 + n + 1
+	}
+	return 0
+}
+
+// nameLen returns the length of the identifier at the start of s, 0 if none.
+func nameLen(s string) int {
+	n := 0
+	for n < len(s) && (s[n] == '_' || (s[n] >= 'A' && s[n] <= 'Z') || (s[n] >= 'a' && s[n] <= 'z') || (n > 0 && s[n] >= '0' && s[n] <= '9')) {
+		n++
+	}
+	return n
+}
+
+// closingBrace returns the index of the } that closes a ${ whose content
+// starts at s[0], counting nesting the way enver's interpolation does; -1 when
+// unmatched.
+func closingBrace(s string) int {
+	depth := 1
+	for j := 0; j < len(s); j++ {
+		switch s[j] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return j
+			}
+		}
+	}
+	return -1
 }
 
 // Options controls .env rendering.
