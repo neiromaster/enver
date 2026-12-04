@@ -163,3 +163,22 @@ func TestPassphraseRecoveryReportsKeyCache(t *testing.T) {
 		t.Fatalf("key cache not written: %v", err)
 	}
 }
+
+// TestEnvCardMasksSecretOnScreen drives the add form on a real terminal: a
+// value typed under a ~-marked name never reaches the screen unless ctrl+r
+// reveals it.
+func TestEnvCardMasksSecretOnScreen(t *testing.T) {
+	const secret = "sk-secret-zz9"
+	for _, reveal := range []bool{false, true} {
+		s := newSandbox(t)
+		inputs := []string{"~TOKEN", "\t", secret}
+		if reveal {
+			inputs = append(inputs, "\x12") // ctrl+r
+		}
+		inputs = append(inputs, "\x1b")
+		screen, _ := runInPTY(t, s, inputs, "add", "p")
+		if got := strings.Contains(screen, secret); got != reveal {
+			t.Fatalf("reveal=%v: value on screen = %v; screen:\n%s", reveal, got, screen)
+		}
+	}
+}
