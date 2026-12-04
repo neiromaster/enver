@@ -1,0 +1,5 @@
+$ enver show prdo
+--- stdout
+--- stderr
+enver: profile "prdo" not found; did you mean "prod"?
+--- exit 1
