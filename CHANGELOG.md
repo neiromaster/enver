@@ -9,7 +9,9 @@
   so did bash arithmetic such as `$[A]` or `${X:A}`, which evaluates another
   variable's value and runs command substitutions in its array subscripts. One
   crafted value in any layer, remote ones included, executed code in the
-  sourcing shell. `enver import` reads the escapes back.
+  sourcing shell. For zsh, which subscripts `"$A[i]"` the same way, a
+  reference directly before `[` is written as `${A}`. `enver import` reads the
+  escapes back.
 
 - **Security:** `$VAR` interpolation no longer sees enver's own `ENVER_*`
   variables. A profile value such as `TOKEN: "${ENVER_KEY}"` used to expand to
