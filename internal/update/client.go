@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -19,7 +20,17 @@ var (
 	// retryBackoff is the sleep before retry N (1-based). Overridable so a
 	// failing-server test stays fast.
 	retryBackoff = 400 * time.Millisecond
+	// maxArchiveBytes caps a downloaded release archive. A variable so a
+	// test can exercise the cap without serving 64 MiB.
+	maxArchiveBytes int64 = 64 << 20
 )
+
+// maxMetaBytes caps release metadata and checksums.txt, both a few KiB.
+const maxMetaBytes int64 = 1 << 20
+
+// tagRe is the shape a release tag must have before it goes into download
+// URLs: semver, optional v, optional pre-release, nothing else.
+var tagRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
 
 // repo is the owner/repo release metadata and assets are fetched from.
 const repo = "neiromaster/enver"
@@ -44,7 +55,7 @@ func NewClient(apiBase, downloadBase string) *Client {
 
 // LatestVersion returns the v-prefixed tag of the latest release.
 func (c *Client) LatestVersion() (string, error) {
-	body, err := c.get(c.apiBase + "/repos/" + repo + "/releases/latest")
+	body, err := c.get(c.apiBase+"/repos/"+repo+"/releases/latest", maxMetaBytes)
 	if err != nil {
 		return "", err
 	}
@@ -57,12 +68,15 @@ func (c *Client) LatestVersion() (string, error) {
 	if rel.TagName == "" {
 		return "", fmt.Errorf("release response has no tag_name")
 	}
+	if !tagRe.MatchString(rel.TagName) {
+		return "", fmt.Errorf("release response has an invalid tag_name %q", rel.TagName)
+	}
 	return canonicalVersion(rel.TagName), nil
 }
 
 // Checksums returns the SHA-256 checksums of a release keyed by filename.
 func (c *Client) Checksums(tag string) (map[string]string, error) {
-	body, err := c.get(c.downloadURL(tag, "checksums.txt"))
+	body, err := c.get(c.downloadURL(tag, "checksums.txt"), maxMetaBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +94,7 @@ func (c *Client) Checksums(tag string) (map[string]string, error) {
 
 // Download returns the raw bytes of a release asset.
 func (c *Client) Download(tag, asset string) ([]byte, error) {
-	return c.get(c.downloadURL(tag, asset))
+	return c.get(c.downloadURL(tag, asset), maxArchiveBytes)
 }
 
 func (c *Client) downloadURL(tag, asset string) string {
@@ -88,8 +102,9 @@ func (c *Client) downloadURL(tag, asset string) string {
 }
 
 // get fetches url with up to 3 attempts and exponential backoff, sending an
-// Authorization header when GITHUB_TOKEN is set.
-func (c *Client) get(url string) ([]byte, error) {
+// Authorization header when GITHUB_TOKEN is set. A body longer than limit
+// bytes is an error and is not retried.
+func (c *Client) get(url string, limit int64) ([]byte, error) {
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
@@ -108,10 +123,13 @@ func (c *Client) get(url string) ([]byte, error) {
 			lastErr = err
 			continue
 		}
-		body, readErr := io.ReadAll(resp.Body)
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 		_ = resp.Body.Close()
 		if readErr != nil {
 			return nil, readErr
+		}
+		if int64(len(body)) > limit {
+			return nil, fmt.Errorf("GET %s: response exceeds %d MiB", url, limit>>20)
 		}
 		if resp.StatusCode != http.StatusOK {
 			lastErr = fmt.Errorf("GET %s: %s", url, resp.Status)
