@@ -81,6 +81,7 @@ func TestGolden(t *testing.T) {
 		{name: "dotenv", args: []string{"dotenv", "prod"}},
 
 		{name: "err-profile-not-found", args: []string{"show", "nope"}},
+		{name: "err-profile-typo", args: []string{"show", "prdo"}},
 		{name: "err-x-without-command", args: []string{"x", "prod"}},
 		{name: "err-unknown-flag", args: []string{"--bogus"}},
 		{name: "err-unknown-command", args: []string{"bogus"}},

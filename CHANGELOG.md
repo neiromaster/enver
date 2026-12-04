@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **New:** a mistyped profile name gets a suggestion —
+  `profile "prdo" not found; did you mean "prod"?` — or, when nothing is
+  close and there are at most ten profiles, the list of available ones.
+
 - **New:** short aliases for common commands — `run` for `x`, `ls` for
   `list`, `rm` for `remove`, `mv` for `rename`, `cp` for `duplicate`. A
   profile with one of these names stays reachable as before: `enver x run --

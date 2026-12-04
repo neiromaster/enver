@@ -802,7 +802,67 @@ func (c Config) profileNotFound(name string) error {
 	if hint := c.pullHint(name); hint != "" {
 		return fmt.Errorf("profile %q not found (%s)", name, hint)
 	}
+	names := c.ProfileNames()
+	if guess := closestProfile(name, names); guess != "" {
+		return fmt.Errorf("profile %q not found; did you mean %q?", name, guess)
+	}
+	if len(names) > 0 && len(names) <= maxListedProfiles {
+		return fmt.Errorf("profile %q not found; available: %s", name, strings.Join(names, ", "))
+	}
 	return fmt.Errorf("profile %q not found", name)
+}
+
+// maxListedProfiles caps the "available:" list a not-found error carries; a
+// longer list is noise, and enver list shows it in full.
+const maxListedProfiles = 10
+
+// closestProfile picks the profile name a mistyped name most likely meant:
+// one within two edits, or one sharing a prefix of at least three
+// characters. The fewest edits wins, then the name that sorts first; "" when
+// nothing is close.
+func closestProfile(name string, names []string) string {
+	best, bestDist := "", -1
+	for _, cand := range names {
+		d := editDistance(name, cand)
+		if d > 2 && commonPrefixLen(name, cand) < 3 {
+			continue
+		}
+		if bestDist < 0 || d < bestDist || (d == bestDist && cand < best) {
+			best, bestDist = cand, d
+		}
+	}
+	return best
+}
+
+func commonPrefixLen(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	n := 0
+	for n < len(ra) && n < len(rb) && ra[n] == rb[n] {
+		n++
+	}
+	return n
+}
+
+// editDistance is the Levenshtein distance between a and b, over runes.
+func editDistance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	prev := make([]int, len(rb)+1)
+	cur := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(rb)]
 }
 
 // resolveEnv returns the fully merged env, comments, sources, secret marks, and
