@@ -66,6 +66,7 @@ linters:
             - "**/internal/store/*.go"
             - "**/internal/update/*.go"
             - "**/internal/xdg/*.go"
+            - "**/internal/yamldoc/*.go"
           deny:
             - pkg: "github.com/neiromaster/enver/internal/app"
               desc: "adapters must not depend on use cases"

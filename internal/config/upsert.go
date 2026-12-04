@@ -1,99 +1,12 @@
 package config
 
 import (
-	"github.com/neiromaster/enver/internal/store"
 	"slices"
 
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
 )
-
-// findIndex locates key in a mapping node's content. Keys match by scalar
-// value across tags: a hand-authored bool-spelled key (`TRUE:`) decodes with
-// a !!bool tag but the same literal text the struct reader exposes, and the
-// writer must find that entry rather than append a duplicate. Merge keys
-// never match.
-func findIndex(mapping *yaml.Node, key string) int {
-	return findIndexWhere(mapping, func(literal string) bool { return literal == key })
-}
-
-// findEnvIndex locates an env entry by the runtime name the decoder exposes,
-// whatever secret mark the key was written with: a writer that appends a plain
-// sibling to a marked entry would leave the file unreadable. Names match by
-// envname.Equal — the decoder's own rule — because a byte-exact writer on
-// Windows appends a second spelling of the variable the loader then rejects as
-// a duplicate.
-func findEnvIndex(mapping *yaml.Node, name string) int {
-	return findIndexWhere(mapping, func(literal string) bool {
-		existing, _ := envname.SplitMarked(literal)
-		return envname.Equal(existing, name)
-	})
-}
-
-// findIndexWhere returns the value node of the first entry whose key literal
-// match accepts, or -1. Merge keys are directives, never entries to match.
-func findIndexWhere(mapping *yaml.Node, match func(literal string) bool) int {
-	for i := 0; i+1 < len(mapping.Content); i += 2 {
-		k := mapping.Content[i]
-		if k.Kind == yaml.ScalarNode && k.Tag != "!!merge" && match(k.Value) {
-			return i + 1
-		}
-	}
-	return -1
-}
-
-func ensureMappingEntry(mapping *yaml.Node, key string) *yaml.Node {
-	if idx := findIndex(mapping, key); idx >= 0 {
-		v := mapping.Content[idx]
-		if v.Kind == yaml.MappingNode {
-			return v
-		}
-		fresh := &yaml.Node{Kind: yaml.MappingNode}
-		mapping.Content[idx] = fresh
-		return fresh
-	}
-	mapping.Content = append(mapping.Content,
-		&yaml.Node{Kind: yaml.ScalarNode, Value: key, Tag: "!!str"},
-		&yaml.Node{Kind: yaml.MappingNode},
-	)
-	return mapping.Content[len(mapping.Content)-1]
-}
-
-func setScalar(mapping *yaml.Node, key, val string) {
-	if idx := findIndex(mapping, key); idx >= 0 {
-		mapping.Content[idx].Kind = yaml.ScalarNode
-		mapping.Content[idx].Value = val
-		mapping.Content[idx].Tag = "!!str"
-		return
-	}
-	mapping.Content = append(mapping.Content,
-		&yaml.Node{Kind: yaml.ScalarNode, Value: key, Tag: "!!str"},
-		&yaml.Node{Kind: yaml.ScalarNode, Value: val, Tag: "!!str"},
-	)
-}
-
-// setEnvScalar writes one env entry where it already stands, mark included, so
-// an existing HeadComment stays above it; a key not yet present is appended.
-func setEnvScalar(mapping *yaml.Node, name string, marked bool, val string) {
-	key := envname.JoinMarked(name, marked)
-	if idx := findEnvIndex(mapping, name); idx >= 0 {
-		keyNode := mapping.Content[idx-1]
-		if keyNode.Value != key {
-			// A bool-spelled key keeps its tag until the mark changes the
-			// literal; the mark makes it a plain string.
-			keyNode.Value = key
-			keyNode.Tag = "!!str"
-		}
-		mapping.Content[idx].Kind = yaml.ScalarNode
-		mapping.Content[idx].Value = val
-		mapping.Content[idx].Tag = "!!str"
-		return
-	}
-	mapping.Content = append(mapping.Content,
-		&yaml.Node{Kind: yaml.ScalarNode, Value: key, Tag: "!!str"},
-		&yaml.Node{Kind: yaml.ScalarNode, Value: val, Tag: "!!str"},
-	)
-}
 
 // markResolver answers the secret-mark question for one writer call, so the
 // in-file chain is resolved at most twice no matter how many keys are written.
@@ -134,7 +47,7 @@ func (m *markResolver) writeMark(k string, env *yaml.Node) bool {
 		marked, _ := envname.Get(m.known, k)
 		return marked
 	}
-	if idx := findEnvIndex(env, k); idx >= 0 {
+	if idx := yamldoc.FindEnvIndex(env, k); idx >= 0 {
 		_, marked := envname.SplitMarked(env.Content[idx-1].Value)
 		return marked
 	}
@@ -194,7 +107,7 @@ func UpsertProfile(path, name string, p Profile, setDefault, forceExtends bool) 
 	}
 	body := root.Content[0]
 
-	prof := ensureMappingEntry(ensureMappingEntry(body, "profiles"), name)
+	prof := yamldoc.EnsureMapping(yamldoc.EnsureMapping(body, "profiles"), name)
 	marks := newMarkResolver(root, name, p.Marked)
 
 	// forceExtends writes extends even when empty: the explicit (none) choice.
@@ -209,19 +122,19 @@ func UpsertProfile(path, name string, p Profile, setDefault, forceExtends bool) 
 		writeUnsetNode(prof, p.Unset)
 	}
 	if len(p.Env) > 0 {
-		env := ensureMappingEntry(prof, "env")
+		env := yamldoc.EnsureMapping(prof, "env")
 		keys := make([]string, 0, len(p.Env))
 		for k := range p.Env {
 			keys = append(keys, k)
 		}
 		slices.Sort(keys)
 		for _, k := range keys {
-			setEnvScalar(env, k, marks.writeMark(k, env), p.Env[k])
+			yamldoc.SetEnvScalar(env, k, marks.writeMark(k, env), p.Env[k])
 			if c := p.Comments[k]; c != "" {
 				// idx is the value node's position; idx-1 is the key node.
 				// Attaching HeadComment to the key node renders the comment on
 				// the line above the KEY: entry.
-				if idx := findEnvIndex(env, k); idx >= 0 {
+				if idx := yamldoc.FindEnvIndex(env, k); idx >= 0 {
 					env.Content[idx-1].HeadComment = c
 				}
 			}
@@ -229,12 +142,8 @@ func UpsertProfile(path, name string, p Profile, setDefault, forceExtends bool) 
 	}
 
 	if setDefault {
-		setScalar(body, "default", name)
+		yamldoc.SetScalar(body, "default", name)
 	}
 
-	out, err := yaml.Marshal(root)
-	if err != nil {
-		return err
-	}
-	return store.Write(path, out, store.Config)
+	return saveRoot(path, root)
 }

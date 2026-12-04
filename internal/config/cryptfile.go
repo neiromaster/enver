@@ -3,41 +3,24 @@ package config
 import (
 	"bytes"
 	"fmt"
-	"github.com/neiromaster/enver/internal/store"
 
 	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/store"
+	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
 )
-
-func profilesMapping(body *yaml.Node) *yaml.Node {
-	idx := findIndex(body, "profiles")
-	if idx < 0 || body.Content[idx].Kind != yaml.MappingNode {
-		return nil
-	}
-	return body.Content[idx]
-}
 
 // profilesMappingOrError distinguishes an absent profiles key (nil, nil) from
 // a structurally broken one (error), so the crypt paths fail the way readers
 // fail on the same input.
 func profilesMappingOrError(body *yaml.Node, path string) (*yaml.Node, error) {
-	if pm := profilesMapping(body); pm != nil {
+	if pm := yamldoc.ProfilesMapping(body); pm != nil {
 		return pm, nil
 	}
-	if findIndex(body, "profiles") >= 0 {
+	if yamldoc.FindIndex(body, "profiles") >= 0 {
 		return nil, fmt.Errorf("profiles is not a mapping in %s", path)
 	}
 	return nil, nil
-}
-
-// profileInMapping reports whether pm holds a profile named name.
-func profileInMapping(pm *yaml.Node, name string) bool {
-	for i := 0; i+1 < len(pm.Content); i += 2 {
-		if pm.Content[i].Value == name {
-			return true
-		}
-	}
-	return false
 }
 
 // requireProfile checks the profile filter names an existing profile, so a
@@ -47,99 +30,8 @@ func requireProfile(pm *yaml.Node, profile string) error {
 	if profile == "" {
 		return nil
 	}
-	if pm == nil || !profileInMapping(pm, profile) {
+	if pm == nil || !yamldoc.HasProfile(pm, profile) {
 		return fmt.Errorf("profile %q not found", profile)
-	}
-	return nil
-}
-
-// envMapping returns a profile's env mapping, looking through aliases and
-// profile-level merge keys so env supplied by an anchor is still found. A direct
-// key wins over a merged one, and of several merge sources the earlier wins,
-// matching the decoder's own precedence.
-func envMapping(profileNode *yaml.Node) *yaml.Node {
-	profileNode = derefAlias(profileNode)
-	if profileNode == nil || profileNode.Kind != yaml.MappingNode {
-		return nil
-	}
-	if idx := findIndex(profileNode, "env"); idx >= 0 {
-		if env := derefAlias(profileNode.Content[idx]); env != nil && env.Kind == yaml.MappingNode {
-			return env
-		}
-		return nil
-	}
-	for _, src := range mergeSources(profileNode) {
-		if env := envMapping(src); env != nil {
-			return env
-		}
-	}
-	return nil
-}
-
-// derefAlias follows an alias node to the node it anchors, so callers match on
-// the real kind; nil when the target is missing.
-func derefAlias(n *yaml.Node) *yaml.Node {
-	for n != nil && n.Kind == yaml.AliasNode {
-		n = n.Alias
-	}
-	return n
-}
-
-// mergeSources returns the mapping nodes a mapping pulls in through `<<` merge
-// keys, in YAML precedence order: a scalar alias contributes itself, a sequence
-// contributes its mappings left to right, and an earlier source wins.
-func mergeSources(mapping *yaml.Node) []*yaml.Node {
-	var out []*yaml.Node
-	for i := 0; i+1 < len(mapping.Content); i += 2 {
-		if mapping.Content[i].Tag != "!!merge" {
-			continue
-		}
-		out = append(out, mergeValues(derefAlias(mapping.Content[i+1]))...)
-	}
-	return out
-}
-
-// mergeValues flattens one merge value to the mapping nodes it names.
-func mergeValues(v *yaml.Node) []*yaml.Node {
-	switch {
-	case v == nil:
-		return nil
-	case v.Kind == yaml.MappingNode:
-		return []*yaml.Node{v}
-	case v.Kind == yaml.SequenceNode:
-		var out []*yaml.Node
-		for _, item := range v.Content {
-			out = append(out, mergeValues(derefAlias(item))...)
-		}
-		return out
-	}
-	return nil
-}
-
-// forEachEnvValue calls fn for every scalar env value of every profile (only
-// profile when non-empty), in file order, stopping at the first error.
-func forEachEnvValue(pm *yaml.Node, profile string, fn func(v string) error) error {
-	// A nil profiles mapping holds no values.
-	if pm == nil {
-		return nil
-	}
-	for i := 0; i+1 < len(pm.Content); i += 2 {
-		if profile != "" && pm.Content[i].Value != profile {
-			continue
-		}
-		env := envMapping(pm.Content[i+1])
-		if env == nil {
-			continue
-		}
-		for j := 0; j+1 < len(env.Content); j += 2 {
-			valNode := env.Content[j+1]
-			if valNode.Kind != yaml.ScalarNode {
-				continue
-			}
-			if err := fn(valNode.Value); err != nil {
-				return err
-			}
-		}
 	}
 	return nil
 }
@@ -153,7 +45,7 @@ func forEachEnvValue(pm *yaml.Node, profile string, fn func(v string) error) err
 // are skipped.
 func sameSaltEra(pm *yaml.Node, salt []byte) (crypto.Argon2Params, bool, error) {
 	var scan crypto.SaltScan
-	err := forEachEnvValue(pm, "", func(v string) error {
+	err := yamldoc.ForEachEnvValue(pm, "", func(v string) error {
 		if !crypto.IsEncrypted(v) {
 			return nil
 		}
@@ -201,11 +93,11 @@ func EncryptFile(path string, key, salt []byte, profile string, all bool) (int, 
 	if pm == nil {
 		return 0, nil
 	}
-	if err := forEachEnvValue(pm, "", crypto.CheckReadable); err != nil {
+	if err := yamldoc.ForEachEnvValue(pm, "", crypto.CheckReadable); err != nil {
 		return 0, err
 	}
 	var scan crypto.SaltScan
-	if err := forEachEnvValue(pm, profile, scan.Add); err != nil {
+	if err := yamldoc.ForEachEnvValue(pm, profile, scan.Add); err != nil {
 		return 0, err
 	}
 	fileSalt, fileParams, _ := scan.Result()
@@ -226,7 +118,7 @@ func EncryptFile(path string, key, salt []byte, profile string, all bool) (int, 
 		if profile != "" && name != profile {
 			continue
 		}
-		env := envMapping(pm.Content[i+1])
+		env := yamldoc.EnvMapping(pm.Content[i+1])
 		if env == nil {
 			continue
 		}
@@ -277,7 +169,7 @@ func DecryptFile(path string, key []byte, profile string) (int, error) {
 	if pm == nil {
 		return 0, nil
 	}
-	if err := forEachEnvValue(pm, "", func(v string) error {
+	if err := yamldoc.ForEachEnvValue(pm, "", func(v string) error {
 		if p := crypto.ForeignEncPrefix(v); p != "" {
 			return crypto.ForeignEncError(p)
 		}
@@ -290,7 +182,7 @@ func DecryptFile(path string, key []byte, profile string) (int, error) {
 	// recovery path in the message, not per value mid-run. Stranded values in
 	// profiles this run does not touch stay out of scope, mirroring EncryptFile.
 	var verify crypto.SaltScan
-	if err := forEachEnvValue(pm, profile, verify.Add); err != nil {
+	if err := yamldoc.ForEachEnvValue(pm, profile, verify.Add); err != nil {
 		return 0, err
 	}
 	if verify.Found() {
@@ -305,7 +197,7 @@ func DecryptFile(path string, key []byte, profile string) (int, error) {
 		if profile != "" && name != profile {
 			continue
 		}
-		env := envMapping(pm.Content[i+1])
+		env := yamldoc.EnvMapping(pm.Content[i+1])
 		if env == nil {
 			continue
 		}

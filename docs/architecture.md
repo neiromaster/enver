@@ -41,7 +41,8 @@ layers.
 | `internal/store` | adapter | Config and remote paths, the one atomic file writer |
 | `internal/update` | adapter | |
 | `internal/xdg` | adapter | |
-| `internal/config` | mixed | Model, loading, layer merge, YAML editing, and the remotes store; being split into core and adapters |
+| `internal/yamldoc` | adapter | Comment-preserving edits of config documents as YAML node trees |
+| `internal/config` | mixed | Model, loading, layer merge, and the remotes store; being split into core and adapters |
 | `internal/remote` | mixed | Fetching plus remote rules |
 | `internal/app` | use cases | |
 | `cmd/enver` | shell | Still carries some domain logic |

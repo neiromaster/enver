@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
 )
 
@@ -80,38 +81,10 @@ func decodeNameList(value *yaml.Node, field string) ([]string, error) {
 // writeExtendsNode writes extends into prof: omitted when empty, a scalar when
 // single, a sequence when multiple. Mirrors the accepted read forms.
 func writeExtendsNode(prof *yaml.Node, extends Extends) {
-	writeNameListNode(prof, "extends", extends)
+	yamldoc.SetNameList(prof, "extends", extends)
 }
 
 // writeUnsetNode writes unset into prof with the same shape rules as extends.
 func writeUnsetNode(prof *yaml.Node, unset Unsets) {
-	writeNameListNode(prof, "unset", unset)
-}
-
-func writeNameListNode(prof *yaml.Node, key string, names []string) {
-	switch len(names) {
-	case 0:
-		removeKey(prof, key)
-	case 1:
-		setScalar(prof, key, names[0])
-	default:
-		setSequence(prof, key, names)
-	}
-}
-
-// setSequence sets mapping[key] to a sequence of the given string values,
-// replacing any existing entry.
-func setSequence(mapping *yaml.Node, key string, vals []string) {
-	seq := &yaml.Node{Kind: yaml.SequenceNode}
-	for _, v := range vals {
-		seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: v, Tag: "!!str"})
-	}
-	if idx := findIndex(mapping, key); idx >= 0 {
-		mapping.Content[idx] = seq
-		return
-	}
-	mapping.Content = append(mapping.Content,
-		&yaml.Node{Kind: yaml.ScalarNode, Value: key, Tag: "!!str"},
-		seq,
-	)
+	yamldoc.SetNameList(prof, "unset", unset)
 }

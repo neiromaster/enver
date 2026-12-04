@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
 )
 
@@ -558,17 +559,17 @@ func envMappingNode(t *testing.T, path, profile string) *yaml.Node {
 		t.Fatal(err)
 	}
 	body := root.Content[0]
-	pi := findIndex(body, "profiles")
+	pi := yamldoc.FindIndex(body, "profiles")
 	if pi < 0 {
 		t.Fatalf("no profiles mapping in %s", path)
 	}
 	pm := body.Content[pi]
-	si := findIndex(pm, profile)
+	si := yamldoc.FindIndex(pm, profile)
 	if si < 0 {
 		t.Fatalf("profile %q missing from %s", profile, path)
 	}
 	prof := pm.Content[si]
-	ei := findIndex(prof, "env")
+	ei := yamldoc.FindIndex(prof, "env")
 	if ei < 0 {
 		t.Fatalf("profile %q has no env mapping", profile)
 	}
