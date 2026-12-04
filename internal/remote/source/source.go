@@ -254,10 +254,14 @@ func (s source) resolve(override string) (string, string, error) {
 // validateRef admits the refs every source form can carry. A ref becomes a path
 // segment of the raw URL a github source resolves to, and travels into sidecar
 // state and fetch metadata everywhere else, so one grammar covers both: no
-// slash, no whitespace, nothing that changes URL structure.
+// slash, no whitespace, nothing that changes URL structure — which rules out
+// "." and "..", the segments that step around the raw URL's path.
 func validateRef(raw, ref string) error {
 	if ref == "" {
 		return fmt.Errorf("source %q has an empty ref", raw)
+	}
+	if ref == "." || ref == ".." {
+		return fmt.Errorf("source %q pins ref %q; path segment %q is not allowed", raw, ref, ref)
 	}
 	if !tokenRe.MatchString(ref) {
 		return fmt.Errorf("source %q pins ref %q, which a source cannot carry; a ref takes letters, digits, . _ + ~ -", raw, ref)
