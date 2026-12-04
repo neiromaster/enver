@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **New:** short aliases for common commands — `run` for `x`, `ls` for
+  `list`, `rm` for `remove`, `mv` for `rename`, `cp` for `duplicate`. A
+  profile with one of these names stays reachable as before: `enver x run --
+  cmd` (or `enver run run -- cmd`) selects it.
+
 - **Changed:** `enver --help` groups the commands under Run, Profiles,
   Remotes, Secrets and Other instead of a hand-written list, and every command's
   help now shows example invocations. A subcommand's help lists only its own

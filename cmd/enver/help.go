@@ -123,6 +123,17 @@ var commandHelp = map[string]helpEntry{
 	}},
 }
 
+// commandAliases are the short spellings people reach for from other CLIs.
+// A profile may carry one of these names too: "enver x run -- cmd" still
+// addresses the profile, as with any name that collides with a verb.
+var commandAliases = map[string][]string{
+	"x":         {"run"},
+	"list":      {"ls"},
+	"remove":    {"rm"},
+	"rename":    {"mv"},
+	"duplicate": {"cp"},
+}
+
 // usageTemplate is cobra's default usage template with the inherited
 // (global) flags folded into one pointer line: they are the same on every
 // subcommand and drowned out the command's own flags.
@@ -156,8 +167,8 @@ Additional help topics:{{range .Commands}}{{if .IsAdditionalHelpTopicCommand}}
 Use "{{.CommandPath}} [command] --help" for more information about a command.{{end}}
 `
 
-// applyHelpLayout groups the subcommands, attaches their examples, and
-// installs the usage template. Called once from init after every command is
+// applyHelpLayout groups the subcommands, attaches their examples and
+// aliases, and installs the usage template. Called once from init after every command is
 // registered.
 func applyHelpLayout(root *cobra.Command) {
 	root.AddGroup(helpGroups...)
@@ -171,6 +182,7 @@ func applyHelpLayout(root *cobra.Command) {
 			continue
 		}
 		c.GroupID = h.group
+		c.Aliases = commandAliases[c.Name()]
 		c.Example = "  " + strings.Join(h.examples, "\n  ")
 	}
 }
