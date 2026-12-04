@@ -176,11 +176,18 @@ func scanBackContent(val *strings.Builder, s string) byte {
 	return '`'
 }
 
-// scanDoubleContent appends double-quoted content (escapes processed, \$ -> $$,
-// $VAR/${...} left intact) until a closing "; returns '"' if none was found.
+// scanDoubleContent appends double-quoted content (escapes processed, \$ -> $$
+// except \$( -> $(, $VAR/${...} left intact) until a closing "; returns '"' if none was found.
 func scanDoubleContent(val *strings.Builder, s string) (byte, error) {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
+		if c == '\\' && i+2 < len(s) && s[i+1] == '$' && s[i+2] == '(' {
+			// \$( is how Format writes a literal $(, which enver already
+			// reads literally: keep the plain spelling rather than $$(.
+			val.WriteByte('$')
+			i++
+			continue
+		}
 		if c == '\\' && i+1 < len(s) {
 			writeDoubleEscape(val, s[i+1])
 			i++

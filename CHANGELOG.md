@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Security:** `enver dotenv` escapes backticks and `$(` inside quoted
+  values. They used to be written raw, so loading the file with
+  `set -a; . .env` ran them as command substitutions — one crafted value in
+  any layer, remote ones included, executed code in the sourcing shell. `$VAR`
+  references are still written raw for the consumer to expand, and
+  `enver import` reads the escapes back.
 - **Security:** `$VAR` interpolation no longer sees enver's own `ENVER_*`
   variables. A profile value such as `TOKEN: "${ENVER_KEY}"` used to expand to
   the decryption key and hand it to the child under another name, even though

@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -99,5 +100,31 @@ func TestDotenvImportRoundTripDropsTombstones(t *testing.T) {
 	}
 	if n := strings.Count(third.Stdout, "A="); n != 1 {
 		t.Fatalf("exactly one A tombstone row expected, got %d:\n%s", n, third.Stdout)
+	}
+}
+
+// TestDotenvSourcedByShellRunsNothing sources a rendered file the way many
+// projects load .env ("set -a; . file") and checks the value arrives
+// verbatim: neither "$(...)" nor backticks may execute.
+func TestDotenvSourcedByShellRunsNothing(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not found")
+	}
+	s := newSandbox(t)
+	value := "x $(echo P1) `echo P2`"
+	s.writeLocal("profiles:\n  p:\n    env:\n      V: \"x $(echo P1) `echo P2`\"\n")
+	r := s.run("dotenv", "p", "-o", "p.env")
+	if r.ExitCode != 0 {
+		t.Fatalf("exit = %d, stderr: %s", r.ExitCode, r.Stderr)
+	}
+	cmd := exec.Command(bash, "-c", `set -a; . ./p.env; printf %s "$V"`)
+	cmd.Dir = s.project
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("bash: %v", err)
+	}
+	if string(out) != value {
+		t.Fatalf("sourced V = %q, want %q", out, value)
 	}
 }
