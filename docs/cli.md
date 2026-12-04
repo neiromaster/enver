@@ -30,6 +30,9 @@ enver update [--check]                    Update the enver binary; --check repor
 enver completion <shell>                  Print the completion script for bash, zsh, fish, or powershell
 ```
 
+Aliases: `run` = `x`, `ls` = `list`, `rm` = `remove`, `mv` = `rename`,
+`cp` = `duplicate`.
+
 Go install, npm and `install.sh` users generate completions once with
 `enver completion <shell>` and follow their shell's instructions; Homebrew and
 `install.ps1` wire them automatically.

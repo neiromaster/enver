@@ -240,3 +240,36 @@ func TestXForwardKeyMaterializesKeyFileKey(t *testing.T) {
 		t.Fatalf("an explicit opt-in must not print the strip hint, stderr: %s", r.Stderr)
 	}
 }
+
+// TestAliasesKeepProfileNamesAddressable pins that a profile named like an
+// alias stays reachable: "enver x run" and "enver run run" both select the
+// profile, and the aliases themselves work.
+func TestAliasesKeepProfileNamesAddressable(t *testing.T) {
+	s := newSandbox(t)
+	s.writeLocal("default: other\nprofiles:\n  run:\n    env:\n      WHO: run-profile\n  other:\n    env:\n      WHO: other-profile\n")
+	for _, args := range [][]string{{"x", "run", "--"}, {"run", "run", "--"}} {
+		r := s.run(append(args, childPrinter("WHO")...)...)
+		if r.ExitCode != 0 || strings.TrimSpace(r.Stdout) != "run-profile" {
+			t.Fatalf("enver %v: exit %d, WHO = %q, stderr: %s", args, r.ExitCode, r.Stdout, r.Stderr)
+		}
+	}
+	r := s.run(append([]string{"run", "--"}, childPrinter("WHO")...)...)
+	if r.ExitCode != 0 || strings.TrimSpace(r.Stdout) != "other-profile" {
+		t.Fatalf("enver run -- with no profile must use the default, got %q, stderr: %s", r.Stdout, r.Stderr)
+	}
+	if r := s.run("ls"); r.ExitCode != 0 || !strings.Contains(r.Stdout, "run") {
+		t.Fatalf("enver ls: exit %d, %s%s", r.ExitCode, r.Stdout, r.Stderr)
+	}
+	if r := s.run("cp", "other", "copy"); r.ExitCode != 0 {
+		t.Fatalf("enver cp: %s", r.Stderr)
+	}
+	if r := s.run("mv", "copy", "moved"); r.ExitCode != 0 {
+		t.Fatalf("enver mv: %s", r.Stderr)
+	}
+	if r := s.run("rm", "moved", "-y"); r.ExitCode != 0 {
+		t.Fatalf("enver rm: %s", r.Stderr)
+	}
+	if r := s.run("show", "moved"); r.ExitCode == 0 {
+		t.Fatal("rm did not remove the profile")
+	}
+}

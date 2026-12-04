@@ -68,3 +68,12 @@ func TestRootHelpGroupsCommands(t *testing.T) {
 		t.Errorf("root help still lists ungrouped or hand-written commands:\n%s", got)
 	}
 }
+
+func TestAliasesResolve(t *testing.T) {
+	for alias, want := range map[string]string{"run": "x", "ls": "list", "rm": "remove", "mv": "rename", "cp": "duplicate"} {
+		c, _, err := rootCmd.Find([]string{alias})
+		if err != nil || c.Name() != want {
+			t.Errorf("%s resolves to %v (%v), want %s", alias, c.Name(), err, want)
+		}
+	}
+}
