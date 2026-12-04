@@ -10,7 +10,8 @@
   variable's value and runs command substitutions in its array subscripts. One
   crafted value in any layer, remote ones included, executed code in the
   sourcing shell. For zsh, which subscripts `"$A[i]"` the same way, a
-  reference directly before `[` is written as `${A}`. `enver import` reads the
+  reference directly before `[` or a non-ASCII character is written as
+  `${A}`. `enver import` reads the
   escapes back.
 
 - **Security:** `$VAR` interpolation no longer sees enver's own `ENVER_*`

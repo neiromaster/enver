@@ -345,6 +345,7 @@ func TestFormatEscapesEverythingButPlainReferences(t *testing.T) {
 		"$5 $@ $? $":    `"\$5 \$@ \$? \$"`,
 		"${A:-${B:1}}":  `"${A:-\${B:1}}"`,
 		"$A[X] ${B}[X]": `"${A}[X] ${B}[X]"`,
+		"$Aé[X] $B/é":   `"${A}é[X] $B/é"`,
 	}
 	for in, want := range cases {
 		got := string(Format(map[string]string{"V": in}, nil, nil, Options{}))
