@@ -37,9 +37,30 @@ func mockGitHub(t *testing.T, tag string, assets map[string]string) string {
 // real API bases afterwards.
 func pointClientAt(t *testing.T, base string) {
 	t.Helper()
-	oldAPI, oldDL := update.DefaultAPIBase, update.DefaultDownloadBase
-	update.DefaultAPIBase, update.DefaultDownloadBase = base, base
-	t.Cleanup(func() { update.DefaultAPIBase, update.DefaultDownloadBase = oldAPI, oldDL })
+	old := newUpdateClient
+	newUpdateClient = func() *update.Client { return update.NewClient(base, base) }
+	t.Cleanup(func() { newUpdateClient = old })
+}
+
+// fakeUpdateSystem makes install detection see a machine built from fns: a
+// nil field finds or runs nothing.
+func fakeUpdateSystem(t *testing.T, s update.System) {
+	t.Helper()
+	if s.LookPath == nil {
+		s.LookPath = func(string) (string, error) { return "", os.ErrNotExist }
+	}
+	if s.Run == nil {
+		s.Run = func(string, ...string) bool { return false }
+	}
+	if s.Output == nil {
+		s.Output = func(string, ...string) (string, error) { return "", os.ErrNotExist }
+	}
+	if s.GoBinDir == nil {
+		s.GoBinDir = func() (string, bool) { return "", false }
+	}
+	old := updateSystem
+	updateSystem = func() update.System { return s }
+	t.Cleanup(func() { updateSystem = old })
 }
 
 // TestRunUpdateRefusesUnknownVersion pins the from-source guard: a build
@@ -116,9 +137,7 @@ func TestRunUpdateDelegatesToLocalNPM(t *testing.T) {
 	version.Version = "0.0.1"
 	t.Cleanup(func() { execPath, version.Version = oldPath, oldVersion })
 
-	oldOutput := update.Output
-	update.Output = func(name string, args ...string) (string, error) { return "", os.ErrNotExist }
-	t.Cleanup(func() { update.Output = oldOutput })
+	fakeUpdateSystem(t, update.System{})
 
 	var gotName string
 	var gotArgs []string
@@ -142,14 +161,14 @@ func TestRunUpdateDelegateFailureExits2(t *testing.T) {
 	t.Cleanup(func() { execPath, version.Version = oldPath, oldVersion })
 
 	// Force brew detection so the update delegates to brew.
-	oldLook, oldRun, oldOut := update.LookPath, update.RunCommand, update.Output
-	update.LookPath = func(string) (string, error) { return "/usr/local/bin/brew", nil }
-	update.RunCommand = func(name string, args ...string) bool {
-		return name == "/usr/local/bin/brew" && len(args) == 2 &&
-			args[0] == "list" && args[1] == "enver"
-	}
-	update.Output = func(name string, args ...string) (string, error) { return "/usr/local", nil }
-	t.Cleanup(func() { update.LookPath, update.RunCommand, update.Output = oldLook, oldRun, oldOut })
+	fakeUpdateSystem(t, update.System{
+		LookPath: func(string) (string, error) { return "/usr/local/bin/brew", nil },
+		Run: func(name string, args ...string) bool {
+			return name == "/usr/local/bin/brew" && len(args) == 2 &&
+				args[0] == "list" && args[1] == "enver"
+		},
+		Output: func(name string, args ...string) (string, error) { return "/usr/local", nil },
+	})
 
 	var gotName string
 	var gotArgs []string

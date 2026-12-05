@@ -49,7 +49,7 @@ var removeCmd = &cobra.Command{
 			return err
 		}
 		if !removeYes {
-			if !ui.Interactive() {
+			if !interactive() {
 				return fmt.Errorf("non-interactive; pass --yes to confirm removal")
 			}
 			ans, err := ui.Confirm(fmt.Sprintf("Delete profile %q?", name), false)

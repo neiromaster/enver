@@ -8,15 +8,15 @@ import (
 
 // pointGistAt makes gist head resolution talk to origin, both as the gist raw
 // host and as the API root.
-func pointGistAt(t *testing.T, origin string) {
+func pointGistAt(t *testing.T, f *Fetcher, origin string) {
 	t.Helper()
-	raw := gistRawOrigin
-	gistRawOrigin = origin
-	t.Cleanup(func() { gistRawOrigin = raw })
-	pointGitHubAPIAt(t, origin)
+	f.GistOrigin = origin
+	pointGitHubAPIAt(t, f, origin)
 }
 
 func TestGistHead(t *testing.T) {
+	t.Parallel()
+	f := DefaultFetcher()
 	const (
 		id  = "abc123"
 		sha = "0123456789abcdef0123456789abcdef01234567"
@@ -105,9 +105,9 @@ func TestGistHead(t *testing.T) {
 				t.Errorf("GistHead requested %q, which no case of the lookup needs", r.URL)
 				http.NotFound(w, r)
 			})
-			srv := newTLSServer(t, mux)
-			pointGistAt(t, srv.URL)
-			pinned, revision := GistHead(tc.source(srv.URL))
+			srv := newTLSServer(t, &f, mux)
+			pointGistAt(t, &f, srv.URL)
+			pinned, revision := f.GistHead(tc.source(srv.URL))
 			if want := tc.wantPinned(srv.URL); pinned != want {
 				t.Errorf("GistHead pinned = %q, want %q", pinned, want)
 			}

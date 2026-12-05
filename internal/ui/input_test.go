@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"testing"
 
@@ -37,9 +38,14 @@ func TestInputCancel(t *testing.T) {
 }
 
 func TestPasswordNonInteractive(t *testing.T) {
-	prev := Interactive
-	Interactive = func() bool { return false }
-	t.Cleanup(func() { Interactive = prev })
+	// A pipe on stdin is never a terminal, however go test was started.
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := os.Stdin
+	os.Stdin = r
+	t.Cleanup(func() { os.Stdin = prev; _ = r.Close(); _ = w.Close() })
 
 	if _, err := Password("Enter passphrase:"); err == nil {
 		t.Fatal("Password must error when stdin is not a terminal")

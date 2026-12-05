@@ -1620,9 +1620,9 @@ func TestSecretsEncryptWithoutKeyKeepsMarks(t *testing.T) {
 	prevKeyFile := store.KeyPath
 	store.KeyPath = func() string { return filepath.Join(dir, "missing-key") }
 	t.Cleanup(func() { store.KeyPath = prevKeyFile })
-	prevInteractive := ui.Interactive
-	ui.Interactive = func() bool { return false }
-	t.Cleanup(func() { ui.Interactive = prevInteractive })
+	prevInteractive := interactive
+	interactive = func() bool { return false }
+	t.Cleanup(func() { interactive = prevInteractive })
 
 	path := filepath.Join(dir, "config.yaml")
 	if err := config.UpsertProfile(path, "p", config.Profile{
@@ -1655,9 +1655,9 @@ func TestSecretsEncryptCancelledPassphraseKeepsMarks(t *testing.T) {
 	prevKeyFile := store.KeyPath
 	store.KeyPath = func() string { return filepath.Join(dir, "missing-key") }
 	t.Cleanup(func() { store.KeyPath = prevKeyFile })
-	prevInteractive := ui.Interactive
-	ui.Interactive = func() bool { return true }
-	t.Cleanup(func() { ui.Interactive = prevInteractive })
+	prevInteractive := interactive
+	interactive = func() bool { return true }
+	t.Cleanup(func() { interactive = prevInteractive })
 	prevPrompt := promptPassword
 	promptPassword = func(string) (string, error) { return "", ui.ErrCanceled }
 	t.Cleanup(func() { promptPassword = prevPrompt })
@@ -1923,9 +1923,9 @@ func TestEditCrypterNeedsNoKey(t *testing.T) {
 	prevKeyFile := store.KeyPath
 	store.KeyPath = func() string { return filepath.Join(dir, "missing-key") }
 	t.Cleanup(func() { store.KeyPath = prevKeyFile })
-	prevInteractive := ui.Interactive
-	ui.Interactive = func() bool { return false }
-	t.Cleanup(func() { ui.Interactive = prevInteractive })
+	prevInteractive := interactive
+	interactive = func() bool { return false }
+	t.Cleanup(func() { interactive = prevInteractive })
 
 	path := filepath.Join(dir, "config.yaml")
 	if err := config.UpsertProfile(path, "p", config.Profile{

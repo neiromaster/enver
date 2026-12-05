@@ -15,42 +15,38 @@ const testConfigBody = "profiles:\n  llm:\n    env:\n      HOST: localhost\n"
 
 // newTLSServer starts an https server Fetch can reach and trusts its
 // certificate. Every Fetch test server is TLS because Fetch refuses plain http.
-func newTLSServer(t *testing.T, handler http.Handler) *httptest.Server {
+func newTLSServer(t *testing.T, f *Fetcher, handler http.Handler) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewTLSServer(handler)
 	t.Cleanup(srv.Close)
-	prev := fetchTransport
-	fetchTransport = srv.Client().Transport
-	t.Cleanup(func() { fetchTransport = prev })
+	f.Transport = srv.Client().Transport
 	return srv
 }
 
 // pointGitHubAt makes commit resolution talk to origin, both as the raw source
 // host and as the API root.
-func pointGitHubAt(t *testing.T, origin string) {
+func pointGitHubAt(t *testing.T, f *Fetcher, origin string) {
 	t.Helper()
-	raw, api := githubRawOrigin, githubAPIOrigin
-	githubRawOrigin, githubAPIOrigin = origin, origin
-	t.Cleanup(func() { githubRawOrigin, githubAPIOrigin = raw, api })
+	f.RawOrigin, f.APIOrigin = origin, origin
 }
 
 // pointGitHubAPIAt makes only the API root local, so a test can observe a
 // lookup that must not happen.
-func pointGitHubAPIAt(t *testing.T, origin string) {
+func pointGitHubAPIAt(t *testing.T, f *Fetcher, origin string) {
 	t.Helper()
-	api := githubAPIOrigin
-	githubAPIOrigin = origin
-	t.Cleanup(func() { githubAPIOrigin = api })
+	f.APIOrigin = origin
 }
 
 func TestFetchOK(t *testing.T) {
-	srv := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	t.Parallel()
+	f := DefaultFetcher()
+	srv := newTLSServer(t, &f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.URL.RequestURI(); got != "/configs/enver.yaml" {
 			t.Errorf("Fetch requested %q, want the source URL untouched with no ref appended", got)
 		}
 		_, _ = fmt.Fprint(w, testConfigBody)
 	}))
-	body, commit, err := Fetch(srv.URL+"/configs/enver.yaml", "v2")
+	body, commit, err := f.Fetch(srv.URL+"/configs/enver.yaml", "v2")
 	if err != nil {
 		t.Fatalf("Fetch err = %v", err)
 	}
@@ -63,6 +59,8 @@ func TestFetchOK(t *testing.T) {
 }
 
 func TestFetchSameHostRedirect(t *testing.T) {
+	t.Parallel()
+	f := DefaultFetcher()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/old.yaml", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/new.yaml", http.StatusMovedPermanently)
@@ -70,8 +68,8 @@ func TestFetchSameHostRedirect(t *testing.T) {
 	mux.HandleFunc("/new.yaml", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprint(w, testConfigBody)
 	})
-	srv := newTLSServer(t, mux)
-	body, _, err := Fetch(srv.URL+"/old.yaml", "")
+	srv := newTLSServer(t, &f, mux)
+	body, _, err := f.Fetch(srv.URL+"/old.yaml", "")
 	if err != nil {
 		t.Fatalf("Fetch err = %v", err)
 	}
@@ -81,16 +79,18 @@ func TestFetchSameHostRedirect(t *testing.T) {
 }
 
 func TestFetchCrossHostRedirect(t *testing.T) {
+	t.Parallel()
+	f := DefaultFetcher()
 	var reached atomic.Bool
 	elsewhere := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reached.Store(true)
 		_, _ = fmt.Fprint(w, testConfigBody)
 	}))
 	t.Cleanup(elsewhere.Close)
-	srv := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newTLSServer(t, &f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, elsewhere.URL+"/c.yaml", http.StatusFound)
 	}))
-	_, _, err := Fetch(srv.URL+"/c.yaml", "")
+	_, _, err := f.Fetch(srv.URL+"/c.yaml", "")
 	if !errors.Is(err, ErrCrossHostRedirect) {
 		t.Fatalf("Fetch err = %v, want ErrCrossHostRedirect", err)
 	}
@@ -103,29 +103,35 @@ func TestFetchCrossHostRedirect(t *testing.T) {
 }
 
 func TestFetchHTTPDowngrade(t *testing.T) {
-	srv := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	t.Parallel()
+	f := DefaultFetcher()
+	srv := newTLSServer(t, &f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Location", "http://"+r.Host+"/c.yaml")
 		w.WriteHeader(http.StatusFound)
 	}))
-	_, _, err := Fetch(srv.URL+"/c.yaml", "")
+	_, _, err := f.Fetch(srv.URL+"/c.yaml", "")
 	if !errors.Is(err, ErrDowngrade) {
 		t.Fatalf("Fetch err = %v, want ErrDowngrade", err)
 	}
 }
 
 func TestFetchRefusesPlainHTTP(t *testing.T) {
+	t.Parallel()
+	f := DefaultFetcher()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("Fetch requested an http source")
 	}))
 	t.Cleanup(srv.Close)
-	_, _, err := Fetch(srv.URL+"/c.yaml", "")
+	_, _, err := f.Fetch(srv.URL+"/c.yaml", "")
 	if err == nil || !strings.Contains(err.Error(), "https") {
 		t.Fatalf("Fetch err = %v, want a refusal naming https", err)
 	}
 }
 
 func TestFetchTooLarge(t *testing.T) {
-	srv := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	t.Parallel()
+	f := DefaultFetcher()
+	srv := newTLSServer(t, &f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		chunk := bytes.Repeat([]byte("x"), 64<<10)
 		for written := 0; written <= maxBodyBytes; written += len(chunk) {
 			if _, err := w.Write(chunk); err != nil {
@@ -133,13 +139,15 @@ func TestFetchTooLarge(t *testing.T) {
 			}
 		}
 	}))
-	_, _, err := Fetch(srv.URL+"/big.yaml", "")
+	_, _, err := f.Fetch(srv.URL+"/big.yaml", "")
 	if !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("Fetch err = %v, want ErrTooLarge", err)
 	}
 }
 
 func TestFetchSizeCapBoundary(t *testing.T) {
+	t.Parallel()
+	f := DefaultFetcher()
 	tests := []struct {
 		name    string
 		size    int
@@ -151,10 +159,10 @@ func TestFetchSizeCapBoundary(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			payload := bytes.Repeat([]byte("x"), tc.size)
-			srv := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := newTLSServer(t, &f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				_, _ = w.Write(payload)
 			}))
-			body, _, err := Fetch(srv.URL+"/c.yaml", "")
+			body, _, err := f.Fetch(srv.URL+"/c.yaml", "")
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("Fetch err = %v, want %v", err, tc.wantErr)
@@ -172,6 +180,8 @@ func TestFetchSizeCapBoundary(t *testing.T) {
 }
 
 func TestFetchResolvesCommit(t *testing.T) {
+	t.Parallel()
+	f := DefaultFetcher()
 	const sha = "0123456789abcdef0123456789abcdef01234567"
 	mux := http.NewServeMux()
 	mux.HandleFunc("/u/r/HEAD/enver.yaml", func(w http.ResponseWriter, r *http.Request) {
@@ -180,9 +190,9 @@ func TestFetchResolvesCommit(t *testing.T) {
 	mux.HandleFunc("/repos/u/r/commits/HEAD", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"sha":%q}`, sha)
 	})
-	srv := newTLSServer(t, mux)
-	pointGitHubAt(t, srv.URL)
-	body, commit, err := Fetch(srv.URL+"/u/r/HEAD/enver.yaml", "HEAD")
+	srv := newTLSServer(t, &f, mux)
+	pointGitHubAt(t, &f, srv.URL)
+	body, commit, err := f.Fetch(srv.URL+"/u/r/HEAD/enver.yaml", "HEAD")
 	if err != nil {
 		t.Fatalf("Fetch err = %v", err)
 	}
@@ -195,6 +205,8 @@ func TestFetchResolvesCommit(t *testing.T) {
 }
 
 func TestFetchCommitLookupFailure(t *testing.T) {
+	t.Parallel()
+	f := DefaultFetcher()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/u/r/HEAD/enver.yaml", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprint(w, testConfigBody)
@@ -202,9 +214,9 @@ func TestFetchCommitLookupFailure(t *testing.T) {
 	mux.HandleFunc("/repos/u/r/commits/HEAD", func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "rate limited", http.StatusForbidden)
 	})
-	srv := newTLSServer(t, mux)
-	pointGitHubAt(t, srv.URL)
-	body, commit, err := Fetch(srv.URL+"/u/r/HEAD/enver.yaml", "HEAD")
+	srv := newTLSServer(t, &f, mux)
+	pointGitHubAt(t, &f, srv.URL)
+	body, commit, err := f.Fetch(srv.URL+"/u/r/HEAD/enver.yaml", "HEAD")
 	if err != nil {
 		t.Fatalf("Fetch err = %v, want the fetch to survive a failed lookup", err)
 	}
@@ -217,6 +229,8 @@ func TestFetchCommitLookupFailure(t *testing.T) {
 }
 
 func TestFetchCommitLookupRefusesDowngrade(t *testing.T) {
+	t.Parallel()
+	f := DefaultFetcher()
 	const sha = "0123456789abcdef0123456789abcdef01234567"
 	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"sha":%q}`, sha)
@@ -230,9 +244,9 @@ func TestFetchCommitLookupRefusesDowngrade(t *testing.T) {
 		w.Header().Set("Location", plain.URL+"/repos/u/r/commits/HEAD")
 		w.WriteHeader(http.StatusFound)
 	})
-	srv := newTLSServer(t, mux)
-	pointGitHubAt(t, srv.URL)
-	body, commit, err := Fetch(srv.URL+"/u/r/HEAD/enver.yaml", "HEAD")
+	srv := newTLSServer(t, &f, mux)
+	pointGitHubAt(t, &f, srv.URL)
+	body, commit, err := f.Fetch(srv.URL+"/u/r/HEAD/enver.yaml", "HEAD")
 	if err != nil {
 		t.Fatalf("Fetch err = %v, want the fetch to survive a refused lookup redirect", err)
 	}
@@ -245,6 +259,8 @@ func TestFetchCommitLookupRefusesDowngrade(t *testing.T) {
 }
 
 func TestFetchNoCommitResolution(t *testing.T) {
+	t.Parallel()
+	f := DefaultFetcher()
 	tests := []struct {
 		name string
 		ref  string
@@ -265,9 +281,9 @@ func TestFetchNoCommitResolution(t *testing.T) {
 				lookups.Add(1)
 				http.NotFound(w, r)
 			})
-			srv := newTLSServer(t, mux)
-			pointGitHubAt(t, srv.URL)
-			body, commit, err := Fetch(srv.URL+tc.path, tc.ref)
+			srv := newTLSServer(t, &f, mux)
+			pointGitHubAt(t, &f, srv.URL)
+			body, commit, err := f.Fetch(srv.URL+tc.path, tc.ref)
 			if err != nil {
 				t.Fatalf("Fetch err = %v", err)
 			}
@@ -285,6 +301,8 @@ func TestFetchNoCommitResolution(t *testing.T) {
 }
 
 func TestFetchGistNotFoundHint(t *testing.T) {
+	t.Parallel()
+	f := DefaultFetcher()
 	const revision = "0123456789abcdef0123456789abcdef01234567"
 	tests := []struct {
 		name      string
@@ -321,13 +339,13 @@ func TestFetchGistNotFoundHint(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := newTLSServer(t, &f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "refused", tc.status)
 			}))
 			if tc.pointGist {
-				pointGistAt(t, srv.URL)
+				pointGistAt(t, &f, srv.URL)
 			}
-			_, _, err := Fetch(srv.URL+tc.path, "")
+			_, _, err := f.Fetch(srv.URL+tc.path, "")
 			if err == nil {
 				t.Fatal("Fetch err = nil, want the failed status")
 			}
@@ -346,6 +364,8 @@ func TestFetchGistNotFoundHint(t *testing.T) {
 }
 
 func TestFetchHEADOutsideGitHub(t *testing.T) {
+	t.Parallel()
+	f := DefaultFetcher()
 	var lookups atomic.Int32
 	mux := http.NewServeMux()
 	mux.HandleFunc("/u/r/HEAD/enver.yaml", func(w http.ResponseWriter, r *http.Request) {
@@ -355,9 +375,9 @@ func TestFetchHEADOutsideGitHub(t *testing.T) {
 		lookups.Add(1)
 		http.NotFound(w, r)
 	})
-	srv := newTLSServer(t, mux)
-	pointGitHubAPIAt(t, srv.URL)
-	body, commit, err := Fetch(srv.URL+"/u/r/HEAD/enver.yaml", "HEAD")
+	srv := newTLSServer(t, &f, mux)
+	pointGitHubAPIAt(t, &f, srv.URL)
+	body, commit, err := f.Fetch(srv.URL+"/u/r/HEAD/enver.yaml", "HEAD")
 	if err != nil {
 		t.Fatalf("Fetch err = %v", err)
 	}
