@@ -10,6 +10,7 @@ import (
 	"github.com/neiromaster/enver/internal/dotenv"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/ui"
+	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -30,7 +31,8 @@ var dotenvCmd = &cobra.Command{
 	SilenceErrors:     true,
 	ValidArgsFunction: completeProfile,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runDotenv(cmd.OutOrStdout(), args, dotenvOut, dotenvNoHeader, dotenvForce, ui.Confirm)
+		ws := wsOf(cmd)
+		return runDotenv(ws, cmd.OutOrStdout(), args, dotenvOut, dotenvNoHeader, dotenvForce, ui.Confirm)
 	},
 }
 
@@ -44,8 +46,8 @@ func init() {
 // and writes the result to stdout (outPath == "") or to outPath. confirm is
 // consulted only when outPath exists and force is false. A comment-resolution
 // error is non-fatal: the file is still produced, with fewer or no comments.
-func runDotenv(stdout io.Writer, profiles []string, outPath string, noHeader, force bool, confirm confirmFunc) error {
-	resolveOpts := appOpts()
+func runDotenv(ws *workspace.Workspace, stdout io.Writer, profiles []string, outPath string, noHeader, force bool, confirm confirmFunc) error {
+	resolveOpts := ws.Opts
 	resolveOpts.NoExpand = true // dotenv emits raw templates, not expanded values
 	label, r, err := app.ResolveProfiles(resolveOpts, profiles)
 	if err != nil {

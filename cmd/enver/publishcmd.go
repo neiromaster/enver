@@ -43,13 +43,14 @@ keys alias, cannot be rewritten in place and is refused.`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		ws := wsOf(cmd)
 		if publishSet && publishClear {
 			return fmt.Errorf("--set and --clear are mutually exclusive")
 		}
-		if globalFlags.file == "" {
+		if ws.File == "" {
 			return fmt.Errorf("publish requires --file <path>")
 		}
-		path := globalFlags.file
+		path := ws.File
 		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 			return runPublishMissing(cmd.OutOrStdout(), path)
 		}

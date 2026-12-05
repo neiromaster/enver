@@ -21,6 +21,7 @@ var pullListNow = time.Now
 // something, then prints the records the merged view declares with the
 // freshness of their stored content.
 func runPullList(cmd *cobra.Command, args []string) error {
+	ws := wsOf(cmd)
 	switch {
 	case pullAs != "":
 		return fmt.Errorf("--list only reads the registry; --as names a record being registered")
@@ -30,12 +31,12 @@ func runPullList(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("--list only reads the registry; --rm removes a record instead")
 	case pullForce:
 		return fmt.Errorf("--list only reads the registry; --force accepts a takeover instead")
-	case pullLocal || globalFlags.global:
+	case pullLocal || ws.Global:
 		return fmt.Errorf("--list reads the merged view; -g/--local select the layer a registration writes")
 	case len(args) > 0:
 		return fmt.Errorf("--list takes no source or remote name")
 	}
-	cfg, err := app.Load(appOpts())
+	cfg, err := app.Load(ws.Opts)
 	if err != nil {
 		return err
 	}

@@ -35,7 +35,8 @@ prove the ciphertext with one read command: enver show --file sealed.yaml
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		line, err := app.Seal(appOpts(), sealOut, sealForce)
+		ws := wsOf(cmd)
+		line, err := app.Seal(ws.Opts, sealOut, sealForce)
 		if err != nil {
 			return err
 		}

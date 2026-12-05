@@ -9,6 +9,7 @@ import (
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -19,11 +20,12 @@ var listCmd = &cobra.Command{
 	Short: "List profiles",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		ws := wsOf(cmd)
 		switch listFormat {
 		case "text":
-			return doList(cmd.OutOrStdout())
+			return doList(ws, cmd.OutOrStdout())
 		case "json":
-			return doListJSON(cmd.OutOrStdout())
+			return doListJSON(ws, cmd.OutOrStdout())
 		default:
 			return fmt.Errorf("unsupported list format %q (use text or json)", listFormat)
 		}
@@ -37,8 +39,8 @@ func init() {
 	})
 }
 
-func doList(w io.Writer) error {
-	cfg, err := app.Load(appOpts())
+func doList(ws *workspace.Workspace, w io.Writer) error {
+	cfg, err := app.Load(ws.Opts)
 	if err != nil {
 		return err
 	}
@@ -120,8 +122,8 @@ type listJSONEntry struct {
 	Resolved int      `json:"resolved"`
 }
 
-func doListJSON(w io.Writer) error {
-	cfg, err := app.Load(appOpts())
+func doListJSON(ws *workspace.Workspace, w io.Writer) error {
+	cfg, err := app.Load(ws.Opts)
 	if err != nil {
 		return err
 	}

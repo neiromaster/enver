@@ -17,7 +17,8 @@ var renameCmd = &cobra.Command{
 	SilenceErrors:     true,
 	ValidArgsFunction: completeProfileInTarget,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		path, targetCfg, err := loadTarget()
+		ws := wsOf(cmd)
+		path, targetCfg, err := loadTarget(ws)
 		if err != nil {
 			return err
 		}
@@ -51,7 +52,7 @@ var renameCmd = &cobra.Command{
 			}
 			newName = n
 		}
-		if err := requireTargetProfile(targetCfg, path, oldName, "rename"); err != nil {
+		if err := requireTargetProfile(ws, targetCfg, path, oldName, "rename"); err != nil {
 			return err
 		}
 		if newName == oldName {
@@ -60,7 +61,7 @@ var renameCmd = &cobra.Command{
 		}
 		// RenameProfile rewrites extends refs in the target file only, so a
 		// profile extended from the other layer would dangle its children.
-		merged, err := app.Load(appOpts())
+		merged, err := app.Load(ws.Opts)
 		if err != nil {
 			return err
 		}

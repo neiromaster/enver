@@ -106,7 +106,7 @@ func TestRunDotenvComposesProfiles(t *testing.T) {
 	withGlobalConfig(t, composeConfig(t))
 
 	var out bytes.Buffer
-	if err := runDotenv(&out, []string{"base", "slotA"}, "", false, false, nil); err != nil {
+	if err := runDotenv(wsOf(nil), &out, []string{"base", "slotA"}, "", false, false, nil); err != nil {
 		t.Fatalf("runDotenv: %v", err)
 	}
 	s := out.String()

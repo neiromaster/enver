@@ -80,6 +80,21 @@ linters:
               desc: "adapters must not depend on the shell"
             - pkg: "github.com/spf13/cobra"
               desc: "adapters must not depend on the shell"
+        usecases:
+          list-mode: lax
+          files:
+            - "!$test"
+            - "**/internal/app/*.go"
+            - "**/internal/workspace/*.go"
+          deny:
+            - pkg: "github.com/neiromaster/enver/internal/ui"
+              desc: "use cases must not depend on the shell"
+            - pkg: "github.com/neiromaster/enver/internal/tui"
+              desc: "use cases must not depend on the shell"
+            - pkg: "github.com/neiromaster/enver/internal/render"
+              desc: "use cases must not depend on the shell"
+            - pkg: "github.com/spf13/cobra"
+              desc: "use cases must not depend on the shell"
   exclusions:
     rules:
       # Layering debt: existing violations of the depguard rules above would be

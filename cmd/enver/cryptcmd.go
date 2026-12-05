@@ -9,6 +9,7 @@ import (
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/ui"
+	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -22,12 +23,13 @@ var keygenCmd = &cobra.Command{
 	Short: "Generate the encryption key from a passphrase",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		ws := wsOf(cmd)
 		force := keygenForce
 		err := app.Keygen(app.KeygenOptions{
-			Path:    keygenPath(),
+			Path:    keygenPath(ws),
 			Random:  keygenRandom,
 			Force:   force,
-			Scan:    scanCryptForApp,
+			Scan:    func() (app.CryptScan, error) { return scanCryptForApp(ws) },
 			Confirm: uiConfirm,
 		})
 		if errors.Is(err, app.ErrAborted) {
@@ -36,7 +38,7 @@ var keygenCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("✓ key cache written to %s (mode 0600)\n", keygenPath())
+		fmt.Printf("✓ key cache written to %s (mode 0600)\n", keygenPath(ws))
 		if keygenRandom {
 			fmt.Println("Keep this file private. Commit encrypted configs, never the key.")
 		} else {
@@ -49,9 +51,9 @@ var keygenCmd = &cobra.Command{
 // keygenPath is the file keygen writes: --key when given, else the default.
 // The guard and the write share it so a forced overwrite judges the same key it
 // replaces.
-func keygenPath() string {
-	if globalFlags.keyPath != "" {
-		return globalFlags.keyPath
+func keygenPath(ws *workspace.Workspace) string {
+	if ws.KeyPath != "" {
+		return ws.KeyPath
 	}
 	return store.KeyPath()
 }
@@ -61,11 +63,11 @@ func keygenPath() string {
 // key cache is machine-wide and a new key is judged against every config's
 // ciphertext, not just the one the command names. A scan error already names
 // the configs; the wrap here would only repeat it.
-func scanCryptForApp() (app.CryptScan, error) {
+func scanCryptForApp(ws *workspace.Workspace) (app.CryptScan, error) {
 	var salts crypto.SaltScan
-	paths := []string{store.GlobalPath(globalFlags.configPath), store.LocalPath()}
-	if globalFlags.file != "" {
-		paths = append(paths, globalFlags.file)
+	paths := []string{store.GlobalPath(ws.ConfigPath), store.LocalPath()}
+	if ws.File != "" {
+		paths = append(paths, ws.File)
 	}
 	for _, p := range paths {
 		if err := config.ScanCrypt(p, &salts); err != nil {
@@ -84,16 +86,17 @@ var encryptCmd = &cobra.Command{
 	SilenceErrors:     true,
 	ValidArgsFunction: completeProfileInTarget,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		ws := wsOf(cmd)
 		all, _ := cmd.Flags().GetBool("all")
 		profile := ""
 		if len(args) > 0 {
 			profile = args[0]
 		}
-		path, err := requireWriteTargetProfile(profile, "encrypt")
+		path, err := requireWriteTargetProfile(ws, profile, "encrypt")
 		if err != nil {
 			return err
 		}
-		key, salt, err := requireKey(profile)
+		key, salt, err := requireKey(ws, profile)
 		if err != nil {
 			return err
 		}
@@ -117,15 +120,16 @@ var decryptCmd = &cobra.Command{
 	SilenceErrors:     true,
 	ValidArgsFunction: completeProfileInTarget,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		ws := wsOf(cmd)
 		profile := ""
 		if len(args) > 0 {
 			profile = args[0]
 		}
-		path, err := requireWriteTargetProfile(profile, "decrypt")
+		path, err := requireWriteTargetProfile(ws, profile, "decrypt")
 		if err != nil {
 			return err
 		}
-		key, _, err := requireKey(profile)
+		key, _, err := requireKey(ws, profile)
 		if err != nil {
 			return err
 		}
@@ -143,9 +147,9 @@ var decryptCmd = &cobra.Command{
 // come from the write target, the same file the commands rewrite. A missing key
 // names the ciphertext it blocked, like the read paths do; an unreadable target
 // leaves the bare sentinel, which callers still recognize.
-func requireKey(profile string) ([]byte, []byte, error) {
-	path := writeTarget()
-	key, salt, err := app.ResolveKeyOrPrompt(appOpts(), func() ([]byte, crypto.Argon2Params, string, error) {
+func requireKey(ws *workspace.Workspace, profile string) ([]byte, []byte, error) {
+	path := ws.WriteTarget()
+	key, salt, err := app.ResolveKeyOrPrompt(ws.Opts, func() ([]byte, crypto.Argon2Params, string, error) {
 		return config.FirstSaltAndSample(path)
 	})
 	if errors.Is(err, app.ErrNoKey) {

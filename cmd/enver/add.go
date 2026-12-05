@@ -12,6 +12,7 @@ import (
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/envname"
 	"github.com/neiromaster/enver/internal/ui"
+	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -122,11 +123,11 @@ func isDegradedValue(v string) bool {
 // value would mask the note, so the mark is dropped for display only) and one
 // warning per key. A resolution failure is a note too: the collector still
 // opens, just without a base, rather than refusing a patch the writer accepts.
-func remoteBackdrop(view config.Config, name string) (map[string]string, map[string]bool, []string) {
+func remoteBackdrop(ws *workspace.Workspace, view config.Config, name string) (map[string]string, map[string]bool, []string) {
 	if _, ok := config.RemoteName(view.ProfileLayer[name]); !ok {
 		return map[string]string{}, nil, nil
 	}
-	opts := appOpts()
+	opts := ws.Opts
 	opts.TolerateMissingKey = true
 	opts.TolerateRemoteWrongKey = true
 	r, err := app.ResolveConfig(view, []string{name}, opts)
@@ -234,7 +235,7 @@ func buildSummary(entries []ui.EnvEntry, parentEnv map[string]string, parentMark
 // write-mark helper with add's picked extends, which the write sets outright,
 // and the working fences, which an upsert never clears. The query is keyed by
 // the runtime names the write actually writes.
-func addMarks(under []config.Layer, target config.Config, name string, extends config.Extends, entries []ui.EnvEntry) map[string]bool {
+func addMarks(ws *workspace.Workspace, under []config.Layer, target config.Config, name string, extends config.Extends, entries []ui.EnvEntry) map[string]bool {
 	keys := make([]string, 0, len(entries))
 	for _, e := range entries {
 		key, _ := envname.SplitMarked(e.Key)
@@ -243,7 +244,7 @@ func addMarks(under []config.Layer, target config.Config, name string, extends c
 	return app.WriteMarks(app.WriteQuery{
 		Under:          under,
 		Target:         target,
-		TargetIsGlobal: globalFlags.global,
+		TargetIsGlobal: ws.Global,
 		Name:           name,
 		Extends:        extends,
 		Keys:           keys,
@@ -253,10 +254,10 @@ func addMarks(under []config.Layer, target config.Config, name string, extends c
 // commitAdd writes the collected profile into the target file, carrying the
 // marks its picked chain supplies from the layers below so an inherited secret
 // stays a secret, and the ones the user typed, which outrank them.
-func commitAdd(cfgPath, name string, extends config.Extends, entries []ui.EnvEntry, under []config.Layer, target config.Config, setDefault bool) error {
+func commitAdd(ws *workspace.Workspace, cfgPath, name string, extends config.Extends, entries []ui.EnvEntry, under []config.Layer, target config.Config, setDefault bool) error {
 	profile, comments := buildProfile(extends, entries)
 	profile.Comments = comments
-	profile.Marked = mergeMarks(addMarks(under, target, name, extends, entries), profile.Marked)
+	profile.Marked = mergeMarks(addMarks(ws, under, target, name, extends, entries), profile.Marked)
 	return config.UpsertProfile(cfgPath, name, profile, setDefault, true)
 }
 
@@ -271,7 +272,7 @@ func commitAdd(cfgPath, name string, extends config.Extends, entries []ui.EnvEnt
 // owns it. A global patch additionally needs the global file to declare the
 // record the merged view resolves the name through, since that is the file every
 // other directory reads the copy against.
-func addPlacement(merged, target config.Config, path, name string) (patchRemote string, err error) {
+func addPlacement(ws *workspace.Workspace, merged, target config.Config, path, name string) (patchRemote string, err error) {
 	if _, ok := target.Profiles[name]; ok {
 		return "", nil
 	}
@@ -280,12 +281,12 @@ func addPlacement(merged, target config.Config, path, name string) (patchRemote 
 		return "", nil
 	}
 	if remote, isRemote := config.RemoteName(layer); isRemote {
-		if globalFlags.global && !config.RemoteRecordVisible(merged, target, name) {
+		if ws.Global && !config.RemoteRecordVisible(merged, target, name) {
 			return "", patchRecordRefusal(name, remote)
 		}
 		return remote, nil
 	}
-	return "", notFoundInTarget(name, path, "add")
+	return "", notFoundInTarget(ws, name, path, "add")
 }
 
 // addReportRemote names the remote the closing summary reports. A placement's
@@ -294,18 +295,18 @@ func addPlacement(merged, target config.Config, path, name string) (patchRemote 
 // the under-view: holding the target's own copy out of the fold shows the
 // remote content the copy overrides. A name the target does not declare reports
 // nothing, without a second load.
-func addReportRemote(merged, targetCfg config.Config, name, placementRemote string) (string, error) {
+func addReportRemote(ws *workspace.Workspace, merged, targetCfg config.Config, name, placementRemote string) (string, error) {
 	if placementRemote != "" {
 		return placementRemote, nil
 	}
 	if _, ok := targetCfg.Profiles[name]; !ok {
 		return "", nil
 	}
-	view, err := underViewFor(merged, name, false)
+	view, err := underViewFor(ws, merged, name, false)
 	if err != nil {
 		return "", err
 	}
-	return patchRemoteFor(view, targetCfg, name, false)
+	return patchRemoteFor(ws, view, targetCfg, name, false)
 }
 
 // patchRecordRefusal reports a global patch bootstrap the global file cannot see:
@@ -337,8 +338,8 @@ func addSummary(name, cfgPath, patchRemote string, setDefault bool) string {
 // the typed value would destroy it. With a key available the overwrite proceeds —
 // the user typed the value on purpose. It reads the file as it stands at the
 // gate, not as the command found it, since the collection can run for minutes.
-func ciphertextClobberError(cfgPath, name string, entries []ui.EnvEntry) error {
-	if app.KeyAvailable(appOpts()) {
+func ciphertextClobberError(ws *workspace.Workspace, cfgPath, name string, entries []ui.EnvEntry) error {
+	if app.KeyAvailable(ws.Opts) {
 		return nil
 	}
 	prof, _, ok, err := config.ReadProfile(cfgPath, name)
@@ -382,25 +383,26 @@ var addCmd = &cobra.Command{
 }
 
 func doAdd(cmd *cobra.Command, args []string) error {
+	ws := wsOf(cmd)
 	if err := interactiveOnly("add"); err != nil {
 		return err
 	}
-	cfgPath, targetCfg, err := loadTarget()
+	cfgPath, targetCfg, err := loadTarget(ws)
 	if err != nil {
 		return err
 	}
 	// Resolution spans every layer, so the merged view answers the extends
 	// judgments and the marks alike; the picker narrows to the global file under
 	// --global, where a local parent is not the user's to compose with.
-	merged, err := app.Load(appOpts())
+	merged, err := app.Load(ws.Opts)
 	if err != nil {
 		return err
 	}
-	pickerCfg, err := pickerConfig(merged)
+	pickerCfg, err := pickerConfig(ws, merged)
 	if err != nil {
 		return err
 	}
-	under, err := underLayers(merged)
+	under, err := underLayers(ws, merged)
 	if err != nil {
 		return err
 	}
@@ -419,11 +421,11 @@ func doAdd(cmd *cobra.Command, args []string) error {
 	} else if err := validateProfileName(name); err != nil {
 		return err
 	}
-	patchRemote, err := addPlacement(merged, targetCfg, cfgPath, name)
+	patchRemote, err := addPlacement(ws, merged, targetCfg, cfgPath, name)
 	if err != nil {
 		return err
 	}
-	reportRemote, err := addReportRemote(merged, targetCfg, name, patchRemote)
+	reportRemote, err := addReportRemote(ws, merged, targetCfg, name, patchRemote)
 	if err != nil {
 		return err
 	}
@@ -452,7 +454,7 @@ func doAdd(cmd *cobra.Command, args []string) error {
 	if patchRemote != "" {
 		// The bootstrap case: the name has no copy here, so its base is the
 		// remote content itself rather than a picked extends chain.
-		parentEnv, parentMarked, inheritedWarns = remoteBackdrop(merged, name)
+		parentEnv, parentMarked, inheritedWarns = remoteBackdrop(ws, merged, name)
 	} else {
 		parentEnv, parentMarked, inheritedWarns = parentEnvFor(merged, name, extends)
 	}
@@ -463,7 +465,7 @@ func doAdd(cmd *cobra.Command, args []string) error {
 	var entries []ui.EnvEntry
 	for {
 		entry, err := ui.EnvCardCollecting(ui.EnvEntry{},
-			buildSummary(entries, parentEnv, parentMarked, addMarks(under, targetCfg, name, extends, entries)))
+			buildSummary(entries, parentEnv, parentMarked, addMarks(ws, under, targetCfg, name, extends, entries)))
 		if err != nil {
 			return nil
 		}
@@ -476,7 +478,7 @@ func doAdd(cmd *cobra.Command, args []string) error {
 	if len(entries) == 0 && len(extends) == 0 {
 		return fmt.Errorf("a profile needs at least one env var or an extends")
 	}
-	if err := ciphertextClobberError(cfgPath, name, entries); err != nil {
+	if err := ciphertextClobberError(ws, cfgPath, name, entries); err != nil {
 		return err
 	}
 
@@ -495,7 +497,7 @@ func doAdd(cmd *cobra.Command, args []string) error {
 		setDefault = ans
 	}
 
-	if err := commitAdd(cfgPath, name, extends, entries, under, targetCfg, setDefault); err != nil {
+	if err := commitAdd(ws, cfgPath, name, extends, entries, under, targetCfg, setDefault); err != nil {
 		return err
 	}
 	fmt.Print(addSummary(name, cfgPath, reportRemote, setDefault))

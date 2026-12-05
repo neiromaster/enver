@@ -15,6 +15,7 @@ import (
 	"github.com/neiromaster/enver/internal/envname"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/ui"
+	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -792,20 +793,21 @@ var editCmd = &cobra.Command{
 }
 
 func doEdit(cmd *cobra.Command, args []string) error {
+	ws := wsOf(cmd)
 	if err := interactiveOnly("edit"); err != nil {
 		return err
 	}
-	cfg, err := app.Load(appOpts())
+	cfg, err := app.Load(ws.Opts)
 	if err != nil {
 		return err
 	}
-	path, targetCfg, err := loadTarget()
+	path, targetCfg, err := loadTarget(ws)
 	if err != nil {
 		return err
 	}
 	pickerCfg := cfg
-	if globalFlags.global {
-		pickerCfg, err = config.LoadFile(store.GlobalPath(globalFlags.configPath))
+	if ws.Global {
+		pickerCfg, err = config.LoadFile(store.GlobalPath(ws.ConfigPath))
 		if err != nil {
 			return err
 		}
@@ -834,22 +836,22 @@ func doEdit(cmd *cobra.Command, args []string) error {
 	// that refusal, so the block checks RemoteName only to tell a plain miss
 	// from a patch.
 	bootstrap := !ok
-	view, err := underViewFor(cfg, name, bootstrap)
+	view, err := underViewFor(ws, cfg, name, bootstrap)
 	if err != nil {
 		return err
 	}
 	if bootstrap {
 		if _, isRemote := config.RemoteName(view.ProfileLayer[name]); !isRemote {
-			return notFoundInTarget(name, path, "edit")
+			return notFoundInTarget(ws, name, path, "edit")
 		}
 	}
-	patchRemote, err := patchRemoteFor(view, targetCfg, name, bootstrap)
+	patchRemote, err := patchRemoteFor(ws, view, targetCfg, name, bootstrap)
 	if err != nil {
 		return err
 	}
 	wasDefault := isDefault
 
-	onDemand := newEditCrypter(path)
+	onDemand := newEditCrypter(ws, path)
 	crypter, err := onDemand.own(prof)
 	if err != nil {
 		return err
@@ -860,7 +862,7 @@ func doEdit(cmd *cobra.Command, args []string) error {
 	}
 	s.bootstrap = bootstrap
 	if patchRemote != "" {
-		env, marked, warns := remoteBackdrop(view, name)
+		env, marked, warns := remoteBackdrop(ws, view, name)
 		s.base = &patchBase{env: env, marked: marked}
 		if bootstrap {
 			fmt.Printf("  profile %q comes from remote %q; saving writes a patch copy here that overrides it per key\n", name, patchRemote)
@@ -911,7 +913,7 @@ func doEdit(cmd *cobra.Command, args []string) error {
 					fmt.Printf("→ patches remote %q: its content stays the base, these keys override it\n", patchRemote)
 				}
 				if s.encryptNow {
-					if err := encryptMarked(path, s.name); err != nil {
+					if err := encryptMarked(ws, path, s.name); err != nil {
 						return fmt.Errorf("profile %q saved, but encrypting its secret candidates failed: %w", s.name, err)
 					}
 				}
@@ -1117,14 +1119,15 @@ func (c *valueCrypter) Encrypt(plain string) (string, error) {
 // same absence, answer nil so the session carries on with the ciphertext in
 // place; a wrong key is a misconfiguration and propagates.
 type editCrypter struct {
+	ws       *workspace.Workspace
 	path     string
 	resolved bool
 	value    *valueCrypter
 	err      error
 }
 
-func newEditCrypter(path string) *editCrypter {
-	return &editCrypter{path: path}
+func newEditCrypter(ws *workspace.Workspace, path string) *editCrypter {
+	return &editCrypter{ws: ws, path: path}
 }
 
 // own answers the crypter a profile's own sealed values need to open for
@@ -1151,7 +1154,7 @@ func (c *editCrypter) resolve() (*valueCrypter, error) {
 		return c.value, c.err
 	}
 	c.resolved = true
-	c.value, c.err = crypterFor(c.path)
+	c.value, c.err = crypterFor(c.ws, c.path)
 	if errors.Is(c.err, app.ErrNoKey) || errors.Is(c.err, ui.ErrCanceled) {
 		c.value, c.err = nil, nil
 	}
@@ -1161,12 +1164,12 @@ func (c *editCrypter) resolve() (*valueCrypter, error) {
 // crypterFor resolves the key and era for writing encrypted values in path. The
 // era comes from the file itself: pairing CurrentParams with an existing salt
 // would derive a different key and strand every value under it.
-func crypterFor(path string) (*valueCrypter, error) {
+func crypterFor(ws *workspace.Workspace, path string) (*valueCrypter, error) {
 	fileSalt, eraParams, sample, err := config.FirstSaltAndSample(path)
 	if err != nil {
 		return nil, err
 	}
-	key, salt, err := app.ResolveKeyOrPrompt(appOpts(), func() ([]byte, crypto.Argon2Params, string, error) {
+	key, salt, err := app.ResolveKeyOrPrompt(ws.Opts, func() ([]byte, crypto.Argon2Params, string, error) {
 		return fileSalt, eraParams, sample, nil
 	})
 	if err != nil {
@@ -1185,8 +1188,8 @@ func crypterFor(path string) (*valueCrypter, error) {
 // declined passphrase prompt, or ENVER_KEY's saltless key — leaves the marks in
 // place and only notes the plaintext, since the mark is a hint and never a
 // condition for saving.
-func encryptMarked(path, profile string) error {
-	c, err := crypterFor(path)
+func encryptMarked(ws *workspace.Workspace, path, profile string) error {
+	c, err := crypterFor(ws, path)
 	if errors.Is(err, app.ErrNoKey) || errors.Is(err, ui.ErrCanceled) {
 		fmt.Printf("  %s — no key to encrypt with; the marks are saved\n", markNote)
 		return nil

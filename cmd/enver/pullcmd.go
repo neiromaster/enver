@@ -11,6 +11,7 @@ import (
 	"github.com/neiromaster/enver/internal/remote"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/ui"
+	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -59,10 +60,11 @@ closest declaration.`,
 	SilenceErrors:     true,
 	ValidArgsFunction: completePull,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if pullLocal && globalFlags.file != "" {
+		ws := wsOf(cmd)
+		if pullLocal && ws.File != "" {
 			return fmt.Errorf("--local and --file conflict; --file is the whole config")
 		}
-		if pullLocal && globalFlags.global {
+		if pullLocal && ws.Global {
 			return fmt.Errorf("--local and --global conflict; pick the layer the record belongs to")
 		}
 		if pullList {
@@ -81,12 +83,12 @@ closest declaration.`,
 			if pullForce {
 				return fmt.Errorf("--force accepts a takeover without confirming; --rm removes the record without a prompt")
 			}
-			opts, err := pullOptions()
+			opts, err := pullOptions(ws)
 			if err != nil {
 				return err
 			}
-			opts.LayerPinned = pullLocal || globalFlags.global
-			opts.OtherHidden = globalFlags.noLocal
+			opts.LayerPinned = pullLocal || ws.Global
+			opts.OtherHidden = ws.NoLocal
 			summary, err := app.PullRemove(args[0], opts)
 			if err != nil {
 				return err
@@ -94,7 +96,7 @@ closest declaration.`,
 			_, err = fmt.Fprint(cmd.OutOrStdout(), summary)
 			return err
 		}
-		opts, err := pullOptions()
+		opts, err := pullOptions(ws)
 		if err != nil {
 			return err
 		}
@@ -144,22 +146,22 @@ func dispatchPull(opts app.PullOptions, args []string) (string, error) {
 // two user layers with the write target first, and the injected seams. Under
 // --file the file is the whole config, so it is the target, there is no other
 // layer, and the messages name the file.
-func pullOptions() (app.PullOptions, error) {
-	merged, err := app.Load(appOpts())
+func pullOptions(ws *workspace.Workspace) (app.PullOptions, error) {
+	merged, err := app.Load(ws.Opts)
 	if err != nil {
 		return app.PullOptions{}, err
 	}
-	target, other := store.GlobalPath(globalFlags.configPath), store.LocalPath()
+	target, other := store.GlobalPath(ws.ConfigPath), store.LocalPath()
 	label := ""
 	if pullLocal {
 		target, other = other, target
 	}
-	if globalFlags.file != "" {
-		target, other = globalFlags.file, ""
-		label = "file " + globalFlags.file
+	if ws.File != "" {
+		target, other = ws.File, ""
+		label = "file " + ws.File
 	}
 	opts := app.PullOptions{
-		TargetIsGlobal: !pullLocal && globalFlags.file == "",
+		TargetIsGlobal: !pullLocal && ws.File == "",
 		TargetLabel:    label,
 		NoPrefix:       pullNoPrefix,
 		Force:          pullForce,
@@ -178,7 +180,7 @@ func pullOptions() (app.PullOptions, error) {
 	// different: deleting content a local record still declares would blank every
 	// profile under its prefix, so --rm always sees both layers. Under --file
 	// OtherPath is empty: there is no other layer to read.
-	if opts.OtherPath != "" && (!globalFlags.noLocal || pullRm) {
+	if opts.OtherPath != "" && (!ws.NoLocal || pullRm) {
 		if opts.Other, err = config.LoadFile(opts.OtherPath); err != nil {
 			return app.PullOptions{}, err
 		}
@@ -194,7 +196,7 @@ func completePull(cmd *cobra.Command, args []string, toComplete string) ([]strin
 	if len(args) > 0 {
 		return nil, cobra.ShellCompDirectiveDefault
 	}
-	if err := applyGlobalFlags(); err != nil {
+	if err := attachWorkspace(cmd); err != nil {
 		return nil, cobra.ShellCompDirectiveError
 	}
 	var cfg config.Config

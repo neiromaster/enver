@@ -11,7 +11,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Write-target integration tests: each mutator writes to the file writeTarget()
+// Write-target integration tests: each mutator writes to the file wsOf(nil).WriteTarget()
 // picks (local by default, global under --global) and never leaks to the other
 // layer. add/edit are interactive-only (see noninteractive_test.go).
 

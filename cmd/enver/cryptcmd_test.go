@@ -200,7 +200,7 @@ func TestKeygenReusesParamsFromConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	scan, err := scanCryptForApp()
+	scan, err := scanCryptForApp(wsOf(nil))
 	if err != nil {
 		t.Fatalf("scanCryptForApp: %v", err)
 	}
@@ -353,11 +353,11 @@ func TestKeygenDeclinedConfirmAbortsCleanly(t *testing.T) {
 func TestKeygenPath(t *testing.T) {
 	saveGlobalFlags(t)
 	globalFlags.keyPath = ""
-	if got, want := keygenPath(), store.KeyPath(); got != want {
+	if got, want := keygenPath(wsOf(nil)), store.KeyPath(); got != want {
 		t.Fatalf("default keygen path = %q, want %q", got, want)
 	}
 	globalFlags.keyPath = "/custom/key"
-	if got := keygenPath(); got != "/custom/key" {
+	if got := keygenPath(wsOf(nil)); got != "/custom/key" {
 		t.Fatalf("keygen path with --key = %q, want /custom/key", got)
 	}
 }

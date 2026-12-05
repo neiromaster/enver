@@ -10,6 +10,7 @@ import (
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/ui"
+	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -38,6 +39,7 @@ var importCmd = &cobra.Command{
 	SilenceErrors:     true,
 	ValidArgsFunction: completeImport,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		ws := wsOf(cmd)
 		file := args[0]
 		name := ""
 		if len(args) > 1 {
@@ -68,7 +70,7 @@ var importCmd = &cobra.Command{
 		}
 		// Resolution spans every layer, so the merged view answers the extends
 		// judgments and supplies the stack the write's marks come from.
-		merged, err := app.Load(appOpts())
+		merged, err := app.Load(ws.Opts)
 		if err != nil {
 			return err
 		}
@@ -87,33 +89,33 @@ var importCmd = &cobra.Command{
 		// under-view once the target holds a copy — names the base the patch
 		// overrides; a global patch needs the global file to see the record, on
 		// a bootstrap.
-		_, targetCfg, err := loadTarget()
+		_, targetCfg, err := loadTarget(ws)
 		if err != nil {
 			return err
 		}
 		_, declared := targetCfg.Profiles[name]
 		bootstrap := !declared
-		view, err := underViewFor(merged, name, bootstrap)
+		view, err := underViewFor(ws, merged, name, bootstrap)
 		if err != nil {
 			return err
 		}
-		patchRemote, err := patchRemoteFor(view, targetCfg, name, bootstrap)
+		patchRemote, err := patchRemoteFor(ws, view, targetCfg, name, bootstrap)
 		if err != nil {
 			return err
 		}
 		// The marks come from the layers this write leaves untouched: the profile
 		// being rewritten cannot see an ancestor that lives below it.
-		under, err := underLayers(merged)
+		under, err := underLayers(ws, merged)
 		if err != nil {
 			return err
 		}
-		summary, err := app.ImportEnv(r, writeTarget(), name, importExtends, app.ImportOptions{
+		summary, err := app.ImportEnv(r, ws.WriteTarget(), name, importExtends, app.ImportOptions{
 			Replace:        importReplace,
 			Force:          importForce,
 			Confirm:        ui.Confirm,
-			Resolve:        effectiveResolve,
+			Resolve:        func(profile string) (config.Resolved, error) { return effectiveResolve(ws, profile) },
 			Under:          under,
-			TargetIsGlobal: globalFlags.global,
+			TargetIsGlobal: ws.Global,
 			RemoteBase:     patchRemote,
 		})
 		if err != nil {
@@ -138,7 +140,7 @@ func init() {
 // comma-segment against the merged view the flag is itself validated on,
 // keeping typed parents as the prefix and not re-offering them.
 func completeImportExtends(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	if err := applyGlobalFlags(); err != nil {
+	if err := attachWorkspace(cmd); err != nil {
 		return nil, cobra.ShellCompDirectiveError
 	}
 	prefix := ""
@@ -162,8 +164,8 @@ func completeImportExtends(cmd *cobra.Command, args []string, toComplete string)
 // effectiveResolve resolves a profile from the merged two-layer view the
 // read commands use, after import has written its target file — fence
 // reporting must judge the profile as show, export, and x will see it.
-func effectiveResolve(profile string) (config.Resolved, error) {
-	cfg, err := app.Load(appOpts())
+func effectiveResolve(ws *workspace.Workspace, profile string) (config.Resolved, error) {
+	cfg, err := app.Load(ws.Opts)
 	if err != nil {
 		return config.Resolved{}, err
 	}
