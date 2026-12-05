@@ -37,10 +37,10 @@ func FromMap[V any](src map[string]V) Map[V] {
 }
 
 // Len is the number of variables.
-func (m *Map[V]) Len() int { return len(m.entries) }
+func (m Map[V]) Len() int { return len(m.entries) }
 
 // Get returns the value of name and whether it is set.
-func (m *Map[V]) Get(name string) (V, bool) {
+func (m Map[V]) Get(name string) (V, bool) {
 	if i, ok := m.index[envname.Fold(name)]; ok {
 		return m.entries[i].val, true
 	}
@@ -49,7 +49,7 @@ func (m *Map[V]) Get(name string) (V, bool) {
 }
 
 // Has reports whether name is set.
-func (m *Map[V]) Has(name string) bool {
+func (m Map[V]) Has(name string) bool {
 	_, ok := m.index[envname.Fold(name)]
 	return ok
 }
@@ -84,7 +84,7 @@ func (m *Map[V]) Delete(name string) {
 }
 
 // Keys returns the names, sorted.
-func (m *Map[V]) Keys() []string {
+func (m Map[V]) Keys() []string {
 	out := make([]string, len(m.entries))
 	for i, e := range m.entries {
 		out[i] = e.name
@@ -94,7 +94,7 @@ func (m *Map[V]) Keys() []string {
 }
 
 // All yields the names and values in the order the names were first set.
-func (m *Map[V]) All() iter.Seq2[string, V] {
+func (m Map[V]) All() iter.Seq2[string, V] {
 	return func(yield func(string, V) bool) {
 		for _, e := range m.entries {
 			if !yield(e.name, e.val) {
@@ -105,6 +105,6 @@ func (m *Map[V]) All() iter.Seq2[string, V] {
 }
 
 // Clone returns a Map that shares no storage with m. Values are copied as is.
-func (m *Map[V]) Clone() Map[V] {
+func (m Map[V]) Clone() Map[V] {
 	return Map[V]{entries: slices.Clone(m.entries), index: maps.Clone(m.index)}
 }
