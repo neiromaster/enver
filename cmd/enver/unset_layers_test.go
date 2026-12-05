@@ -56,12 +56,13 @@ func TestUnsetLayersShowMatrix(t *testing.T) {
 		"  bare:\n" +
 		"    extends: anth\n" +
 		"    unset: [EDITOR]\n"
+	// A copy may not both set and unset a key (the file would not load), so
+	// the self-fence strips the value the parent supplies.
 	selfFenceGlobal := "profiles:\n" +
 		"  anth:\n" +
 		"    env:\n      THEME: forest\n" +
 		"  bare:\n" +
 		"    extends: anth\n" +
-		"    env:\n      THEME: dusk\n" +
 		"    unset: [THEME]\n"
 
 	for _, tc := range []struct {
@@ -90,13 +91,16 @@ func TestUnsetLayersShowMatrix(t *testing.T) {
 			},
 		},
 		{
-			name:    "later-era refill through the ancestor outruns the earlier fence",
+			// The copies of a profile decide before its parents: bare's unset
+			// hides EDITOR even though anth now gets it from the local file,
+			// a layer above the unset.
+			name:    "a copy's unset hides a value its parent gets from a higher layer",
 			global:  fencedGlobal,
 			local:   "profiles:\n  anth:\n    env:\n      EDITOR: nano\n",
 			profile: "bare",
 			want: []string{
 				"# profile: bare → anth",
-				"EDITOR=nano  # from anth (local)",
+				"# EDITOR — unset by \"bare\"",
 				"THEME=ocean  # from anth (global)",
 			},
 		},

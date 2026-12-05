@@ -145,19 +145,33 @@ func NoProfilesError() error {
 // joined with "+" ("a+b"; a lone profile stays a bare name), which JSON
 // output and the exec title still need.
 func ResolveProfiles(opts Options, profiles []string) (string, config.Resolved, error) {
-	cfg, err := Load(opts)
+	view, err := LoadStack(opts)
 	if err != nil {
 		return "", config.Resolved{}, err
 	}
-	if len(cfg.Profiles) == 0 && len(cfg.Remotes) == 0 {
+	if len(view.ProfileNames()) == 0 && len(view.Records()) == 0 {
 		return "", config.Resolved{}, NoProfilesError()
 	}
-	profiles, err = profilesOrDefault(profiles, cfg.Default)
+	profiles, err = profilesOrDefault(profiles, view.Default())
 	if err != nil {
 		return "", config.Resolved{}, err
 	}
-	r, err := resolve(cfg, profiles, opts)
+	r, err := view.Resolve(profiles)
+	if err != nil {
+		return "", config.Resolved{}, err
+	}
+	r, err = finish(r, opts)
 	return strings.Join(profiles, "+"), r, err
+}
+
+// LoadStack reads the stack of documents the options name and reports the
+// load advisories through opts.Warn.
+func LoadStack(opts Options) (config.StackView, error) {
+	view, err := config.LoadStack(opts.ConfigPath, !opts.NoLocal, opts.FilePath)
+	if opts.Warn != nil {
+		opts.Warn(view.Warnings)
+	}
+	return view, err
 }
 
 // ResolveConfig resolves profiles against an already-loaded config through the
@@ -190,6 +204,11 @@ func resolve(cfg config.Config, profiles []string, opts Options) (config.Resolve
 	if err != nil {
 		return config.Resolved{}, err
 	}
+	return finish(r, opts)
+}
+
+// finish decrypts and interpolates a resolved profile; see resolve.
+func finish(r config.Resolved, opts Options) (config.Resolved, error) {
 	// Record ciphertext before decryption overwrites it: masking and the
 	// plaintext-secret warning both key off how a value sits at rest.
 	for k, v := range r.Env {

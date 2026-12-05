@@ -163,18 +163,6 @@ func (f stackFixture) newStack() (resolve.Stack, error) {
 	return s, nil
 }
 
-func layerLabel(src resolve.Source) string {
-	switch src.Layer {
-	case resolve.Remote:
-		return RemoteLayer(src.Record)
-	case resolve.Local:
-		return LayerLocal
-	case resolve.File:
-		return LayerFile
-	}
-	return LayerGlobal
-}
-
 // outcome is a resolve result in a comparable form.
 type outcome struct {
 	failed  bool

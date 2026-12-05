@@ -195,7 +195,7 @@ func TestShowClosestWinsAlongChain(t *testing.T) {
 // names it as deliberately absent instead of going silent.
 func TestShowFencesVarButReportsTheTombstone(t *testing.T) {
 	s := newSandbox(t)
-	s.writeLocal("profiles:\n  p:\n    unset: [SECRET]\n    env:\n      SECRET: s\n      A: \"1\"\n")
+	s.writeLocal("profiles:\n  base:\n    env:\n      SECRET: s\n  p:\n    extends: base\n    unset: [SECRET]\n    env:\n      A: \"1\"\n")
 	r := s.run("show", "p")
 	if r.ExitCode != 0 {
 		t.Fatalf("exit = %d, stderr: %s", r.ExitCode, r.Stderr)
@@ -208,6 +208,17 @@ func TestShowFencesVarButReportsTheTombstone(t *testing.T) {
 	}
 	if !strings.Contains(r.Stdout, "A=1") {
 		t.Fatalf("unfenced vars survive, got: %q", r.Stdout)
+	}
+}
+
+// A copy that both sets and unsets a key contradicts itself, and the file
+// does not load: the error names the profile and the key.
+func TestShowRefusesSetAndUnsetInOneCopy(t *testing.T) {
+	s := newSandbox(t)
+	s.writeLocal("profiles:\n  p:\n    unset: [SECRET]\n    env:\n      SECRET: s\n")
+	r := s.run("show", "p")
+	if r.ExitCode == 0 || !strings.Contains(r.Stderr, `profile "p" both sets and unsets "SECRET"; keep one`) {
+		t.Fatalf("exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 }
 
