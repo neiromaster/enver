@@ -15,7 +15,7 @@ func layers(t *testing.T, remote, global, local string) Stack {
 	t.Helper()
 	var s Stack
 	if remote != "" {
-		doc, err := model.Decode([]byte(remote), "remote")
+		doc, err := model.DecodeRemote([]byte(remote), "remote")
 		if err != nil {
 			t.Fatal(err)
 		}

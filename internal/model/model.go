@@ -60,14 +60,21 @@ type Document struct {
 }
 
 var (
-	profileNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*(/[A-Za-z0-9][A-Za-z0-9_-]*)?$`)
-	recordNameRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+	profileNameRe          = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*(/[A-Za-z0-9][A-Za-z0-9_-]*)*$`)
+	publishedProfileNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*(/[A-Za-z0-9][A-Za-z0-9_-]*)?$`)
+	recordNameRe           = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 )
 
-// ValidProfileName reports whether name is a legal profile name: letters,
-// digits, '-' and '_', starting with a letter or digit, with at most one '/'
-// splitting a record name from the profile.
+// ValidProfileName reports whether name is a legal profile name in the user's
+// own files: '/'-separated segments of letters, digits, '-' and '_', each
+// starting with a letter or digit. Any depth is allowed, since a patch of a
+// profile from a nested remote carries every record name on its path.
 func ValidProfileName(name string) bool { return profileNameRe.MatchString(name) }
+
+// ValidPublishedProfileName is the stricter rule for a document others pull —
+// remote content and a file marked for publishing: at most one '/', splitting
+// a record the document declares from the profile.
+func ValidPublishedProfileName(name string) bool { return publishedProfileNameRe.MatchString(name) }
 
 // ValidRecordName reports whether name is a legal remote record name: one
 // segment, since the name becomes a profile prefix and a file name.
