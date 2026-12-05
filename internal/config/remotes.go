@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
+	"github.com/neiromaster/enver/internal/remote/project"
 	"github.com/neiromaster/enver/internal/remote/source"
 	"github.com/neiromaster/enver/internal/store"
 	"gopkg.in/yaml.v3"
@@ -494,22 +494,10 @@ func orphanWarnings(rs store.Remotes, records map[string]RemoteRecord) []string 
 	return out
 }
 
-// InNamespace reports whether target resolves inside the namespace a fetched
-// remote file defines: a bare name one of the file's own profiles defines, or a
-// name whose first /-separated segment names a record in the file's own
-// remotes: section. Everything else — a user profile, another record's
-// projection, the record's own pulled name — is out of namespace. The gate
-// refuses such a target and the projection errors on it, so the rule is stated
-// once here and both sides enforce the same set. The gate passes the raw file
-// names; the projection passes its control-stripped ones, since stripping is
-// part of how it reads what the file declares.
+// InNamespace is project.InNamespace over a config's remotes section; the
+// gate and both projections enforce that one rule.
 func InNamespace(target string, defined map[string]bool, children map[string]RemoteRecord) bool {
-	name, _, hasSlash := strings.Cut(target, "/")
-	if !hasSlash {
-		return defined[target]
-	}
-	_, ok := children[name]
-	return ok
+	return project.InNamespace(target, defined, children)
 }
 
 // Project rewrites a remote's content into the namespace its record prefixes:
@@ -651,30 +639,11 @@ func projectMarks(m map[string]bool) map[string]bool {
 	return out
 }
 
-// stripControls removes every control character from s, newlines included. A
-// remote is an untrusted author, and its names and targets reach terminals,
-// error messages and completion candidates, where an escape sequence or an
-// embedded line break can rewrite what the user reads.
-func stripControls(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, s)
-}
+// stripControls removes every control character; see project.StripControls.
+func stripControls(s string) string { return project.StripControls(s) }
 
-// stripControlsKeepLines is stripControls for text that is data rather than a
-// name: newlines survive, because a multi-line value and a multi-line comment
-// are structure the config and dotenv formats support.
-func stripControlsKeepLines(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r != '\n' && unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, s)
-}
+// stripControlsKeepLines keeps newlines; see project.StripControlsKeepLines.
+func stripControlsKeepLines(s string) string { return project.StripControlsKeepLines(s) }
 
 // remoteWarnings reports the records whose stored content disagrees with the
 // source its declaration points at: content fetched from another URL or ref,
