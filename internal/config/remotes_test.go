@@ -506,6 +506,7 @@ func TestDivergenceWarning(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(proj, store.LocalFilename), []byte(tc.local), 0o644); err != nil {
 					t.Fatal(err)
 				}
+				allowLocal(t, filepath.Join(proj, store.LocalFilename))
 				defer chdir(t, proj)()
 			}
 

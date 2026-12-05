@@ -138,6 +138,7 @@ func TestDefaultClearNamesTheLayerThatHoldsTheDefault(t *testing.T) {
 	if err := os.WriteFile(store.LocalPath(), []byte("profiles: {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	allowIfLocal(t, store.LocalPath())
 	en.withGlobalConfig(t, global)
 	en.globalFlags.global = false
 	en.globalFlags.local = true
@@ -177,6 +178,7 @@ func TestDefaultClearNamesTheLayerThatHoldsTheDefault(t *testing.T) {
 	if err := os.WriteFile(store.LocalPath(), []byte(local), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	allowIfLocal(t, store.LocalPath())
 	out = captureStdout(t, func() {
 		if err := en.defaultCmd.RunE(&cobra.Command{}, nil); err != nil {
 			t.Fatal(err)

@@ -37,6 +37,9 @@ func (en *cli) newShowCmd() *cobra.Command {
 			// env entirely.
 			opts.TolerateMissingKey = en.showFormat == "text"
 			opts.TolerateRemoteWrongKey = true
+			if en.showFormat == "json" {
+				opts.TrustAsk = nil // machine output never asks
+			}
 			p, r, err := app.ResolveProfiles(opts, args)
 			if err != nil {
 				return err
@@ -70,7 +73,9 @@ func (en *cli) newExportCmd() *cobra.Command {
 		ValidArgsFunction: en.completeProfile,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ws := en.wsOf(cmd)
-			_, r, err := app.ResolveProfiles(ws.Opts, args)
+			opts := ws.Opts
+			opts.TrustAsk = nil // output meant for eval never asks
+			_, r, err := app.ResolveProfiles(opts, args)
 			if err != nil {
 				return err
 			}

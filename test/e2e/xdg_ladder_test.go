@@ -100,7 +100,9 @@ func TestConfigHomeRungPlatformHome(t *testing.T) {
 func TestConfigHomeRungFallbackHint(t *testing.T) {
 	s := newSandbox(t)
 	s.dropEnv("XDG_CONFIG_HOME", "HOME", "USERPROFILE")
-	s.writeLocal(decoyYAML)
+	// No config home is writable here, so the decoy cannot be allowed; under
+	// --no-local it is not read either way.
+	s.writeLocalUntrusted(decoyYAML)
 	s.writeFile(filepath.Join(s.project, ".config", "enver", "config.yaml"), decoyYAML)
 	assertListed(t, s.run("list", "-g", "--no-local"), emptyListText, "decoy")
 }

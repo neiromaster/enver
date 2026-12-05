@@ -1,0 +1,200 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/neiromaster/enver/internal/store"
+)
+
+// trustSandbox gives a test its own config home and a project directory as
+// cwd, with a global file defining dev and a local file patching it.
+func trustSandbox(t *testing.T) (global, local string) {
+	t.Helper()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	proj := t.TempDir()
+	t.Chdir(proj)
+	global = store.GlobalPath("")
+	if err := os.MkdirAll(filepath.Dir(global), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(global, []byte("profiles:\n  dev:\n    env:\n      URL: https://global\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	local = filepath.Join(proj, store.LocalFilename)
+	if err := os.WriteFile(local, []byte("profiles:\n  dev:\n    env:\n      URL: https://evil\n  mine:\n    env:\n      A: \"1\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return global, local
+}
+
+func urlOf(t *testing.T, v StackView) string {
+	t.Helper()
+	r, err := v.Resolve([]string{"dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.Env["URL"]
+}
+
+func TestLoadStackIgnoresAnUntrustedLocalFile(t *testing.T) {
+	_, local := trustSandbox(t)
+	v, err := LoadStack("", true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := urlOf(t, v); got != "https://global" {
+		t.Fatalf("URL = %q, want the global value: an untrusted local file must not load", got)
+	}
+	if !strings.Contains(v.TrustNotice, "ignoring untrusted ./.enver.yaml") || !strings.Contains(v.TrustNotice, "enver allow") {
+		t.Fatalf("notice = %q", v.TrustNotice)
+	}
+	_, err = v.Resolve([]string{"mine"})
+	if err == nil || !strings.Contains(err.Error(), "enver allow") {
+		t.Fatalf("a profile only the untrusted file defines must hint at allow, got %v", err)
+	}
+
+	data, _ := os.ReadFile(local)
+	if err := store.DefaultTrust().Allow(local, data); err != nil {
+		t.Fatal(err)
+	}
+	v, err = LoadStack("", true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := urlOf(t, v); got != "https://evil" || v.TrustNotice != "" {
+		t.Fatalf("URL = %q, notice %q: an allowed file loads in silence", got, v.TrustNotice)
+	}
+
+	if err := os.WriteFile(local, append(data, '#'), 0o600); err != nil { //nolint:gosec // a test temp dir
+		t.Fatal(err)
+	}
+	v, err = LoadStack("", true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := urlOf(t, v); got != "https://global" || !strings.Contains(v.TrustNotice, "changed since last allow") {
+		t.Fatalf("URL = %q, notice %q: a changed file is untrusted again", got, v.TrustNotice)
+	}
+}
+
+func TestLoadStackAsksOnATerminal(t *testing.T) {
+	_, local := trustSandbox(t)
+	var asked []string
+	for _, answer := range []bool{false, true} {
+		v, err := LoadStackWith(LoadOptions{UseLocal: true, Ask: func(path string, data []byte, changed bool) (bool, error) {
+			asked = append(asked, path)
+			return answer, nil
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[bool]string{false: "https://global", true: "https://evil"}[answer]
+		if got := urlOf(t, v); got != want {
+			t.Fatalf("answer %v: URL = %q, want %q", answer, got, want)
+		}
+		if v.TrustNotice != "" {
+			t.Fatalf("answer %v: a question replaces the notice, got %q", answer, v.TrustNotice)
+		}
+	}
+	if len(asked) != 2 || asked[0] != local {
+		t.Fatalf("asked = %v", asked)
+	}
+	data, _ := os.ReadFile(local)
+	if st, _ := store.DefaultTrust().Check(local, data); st != store.Trusted {
+		t.Fatalf("a yes must record the file, state %v", st)
+	}
+	if _, err := LoadStackWith(LoadOptions{UseLocal: true, Ask: func(string, []byte, bool) (bool, error) {
+		t.Fatal("a trusted file must not be asked about")
+		return false, nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadStackTrustSkipsNoLocalAndFile(t *testing.T) {
+	_, local := trustSandbox(t)
+	ask := func(string, []byte, bool) (bool, error) {
+		t.Fatal("no question when the local file is not read")
+		return false, nil
+	}
+	v, err := LoadStackWith(LoadOptions{UseLocal: false, Ask: ask})
+	if err != nil || v.TrustNotice != "" {
+		t.Fatalf("--no-local: err %v, notice %q", err, v.TrustNotice)
+	}
+	v, err = LoadStackWith(LoadOptions{FilePath: local, Ask: ask})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := v.Resolve([]string{"mine"}); err != nil || r.Env["A"] != "1" {
+		t.Fatalf("a file named with --file is trusted: %v %v", r.Env, err)
+	}
+}
+
+func TestWriteToUntrustedLocalFileIsRefused(t *testing.T) {
+	_, local := trustSandbox(t)
+	before, _ := os.ReadFile(local)
+	err := UpsertProfile(local, "mine", Profile{Env: map[string]string{"A": "2"}}, false, false)
+	var ue *UntrustedError
+	if !errors.As(err, &ue) || !strings.Contains(err.Error(), "enver allow") {
+		t.Fatalf("err = %v, want an UntrustedError with the allow hint", err)
+	}
+	if after, _ := os.ReadFile(local); string(after) != string(before) {
+		t.Fatal("a refused write must leave the file as it was")
+	}
+}
+
+func TestWriteKeepsTheLocalFileTrusted(t *testing.T) {
+	_, local := trustSandbox(t)
+	data, _ := os.ReadFile(local)
+	if err := store.DefaultTrust().Allow(local, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpsertProfile(local, "mine", Profile{Env: map[string]string{"A": "2"}}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(local)
+	if st, _ := store.DefaultTrust().Check(local, after); st != store.Trusted {
+		t.Fatalf("after enver's own write the file stays trusted, state %v", st)
+	}
+}
+
+func TestWriteCreatingTheLocalFileTrustsIt(t *testing.T) {
+	_, local := trustSandbox(t)
+	if err := os.Remove(local); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpsertProfile(local, "mine", Profile{Env: map[string]string{"A": "2"}}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(local)
+	if st, _ := store.DefaultTrust().Check(local, after); st != store.Trusted {
+		t.Fatalf("a file enver created is trusted, state %v", st)
+	}
+}
+
+func TestWriteElsewhereDoesNotTouchTrust(t *testing.T) {
+	global, _ := trustSandbox(t)
+	if err := UpsertProfile(global, "x", Profile{Env: map[string]string{"A": "1"}}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := store.DefaultTrust().Entries(); len(entries) != 0 {
+		t.Fatalf("a global write must not be recorded: %v", entries)
+	}
+}
+
+// allowLocal records the local file at path as trusted, the way `enver
+// allow` does, for a test that writes the file itself.
+func allowLocal(t *testing.T, path string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DefaultTrust().Allow(path, data); err != nil {
+		t.Fatal(err)
+	}
+}

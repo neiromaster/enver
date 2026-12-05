@@ -107,7 +107,9 @@ type listJSONEntry struct {
 }
 
 func doListJSON(ws *workspace.Workspace, w io.Writer) error {
-	view, err := app.LoadStack(ws.Opts)
+	opts := ws.Opts
+	opts.TrustAsk = nil // machine output never asks
+	view, err := app.LoadStack(opts)
 	if err != nil {
 		return err
 	}

@@ -19,6 +19,7 @@ func writeDoc(t *testing.T, path, doc string) {
 	if err := os.WriteFile(path, []byte(doc), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	allowIfLocal(t, path)
 }
 
 // runCommand drives the real cobra dispatch: persistent flags parsed,
@@ -149,6 +150,7 @@ func TestUnsetLayersShowMatrix(t *testing.T) {
 			writeDoc(t, globalPath, tc.global)
 			if tc.local != "" {
 				writeDoc(t, filepath.Join(dir, store.LocalFilename), tc.local)
+				allowFile(t, filepath.Join(dir, store.LocalFilename))
 			}
 			out, err := en.runCommand(t, "--config", globalPath, "--chdir", dir, "show", tc.profile)
 			if err != nil {

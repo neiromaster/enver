@@ -87,6 +87,9 @@ func TestChdirReadsLocalFromGivenDir(t *testing.T) {
 	s := newSandbox(t)
 	other := filepath.Join(s.home, "other")
 	s.writeFile(filepath.Join(other, ".enver.yaml"), "profiles:\n  p:\n    env:\n      A: other\n")
+	if r := s.run("--chdir", other, "allow"); r.ExitCode != 0 {
+		t.Fatalf("allow: %s", r.Stderr)
+	}
 	r := s.run("--chdir", other, "show", "p")
 	if r.ExitCode != 0 || !strings.Contains(r.Stdout, "A=other") {
 		t.Fatalf("--chdir show = %d, %q, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)

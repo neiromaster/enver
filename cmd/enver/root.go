@@ -102,7 +102,7 @@ func (en *cli) initRoot() {
 	pf.StringVar(&en.globalFlags.chdir, "chdir", "", "run as if started from this directory (.enver.yaml, relative --config and relative --file resolve against it)")
 	pf.StringVarP(&en.globalFlags.file, "file", "f", "", "work on this config file as the whole config (no global or ./.enver.yaml layer); content pulled for it is stored in .enver/<file> beside it")
 
-	en.rootCmd.AddCommand(en.xCmd, en.showCmd, en.exportCmd, en.dotenvCmd, en.importCmd, en.listCmd, en.keygenCmd, en.encryptCmd, en.decryptCmd, en.addCmd, en.defaultCmd, en.validateCmd, en.publishCmd, en.removeCmd, en.renameCmd, en.duplicateCmd, en.editCmd, en.updateCmd, en.pullCmd, en.sealCmd)
+	en.rootCmd.AddCommand(en.xCmd, en.showCmd, en.exportCmd, en.dotenvCmd, en.importCmd, en.listCmd, en.keygenCmd, en.encryptCmd, en.decryptCmd, en.addCmd, en.defaultCmd, en.validateCmd, en.publishCmd, en.removeCmd, en.renameCmd, en.duplicateCmd, en.editCmd, en.updateCmd, en.pullCmd, en.sealCmd, en.allowCmd, en.denyCmd, en.trustCmd)
 
 	en.rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
 		if err := en.attachWorkspace(cmd); err != nil {
@@ -149,15 +149,17 @@ func (en *cli) main() {
 	}
 	fmt.Fprintf(os.Stderr, "enver: %s\n", withHintFlags(err.Error(), flags))
 	var pe *config.PolicyError
-	if errors.As(err, &pe) {
+	var ue *config.UntrustedError
+	if errors.As(err, &pe) || errors.As(err, &ue) {
 		os.Exit(policyExitCode)
 	}
 	os.Exit(1)
 }
 
-// policyExitCode is the exit status of a profile refused because a remote's
-// value breaks the rules for pulled content, so a script can tell it from an
-// ordinary failure.
+// policyExitCode is the exit status of a refusal on trust grounds — a
+// profile whose remote value breaks the rules for pulled content, or a write
+// to a ./.enver.yaml the user has not allowed — so a script can tell it from
+// an ordinary failure.
 const policyExitCode = 3
 
 // flagsFromGlobals copies the parsed root flags. It is the one reader of
@@ -194,7 +196,18 @@ func (en *cli) withTerminal(ws *workspace.Workspace) *workspace.Workspace {
 	ws.Opts.Prompt = func(prompt string) (string, error) { return en.promptPassword(prompt) }
 	ws.Opts.Warn = en.renderLoadWarnings
 	ws.Opts.Notice = en.renderNotice
+	// Completion never asks: the question would land in the middle of a
+	// command line being typed.
+	if en.trustAskable() && !en.completing() {
+		ws.Opts.TrustAsk = en.askTrust
+	}
 	return ws
+}
+
+// completing reports whether this invocation answers a shell completion
+// request.
+func (en *cli) completing() bool {
+	return len(en.osArgs) > 1 && strings.HasPrefix(en.osArgs[1], "__complete")
 }
 
 // wsOf returns the workspace PersistentPreRunE put on cmd's context. A

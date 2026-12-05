@@ -57,6 +57,50 @@ profiles:
       ANTHROPIC_MODEL: claude-opus-5   # override just the model
 ```
 
+### Trusting `./.enver.yaml`
+
+The local file loads only while you trust it. A `./.enver.yaml` arrives with
+every clone and every `git pull`, and it can patch your global profiles key by
+key — send the request your API key goes with to another host, change the
+default, set `PATH`. So enver remembers the exact content you allowed (a
+SHA-256 in `trust.json` beside your config, mode 0600) and reads the file only
+while it still has that content:
+
+```text
+enver allow                       trust ./.enver.yaml as it is now
+enver allow ../app/.enver.yaml    trust another project's file
+enver deny                        stop trusting it
+enver trust list [--prune]        what you trust; --prune drops deleted files
+```
+
+`allow` prints what you are signing off: the file's profiles, its default, the
+global or remote profiles it patches with the keys it overrides, and keys that
+can change what runs.
+
+A file you have not allowed, or one changed since, is handled like this:
+
+- **on a terminal**, enver asks `./.enver.yaml is not trusted. Trust it?
+  [y/N/s]` — `y` trusts and loads it, `N` (or Enter) skips it for this run,
+  `s` shows the content first;
+- **otherwise** (scripts, CI, pipes), and always for `show --format json`,
+  `list --format json`, `export`, `dotenv` and shell completion, the file is
+  skipped with one line on stderr:
+
+  ```text
+  enver: ignoring untrusted ./.enver.yaml (changed since last allow)
+    hint: enver allow
+  ```
+
+Skipping is not an error by itself; a profile only that file defines is
+reported as not found, with the same hint. enver's own writes to the file
+(`add`, `edit`, `import --local`, `pull --local` …) keep it trusted, and a
+write to a file you have not allowed is refused with exit code 3 until you
+review it and run `enver allow`. A file named with `--file` is always trusted:
+you named it. There is no environment variable to switch the check off — in
+CI, read the config with `--file` or run `enver allow` as a step. The key is
+the file's real path, so a symlinked `./.enver.yaml` is trusted through its
+target.
+
 Layering rules: `default` is overridden when set; an empty local `default:`
 never clears the global default — clear it in the layer that set it with
 `enver default --clear`; profiles union; a profile name stands for all its

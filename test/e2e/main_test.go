@@ -106,7 +106,17 @@ func (s *sandbox) localPath() string {
 	return filepath.Join(s.project, ".enver.yaml")
 }
 
+// writeLocal writes the project's ./.enver.yaml and allows it, the way a
+// user who wrote the file would; writeLocalUntrusted leaves it unallowed.
 func (s *sandbox) writeLocal(content string) {
+	s.t.Helper()
+	s.writeLocalUntrusted(content)
+	if r := s.run("allow"); r.ExitCode != 0 {
+		s.t.Fatalf("allow: exit %d, stderr: %s", r.ExitCode, r.Stderr)
+	}
+}
+
+func (s *sandbox) writeLocalUntrusted(content string) {
 	s.t.Helper()
 	s.writeFile(s.localPath(), content)
 }

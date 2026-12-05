@@ -44,6 +44,7 @@ func (en *cli) initDotenvcmd() {
 // error is non-fatal: the file is still produced, with fewer or no comments.
 func runDotenv(ws *workspace.Workspace, stdout io.Writer, profiles []string, outPath string, noHeader, force bool, confirm confirmFunc) error {
 	resolveOpts := ws.Opts
+	resolveOpts.TrustAsk = nil  // file output for machines never asks
 	resolveOpts.NoExpand = true // dotenv emits raw templates, not expanded values
 	label, r, err := app.ResolveProfiles(resolveOpts, profiles)
 	if err != nil {

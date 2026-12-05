@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Breaking:** `./.enver.yaml` loads only after you trust it. A project file
+  arrives with every clone and pull and can patch your global profiles, so
+  enver records the content you allowed and skips the file while its content
+  differs: on a terminal it asks (`y` / `N` / `s` to show), elsewhere it skips
+  the file with `enver: ignoring untrusted ./.enver.yaml` and a hint. After
+  upgrading, run `enver allow` once in every project that has a
+  `./.enver.yaml` (and as a step in CI, or read the file with `--file`).
+  enver's own writes keep the file trusted; a write to a file you have not
+  allowed exits with code 3. New commands: `enver allow [path]`,
+  `enver deny [path]`, `enver trust list [--prune]`.
 - **Breaking:** `show`, `x`, `export` and `dotenv` resolve layers with a
   simpler rule: a profile name stands for all its copies (remote content,
   global config, `./.enver.yaml`), a key is looked up in those copies from the

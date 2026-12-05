@@ -71,6 +71,12 @@ func (f *pullFixture) write(t *testing.T, path, body string) {
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatalf("write %s: %v", path, err)
 	}
+	// The project file stands for one the user wrote and allowed.
+	if path == f.localPath {
+		if err := store.DefaultTrust().Allow(path, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // options loads the view and both user files the way the CLI does, with the

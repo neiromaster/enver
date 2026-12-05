@@ -55,6 +55,10 @@ type Options struct {
 	// Notice receives one-line notes about side effects the user did not ask
 	// for by name, such as a key cached after passphrase recovery.
 	Notice func(msg string)
+	// TrustAsk asks whether to trust a ./.enver.yaml the user has not
+	// allowed. nil skips such a file with a notice instead: the CLI sets it
+	// only on a terminal, and never for machine output or completion.
+	TrustAsk config.TrustAsk
 }
 
 func (o Options) interactive() bool { return o.Interactive != nil && o.Interactive() }
@@ -123,9 +127,19 @@ func ResolveProfiles(opts Options, profiles []string) (string, config.Resolved, 
 // LoadStack reads the stack of documents the options name and reports the
 // load advisories through opts.Warn.
 func LoadStack(opts Options) (config.StackView, error) {
-	view, err := config.LoadStack(opts.ConfigPath, !opts.NoLocal, opts.FilePath)
+	view, err := config.LoadStackWith(config.LoadOptions{
+		GlobalOverride: opts.ConfigPath,
+		UseLocal:       !opts.NoLocal,
+		FilePath:       opts.FilePath,
+		Ask:            opts.TrustAsk,
+	})
 	if opts.Warn != nil {
 		opts.Warn(view.Warnings)
+		// The untrusted-file notice rides with the load advisories: a caller
+		// that drops those (shell completion) stays silent about it too.
+		if view.TrustNotice != "" && opts.Notice != nil {
+			opts.Notice(view.TrustNotice)
+		}
 	}
 	return view, err
 }

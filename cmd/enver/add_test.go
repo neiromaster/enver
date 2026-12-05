@@ -799,6 +799,7 @@ func (en *cli) remoteLocalOnlyFixture(t *testing.T) (globalPath string, merged c
 	if err := os.WriteFile(store.LocalPath(), []byte(record), 0o600); err != nil {
 		t.Fatalf("write local config: %v", err)
 	}
+	allowIfLocal(t, store.LocalPath())
 	globalPath = filepath.Join(dir, "global.yaml")
 	en.globalFlags.configPath = globalPath
 	en.globalFlags.global = true

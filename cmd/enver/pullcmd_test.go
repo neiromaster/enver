@@ -90,6 +90,7 @@ func writePullFile(t *testing.T, path, body string) {
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	allowIfLocal(t, path)
 }
 
 // runPull invokes the command the way a test can: RunE directly, so inherited
