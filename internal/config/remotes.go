@@ -433,13 +433,13 @@ func reachableRecords(rs store.Remotes, records map[string]RemoteRecord) map[str
 	return reachable
 }
 
-// UnpulledRecords returns the record paths the config declares whose stored
+// UnpulledRecords returns the record paths the view declares whose stored
 // content is missing or does not parse, in walk order: top-level records
 // sorted, each present record's declared children sorted, recursively. Empty
 // (nil) when every declared record has content that reads and parses.
-func (c Config) UnpulledRecords() []string {
+func (v StackView) UnpulledRecords() []string {
 	var unpulled []string
-	walkRecords(c.Store, c.Remotes, func(path string, present bool) {
+	walkRecords(v.Store, v.Records(), func(path string, present bool) {
 		if !present {
 			unpulled = append(unpulled, path)
 		}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/remote"
+	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/store"
 	"gopkg.in/yaml.v3"
 )
@@ -33,14 +34,14 @@ type PullOptions struct {
 	Rm bool
 	// Force accepts a takeover without asking.
 	Force bool
-	// Merged is the full merged view: every layer plus the projection of every
-	// pulled remote. The gate reads it to classify what a fetched extends target
-	// binds and to see collisions with any remote or user profile.
-	Merged config.Config
+	// View is every layer plus the projection of every pulled remote. Its
+	// records are the effective ones, and the gate reads its profile names to
+	// see collisions with any remote or user profile.
+	View config.StackView
 	// Target and TargetPath are the file the pull writes and its parsed view;
 	// Other and OtherPath are the layer it leaves alone. A registration writes
 	// the record to Target, while the takeover check judges the effective record
-	// in Merged, which is whichever layer wins.
+	// in View, which is whichever layer wins.
 	Target, Other         config.Config
 	TargetPath, OtherPath string
 	// LayerPinned marks an explicit -g/--local choice, so a removal targets that
@@ -109,7 +110,7 @@ func Pull(rawSource, name string, opts PullOptions) (string, error) {
 // patch profiles sit under its prefix, exactly as a re-registration is, and is
 // confirmed before anything is fetched.
 func PullUpdate(name string, opts PullOptions) (string, error) {
-	rec, ok := opts.Merged.Remotes[name]
+	rec, ok := opts.View.Records()[name]
 	if !ok {
 		return "", notRegistered(name)
 	}
@@ -138,8 +139,8 @@ func PullUpdate(name string, opts PullOptions) (string, error) {
 func PullAll(opts PullOptions) (string, error) {
 	var b strings.Builder
 	var errs []error
-	for _, name := range slices.Sorted(maps.Keys(opts.Merged.Remotes)) {
-		rec := opts.Merged.Remotes[name]
+	for _, name := range slices.Sorted(maps.Keys(opts.View.Records())) {
+		rec := opts.View.Records()[name]
 		changes, proceed, err := confirmRefetch(name, rec, opts)
 		if err != nil {
 			fmt.Fprintf(&b, "\n✗ %v\n", err)
@@ -218,10 +219,10 @@ func PullRemove(name string, opts PullOptions) (string, error) {
 			name, into.layerName(), recordSource(rec), config.PullCommand(name))
 		return b.String(), nil
 	}
-	if err := config.RemoveRemoteContent(opts.Merged.Store, name); err != nil {
+	if err := config.RemoveRemoteContent(opts.View.Store, name); err != nil {
 		return "", err
 	}
-	if err := config.RemoveRemoteState(opts.Merged.Store, name); err != nil {
+	if err := config.RemoveRemoteState(opts.View.Store, name); err != nil {
 		return "", err
 	}
 	b.WriteString("  its stored content and pull state are deleted\n")
@@ -291,7 +292,7 @@ func checkNewRecord(name string, rec config.RemoteRecord, opts PullOptions) erro
 	if err := config.ValidateRemotes(next); err != nil {
 		return fmt.Errorf("the remotes section of the %s would not survive a rewrite: %w", layerName(opts.TargetIsGlobal, opts.TargetLabel), err)
 	}
-	for _, existing := range slices.Sorted(maps.Keys(opts.Merged.Remotes)) {
+	for _, existing := range slices.Sorted(maps.Keys(opts.View.Records())) {
 		if existing != name && strings.EqualFold(existing, name) {
 			return fmt.Errorf("remote name %q differs only in case from the record %q already in your config; record names become file names, and the filesystem may not tell them apart", name, existing)
 		}
@@ -311,11 +312,11 @@ func checkNewRecord(name string, rec config.RemoteRecord, opts PullOptions) erro
 // as a re-point, since the patches stop meeting the profiles they were written
 // against.
 func confirmTakeover(name string, rec config.RemoteRecord, opts PullOptions) (changes []string, proceed bool, err error) {
-	effective, declared := opts.Merged.Remotes[name]
+	effective, declared := opts.View.Records()[name]
 	if !declared {
 		return nil, true, nil
 	}
-	before := storedSource(opts.Merged.Store, name, effective)
+	before := storedSource(opts.View.Store, name, effective)
 	sourceChanged := !sameSource(before, rec)
 	if sourceChanged {
 		changes = append(changes, fmt.Sprintf("source changed from %s to %s", recordSource(before), recordSource(rec)))
@@ -356,7 +357,7 @@ func confirmRefetch(name string, rec config.RemoteRecord, opts PullOptions) (cha
 	if resolveErr != nil {
 		return nil, true, nil // pullTree reports the unusable source
 	}
-	st, ok := config.ReadRemoteState(opts.Merged.Store, name)
+	st, ok := config.ReadRemoteState(opts.View.Store, name)
 	if !ok || (st.URL == url && st.Ref == ref) {
 		return nil, true, nil
 	}
@@ -559,13 +560,11 @@ type pullWalk struct {
 	rs       store.Remotes
 	fetch    func(url, ref string) ([]byte, string, error)
 	gistHead func(rawURL string) (pinned, revision string)
-	base     config.Config
-	fresh    config.Config
-	// freshLabel names the layer the fresh fold last stamped; the gate reads
-	// profile names only, but the fold wants a label for every merge.
-	freshLabel string
-	fetched    map[string][]byte
-	scopes     map[string]pullScope
+	// existing holds the profile names the gate collides against: the view
+	// minus the subtree being pulled, plus every name the walk has fetched.
+	existing map[string]bool
+	fetched  map[string][]byte
+	scopes   map[string]pullScope
 }
 
 // pullScope is what the tree check needs from one fetched file besides its
@@ -588,10 +587,10 @@ type pullScope struct {
 // targets resolve to nothing once composed. A failed pull therefore leaves the
 // previous content, sidecars, and record set untouched.
 //
-// Each record is gated against the merged view minus the whole subtree being
-// pulled, folded with the fresh composition the walk has built so far: the
-// pre-pull view holds the previous pull's tree, which the fetch is replacing,
-// so it would answer collision questions with stale names either way.
+// Each record is gated against the view minus the whole subtree being pulled,
+// together with the names the walk has fetched so far: the pre-pull view holds
+// the previous pull's tree, which the fetch is replacing, so it would answer
+// collision questions with stale names either way.
 //
 // A gist head serves whatever the gist holds now, so an unpinned one is fetched
 // at the revision the head lookup reports, and a pinned one already carries its
@@ -607,13 +606,12 @@ type pullScope struct {
 // story of an upstream re-organization.
 func pullTree(name string, rec config.RemoteRecord, opts PullOptions) (pullResult, error) {
 	w := &pullWalk{
-		rs:         opts.Merged.Store,
-		fetch:      opts.Fetch,
-		gistHead:   opts.GistHead,
-		base:       gateViewSubtree(opts.Merged, name),
-		freshLabel: config.LayerGlobal,
-		fetched:    map[string][]byte{},
-		scopes:     map[string]pullScope{},
+		rs:       opts.View.Store,
+		fetch:    opts.Fetch,
+		gistHead: opts.GistHead,
+		existing: namesOutsideSubtree(opts.View, name),
+		fetched:  map[string][]byte{},
+		scopes:   map[string]pullScope{},
 	}
 	if w.fetch == nil {
 		w.fetch = remote.Fetch
@@ -696,7 +694,7 @@ func (w *pullWalk) record(path string, rec config.RemoteRecord, prefix string, c
 	warnings, err := remote.Gate(content, remote.GateOpts{
 		Record:   path,
 		NoPrefix: prefix == "",
-		Merged:   config.Merge(w.base, w.fresh, config.LayerGlobal, w.freshLabel),
+		Existing: w.existing,
 	})
 	if err != nil {
 		if remote.IsGistPage(url) {
@@ -708,8 +706,9 @@ func (w *pullWalk) record(path string, rec config.RemoteRecord, prefix string, c
 	if err != nil {
 		return nil, fmt.Errorf("remote %q: %w", path, err)
 	}
-	w.fresh = config.Merge(w.fresh, projected, w.freshLabel, config.RemoteLayer(path))
-	w.freshLabel = config.RemoteLayer(path)
+	for _, n := range projected.ProfileNames() {
+		w.existing[n] = true
+	}
 	w.fetched[path] = content
 	w.scopes[path] = pullScope{prefix: prefix, declared: file.Remotes}
 	out := &pulledRecord{
@@ -1048,29 +1047,20 @@ func chainSource(url, ref string) string {
 	return url + "@" + ref
 }
 
-// gateViewSubtree is the merged view the gate judges fetched content against:
-// every layer and every other remote's projection, minus the whole subtree the
-// named record owns — its own projection and every descendant's. The walk
-// replaces that subtree wholesale, so keeping any of it would make a repeat
-// pull report the profiles it is about to replace as collisions, and would
-// have the fresh composition judged against content that is on its way out.
-func gateViewSubtree(merged config.Config, name string) config.Config {
-	own := config.RemoteLayer(name)
-	under := own + "/"
-	out := merged
-	out.Profiles = make(map[string]config.Profile, len(merged.Profiles))
-	out.ProfileLayer = make(map[string]string, len(merged.ProfileLayer))
-	out.ExtendsOrigins = make(map[string]map[string]string, len(merged.ExtendsOrigins))
-	for profile, p := range merged.Profiles {
-		if layer := merged.ProfileLayer[profile]; layer == own || strings.HasPrefix(layer, under) {
+// namesOutsideSubtree is the set of profile names the gate judges fetched
+// content against: every name some layer outside the named record's subtree
+// defines — the user files and every other remote's projection — leaving out
+// the names only the subtree defines. The walk replaces that subtree
+// wholesale, so keeping its names would make a repeat pull report the profiles
+// it is about to replace as collisions.
+func namesOutsideSubtree(view config.StackView, name string) map[string]bool {
+	out := map[string]bool{}
+	for _, l := range view.Stack {
+		if l.Kind == resolve.Remote && (l.Record == name || strings.HasPrefix(l.Record, name+"/")) {
 			continue
 		}
-		out.Profiles[profile] = p
-		if layer, ok := merged.ProfileLayer[profile]; ok {
-			out.ProfileLayer[profile] = layer
-		}
-		if origins, ok := merged.ExtendsOrigins[profile]; ok {
-			out.ExtendsOrigins[profile] = origins
+		for n := range l.Doc.Profiles {
+			out[string(n)] = true
 		}
 	}
 	return out
@@ -1079,8 +1069,8 @@ func gateViewSubtree(merged config.Config, name string) config.Config {
 // projectFetched parses one gated file and projects it into the namespace its
 // composed prefix names, the way composition lands it at load. The parsed file
 // still carries the remotes: section the walk recurses through, the projection
-// supplies the profile names the report lists and the composition the next
-// gate collides against. The gate has already accepted the bytes, so a failure
+// supplies the profile names the report lists and the next gate collides
+// against. The gate has already accepted the bytes, so a failure
 // here means the gate and the projection disagree about the same content,
 // which is an error rather than a silent gap in the report.
 func projectFetched(content []byte, prefix string) (config.Config, config.Config, error) {

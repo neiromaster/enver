@@ -31,11 +31,11 @@ func (en *cli) runPullList(cmd *cobra.Command, args []string) error {
 	case len(args) > 0:
 		return fmt.Errorf("--list takes no source or remote name")
 	}
-	cfg, err := app.Load(ws.Opts)
+	view, err := app.LoadStack(ws.Opts)
 	if err != nil {
 		return err
 	}
-	return en.printRemoteStatuses(ws, cmd.OutOrStdout(), app.RemoteStatuses(cfg))
+	return en.printRemoteStatuses(ws, cmd.OutOrStdout(), app.RemoteStatuses(view))
 }
 
 // printRemoteStatuses renders one line per record: the name as the key, its

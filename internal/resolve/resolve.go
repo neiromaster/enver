@@ -158,6 +158,35 @@ func (s Stack) Own(name model.ProfileName) envmap.Map[model.EnvEntry] {
 	return own
 }
 
+// Flatten returns one copy of name that, alone in a layer, resolves exactly
+// as all its copies do in s: the values and unsets that are each key's first
+// mention from the top layer down, and the parents in the order the copies
+// give them.
+func (s Stack) Flatten(name model.ProfileName) model.Profile {
+	var out model.Profile
+	var decided envmap.Map[struct{}]
+	for _, l := range s.Copies(name) {
+		p := l.Doc.Profiles[name]
+		if out.Description == "" {
+			out.Description = p.Description
+		}
+		for k, e := range p.Env.All() {
+			if !decided.Has(k) {
+				decided.Set(k, struct{}{})
+				out.Env.Set(k, e)
+			}
+		}
+		for _, u := range p.Unset {
+			if !decided.Has(u) {
+				decided.Set(u, struct{}{})
+				out.Unset = append(out.Unset, u)
+			}
+		}
+	}
+	out.Extends = s.Parents(name)
+	return out
+}
+
 // Without returns the stack with the copy of name in every layer of the given
 // kind left out, as if those layers did not declare it — the view underneath a
 // copy, for showing what an edit of that copy overrides. s is not modified.

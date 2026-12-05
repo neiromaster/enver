@@ -74,12 +74,12 @@ func (f *pullFixture) write(t *testing.T, path, body string) {
 }
 
 // options loads the view and both user files the way the CLI does, with the
-// merged config taken from LoadMerged so remote base layers are in it.
+// view taken from LoadStack so remote layers are in it.
 func (f *pullFixture) options(t *testing.T, targetIsGlobal bool, fetch func(url, ref string) ([]byte, string, error)) PullOptions {
 	t.Helper()
-	merged, err := config.LoadMerged("", true)
+	view, err := config.LoadStack("", true, "")
 	if err != nil {
-		t.Fatalf("LoadMerged: %v", err)
+		t.Fatalf("LoadStack: %v", err)
 	}
 	targetPath, otherPath := f.globalPath, f.localPath
 	if !targetIsGlobal {
@@ -97,7 +97,7 @@ func (f *pullFixture) options(t *testing.T, targetIsGlobal bool, fetch func(url,
 		TargetIsGlobal: targetIsGlobal,
 		TargetPath:     targetPath,
 		OtherPath:      otherPath,
-		Merged:         merged,
+		View:           view,
 		Target:         target,
 		Other:          other,
 		Fetch:          fetch,

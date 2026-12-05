@@ -245,6 +245,34 @@ func TestWithCopy(t *testing.T) {
 	}
 }
 
+// One flattened copy resolves like every copy it stands for.
+func TestFlatten(t *testing.T) {
+	t.Parallel()
+	s := layers(t,
+		"profiles: {seed: {env: {A: r, B: r, C: r}}, dev: {extends: seed, env: {D: r}}}",
+		"profiles: {llm/dev: {extends: [llm/seed], env: {A: g}, unset: [B]}}",
+		"profiles: {llm/dev: {unset: [A]}, llm/x: {env: {X: l}}}")
+	flat := map[model.ProfileName]model.Profile{}
+	for _, l := range s {
+		for n := range l.Doc.Profiles {
+			flat[n] = s.Flatten(n)
+		}
+	}
+	single := Stack{{Kind: Global, Doc: model.Document{Profiles: flat}}}
+	want, got := resolve(t, s, "llm/dev"), resolve(t, single, "llm/dev")
+	if !slices.Equal(want.Env.Keys(), got.Env.Keys()) {
+		t.Fatalf("flattened env = %v, want %v", got.Env.Keys(), want.Env.Keys())
+	}
+	for k, w := range want.Env.All() {
+		if g, _ := got.Env.Get(k); g != w {
+			t.Fatalf("%s = %+v after flattening, want %+v", k, g, w)
+		}
+	}
+	if u := flat["llm/dev"].Unset; !slices.Equal(u, []string{"A", "B"}) {
+		t.Fatalf("unset = %v, want the first mentions A and B", u)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	t.Parallel()
 	s := layers(t, "", "profiles: {a: {extends: b}, b: {extends: c}, c: {extends: a}, d: {extends: missing}, self: {extends: self}}", "")

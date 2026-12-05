@@ -136,10 +136,11 @@ func TestUnpulledRecords(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cfg := Config{Remotes: map[string]RemoteRecord{
+	cfg := viewOf(Config{Remotes: map[string]RemoteRecord{
 		"a": {URL: "https://example.invalid/a.yaml"},
 		"b": {URL: "https://example.invalid/b.yaml"},
-	}}
+	}})
+	cfg.Store = rs
 	write("a", "profiles:\n  x:\n    env:\n      K: v\nremotes:\n  sub:\n    url: https://example.invalid/sub.yaml\n")
 
 	if got := cfg.UnpulledRecords(); !slices.Equal(got, []string{"a/sub", "b"}) {

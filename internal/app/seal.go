@@ -30,7 +30,7 @@ func Seal(opts Options, out string, force bool) (string, error) {
 	if out == "" {
 		return "", errors.New("--out is required: name the file to write")
 	}
-	cfg, err := Load(opts)
+	view, err := LoadStack(opts)
 	if err != nil {
 		return "", err
 	}
@@ -45,7 +45,7 @@ func Seal(opts Options, out string, force bool) (string, error) {
 	if absOut == absFile || sameFile(out, opts.FilePath) {
 		return "", fmt.Errorf("--out must differ from --file: the sealed file drops the remotes and cannot replace %s", opts.FilePath)
 	}
-	if unpulled := cfg.UnpulledRecords(); len(unpulled) > 0 {
+	if unpulled := view.UnpulledRecords(); len(unpulled) > 0 {
 		quoted := make([]string, len(unpulled))
 		for i, name := range unpulled {
 			quoted[i] = fmt.Sprintf("%q", name)
@@ -60,14 +60,14 @@ func Seal(opts Options, out string, force bool) (string, error) {
 			return "", fmt.Errorf("%s exists; pass --force to overwrite it, which discards hand edits", out)
 		}
 	}
-	data, err := config.Seal(cfg, sealHeader(cfg, opts.FilePath))
+	data, err := config.Seal(view, sealHeader(view, opts.FilePath))
 	if err != nil {
 		return "", fmt.Errorf("cannot seal %s: %w", opts.FilePath, err)
 	}
 	if err := store.Write(out, data, store.Config); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("✓ sealed %d profiles from %s to %s\n", len(cfg.Profiles), opts.FilePath, out), nil
+	return fmt.Sprintf("✓ sealed %d profiles from %s to %s\n", len(view.ProfileNames()), opts.FilePath, out), nil
 }
 
 // sameFile reports whether out and file are one file under two names — a case
@@ -88,11 +88,12 @@ func sameFile(out, file string) bool {
 // sealHeader is the provenance block a sealed file opens with: the file it was
 // sealed from, then each record's source in name order, with the commit its
 // content was fetched at when the sidecar pinned one.
-func sealHeader(cfg config.Config, file string) []string {
+func sealHeader(view config.StackView, file string) []string {
 	header := []string{"sealed from " + filepath.Base(file)}
-	for _, name := range slices.Sorted(maps.Keys(cfg.Remotes)) {
-		line := name + ": " + recordSource(cfg.Remotes[name])
-		if st, ok := config.ReadRemoteState(cfg.Store, name); ok && st.Commit != "" {
+	records := view.Records()
+	for _, name := range slices.Sorted(maps.Keys(records)) {
+		line := name + ": " + recordSource(records[name])
+		if st, ok := config.ReadRemoteState(view.Store, name); ok && st.Commit != "" {
 			line += " (commit " + st.Commit + ")"
 		}
 		header = append(header, line)

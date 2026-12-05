@@ -51,17 +51,18 @@ type RemoteStatus struct {
 // projection, and content that is absent or unparseable ends its walk there,
 // where load and pull already report it. It only reads: no fetch and no write,
 // so a listing never changes what a later resolve sees.
-func RemoteStatuses(cfg config.Config) []RemoteStatus {
-	out := make([]RemoteStatus, 0, len(cfg.Remotes))
-	seen := make(map[string]bool, len(cfg.Remotes))
+func RemoteStatuses(view config.StackView) []RemoteStatus {
+	records := view.Records()
+	out := make([]RemoteStatus, 0, len(records))
+	seen := make(map[string]bool, len(records))
 	var walk func(path string, rec config.RemoteRecord, depth int)
 	walk = func(path string, rec config.RemoteRecord, depth int) {
 		if seen[path] {
 			return
 		}
 		seen[path] = true
-		out = append(out, remoteStatus(cfg.Store, path, rec, depth))
-		data, err := os.ReadFile(cfg.Store.ContentPath(path))
+		out = append(out, remoteStatus(view.Store, path, rec, depth))
+		data, err := os.ReadFile(view.Store.ContentPath(path))
 		if err != nil {
 			return
 		}
@@ -73,8 +74,8 @@ func RemoteStatuses(cfg config.Config) []RemoteStatus {
 			walk(path+"/"+name, stored.Remotes[name], depth+1)
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(cfg.Remotes)) {
-		walk(name, cfg.Remotes[name], 1)
+	for _, name := range slices.Sorted(maps.Keys(records)) {
+		walk(name, records[name], 1)
 	}
 	return out
 }

@@ -452,14 +452,8 @@ func TestGateWarnsNoPrefixCollisions(t *testing.T) {
     env:
       C: three
 `)
-	merged := config.Config{
-		Profiles: map[string]config.Profile{
-			"dev":  {Env: map[string]string{"A": "mine"}},
-			"prod": {Env: map[string]string{"B": "mine"}},
-		},
-		ProfileLayer: map[string]string{"dev": config.LayerLocal, "prod": config.LayerGlobal},
-	}
-	warnings, err := Gate(content, GateOpts{Record: "llm", NoPrefix: true, Merged: merged})
+	existing := map[string]bool{"dev": true, "prod": true}
+	warnings, err := Gate(content, GateOpts{Record: "llm", NoPrefix: true, Existing: existing})
 	if err != nil {
 		t.Fatalf("Gate refused a colliding no-prefix pull: %v", err)
 	}
@@ -469,7 +463,7 @@ func TestGateWarnsNoPrefixCollisions(t *testing.T) {
 		t.Fatalf("warning names a non-colliding profile: %q", joined)
 	}
 
-	warnings, err = Gate(content, GateOpts{Record: "llm", Merged: merged})
+	warnings, err = Gate(content, GateOpts{Record: "llm", Existing: existing})
 	if err != nil {
 		t.Fatalf("Gate refused a prefixed pull: %v", err)
 	}
@@ -581,10 +575,7 @@ remotes:
   claude:
     url: https://example.invalid/claude.yaml
 `, sealed))
-	merged := config.Config{Profiles: map[string]config.Profile{
-		"claude": {Env: map[string]string{"TOKEN": "mine"}},
-	}}
-	warnings, err := Gate(content, GateOpts{Record: "llm", NoPrefix: true, Merged: merged})
+	warnings, err := Gate(content, GateOpts{Record: "llm", NoPrefix: true, Existing: map[string]bool{"claude": true}})
 	if err != nil {
 		t.Fatalf("Gate refused content carrying every advisory class: %v", err)
 	}

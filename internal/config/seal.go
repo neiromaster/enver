@@ -2,31 +2,32 @@ package config
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
 )
 
-// Seal renders cfg as one self-contained config: default when set, then every
-// profile in name order with its merged extends, the unset list its own
-// tombstones spell, and its own env without the fenced keys — so loading the
+// Seal renders the view as one self-contained config: the default when set,
+// then every profile in name order as one copy that stands for all its copies
+// — the parents in the order the copies give them, and each key's first
+// mention from the top layer down, a value or an unset — so loading the
 // document alone resolves every profile exactly as the view did. No remote, no
 // publish mark, and no other top-level key survives. header lines open the
-// document as a comment block. cfg is never mutated, and the same cfg and
-// header always give the same bytes.
-func Seal(cfg Config, header []string) ([]byte, error) {
+// document as a comment block. The same view and header always give the same
+// bytes.
+func Seal(view StackView, header []string) ([]byte, error) {
 	root := &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode}}}
 	body := root.Content[0]
-	if cfg.Default != "" {
-		yamldoc.SetScalar(body, "default", cfg.Default)
+	if d := view.Default(); d != "" {
+		yamldoc.SetScalar(body, "default", d)
 	}
-	if names := cfg.ProfileNames(); len(names) > 0 {
+	if names := view.ProfileNames(); len(names) > 0 {
 		profiles := yamldoc.EnsureMapping(body, "profiles")
 		for _, name := range names {
-			p, err := sealedProfile(cfg, name)
+			p, err := sealedProfile(view, name)
 			if err != nil {
 				return nil, err
 			}
@@ -61,55 +62,15 @@ func Seal(cfg Config, header []string) ([]byte, error) {
 	return append([]byte(block.String()), out...), nil
 }
 
-// sealedProfile is name's copy for a sealed document: the merged extends, the
-// unset list its own tombstones spell, and the own env without the fenced keys.
-// A fenced key takes its comment and mark with it, since the one layer a sealed
-// file holds cannot carry both an entry and its fence — which is exactly what
-// the merged copy of a profile is after a file patch fences a remote-defined key.
-func sealedProfile(cfg Config, name string) (Profile, error) {
-	p := cfg.Profiles[name]
-	r, err := cfg.ResolveProfile(name)
-	if err != nil {
+// sealedProfile is name's one copy for a sealed document. A profile the view
+// cannot resolve is refused: the sealed file would only carry the breakage.
+func sealedProfile(view StackView, name string) (Profile, error) {
+	if _, err := view.Resolve([]string{name}); err != nil {
 		return Profile{}, fmt.Errorf("sealing profile %q: %w", name, err)
 	}
-	p.Carried = nil
-	p.Unset = sealedUnset(r.Unsets, name)
-	if len(p.Unset) > 0 {
-		p.Env = unfenced(p.Env, p.Unset)
-		p.Comments = unfenced(p.Comments, p.Unset)
-		p.Marked = unfenced(p.Marked, p.Unset)
-	}
+	p := profileFromModel(view.Stack.Flatten(model.ProfileName(name)))
 	if err := checkProfileEnvNames(name, p); err != nil {
 		return Profile{}, err
 	}
 	return p, nil
-}
-
-// sealedUnset lists the keys a sealed copy of name must fence: the profile's
-// declared fences plus the carried fences that bite, minus the ones an own
-// entry resurrects — exactly the keys whose tombstone the view attributes to
-// name itself. Sorted.
-func sealedUnset(unsets map[string]Source, name string) Unsets {
-	var out Unsets
-	for k, s := range unsets {
-		if s.Profile == name {
-			out = append(out, k)
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
-// unfenced copies m without every key fence names; an emptied copy is nil.
-func unfenced[V any](m map[string]V, fence []string) map[string]V {
-	out := make(map[string]V, len(m))
-	for k, v := range m {
-		if !envname.MatchesAny(fence, k) {
-			out[k] = v
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }
