@@ -103,8 +103,9 @@ the menu:
   idiom live in
   [`secrets.md`](./secrets.md#marking-arbitrary-values).
 - **Delete variable** — remove one or more of the profile's own variables.
-  Keys whose fence would outlive them carry a `· unset` mark on their row, and
-  deleting one says so before you leave the screen.
+  Keys whose [fence](./glossary.md#fence-unset) would outlive them carry a
+  `· unset` mark on their row, and deleting one says so before you leave the
+  screen.
 - **Manage unsets** — choose which keys this profile must never set. Declared
   fences open pre-checked at the top (`⊘ … (declared here)`); remaining own
   and inherited keys are candidates below. Inside the picker,

@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- **Breaking:** this release changes how layered profiles resolve, which
+  files enver reads, and how values are encrypted. Run these three commands
+  once after upgrading:
+
+  ```console
+  enver validate            # what resolves differently now, and what no longer loads
+  enver allow               # once in every project that has a ./.enver.yaml
+  enver encrypt --upgrade   # rewrites values an older release encrypted
+  ```
+
+  - `enver validate` lists every profile an older release resolved another
+    way (`layer-semantics-changed`), every copy that sets and unsets one key
+    (the file no longer loads until you keep one), and every profile a remote
+    value now refuses (`remote-policy`).
+  - `enver allow`: `./.enver.yaml` loads only while its content is what you
+    allowed. In CI, run it as a step or read the file with `--file`.
+  - `enver encrypt --upgrade`: encrypted values are now bound to their key
+    name. Rename a key through `enver edit` rather than by hand, or it stops
+    decrypting.
+
+  The entries below describe each change in detail.
 - **Changed:** a value that references its own key now starts from the
   shell's value of that name: `PATH: "/opt/tools:$PATH"` gives
   `/opt/tools:<your PATH>`. It used to expand to an empty string, as a

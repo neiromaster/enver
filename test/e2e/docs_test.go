@@ -21,7 +21,8 @@ func TestDocsReconciled(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return string(data)
+		// Lines are compared as the document is written, CRLF checkouts aside.
+		return strings.ReplaceAll(string(data), "\r\n", "\n")
 	}
 
 	configDoc := read("config.md")
@@ -67,8 +68,48 @@ func TestDocsReconciled(t *testing.T) {
 		t.Errorf("docs/profiles.md lacks %q", want)
 	}
 
-	for _, name := range []string{"config.md", "cli.md", "profiles.md", "remotes.md", "secrets.md"} {
+	// The Layers section shows the rule and its examples, not the older
+	// description of concatenated parents; the examples themselves are run
+	// by TestLayersResolveAsDocumented.
+	if stale := "`extends` lists concatenate"; strings.Contains(configDoc, stale) {
+		t.Errorf("docs/config.md still says %q", stale)
+	}
+	if !strings.Contains(configDoc, layersTableHeader) {
+		t.Errorf("docs/config.md lacks %q", layersTableHeader)
+	}
+	if want := "](./config.md#trusting-enveryaml)"; !strings.Contains(remotesDoc, want) {
+		t.Errorf("docs/remotes.md lacks %q: the trust section must point at the project-file rule", want)
+	}
+	for _, term := range []string{"Layer", "Copy", "Patch", "Fence (`unset`)", "Record", "Projection", "Sidecar", "Seal", "Trust"} {
+		if want := "## " + term + "\n"; !strings.Contains(read("glossary.md"), want) {
+			t.Errorf("docs/glossary.md lacks an entry for %q", term)
+		}
+	}
+	for _, name := range []string{"config.md", "cli.md", "profiles.md", "remotes.md", "secrets.md", "dotenv.md", "glossary.md"} {
 		checkDocLinks(t, name)
+	}
+}
+
+// TestChangelogMigrationSteps keeps the upgrade path of the unreleased
+// breaking changes in one place: the first entry names the three commands.
+func TestChangelogMigrationSteps(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(repoRoot(), "CHANGELOG.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, unreleased, ok := strings.Cut(strings.ReplaceAll(string(data), "\r\n", "\n"), "## Unreleased\n")
+	if !ok {
+		t.Fatal("CHANGELOG.md has no Unreleased section")
+	}
+	if i := strings.Index(unreleased, "\n## "); i >= 0 {
+		unreleased = unreleased[:i]
+	}
+	_, entries, _ := strings.Cut(unreleased, "\n- ")
+	first, _, _ := strings.Cut(entries, "\n- ")
+	for _, want := range []string{"**Breaking:**", "enver validate", "enver allow", "enver encrypt --upgrade"} {
+		if !strings.Contains(first, want) {
+			t.Errorf("the first Unreleased entry lacks %q:\n%s", want, first)
+		}
 	}
 }
 

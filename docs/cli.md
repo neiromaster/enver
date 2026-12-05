@@ -241,11 +241,11 @@ gate, the divergence warning and the patch flow are documented in
 
 ## Sealed configs
 
-`enver seal --file team.yaml -o sealed.yaml` writes one config file and the
-content pulled for it as a single self-contained config, so a CI job reads it
-with `--file` offline, with no store beside it. The sealed file is an ordinary,
-editable config; `--force` overwrites an existing target, discarding the hand
-edits in it.
+`enver seal --file team.yaml -o sealed.yaml` [seals](./glossary.md#seal) a
+config: it writes that file and the content pulled for it as a single
+self-contained config, so a CI job reads it with `--file` offline, with no
+store beside it. The sealed file is an ordinary, editable config; `--force`
+overwrites an existing target, discarding the hand edits in it.
 
 Every read command takes the result with `--file` — `show`, `list`, `x`,
 `export`, `dotenv`, `validate` — and resolves each profile exactly as the
