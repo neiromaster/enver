@@ -135,11 +135,11 @@ func PullCommand(args ...string) string {
 // rule. All of those leave the content's provenance unknown, which the load-time
 // check reports as content due for a re-pull rather than as content whose source
 // is verified.
-func ReadRemoteState(name string) (RemoteState, bool) {
+func ReadRemoteState(rs store.Remotes, name string) (RemoteState, bool) {
 	if !ValidRecordPath(name) {
 		return RemoteState{}, false
 	}
-	data, err := os.ReadFile(store.RemoteStatePath(name))
+	data, err := os.ReadFile(rs.StatePath(name))
 	if err != nil {
 		return RemoteState{}, false
 	}
@@ -157,7 +157,7 @@ func ReadRemoteState(name string) (RemoteState, bool) {
 // remotes directory. The sidecar is replaced whole through a temp file and a
 // rename, so a pull that dies mid-write leaves the old state, never a truncated
 // one.
-func WriteRemoteState(name string, st RemoteState) error {
+func WriteRemoteState(rs store.Remotes, name string, st RemoteState) error {
 	if !ValidRecordPath(name) {
 		return fmt.Errorf("remote %q: not a valid record path", name)
 	}
@@ -165,7 +165,7 @@ func WriteRemoteState(name string, st RemoteState) error {
 	if err != nil {
 		return fmt.Errorf("remote %q: encode state: %w", name, err)
 	}
-	if err := store.Write(store.RemoteStatePath(name), data, store.Remote); err != nil {
+	if err := rs.Write(rs.StatePath(name), data); err != nil {
 		return fmt.Errorf("remote %q: write state: %w", name, err)
 	}
 	return nil
@@ -175,11 +175,11 @@ func WriteRemoteState(name string, st RemoteState) error {
 // remotes directory. The file is replaced whole through a temp file and a
 // rename, so a pull that dies mid-write leaves the previous content, never a
 // truncated one.
-func WriteRemoteContent(name string, data []byte) error {
+func WriteRemoteContent(rs store.Remotes, name string, data []byte) error {
 	if !ValidRecordPath(name) {
 		return fmt.Errorf("remote %q: not a valid record path", name)
 	}
-	if err := store.Write(store.RemoteContentPath(name), data, store.Remote); err != nil {
+	if err := rs.Write(rs.ContentPath(name), data); err != nil {
 		return fmt.Errorf("remote %q: write content: %w", name, err)
 	}
 	return nil
@@ -191,11 +191,11 @@ func WriteRemoteContent(name string, data []byte) error {
 // dropping the record drops it whole. Content already absent is not an error:
 // the call reports that no content is left, which is what a pull dropping a
 // record's last declaration wants.
-func RemoveRemoteContent(name string) error {
-	if err := removeRemoteFile(name, store.RemoteContentPath(name), "content"); err != nil {
+func RemoveRemoteContent(rs store.Remotes, name string) error {
+	if err := removeRemoteFile(name, rs.ContentPath(name), "content"); err != nil {
 		return err
 	}
-	dir := filepath.Join(store.RemotesDir(), filepath.FromSlash(name))
+	dir := filepath.Join(rs.Root(), filepath.FromSlash(name))
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("remote %q: remove content directory: %w", name, err)
 	}
@@ -204,8 +204,8 @@ func RemoveRemoteContent(name string) error {
 
 // RemoveRemoteState deletes name's state sidecar, with the same absent-is-done
 // contract as RemoveRemoteContent.
-func RemoveRemoteState(name string) error {
-	return removeRemoteFile(name, store.RemoteStatePath(name), "state")
+func RemoveRemoteState(rs store.Remotes, name string) error {
+	return removeRemoteFile(name, rs.StatePath(name), "state")
 }
 
 // removeRemoteFile deletes one of name's remote files, treating an already
@@ -348,14 +348,14 @@ func duplicateNameWarnings(path string, projected Config, owner map[string]strin
 // resolution had to skip, children declared but never pulled, and duplicate
 // profile names, where the fold makes one record's version of a profile
 // unreachable.
-func RemoteLayers(records map[string]RemoteRecord) ([]Layer, []string, error) {
+func RemoteLayers(rs store.Remotes, records map[string]RemoteRecord) ([]Layer, []string, error) {
 	var layers []Layer
 	var warnings []string
 	owner := map[string]string{}
 	read := func(path string) ([]byte, bool) {
-		data, err := os.ReadFile(store.RemoteContentPath(path))
+		data, err := os.ReadFile(rs.ContentPath(path))
 		if err != nil {
-			if _, statErr := os.Stat(store.RemoteContentPath(path)); statErr != nil {
+			if _, statErr := os.Stat(rs.ContentPath(path)); statErr != nil {
 				return nil, false
 			}
 			warnings = append(warnings, fmt.Sprintf("remote %q: stored content cannot be read (%v), so none of its profiles are loaded; fix its permissions or run `%s` to re-fetch it", path, err, PullCommand(path)))
@@ -378,8 +378,8 @@ func RemoteLayers(records map[string]RemoteRecord) ([]Layer, []string, error) {
 // bottom layer of the merged view, in RemoteLayers order. The returned label
 // names the topmost remote folded, the base label the next fold needs; it is
 // empty when no remote contributed, leaving that label for the caller to pick.
-func remoteBase(records map[string]RemoteRecord) (Config, string, []string, error) {
-	layers, warnings, err := RemoteLayers(records)
+func remoteBase(rs store.Remotes, records map[string]RemoteRecord) (Config, string, []string, error) {
+	layers, warnings, err := RemoteLayers(rs, records)
 	if err != nil {
 		return Config{}, "", nil, err
 	}
@@ -401,7 +401,7 @@ func remoteBase(records map[string]RemoteRecord) (Config, string, []string, erro
 // composition itself refuses the file. present is true only when the content
 // was read and parsed. Each path is visited at most once, a child after its
 // parent, siblings in sorted order.
-func walkRecords(records map[string]RemoteRecord, visit func(path string, present bool)) {
+func walkRecords(rs store.Remotes, records map[string]RemoteRecord, visit func(path string, present bool)) {
 	visited := make(map[string]bool, len(records))
 	var walk func(path string)
 	walk = func(path string) {
@@ -409,7 +409,7 @@ func walkRecords(records map[string]RemoteRecord, visit func(path string, presen
 			return
 		}
 		visited[path] = true
-		data, err := os.ReadFile(store.RemoteContentPath(path))
+		data, err := os.ReadFile(rs.ContentPath(path))
 		if err != nil {
 			visit(path, false)
 			return
@@ -433,9 +433,9 @@ func walkRecords(records map[string]RemoteRecord, visit func(path string, presen
 // every declared top-level record plus every child each reachable record's
 // stored content declares, recursively. Whatever a path's stored content looks
 // like, reaching it is what lets the orphan scan leave it alone.
-func reachableRecords(records map[string]RemoteRecord) map[string]bool {
+func reachableRecords(rs store.Remotes, records map[string]RemoteRecord) map[string]bool {
 	reachable := make(map[string]bool, len(records))
-	walkRecords(records, func(path string, _ bool) {
+	walkRecords(rs, records, func(path string, _ bool) {
 		reachable[path] = true
 	})
 	return reachable
@@ -447,7 +447,7 @@ func reachableRecords(records map[string]RemoteRecord) map[string]bool {
 // (nil) when every declared record has content that reads and parses.
 func (c Config) UnpulledRecords() []string {
 	var unpulled []string
-	walkRecords(c.Remotes, func(path string, present bool) {
+	walkRecords(c.Store, c.Remotes, func(path string, present bool) {
 		if !present {
 			unpulled = append(unpulled, path)
 		}
@@ -464,15 +464,15 @@ func (c Config) UnpulledRecords() []string {
 // too: they still sit where enver stores fetched content, and only removal can
 // resolve them. A remotes directory that cannot be walked yields no advisories
 // — the per-record checks already report content they cannot inspect.
-func orphanWarnings(records map[string]RemoteRecord) []string {
-	reachable := reachableRecords(records)
+func orphanWarnings(rs store.Remotes, records map[string]RemoteRecord) []string {
+	reachable := reachableRecords(rs, records)
 	reported := map[string]bool{}
 	var out []string
-	_ = filepath.Walk(store.RemotesDir(), func(path string, info os.FileInfo, err error) error {
+	_ = filepath.Walk(rs.Root(), func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return nil
 		}
-		rel, err := filepath.Rel(store.RemotesDir(), path)
+		rel, err := filepath.Rel(rs.Root(), path)
 		if err != nil {
 			return nil
 		}
@@ -695,10 +695,10 @@ func stripControlsKeepLines(s string) string {
 // the commit its content came from: with no fixed ref, that sha is the only
 // thing the stale content can be held to. A record with no content yet has
 // nothing to disagree with and contributes nothing.
-func remoteWarnings(records map[string]RemoteRecord) []string {
+func remoteWarnings(rs store.Remotes, records map[string]RemoteRecord) []string {
 	var out []string
 	for _, name := range slices.Sorted(maps.Keys(records)) {
-		out = append(out, divergenceWarnings(name, records[name], name)...)
+		out = append(out, divergenceWarnings(rs, name, records[name], name)...)
 	}
 	return out
 }
@@ -711,15 +711,15 @@ func remoteWarnings(records map[string]RemoteRecord) []string {
 // runs on whatever a stat can see; only the recursion into declared children
 // needs the file itself, and unreadable or unparseable content ends the walk
 // there, where the read seam and composition report the file.
-func divergenceWarnings(path string, rec RemoteRecord, pullTarget string) []string {
-	if _, err := os.Stat(store.RemoteContentPath(path)); err != nil {
+func divergenceWarnings(rs store.Remotes, path string, rec RemoteRecord, pullTarget string) []string {
+	if _, err := os.Stat(rs.ContentPath(path)); err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
 		return []string{fmt.Sprintf("remote %q: stored content cannot be inspected (%v); run `%s` to re-fetch it", path, err, PullCommand(pullTarget))}
 	}
-	out := stateDivergenceWarning(path, rec, pullTarget)
-	data, err := os.ReadFile(store.RemoteContentPath(path))
+	out := stateDivergenceWarning(rs, path, rec, pullTarget)
+	data, err := os.ReadFile(rs.ContentPath(path))
 	if err != nil {
 		return out
 	}
@@ -728,7 +728,7 @@ func divergenceWarnings(path string, rec RemoteRecord, pullTarget string) []stri
 		return out
 	}
 	for _, name := range slices.Sorted(maps.Keys(content.Remotes)) {
-		out = append(out, divergenceWarnings(path+"/"+name, content.Remotes[name], pullTarget)...)
+		out = append(out, divergenceWarnings(rs, path+"/"+name, content.Remotes[name], pullTarget)...)
 	}
 	return out
 }
@@ -737,12 +737,12 @@ func divergenceWarnings(path string, rec RemoteRecord, pullTarget string) []stri
 // source its declaration resolves to, in the voice the top-level check has
 // always used, with the unpinned-commit note for a record whose source can
 // serve different content at any time.
-func stateDivergenceWarning(path string, rec RemoteRecord, pullTarget string) []string {
+func stateDivergenceWarning(rs store.Remotes, path string, rec RemoteRecord, pullTarget string) []string {
 	url, ref, err := source.ResolveRecord(rec.URL, rec.Ref)
 	if err != nil {
 		return []string{fmt.Sprintf("remote %q: the record's source is unusable (%v); the stored content cannot be verified, so run `%s` once the record is fixed", path, err, PullCommand(pullTarget))}
 	}
-	st, ok := ReadRemoteState(path)
+	st, ok := ReadRemoteState(rs, path)
 	if !ok {
 		return []string{fmt.Sprintf("remote %q: content has no pull state to compare, and the record points at %s; run `%s` to re-fetch it", path, sourceLabel(url, ref), PullCommand(pullTarget))}
 	}

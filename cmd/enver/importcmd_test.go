@@ -698,9 +698,6 @@ func TestImportIntoPatchedCopyUnderFileKeepsTheNote(t *testing.T) {
 		t.Fatal(err)
 	}
 	globalFlags.file = file
-	prevDir := store.RemotesDir
-	store.RemotesDir = func() string { return store.FileStoreDir(file) }
-	t.Cleanup(func() { store.RemotesDir = prevDir })
 
 	out := captureStdout(t, func() {
 		if err := runImportCmd(t, "TEMP=0.7\n", "llm/ollama"); err != nil {

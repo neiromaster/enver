@@ -32,33 +32,53 @@ func LocalPath() string {
 	return filepath.Join(cwd, LocalFilename)
 }
 
-// RemotesDir is the directory holding a remote's pristine content and its state
-// sidecar, one <name>.yaml and one <name>.meta per record, where a record name
-// may be a slash path whose segments become nested directories. A var so tests
-// and callers embedding enver can redirect it.
-var RemotesDir = func() string {
-	return filepath.Join(xdg.ConfigHome(), "enver", "remotes")
+// Remotes is one remote store: the directory holding each record's pristine
+// content and its state sidecar, one <name>.yaml and one <name>.meta per
+// record, where a record name may be a slash path whose segments become
+// nested directories. The machine-wide store serves the merged config; a
+// --file config keeps its own beside the file.
+type Remotes struct{ Dir string }
+
+// DefaultRemotes is the machine-wide store under the user config directory.
+func DefaultRemotes() Remotes {
+	return Remotes{Dir: filepath.Join(xdg.ConfigHome(), "enver", "remotes")}
 }
 
-// RemoteContentPath is the file holding name's pristine pulled content. A path
+// FileRemotes is the store of a standalone config file (see FileStoreDir).
+func FileRemotes(file string) Remotes {
+	if abs, err := filepath.Abs(file); err == nil {
+		file = abs
+	}
+	return Remotes{Dir: FileStoreDir(file)}
+}
+
+// ContentPath is the file holding name's pristine pulled content. A path
 // name becomes a directory chain, so the record ollama/claude mirrors to
-// remotes/ollama/claude.yaml.
-func RemoteContentPath(name string) string {
-	return filepath.Join(RemotesDir(), filepath.FromSlash(name)) + ".yaml"
+// <dir>/ollama/claude.yaml.
+func (r Remotes) ContentPath(name string) string {
+	return filepath.Join(r.Root(), filepath.FromSlash(name)) + ".yaml"
 }
 
-// RemoteStatePath is the sidecar recording what name's content was fetched from.
-// Callers that need to inspect or remove the file use this rather than build the
-// name themselves, so the layout stays in one place.
-func RemoteStatePath(name string) string {
-	return filepath.Join(RemotesDir(), filepath.FromSlash(name)) + ".meta"
+// StatePath is the sidecar recording what name's content was fetched from.
+func (r Remotes) StatePath(name string) string {
+	return filepath.Join(r.Root(), filepath.FromSlash(name)) + ".meta"
+}
+
+// Root is the store directory. The zero Remotes is the machine-wide store,
+// so a view loaded without a store never reads or writes the working
+// directory by accident.
+func (r Remotes) Root() string {
+	if r.Dir == "" {
+		return DefaultRemotes().Dir
+	}
+	return r.Dir
 }
 
 // FileStoreDir is where the stored content of the records a standalone config
 // declares lives: next to the file, under .enver, named after the file, so a
 // file checked into a repo carries its own remote store instead of writing into
 // the user's machine-wide one, and two files in one directory keep their stores
-// apart. Callers point RemotesDir here before a standalone load or pull.
+// apart. FileRemotes is the store built on it.
 func FileStoreDir(file string) string {
 	return filepath.Join(filepath.Dir(file), ".enver", filepath.Base(file))
 }

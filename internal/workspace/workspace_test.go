@@ -31,8 +31,6 @@ func TestDescribe(t *testing.T) {
 }
 
 func TestNewAppliesChdirAndFile(t *testing.T) {
-	old := store.RemotesDir
-	t.Cleanup(func() { store.RemotesDir = old })
 	wd, _ := os.Getwd()
 	t.Cleanup(func() { _ = os.Chdir(wd) })
 
@@ -45,8 +43,11 @@ func TestNewAppliesChdirAndFile(t *testing.T) {
 	if real, _ := filepath.EvalSymlinks(dir); cwd != real && cwd != dir {
 		t.Fatalf("cwd = %s, want %s", cwd, dir)
 	}
-	if !strings.HasSuffix(store.RemotesDir(), filepath.Join(".enver", "team.yaml")) || ws.Mode != SingleFile {
-		t.Fatalf("store = %s, mode %v", store.RemotesDir(), ws.Mode)
+	if !strings.HasSuffix(ws.Remotes().Root(), filepath.Join(".enver", "team.yaml")) || ws.Mode != SingleFile {
+		t.Fatalf("store = %s, mode %v", ws.Remotes().Root(), ws.Mode)
+	}
+	if got := Describe(Flags{}).Remotes(); got != store.DefaultRemotes() {
+		t.Fatalf("merged store = %v, want the machine-wide one", got)
 	}
 	if _, err := New(Flags{File: "x.yaml", Global: true}); err == nil || !strings.Contains(err.Error(), "--global") {
 		t.Fatalf("--file with --global = %v", err)

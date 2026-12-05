@@ -43,9 +43,6 @@ func TestLoadStandalone(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(xdg, "enver", "config.yaml"), []byte("profiles:\n  ghost:\n    env:\n      G: 1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	old := store.RemotesDir
-	store.RemotesDir = func() string { return storeDir }
-	t.Cleanup(func() { store.RemotesDir = old })
 	cfg, err := LoadStandalone(file)
 	if err != nil {
 		t.Fatal(err)
@@ -133,16 +130,17 @@ func TestHintsSpellCommandsInBackticks(t *testing.T) {
 }
 
 func TestUnpulledRecords(t *testing.T) {
-	dir := t.TempDir()
-	old := store.RemotesDir
-	store.RemotesDir = func() string { return dir }
-	t.Cleanup(func() { store.RemotesDir = old })
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rs := store.DefaultRemotes()
+	if err := os.MkdirAll(rs.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	write := func(name, body string) {
 		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(store.RemoteContentPath(name)), 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(rs.ContentPath(name)), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(store.RemoteContentPath(name), []byte(body), 0o600); err != nil {
+		if err := os.WriteFile(rs.ContentPath(name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

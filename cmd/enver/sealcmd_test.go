@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"github.com/neiromaster/enver/internal/store"
 	"io"
 	"os"
 	"path/filepath"
@@ -59,7 +60,7 @@ func TestSealCmdRun(t *testing.T) {
 	if _, err := run("sealed.yaml", false); err == nil || !strings.Contains(err.Error(), "enver pull --file team.yaml") {
 		t.Fatalf("err = %v, want the unpulled refusal through the command", err)
 	}
-	if err := config.WriteRemoteContent("llm", []byte("profiles:\n  base:\n    env:\n      OTHER: keep\n")); err != nil {
+	if err := config.WriteRemoteContent(store.FileRemotes("team.yaml"), "llm", []byte("profiles:\n  base:\n    env:\n      OTHER: keep\n")); err != nil {
 		t.Fatal(err)
 	}
 	out, err := run("sealed.yaml", false)

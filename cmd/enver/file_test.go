@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/config"
-	"github.com/neiromaster/enver/internal/store"
 )
 
 // File-flag tests: --file points every command at one config file as the whole
@@ -19,8 +18,7 @@ import (
 func resetFile(t *testing.T, file string) string {
 	t.Helper()
 	old := globalFlags
-	oldDir := store.RemotesDir
-	t.Cleanup(func() { globalFlags = old; store.RemotesDir = oldDir; config.HintFlags = "" })
+	t.Cleanup(func() { globalFlags = old; config.HintFlags = "" })
 	globalFlags = globalOptions{}
 	if file != "" {
 		globalFlags.file = file
@@ -121,7 +119,7 @@ func TestApplyFileResolvesAgainstChdir(t *testing.T) {
 	if err := applyGlobalFlags(); err != nil {
 		t.Fatal(err)
 	}
-	if got := store.RemotesDir(); got != filepath.Join(dir, "sub", ".enver", "team.yaml") {
+	if got := wsOf(nil).Remotes().Root(); got != filepath.Join(dir, "sub", ".enver", "team.yaml") {
 		t.Fatalf("store = %q", got)
 	}
 }

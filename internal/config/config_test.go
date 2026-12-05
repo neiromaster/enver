@@ -1762,8 +1762,6 @@ func useRemoteFixture(t *testing.T, global, local string, content map[string]str
 	t.Helper()
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
-	remotes := t.TempDir()
-	t.Cleanup(remotesDirIn(remotes))
 	write := func(path, body string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -1775,8 +1773,8 @@ func useRemoteFixture(t *testing.T, global, local string, content map[string]str
 	}
 	write(filepath.Join(xdg, "enver", "config.yaml"), global)
 	for name, body := range content {
-		write(store.RemoteContentPath(name), body)
-		if err := WriteRemoteState(name, RemoteState{URL: remoteContentSource(name)}); err != nil {
+		write(store.DefaultRemotes().ContentPath(name), body)
+		if err := WriteRemoteState(store.DefaultRemotes(), name, RemoteState{URL: remoteContentSource(name)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -2064,10 +2062,14 @@ func TestLoadUnderViewDropsTheTargetCopyAndAbove(t *testing.T) {
 // TestLoadStandaloneUnderSkipsTheFileFold pins the --file target: the file's
 // copy of the name is left out and the content it pulled surfaces under it.
 func TestLoadStandaloneUnderSkipsTheFileFold(t *testing.T) {
-	useRemoteFixture(t, "", "", map[string]string{"llm": "profiles:\n  ollama:\n    env:\n      MODEL: glm\n"})
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	path := filepath.Join(t.TempDir(), "team.yaml")
 	body := remoteRecordsYAML("llm") + "profiles:\n  llm/ollama:\n    env:\n      MODEL: from-file\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A --file config reads the content pulled for it from its own store.
+	if err := WriteRemoteContent(store.FileRemotes(path), "llm", []byte("profiles:\n  ollama:\n    env:\n      MODEL: glm\n")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2214,10 +2216,10 @@ func TestLoadMergedUnreadableContentFile(t *testing.T) {
 	}
 	load := useRemoteFixture(t, remoteRecordsYAML("llm"), "",
 		map[string]string{"llm": "profiles:\n  base:\n    env:\n      K: v\n"})
-	if err := os.Chmod(store.RemoteContentPath("llm"), 0o000); err != nil {
+	if err := os.Chmod(store.DefaultRemotes().ContentPath("llm"), 0o000); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.ReadFile(store.RemoteContentPath("llm")); err == nil {
+	if _, err := os.ReadFile(store.DefaultRemotes().ContentPath("llm")); err == nil {
 		t.Skip("the filesystem granted the read despite mode 000 (running as root?)")
 	}
 

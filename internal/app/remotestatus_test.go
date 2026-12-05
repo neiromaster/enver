@@ -30,7 +30,7 @@ func TestRemoteStatuses(t *testing.T) {
     url: https://example.com/never.yaml
 `)
 	for _, name := range []string{"floating", "moved"} {
-		if err := config.WriteRemoteContent(name, []byte(goodRemoteContent)); err != nil {
+		if err := config.WriteRemoteContent(store.DefaultRemotes(), name, []byte(goodRemoteContent)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -39,7 +39,7 @@ func TestRemoteStatuses(t *testing.T) {
 		"floating": {URL: "https://example.com/float.yaml", Commit: "bbb222", PulledAt: pulledAt},
 		"moved":    {URL: "https://example.com/old.yaml", Commit: "ccc333", PulledAt: pulledAt},
 	} {
-		if err := config.WriteRemoteState(name, st); err != nil {
+		if err := config.WriteRemoteState(store.DefaultRemotes(), name, st); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -98,16 +98,16 @@ func TestRemoteStatusesReadOnly(t *testing.T) {
 	f := newPullFixture(t)
 	f.write(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/llm.yaml\n")
 	f.write(t, f.localPath, "profiles:\n  llm/base:\n    env:\n      KEY: value\n")
-	if err := config.WriteRemoteContent("llm", []byte(goodRemoteContent)); err != nil {
+	if err := config.WriteRemoteContent(store.DefaultRemotes(), "llm", []byte(goodRemoteContent)); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.WriteRemoteState("llm", config.RemoteState{URL: "https://example.com/llm.yaml", Commit: "aaa111", PulledAt: time.Now().UTC()}); err != nil {
+	if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{URL: "https://example.com/llm.yaml", Commit: "aaa111", PulledAt: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
 	snapshot := func(t *testing.T) map[string]string {
 		t.Helper()
 		out := map[string]string{}
-		paths := []string{f.globalPath, f.localPath, store.RemoteContentPath("llm"), store.RemoteStatePath("llm")}
+		paths := []string{f.globalPath, f.localPath, store.DefaultRemotes().ContentPath("llm"), store.DefaultRemotes().StatePath("llm")}
 		entries, err := os.ReadDir(f.remotesDir)
 		if err != nil {
 			t.Fatal(err)
@@ -163,7 +163,7 @@ func TestRemoteStatusesTree(t *testing.T) {
 		"tree/alpha":      "profiles:\n  mid:\n    env:\n      K: v\nremotes:\n  deep:\n    url: https://example.com/deep.yaml\n",
 		"tree/alpha/deep": "profiles:\n  bottom:\n    env:\n      K: v\n",
 	} {
-		if err := config.WriteRemoteContent(path, []byte(content)); err != nil {
+		if err := config.WriteRemoteContent(store.DefaultRemotes(), path, []byte(content)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -199,7 +199,7 @@ func TestRemoteStatusesTree(t *testing.T) {
 			"loop/next":      "profiles:\n  b:\n    env:\n      K: v\nremotes:\n  back:\n    url: https://example.com/back.yaml\n",
 			"loop/next/back": "profiles:\n  c:\n    env:\n      K: v\nremotes:\n  loop:\n    url: https://example.com/loop.yaml\n",
 		} {
-			if err := config.WriteRemoteContent(path, []byte(content)); err != nil {
+			if err := config.WriteRemoteContent(store.DefaultRemotes(), path, []byte(content)); err != nil {
 				t.Fatal(err)
 			}
 		}

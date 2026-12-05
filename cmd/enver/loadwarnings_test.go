@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"github.com/neiromaster/enver/internal/store"
 	"io"
 	"os"
 	"strings"
@@ -24,10 +25,10 @@ func divergentConfig(t *testing.T) *pullCmdFixture {
 	t.Helper()
 	f := newPullCmdFixture(t)
 	writePullFile(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/new.yaml\n"+loadWarningsBody)
-	if err := config.WriteRemoteContent("llm", []byte("profiles:\n  base:\n    env:\n      K: pulled\n")); err != nil {
+	if err := config.WriteRemoteContent(store.DefaultRemotes(), "llm", []byte("profiles:\n  base:\n    env:\n      K: pulled\n")); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.WriteRemoteState("llm", config.RemoteState{URL: "https://example.com/old.yaml"}); err != nil {
+	if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{URL: "https://example.com/old.yaml"}); err != nil {
 		t.Fatal(err)
 	}
 	globalFlags.noLocal = true
@@ -166,7 +167,7 @@ func TestPullCommandWarnsAboutItsOwnConfig(t *testing.T) {
 	if !strings.Contains(warnings.String(), `remote "llm"`) {
 		t.Fatalf("pull did not report the divergent view it loaded: %q", warnings.String())
 	}
-	if st, ok := config.ReadRemoteState("llm"); !ok || st.URL != "https://example.com/new.yaml" {
+	if st, ok := config.ReadRemoteState(store.DefaultRemotes(), "llm"); !ok || st.URL != "https://example.com/new.yaml" {
 		t.Fatalf("sidecar = %+v ok=%v, want the re-fetch recorded", st, ok)
 	}
 	_ = f

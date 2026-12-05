@@ -140,10 +140,7 @@ func TestResolveProfilesDanglingDefaultOnEmptyConfig(t *testing.T) {
 // named miss keeps the pull remedy that would actually supply the profile,
 // and an unnamed request keeps the plain no-profile error.
 func TestResolveProfilesRecordsOnlyKeepsPullHint(t *testing.T) {
-	dir := t.TempDir()
-	prevDir := store.RemotesDir
-	store.RemotesDir = func() string { return dir }
-	t.Cleanup(func() { store.RemotesDir = prevDir })
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	prevFlags := config.HintFlags
 	config.HintFlags = ""
 	t.Cleanup(func() { config.HintFlags = prevFlags })
@@ -489,14 +486,13 @@ func wrongKeyFile(t *testing.T) string {
 func remoteFixture(t *testing.T, content, userBody string) string {
 	t.Helper()
 	dir := t.TempDir()
-	prev := store.RemotesDir
-	store.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
-	t.Cleanup(func() { store.RemotesDir = prev })
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rs := store.DefaultRemotes()
 
-	if err := config.WriteRemoteContent("llm", []byte(content)); err != nil {
+	if err := config.WriteRemoteContent(rs, "llm", []byte(content)); err != nil {
 		t.Fatalf("write remote content: %v", err)
 	}
-	if err := config.WriteRemoteState("llm", config.RemoteState{URL: "https://example.com/enver.yaml", PulledAt: time.Now()}); err != nil {
+	if err := config.WriteRemoteState(rs, "llm", config.RemoteState{URL: "https://example.com/enver.yaml", PulledAt: time.Now()}); err != nil {
 		t.Fatalf("write remote state: %v", err)
 	}
 	path := filepath.Join(dir, "config.yaml")
@@ -1210,13 +1206,12 @@ func TestMatchingProfiles(t *testing.T) {
 // reaches a list that already refuses it.
 func TestMatchingRemoteProfiles(t *testing.T) {
 	dir := t.TempDir()
-	prev := store.RemotesDir
-	store.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
-	t.Cleanup(func() { store.RemotesDir = prev })
-	if err := os.MkdirAll(store.RemotesDir(), 0o700); err != nil {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rs := store.DefaultRemotes()
+	if err := os.MkdirAll(rs.Root(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(store.RemoteContentPath("llm"), []byte("profiles:\n  ollama:\n    env:\n      A: \"1\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(rs.ContentPath("llm"), []byte("profiles:\n  ollama:\n    env:\n      A: \"1\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfgPath := filepath.Join(dir, "config.yaml")
@@ -1243,13 +1238,12 @@ func TestMatchingRemoteProfiles(t *testing.T) {
 // projects.
 func TestMatchingRemoteProfilesForTarget(t *testing.T) {
 	dir := t.TempDir()
-	prev := store.RemotesDir
-	store.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
-	t.Cleanup(func() { store.RemotesDir = prev })
-	if err := os.MkdirAll(store.RemotesDir(), 0o700); err != nil {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rs := store.DefaultRemotes()
+	if err := os.MkdirAll(rs.Root(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(store.RemoteContentPath("llm"), []byte("profiles:\n  ollama:\n    env:\n      A: \"1\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(rs.ContentPath("llm"), []byte("profiles:\n  ollama:\n    env:\n      A: \"1\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfgPath := filepath.Join(dir, "config.yaml")
@@ -1430,19 +1424,17 @@ func TestChildEnvForwardInvalidKeyFails(t *testing.T) {
 func TestLoadUnderViewIsSilent(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
-	prevDir := store.RemotesDir
-	store.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
-	t.Cleanup(func() { store.RemotesDir = prevDir })
+	rs := store.DefaultRemotes()
 	if err := os.MkdirAll(filepath.Join(dir, "enver"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "enver", "config.yaml"), []byte("remotes:\n  llm:\n    url: https://example.com/llm.yaml\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.WriteRemoteContent("llm", []byte("profiles:\n  ollama:\n    env:\n      MODEL: glm\n")); err != nil {
+	if err := config.WriteRemoteContent(rs, "llm", []byte("profiles:\n  ollama:\n    env:\n      MODEL: glm\n")); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.WriteRemoteContent("stale", []byte("profiles:\n  base:\n    env:\n      K: v\n")); err != nil {
+	if err := config.WriteRemoteContent(rs, "stale", []byte("profiles:\n  base:\n    env:\n      K: v\n")); err != nil {
 		t.Fatal(err)
 	}
 	calls := 0

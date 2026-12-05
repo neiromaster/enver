@@ -345,7 +345,6 @@ func TestValidateRemoteDanglingErrors(t *testing.T) {
 	})
 
 	t.Run("an unpulled provider adds the pull hint", func(t *testing.T) {
-		defer remotesDirIn(t.TempDir())()
 		cfg := Config{
 			Profiles: map[string]Profile{
 				"llm/qwen": {Extends: Extends{"other/base"}},
@@ -365,8 +364,12 @@ func TestValidateRemoteDanglingErrors(t *testing.T) {
 	})
 
 	t.Run("a pulled provider adds no pull hint", func(t *testing.T) {
-		defer remotesDirIn(t.TempDir())()
-		if err := WriteRemoteContent("other", []byte("profiles:\n  base:\n    env:\n      K: v\n")); err != nil {
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		rs := store.DefaultRemotes()
+		if err := os.MkdirAll(rs.Dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteRemoteContent(rs, "other", []byte("profiles:\n  base:\n    env:\n      K: v\n")); err != nil {
 			t.Fatal(err)
 		}
 		cfg := Config{
@@ -386,7 +389,6 @@ func TestValidateRemoteDanglingErrors(t *testing.T) {
 	})
 
 	t.Run("user-declared dangling stays an error", func(t *testing.T) {
-		defer remotesDirIn(t.TempDir())()
 		cfg := Config{
 			Profiles: map[string]Profile{"mine": {Extends: Extends{"other/base"}}},
 			Remotes:  map[string]RemoteRecord{"other": {URL: "https://example.com/other.yaml"}},
@@ -412,8 +414,12 @@ func TestValidateRemoteDanglingErrors(t *testing.T) {
 // parent stays this pass's error; remote content's own findings stay with the
 // merged pass.
 func TestValidateGlobalOverRemotes(t *testing.T) {
-	defer remotesDirIn(t.TempDir())()
-	if err := WriteRemoteContent("llm", []byte("profiles:\n  base:\n    env:\n      K: v\n")); err != nil {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rs := store.DefaultRemotes()
+	if err := os.MkdirAll(rs.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteRemoteContent(rs, "llm", []byte("profiles:\n  base:\n    env:\n      K: v\n")); err != nil {
 		t.Fatal(err)
 	}
 	proj := t.TempDir()
@@ -462,7 +468,11 @@ func TestValidateGlobalOverRemotes(t *testing.T) {
 // read path report the pull that supplies it, and no pull is promised when the
 // prefix is undeclared or the record's content is already on disk.
 func TestProfileNotFoundPullHint(t *testing.T) {
-	defer remotesDirIn(t.TempDir())()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rs := store.DefaultRemotes()
+	if err := os.MkdirAll(rs.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	cfg := Config{
 		Profiles: map[string]Profile{"dev": {Env: map[string]string{"K": "v"}}},
 		Remotes:  map[string]RemoteRecord{"other": {URL: "https://example.com/other.yaml"}},
@@ -475,7 +485,7 @@ func TestProfileNotFoundPullHint(t *testing.T) {
 		t.Fatalf("err = %q, want the plain miss plus the pull that supplies it", got)
 	}
 
-	if err := WriteRemoteContent("other", []byte("profiles:\n  base:\n    env:\n      K: v\n")); err != nil {
+	if err := WriteRemoteContent(rs, "other", []byte("profiles:\n  base:\n    env:\n      K: v\n")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := cfg.ResolveProfile("other/base"); err == nil || strings.Contains(err.Error(), "enver pull") {

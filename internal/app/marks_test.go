@@ -11,15 +11,13 @@ import (
 // returns its projected layer, labelled remote:<name>.
 func projectedRemote(t *testing.T, name, content string) config.Layer {
 	t.Helper()
-	dir := t.TempDir()
-	prev := store.RemotesDir
-	store.RemotesDir = func() string { return dir }
-	t.Cleanup(func() { store.RemotesDir = prev })
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rs := store.DefaultRemotes()
 
-	if err := config.WriteRemoteContent(name, []byte(content)); err != nil {
+	if err := config.WriteRemoteContent(rs, name, []byte(content)); err != nil {
 		t.Fatalf("write remote content: %v", err)
 	}
-	layers, warnings, err := config.RemoteLayers(map[string]config.RemoteRecord{
+	layers, warnings, err := config.RemoteLayers(rs, map[string]config.RemoteRecord{
 		name: {URL: "https://example.com/enver.yaml"},
 	})
 	if err != nil {
