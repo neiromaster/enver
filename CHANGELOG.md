@@ -23,6 +23,10 @@
     content and files marked `publish: true` allow at most one `/`.
 - **Changed:** an `extends` cycle error names the whole loop
   (`extends cycle: a -> b -> a`).
+- **Changed:** `enver edit` no longer saves a profile that both sets and
+  unsets a key. Adding or redefining a variable lifts the profile's own
+  `unset` of it, with a note; unsetting a variable the profile defines asks
+  whether to delete the variable or drop the new `unset`.
 - **Changed:** `add`, `edit` and `import` preview and mark a profile by the
   same rule: the copies of the profile in lower layers count as what your copy
   overrides. Editing your `./.enver.yaml` copy of a global profile now lists

@@ -242,9 +242,16 @@ func (s editState) markMap() map[string]bool {
 	return m
 }
 
+// canCommit reports whether the working copy is a profile a load accepts: it
+// holds something, and no key is both set and unset.
 func (s editState) canCommit() error {
 	if len(s.entries) == 0 && len(s.extends) == 0 && len(s.unset) == 0 {
 		return fmt.Errorf("a profile needs at least one env var, an extends, or an unset")
+	}
+	for _, e := range s.entries {
+		if envname.MatchesAny(s.unset, e.Key) {
+			return fmt.Errorf("profile %q both sets and unsets %q; keep one", s.name, e.Key)
+		}
 	}
 	return nil
 }
@@ -382,7 +389,7 @@ func (s *editState) addEntry(entry ui.EnvEntry, inherited []ui.EnvEntry) {
 	if !entry.Encrypted {
 		entry.Encrypted = s.carriedEncryption(entry.Key)
 	}
-	settleDefineFence(s, entry.Key)
+	liftDefineFence(s, entry.Key)
 	s.upsert(entry)
 }
 
@@ -530,9 +537,9 @@ func dropUnsetKey(unsets config.Unsets, key string) config.Unsets {
 // planUnsets computes the next unset list from confirmed picker values without
 // touching state: fences surviving this pass keep their file order, newly
 // picked keys append in pick order with envname.Equal-aware dedupe. Additions
-// whose key is also an own env entry here are reported as conflicts — the
-// same-layer pair validate warns about; the caller decides whether to keep or
-// strip them.
+// whose key is also an own env entry here are reported as conflicts — one copy
+// cannot both set and unset a key, so the caller drops either the definitions
+// or the additions.
 func planUnsets(cur config.Unsets, picked []string, own func(string) bool) (config.Unsets, []string) {
 	var next config.Unsets
 	for _, k := range cur {
@@ -555,8 +562,9 @@ func planUnsets(cur config.Unsets, picked []string, own func(string) bool) (conf
 
 // manageUnsets runs the unsets picker loop: an abort with pending toggles
 // reopens the session instead of losing it silently, a full wipe confirms,
-// and declining a same-layer conflict strips only the disputed additions —
-// the rest of the batch survives.
+// and an unset of a key the copy defines asks which one goes: confirming drops
+// the definitions, declining strips only the disputed additions — the rest of
+// the batch survives.
 func manageUnsets(s *editState, name string, inherited []ui.EnvEntry) {
 	seed := slices.Clone(s.unset)
 	for {
@@ -586,11 +594,13 @@ func manageUnsets(s *editState, name string, inherited []ui.EnvEntry) {
 		}
 		next, conflicts := planUnsets(s.unset, picked, s.definesKey)
 		if len(conflicts) > 0 {
-			q := fmt.Sprintf("Profile also defines %s — a same-layer define+unset pair enver validate warns about. Keep?",
+			q := fmt.Sprintf("Profile also defines %s, and a profile cannot both set and unset a key. Delete the variable to keep the unset?",
 				strings.Join(conflicts, ", "))
 			ans, cerr := ui.Confirm(q, false)
-			if cerr != nil || !ans {
-				for _, k := range conflicts {
+			for _, k := range conflicts {
+				if cerr == nil && ans {
+					s.deleteKey(k)
+				} else {
 					next = dropUnsetKey(next, k)
 				}
 			}
@@ -709,19 +719,16 @@ func resolvedComments(st stage, s editState) map[string]string {
 	return pr.Comments
 }
 
-// settleDefineFence resolves a same-layer define+unset pair created by adding,
-// renaming, or redefining onto a key that carries a declared fence: keeping is
-// offered, declining lifts every matching fence so the definition takes
-// effect. Mirrors the picker-side conflict guard.
-func settleDefineFence(s *editState, key string) {
+// liftDefineFence drops the copy's own unset of a key the session just added,
+// renamed or redefined: one copy cannot both set and unset a key, and the
+// definition is what the user just asked for. The note says so, since the
+// unset was a decision the user once made.
+func liftDefineFence(s *editState, key string) {
 	if !envname.MatchesAny(s.unset, key) {
 		return
 	}
-	q := fmt.Sprintf("Profile declares unset %s while defining it — a same-layer define+unset pair enver validate warns about. Keep the fence?", key)
-	ans, err := ui.Confirm(q, false)
-	if err != nil || !ans {
-		s.unset = dropUnsetKey(s.unset, key)
-	}
+	s.unset = dropUnsetKey(s.unset, key)
+	fmt.Printf("  unset %s lifted: a profile cannot both set and unset a key\n", key)
 }
 
 // deleteVarOptions builds the delete picker: every own entry, with fences
@@ -1014,7 +1021,7 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 			if edited.Key != key {
 				s.deleteKey(key)
 			}
-			settleDefineFence(&s, edited.Key)
+			liftDefineFence(&s, edited.Key)
 			s.upsert(edited)
 		case "inherited":
 			// The seed of a degraded row holds no value, so editCardBlocked has
@@ -1030,7 +1037,7 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 			if edited.Key = strings.TrimSpace(edited.Key); edited.Key == "" {
 				continue
 			}
-			settleDefineFence(&s, edited.Key)
+			liftDefineFence(&s, edited.Key)
 			s.upsert(edited)
 		}
 	}
@@ -1083,8 +1090,8 @@ func commitEdit(path string, st stage, s editState, wasDefault bool, crypter *va
 	return config.WriteProfile(path, s.name, p, s.isDefault, !s.isDefault && wasDefault)
 }
 
-// commitValidate checks that the working copy can be committed: the non-empty
-// invariant, and (when extends is set) that it would not form a cycle. It does
+// commitValidate checks that the working copy can be committed: canCommit, and
+// (when extends is set) that it would not form a cycle. It does
 // not touch the filesystem.
 func commitValidate(st stage, s editState) error {
 	if err := s.canCommit(); err != nil {
