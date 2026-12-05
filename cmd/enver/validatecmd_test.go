@@ -185,6 +185,7 @@ func TestValidateMergedStrictFailsOnWarning(t *testing.T) {
 	if err := os.WriteFile(store.LocalPath(), []byte("profiles:\n  e:\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	allowIfLocal(t, store.LocalPath())
 	en.validateStrict = true
 	t.Cleanup(func() { en.validateStrict = false })
 

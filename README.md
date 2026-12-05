@@ -153,7 +153,8 @@ store, inherits like code, and hands the result to a single child process.
 ## How it works
 
 1. Load every pulled remote's stored content, overlay the global config, then
-   the local `./.enver.yaml`.
+   the local `./.enver.yaml` — once you have trusted it with `enver allow`
+   ([`config.md`](docs/config.md#trusting-enveryaml)).
 2. Resolve the selected profiles — one, or several composed left to right —
    walking `extends` with cycle detection: root first, child overrides parent.
 3. For `enver x`: child env = current environment ⊕ the composed profile env,

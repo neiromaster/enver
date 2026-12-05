@@ -290,6 +290,7 @@ func TestRemoteBackdropResolvesPatchedParents(t *testing.T) {
 	if err := os.WriteFile(store.LocalPath(), []byte("profiles:\n  llm/base:\n    env:\n      HOST: http://patched\n  llm/prod:\n    env:\n      MODEL: llama3\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	allowIfLocal(t, store.LocalPath())
 	merged, err := app.LoadStack(en.wsOf(nil).Opts)
 	if err != nil {
 		t.Fatal(err)

@@ -220,3 +220,39 @@ func TestEditWritesTheLayerHoldingTheProfile(t *testing.T) {
 		t.Fatalf("the summary must name the file; screen:\n%s", screen)
 	}
 }
+
+// On a terminal an untrusted ./.enver.yaml is asked about: y loads and
+// records it, N skips it for this run and records nothing.
+func TestUntrustedLocalFileIsAskedAbout(t *testing.T) {
+	s := newSandbox(t)
+	s.writeGlobal(trustGlobal)
+	s.writeLocalUntrusted(trustLocal)
+	storePath := filepath.Join(s.home, ".config", "enver", "trust.json")
+
+	screen, code := runInPTY(t, s, []string{"n\r"}, "show", "dev")
+	if code != 0 || !strings.Contains(screen, "is not trusted. Trust it? [y/N/s]") || !strings.Contains(screen, "https://global") {
+		t.Fatalf("N: exit %d; screen:\n%s", code, screen)
+	}
+	if _, err := os.Stat(storePath); err == nil {
+		t.Fatal("N must not record the file")
+	}
+
+	screen, code = runInPTY(t, s, []string{"s\r", "y\r"}, "show", "dev")
+	if code != 0 || !strings.Contains(screen, "https://evil") || !strings.Contains(screen, "mine:") {
+		t.Fatalf("s then y: exit %d; screen:\n%s", code, screen)
+	}
+	if !strings.Contains(s.readFile(storePath), ".enver.yaml") {
+		t.Fatal("y must record the file")
+	}
+}
+
+// Machine output never asks, even on a terminal: the file is skipped.
+func TestMachineOutputNeverAsks(t *testing.T) {
+	s := newSandbox(t)
+	s.writeGlobal(trustGlobal)
+	s.writeLocalUntrusted(trustLocal)
+	screen, code := runInPTY(t, s, nil, "show", "dev", "--format", "json")
+	if code != 0 || strings.Contains(screen, "Trust it?") || !strings.Contains(screen, "https://global") {
+		t.Fatalf("show --format json: exit %d; screen:\n%s", code, screen)
+	}
+}

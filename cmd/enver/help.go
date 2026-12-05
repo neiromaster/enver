@@ -90,6 +90,18 @@ var commandHelp = map[string]helpEntry{
 		"enver publish --file team.yaml --set",
 		"enver publish --file team.yaml --clear",
 	}},
+	"allow": {"profiles", []string{
+		"enver allow                           # trust ./.enver.yaml as it is now",
+		"enver allow ../other/.enver.yaml",
+	}},
+	"deny": {"profiles", []string{
+		"enver deny                            # skip ./.enver.yaml until allowed again",
+		"enver deny ../other/.enver.yaml",
+	}},
+	"trust": {"profiles", []string{
+		"enver trust list",
+		"enver trust list --prune",
+	}},
 	"seal": {"remotes", []string{
 		"enver seal --file team.yaml -o sealed.yaml",
 		"enver seal --file team.yaml -o sealed.yaml --force",

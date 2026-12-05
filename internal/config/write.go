@@ -38,7 +38,7 @@ func saveRoot(path string, root *yaml.Node) error {
 	if err != nil {
 		return err
 	}
-	return store.Write(path, out, store.Config)
+	return writeConfigFile(path, out, store.Config)
 }
 
 // WriteProfile replaces a profile's own env wholesale (keys absent from p.Env are

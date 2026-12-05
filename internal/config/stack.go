@@ -21,6 +21,22 @@ type StackView struct {
 	Stack    resolve.Stack
 	Store    store.Remotes
 	Warnings []string
+	// TrustNotice is the line to print when the local file was skipped as
+	// untrusted without a question; "" otherwise.
+	TrustNotice string
+	// Ignored holds the local file a load skipped as untrusted, decoded, so
+	// a profile only it defines can point at enver allow.
+	Ignored []resolve.Layer
+}
+
+// LoadOptions selects the documents of a view; see LoadStack. Ask, when set,
+// is asked about an untrusted local file instead of skipping it — only a
+// terminal session that may prompt sets it.
+type LoadOptions struct {
+	GlobalOverride string
+	UseLocal       bool
+	FilePath       string
+	Ask            TrustAsk
 }
 
 // LoadStack reads the documents of the view: the global config and the local
@@ -29,8 +45,19 @@ type StackView struct {
 // declare. Each remote record contributes its content and, recursively, the
 // children that content declares, parent first and siblings in sorted order,
 // each projected into its namespace. The advisories are the merged load's.
+//
+// The local file loads only while it is trusted (see TrustAsk); otherwise it
+// is skipped, and TrustNotice says so.
 func LoadStack(globalOverride string, useLocal bool, filePath string) (StackView, error) {
-	var user []resolve.Layer
+	return LoadStackWith(LoadOptions{GlobalOverride: globalOverride, UseLocal: useLocal, FilePath: filePath})
+}
+
+// LoadStackWith is LoadStack with the options in one place, and the question
+// about an untrusted local file.
+func LoadStackWith(o LoadOptions) (StackView, error) {
+	globalOverride, useLocal, filePath := o.GlobalOverride, o.UseLocal, o.FilePath
+	var user, ignored []resolve.Layer
+	var notice string
 	var rs store.Remotes
 	if filePath != "" {
 		l, err := readLayer(resolve.File, filePath)
@@ -47,11 +74,28 @@ func LoadStack(globalOverride string, useLocal bool, filePath string) (StackView
 		user = []resolve.Layer{l}
 		if useLocal {
 			for _, p := range findLocal() {
-				l, err := readLayer(resolve.Local, p)
+				data, err := os.ReadFile(p)
+				if err != nil {
+					return StackView{}, fmt.Errorf("read %s: %w", p, err)
+				}
+				ok, why, err := trustLocal(p, data, o.Ask)
 				if err != nil {
 					return StackView{}, err
 				}
-				user = append(user, l)
+				if !ok {
+					// Skipped content is never an error: a file nobody
+					// allowed must not break the command either.
+					if doc, err := model.Decode(data, p); err == nil {
+						ignored = append(ignored, resolve.Layer{Kind: resolve.Local, Doc: doc, Path: p})
+					}
+					notice = why
+					continue
+				}
+				doc, err := model.Decode(data, p)
+				if err != nil {
+					return StackView{}, err
+				}
+				user = append(user, resolve.Layer{Kind: resolve.Local, Doc: doc, Path: p})
 			}
 		}
 		rs = store.DefaultRemotes()
@@ -68,7 +112,7 @@ func LoadStack(globalOverride string, useLocal bool, filePath string) (StackView
 	}
 	stack = append(stack, user...)
 	warnings := slices.Concat(skipped, orphanWarnings(rs, records), remoteWarnings(rs, records))
-	return StackView{Stack: stack, Store: rs, Warnings: warnings}, nil
+	return StackView{Stack: stack, Store: rs, Warnings: warnings, TrustNotice: notice, Ignored: ignored}, nil
 }
 
 // composeRemotes returns the stored content of every record that has some,
@@ -307,7 +351,13 @@ func (v StackView) notFound(name string) error {
 	for _, n := range v.ProfileNames() {
 		view.Profiles[n] = Profile{}
 	}
-	return view.profileNotFound(name)
+	err := view.profileNotFound(name)
+	for _, l := range v.Ignored {
+		if _, ok := l.Doc.Profiles[model.ProfileName(name)]; ok {
+			return fmt.Errorf("%w; ./%s defines it but is not trusted (%s)", err, store.LocalFilename, trustHint)
+		}
+	}
+	return err
 }
 
 // layerLabel names a source's layer the way provenance has always read.

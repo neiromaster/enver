@@ -93,6 +93,15 @@ type cli struct {
 	validateStrict bool
 	validateCmd    *cobra.Command
 	xCmd           *cobra.Command
+	allowCmd       *cobra.Command
+	denyCmd        *cobra.Command
+	trustCmd       *cobra.Command
+	trustPrune     bool
+	// trustAskable reports whether the untrusted-file question can be asked;
+	// trustIn and trustOut are where it is read and shown. Tests replace them.
+	trustAskable func() bool
+	trustIn      io.Reader
+	trustOut     io.Writer
 }
 
 // newCLI builds the command tree with its defaults and flags.
@@ -137,6 +146,12 @@ func newCLI() *cli {
 	en.updateSystem = update.DefaultSystem
 	en.validateCmd = en.newValidateCmd()
 	en.xCmd = en.newXCmd()
+	en.allowCmd = en.newAllowCmd()
+	en.denyCmd = en.newDenyCmd()
+	en.trustCmd = en.newTrustCmd()
+	en.trustAskable = trustTerminal
+	en.trustIn = os.Stdin
+	en.trustOut = os.Stderr
 	en.initCompletioninstall()
 	en.initCryptcmd()
 	en.initDefaultcmd()

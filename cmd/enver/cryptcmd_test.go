@@ -112,6 +112,7 @@ func TestKeygenRandomIgnoresBrokenConfigs(t *testing.T) {
 	if err := os.WriteFile(store.LocalPath(), []byte("[1, 2"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	allowIfLocal(t, store.LocalPath())
 
 	if err := en.keygenCmd.RunE(en.keygenCmd, nil); err != nil {
 		t.Fatalf("keygen --random must not read configs when nothing can be stranded: %v", err)

@@ -222,6 +222,7 @@ func TestLoadMergedLayering(t *testing.T) {
 		t.Fatal(err)
 	}
 	mkFile("proj/.enver.yaml", "profiles:\n  p:\n    env:\n      K: local\n")
+	allowLocal(t, filepath.Join(home, "proj", ".enver.yaml"))
 	restore := chdir(t, proj)
 	defer restore()
 
@@ -452,6 +453,7 @@ func TestResolveCommentsMergedLocalWins(t *testing.T) {
 
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
+	allowLocal(t, filepath.Join(home, "proj", ".enver.yaml"))
 	restore := chdir(t, proj)
 	defer restore()
 
@@ -1403,6 +1405,7 @@ func useRemoteFixture(t *testing.T, global, local string, content map[string]str
 	if local != "" {
 		proj := t.TempDir()
 		write(filepath.Join(proj, store.LocalFilename), local)
+		allowLocal(t, filepath.Join(proj, store.LocalFilename))
 		t.Cleanup(chdir(t, proj))
 	}
 	return func(useLocal bool) StackView {
