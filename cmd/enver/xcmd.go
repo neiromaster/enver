@@ -13,7 +13,8 @@ var xCmd = &cobra.Command{
 	SilenceErrors:     true,
 	ValidArgsFunction: completeProfile,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		opts := appOpts()
+		ws := wsOf(cmd)
+		opts := ws.Opts
 		opts.Name = "enver x"
 		return app.Run(args, cmd.ArgsLenAtDash(), opts)
 	},

@@ -45,15 +45,16 @@ layers.
 | `internal/config` | mixed | Model, loading, layer merge, and the remotes store; being split into core and adapters |
 | `internal/remote` | mixed | Fetching plus remote rules |
 | `internal/app` | use cases | |
+| `internal/workspace` | use cases | The session one invocation runs in: root flags resolved into the files to read and write |
 | `cmd/enver` | shell | Still carries some domain logic |
 | `internal/ui` | shell | |
 | `internal/version` | — | Build metadata |
 
 ## Dependency rules
 
-These are the target rules. `golangci-lint` already enforces the core and
-adapter rows with `depguard` (`.golangci.yaml`) for the packages in those
-layers above; the other rows follow as packages move into place.
+These are the target rules. `golangci-lint` already enforces the core,
+adapter and use-case rows with `depguard` (`.golangci.yaml`) for the packages
+in those layers above; the other rows follow as packages move into place.
 
 | Package | May not import |
 |---|---|

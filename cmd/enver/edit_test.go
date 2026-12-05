@@ -1150,7 +1150,7 @@ func TestEditOverrideResealsInheritedCiphertext(t *testing.T) {
 	}
 
 	s := plainState(t, "llm/local", prof, prof.Comments, isDefault)
-	onDemand := newEditCrypter(path)
+	onDemand := newEditCrypter(wsOf(nil), path)
 	if c, cerr := onDemand.own(prof); c != nil || cerr != nil {
 		t.Fatalf("fixture premise broken: the profile's own env holds no sealed value, got (%v, %v)", c, cerr)
 	}
@@ -1585,7 +1585,7 @@ func TestSecretsEncryptRunsAfterCommit(t *testing.T) {
 		t.Fatalf("the staged mark did not reach the file:\n%s", raw)
 	}
 
-	if err := encryptMarked(path, "p"); err != nil {
+	if err := encryptMarked(wsOf(nil), path, "p"); err != nil {
 		t.Fatalf("encrypt step: %v", err)
 	}
 	got, _, _, err := config.ReadProfile(path, "p")
@@ -1633,7 +1633,7 @@ func TestSecretsEncryptWithoutKeyKeepsMarks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := encryptMarked(path, "p"); err != nil {
+	if err := encryptMarked(wsOf(nil), path, "p"); err != nil {
 		t.Fatalf("a missing key must not fail the encrypt step: %v", err)
 	}
 	got, _, _, err := config.ReadProfile(path, "p")
@@ -1672,7 +1672,7 @@ func TestSecretsEncryptCancelledPassphraseKeepsMarks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := encryptMarked(path, "p"); err != nil {
+	if err := encryptMarked(wsOf(nil), path, "p"); err != nil {
 		t.Fatalf("a declined passphrase must not fail the encrypt step: %v", err)
 	}
 	got, _, _, err := config.ReadProfile(path, "p")
@@ -1703,7 +1703,7 @@ func TestSecretsEncryptWithEnvKeyKeepsMarks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := encryptMarked(path, "p"); err != nil {
+	if err := encryptMarked(wsOf(nil), path, "p"); err != nil {
 		t.Fatalf("an ENVER_KEY run must not fail the encrypt step: %v", err)
 	}
 	got, _, _, err := config.ReadProfile(path, "p")
@@ -1885,7 +1885,7 @@ func TestEditCannotReencryptWithEnvKey(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("ReadProfile: ok=%v err=%v", ok, err)
 	}
-	c, err := crypterFor(path)
+	c, err := crypterFor(wsOf(nil), path)
 	if err != nil {
 		t.Fatalf("crypterFor: %v", err)
 	}
@@ -1939,7 +1939,7 @@ func TestEditCrypterNeedsNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	onDemand := newEditCrypter(path)
+	onDemand := newEditCrypter(wsOf(nil), path)
 	c, err := onDemand.own(config.Profile{Env: map[string]string{"PLAIN": "1"}})
 	if c != nil || err != nil {
 		t.Fatalf("a profile with no encrypted value = (%v, %v), want no key and no error", c, err)

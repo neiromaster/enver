@@ -39,7 +39,7 @@ func TestDoListVarsColumn(t *testing.T) {
 	withGlobalConfig(t, path)
 
 	var out bytes.Buffer
-	if err := doList(&out); err != nil {
+	if err := doList(wsOf(nil), &out); err != nil {
 		t.Fatalf("doList: %v", err)
 	}
 
@@ -96,7 +96,7 @@ func TestDoListVarsColumnExcludesUnsetFenced(t *testing.T) {
 	withGlobalConfig(t, writeFencedConfig(t))
 
 	var out bytes.Buffer
-	if err := doList(&out); err != nil {
+	if err := doList(wsOf(nil), &out); err != nil {
 		t.Fatalf("doList: %v", err)
 	}
 
@@ -131,7 +131,7 @@ func TestListEmptyTextHintsCreation(t *testing.T) {
 	withGlobalConfig(t, path)
 
 	var out bytes.Buffer
-	if err := doList(&out); err != nil {
+	if err := doList(wsOf(nil), &out); err != nil {
 		t.Fatalf("doList: %v", err)
 	}
 	got := out.String()
@@ -149,7 +149,7 @@ func TestDoListJSONUnsetFencedCounts(t *testing.T) {
 	withGlobalConfig(t, writeFencedConfig(t))
 
 	var out bytes.Buffer
-	if err := doListJSON(&out); err != nil {
+	if err := doListJSON(wsOf(nil), &out); err != nil {
 		t.Fatalf("doListJSON: %v", err)
 	}
 	var got listJSON
@@ -182,7 +182,7 @@ func TestDoListAlignsLongProfileNames(t *testing.T) {
 	withGlobalConfig(t, path)
 
 	var out bytes.Buffer
-	if err := doList(&out); err != nil {
+	if err := doList(wsOf(nil), &out); err != nil {
 		t.Fatalf("doList: %v", err)
 	}
 
@@ -233,7 +233,7 @@ func TestDoListJSON(t *testing.T) {
 	withGlobalConfig(t, path)
 
 	var out bytes.Buffer
-	if err := doListJSON(&out); err != nil {
+	if err := doListJSON(wsOf(nil), &out); err != nil {
 		t.Fatalf("doListJSON: %v", err)
 	}
 	var got listJSON
@@ -274,7 +274,7 @@ func TestDoListJSONBrokenResolve(t *testing.T) {
 	withGlobalConfig(t, path)
 
 	var out bytes.Buffer
-	if err := doListJSON(&out); err == nil {
+	if err := doListJSON(wsOf(nil), &out); err == nil {
 		t.Fatalf("doListJSON must fail on an unresolvable extends chain, got:\n%s", out.String())
 	}
 }
@@ -370,7 +370,7 @@ func TestDoListVarsCountClosestWins(t *testing.T) {
 	withGlobalConfig(t, path)
 
 	var out bytes.Buffer
-	if err := doList(&out); err != nil {
+	if err := doList(wsOf(nil), &out); err != nil {
 		t.Fatal(err)
 	}
 	for _, line := range strings.Split(out.String(), "\n") {
@@ -381,7 +381,7 @@ func TestDoListVarsCountClosestWins(t *testing.T) {
 	}
 
 	var jout bytes.Buffer
-	if err := doListJSON(&jout); err != nil {
+	if err := doListJSON(wsOf(nil), &jout); err != nil {
 		t.Fatal(err)
 	}
 	var got listJSON

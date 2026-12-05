@@ -6,6 +6,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/workspace"
 )
 
 // encryptHint returns the one-line lead to encrypting the marked values the
@@ -48,13 +49,13 @@ func encryptHint(marked, encrypted map[string]bool, sources map[string]config.So
 
 // keyAvailable reports whether a key resolves for the current flags, without
 // prompting.
-func keyAvailable() bool {
-	return app.KeyAvailable(appOpts())
+func keyAvailable(ws *workspace.Workspace) bool {
+	return app.KeyAvailable(ws.Opts)
 }
 
 // markedPlaintextHint is encryptHint for a whole merged config: every marked
 // plaintext value of every profile, attributed to the file that holds it.
-func markedPlaintextHint(cfg config.Config) string {
+func markedPlaintextHint(ws *workspace.Workspace, cfg config.Config) string {
 	marked := map[string]bool{}
 	sources := map[string]config.Source{}
 	for _, v := range config.MarkedPlaintext(cfg) {
@@ -62,5 +63,5 @@ func markedPlaintextHint(cfg config.Config) string {
 		marked[id] = true
 		sources[id] = config.Source{Profile: v.Profile, Layer: v.Layer}
 	}
-	return encryptHint(marked, nil, sources, keyAvailable())
+	return encryptHint(marked, nil, sources, keyAvailable(ws))
 }

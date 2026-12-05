@@ -157,9 +157,9 @@ func TestApplyFileRefusesDirectoryAndDotEnver(t *testing.T) {
 
 func TestAppOptsUnderFile(t *testing.T) {
 	resetFile(t, "x.yaml")
-	o := appOpts()
+	o := wsOf(nil).Opts
 	if o.FilePath != "x.yaml" || o.ConfigPath != "" || o.NoLocal {
-		t.Fatalf("appOpts() = %+v", o)
+		t.Fatalf("wsOf(nil).Opts = %+v", o)
 	}
 }
 
@@ -168,11 +168,11 @@ func TestWriteTargetAndAddCommandLineUnderFile(t *testing.T) {
 	if err := applyGlobalFlags(); err != nil {
 		t.Fatal(err)
 	}
-	if got := writeTarget(); got != "x.yaml" {
-		t.Fatalf("writeTarget() = %q", got)
+	if got := wsOf(nil).WriteTarget(); got != "x.yaml" {
+		t.Fatalf("wsOf(nil).WriteTarget() = %q", got)
 	}
-	if got := addCommandLine("p"); got != "enver add --file x.yaml p" {
-		t.Fatalf("addCommandLine() = %q", got)
+	if got := addCommandLine(wsOf(nil), "p"); got != "enver add --file x.yaml p" {
+		t.Fatalf("addCommandLine(wsOf(nil)) = %q", got)
 	}
 }
 
@@ -181,24 +181,24 @@ func TestAddCommandLineCarriesRelocationFlags(t *testing.T) {
 	t.Cleanup(func() { globalFlags = old; config.HintFlags = "" })
 	globalFlags = globalOptions{chdir: "sub", configPath: "c.yaml", global: true}
 	config.HintFlags = hintFlags()
-	if got := addCommandLine("p"); got != "enver add --chdir sub --config c.yaml -g p" {
-		t.Fatalf("addCommandLine() = %q", got)
+	if got := addCommandLine(wsOf(nil), "p"); got != "enver add --chdir sub --config c.yaml -g p" {
+		t.Fatalf("addCommandLine(wsOf(nil)) = %q", got)
 	}
 	globalFlags = globalOptions{global: true}
 	config.HintFlags = hintFlags()
-	if got := addCommandLine("p"); got != "enver add -g p" {
-		t.Fatalf("addCommandLine() without relocation flags = %q", got)
+	if got := addCommandLine(wsOf(nil), "p"); got != "enver add -g p" {
+		t.Fatalf("addCommandLine(wsOf(nil)) without relocation flags = %q", got)
 	}
 }
 
 func TestLayerLabelUnderFile(t *testing.T) {
 	resetFile(t, "")
-	if layerLabel(config.LayerGlobal) != config.LayerGlobal {
+	if layerLabel(wsOf(nil), config.LayerGlobal) != config.LayerGlobal {
 		t.Fatal("without --file the label is unchanged")
 	}
 	globalFlags.file = "x.yaml"
-	if layerLabel(config.LayerGlobal) != config.LayerFile || layerLabel("remote:r") != "remote:r" {
-		t.Fatalf("layerLabel under --file = %q / %q", layerLabel(config.LayerGlobal), layerLabel("remote:r"))
+	if layerLabel(wsOf(nil), config.LayerGlobal) != config.LayerFile || layerLabel(wsOf(nil), "remote:r") != "remote:r" {
+		t.Fatalf("layerLabel under --file = %q / %q", layerLabel(wsOf(nil), config.LayerGlobal), layerLabel(wsOf(nil), "remote:r"))
 	}
 }
 
@@ -209,7 +209,7 @@ func TestScanCryptIncludesFile(t *testing.T) {
 	if err := os.WriteFile(globalFlags.file, []byte("profiles:\n  p:\n    env:\n      K: "+sealedValue(t, "v")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	scan, err := scanCryptForApp()
+	scan, err := scanCryptForApp(wsOf(nil))
 	if err != nil || scan.Salt == nil {
 		t.Fatalf("scan did not see the file's ciphertext: %+v, %v", scan, err)
 	}

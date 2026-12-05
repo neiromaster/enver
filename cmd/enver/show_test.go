@@ -27,7 +27,7 @@ func TestPrintEnvMasking(t *testing.T) {
 
 	// a bare name masks nothing: API_KEY prints in clear beside MODEL.
 	var unmarked bytes.Buffer
-	if err := printEnv(&unmarked, env, chain, nil, nil, envRender{}); err != nil {
+	if err := printEnv(wsOf(nil), &unmarked, env, chain, nil, nil, envRender{}); err != nil {
 		t.Fatalf("printEnv: %v", err)
 	}
 	if !strings.Contains(unmarked.String(), "API_KEY=sk-ant-secret-1234567890") {
@@ -40,7 +40,7 @@ func TestPrintEnvMasking(t *testing.T) {
 	// the same key marked masks, MODEL stays readable.
 	marked := map[string]bool{"API_KEY": true}
 	var masked bytes.Buffer
-	if err := printEnv(&masked, env, chain, nil, nil, envRender{marked: marked}); err != nil {
+	if err := printEnv(wsOf(nil), &masked, env, chain, nil, nil, envRender{marked: marked}); err != nil {
 		t.Fatalf("printEnv: %v", err)
 	}
 	if !strings.Contains(masked.String(), "len=24") {
@@ -62,7 +62,7 @@ func TestPrintEnvMarkedAnnotation(t *testing.T) {
 	marked := map[string]bool{"PROJECT_PATH": true}
 
 	var out bytes.Buffer
-	if err := printEnv(&out, env, chain, sources, nil, envRender{marked: marked}); err != nil {
+	if err := printEnv(wsOf(nil), &out, env, chain, sources, nil, envRender{marked: marked}); err != nil {
 		t.Fatalf("printEnv: %v", err)
 	}
 	s := out.String()
@@ -74,7 +74,7 @@ func TestPrintEnvMarkedAnnotation(t *testing.T) {
 	}
 
 	var enc bytes.Buffer
-	if err := printEnv(&enc, env, chain, sources, nil, envRender{marked: marked, encrypted: map[string]bool{"PROJECT_PATH": true}}); err != nil {
+	if err := printEnv(wsOf(nil), &enc, env, chain, sources, nil, envRender{marked: marked, encrypted: map[string]bool{"PROJECT_PATH": true}}); err != nil {
 		t.Fatalf("printEnv: %v", err)
 	}
 	es := enc.String()
@@ -88,7 +88,7 @@ func TestPrintEnvMarkedAnnotation(t *testing.T) {
 	// Without provenance the note rides the plain line, so the flag never
 	// depends on the per-key source being known.
 	var bare bytes.Buffer
-	if err := printEnv(&bare, env, chain, nil, nil, envRender{marked: marked}); err != nil {
+	if err := printEnv(wsOf(nil), &bare, env, chain, nil, nil, envRender{marked: marked}); err != nil {
 		t.Fatalf("printEnv: %v", err)
 	}
 	if bs := bare.String(); !strings.Contains(bs, "~ marked, not encrypted") {
@@ -289,7 +289,7 @@ func TestPrintEnvJSON(t *testing.T) {
 	chain := []string{"anth"}
 
 	var out bytes.Buffer
-	if err := printEnvJSON(&out, "anth", chain, env, nil, nil, nil); err != nil {
+	if err := printEnvJSON(wsOf(nil), &out, "anth", chain, env, nil, nil, nil); err != nil {
 		t.Fatalf("printEnvJSON: %v", err)
 	}
 	var got showJSON
@@ -327,7 +327,7 @@ func TestPrintEnvProvenance(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := printEnv(&out, env, chain, sources, nil, envRender{}); err != nil {
+	if err := printEnv(wsOf(nil), &out, env, chain, sources, nil, envRender{}); err != nil {
 		t.Fatalf("printEnv: %v", err)
 	}
 	s := out.String()
@@ -342,7 +342,7 @@ func TestPrintEnvProvenance(t *testing.T) {
 	}
 
 	var jout bytes.Buffer
-	if err := printEnvJSON(&jout, "dev", chain, env, sources, nil, nil); err != nil {
+	if err := printEnvJSON(wsOf(nil), &jout, "dev", chain, env, sources, nil, nil); err != nil {
 		t.Fatalf("printEnvJSON: %v", err)
 	}
 	var got showJSON
@@ -477,7 +477,7 @@ func TestPrintEnvUnsets(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := printEnv(&out, env, chain, sources, unsets, envRender{}); err != nil {
+	if err := printEnv(wsOf(nil), &out, env, chain, sources, unsets, envRender{}); err != nil {
 		t.Fatalf("printEnv: %v", err)
 	}
 	s := out.String()
@@ -492,7 +492,7 @@ func TestPrintEnvUnsets(t *testing.T) {
 	}
 
 	var jout bytes.Buffer
-	if err := printEnvJSON(&jout, "prod", chain, env, sources, unsets, nil); err != nil {
+	if err := printEnvJSON(wsOf(nil), &jout, "prod", chain, env, sources, unsets, nil); err != nil {
 		t.Fatalf("printEnvJSON: %v", err)
 	}
 	var got showJSON
@@ -512,7 +512,7 @@ func TestPrintEnvUnsets(t *testing.T) {
 // byte-identical output.
 func TestPrintEnvJSONOmitsEmptyUnsets(t *testing.T) {
 	var out bytes.Buffer
-	if err := printEnvJSON(&out, "p", []string{"p"}, map[string]string{"A": "1"}, nil, nil, nil); err != nil {
+	if err := printEnvJSON(wsOf(nil), &out, "p", []string{"p"}, map[string]string{"A": "1"}, nil, nil, nil); err != nil {
 		t.Fatalf("printEnvJSON: %v", err)
 	}
 	if strings.Contains(out.String(), "unsets") {
@@ -527,7 +527,7 @@ func TestPrintEnvLiveBeatsTombstone(t *testing.T) {
 	env := map[string]string{"SECRET": "real-value"}
 	unsets := map[string]config.Source{"SECRET": {Profile: "prod", Layer: "global"}}
 	var out bytes.Buffer
-	if err := printEnv(&out, env, []string{"p"}, nil, unsets, envRender{unmasked: true}); err != nil {
+	if err := printEnv(wsOf(nil), &out, env, []string{"p"}, nil, unsets, envRender{unmasked: true}); err != nil {
 		t.Fatalf("printEnv: %v", err)
 	}
 	s := out.String()
@@ -561,7 +561,7 @@ func TestPrintEnvColor(t *testing.T) {
 	unsets := map[string]config.Source{"LEGACY_URL": {Profile: "anth", Layer: "local"}}
 
 	var out bytes.Buffer
-	if err := printEnv(&out, env, chain, sources, unsets, envRender{
+	if err := printEnv(wsOf(nil), &out, env, chain, sources, unsets, envRender{
 		unmasked: true,
 		color:    true,
 		marked:   map[string]bool{"PROJECT_PATH": true},

@@ -19,7 +19,8 @@ var removeCmd = &cobra.Command{
 	SilenceErrors:     true,
 	ValidArgsFunction: completeProfileInTarget,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		path, targetCfg, err := loadTarget()
+		ws := wsOf(cmd)
+		path, targetCfg, err := loadTarget(ws)
 		if err != nil {
 			return err
 		}
@@ -37,10 +38,10 @@ var removeCmd = &cobra.Command{
 			}
 			name = picked
 		}
-		if err := requireTargetProfile(targetCfg, path, name, "remove"); err != nil {
+		if err := requireTargetProfile(ws, targetCfg, path, name, "remove"); err != nil {
 			return err
 		}
-		merged, err := app.Load(appOpts())
+		merged, err := app.Load(ws.Opts)
 		if err != nil {
 			return err
 		}

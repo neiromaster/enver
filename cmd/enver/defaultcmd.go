@@ -18,11 +18,12 @@ var defaultCmd = &cobra.Command{
 	SilenceErrors:     true,
 	ValidArgsFunction: completeProfileInTarget,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		ws := wsOf(cmd)
 		if defaultClear && len(args) > 0 {
 			return fmt.Errorf("--clear takes no profile, got %q", args[0])
 		}
 		if defaultClear {
-			path := writeTarget()
+			path := ws.WriteTarget()
 			targetCfg, err := config.LoadFile(path)
 			if err != nil {
 				return err
@@ -31,8 +32,8 @@ var defaultCmd = &cobra.Command{
 				// Reads print the merged default, so a default the other layer
 				// holds is the one the user saw; the clear cannot reach it from
 				// here, and the note names the command that can.
-				if merged, err := app.Load(appOpts()); err == nil && merged.Default != "" {
-					if globalFlags.global {
+				if merged, err := app.Load(ws.Opts); err == nil && merged.Default != "" {
+					if ws.Global {
 						fmt.Printf("(the default profile %q is set in the local .enver.yaml, not in the global config — run `%s` without --global)\n", merged.Default, config.HintCommand("default", "--clear"))
 						return nil
 					}
@@ -48,7 +49,7 @@ var defaultCmd = &cobra.Command{
 			fmt.Println("✓ cleared default profile")
 			return nil
 		}
-		cfg, err := app.Load(appOpts())
+		cfg, err := app.Load(ws.Opts)
 		if err != nil {
 			return err
 		}
@@ -66,11 +67,11 @@ var defaultCmd = &cobra.Command{
 		if err := validateProfileName(name); err != nil {
 			return err
 		}
-		path, targetCfg, err := loadTarget()
+		path, targetCfg, err := loadTarget(ws)
 		if err != nil {
 			return err
 		}
-		if err := requireTargetProfile(targetCfg, path, name, "default"); err != nil {
+		if err := requireTargetProfile(ws, targetCfg, path, name, "default"); err != nil {
 			return err
 		}
 		if err := config.SetDefault(path, name); err != nil {

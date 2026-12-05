@@ -100,7 +100,7 @@ func TestLoadWarningsReachEveryLoadPath(t *testing.T) {
 	t.Run("app.Load", func(t *testing.T) {
 		divergentConfig(t)
 		warnings := captureLoadWarnings(t)
-		cfg, err := app.Load(appOpts())
+		cfg, err := app.Load(wsOf(nil).Opts)
 		if err != nil {
 			t.Fatalf("Load: %v", err)
 		}
@@ -115,7 +115,7 @@ func TestLoadWarningsReachEveryLoadPath(t *testing.T) {
 	t.Run("app.ResolveDefault before the exec path", func(t *testing.T) {
 		divergentConfig(t)
 		warnings := captureLoadWarnings(t)
-		if _, _, err := app.ResolveProfiles(appOpts(), []string{"dev"}); err != nil {
+		if _, _, err := app.ResolveProfiles(wsOf(nil).Opts, []string{"dev"}); err != nil {
 			t.Fatalf("ResolveDefault: %v", err)
 		}
 		if !strings.Contains(warnings.String(), `remote "llm"`) {

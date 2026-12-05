@@ -325,7 +325,7 @@ func TestBuildSummaryMarksWhatTheWriteKeeps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := buildSummary(entries, map[string]string{}, nil, addMarks(globalUnder(noOther), stored, "work", nil, entries))
+	sum := buildSummary(entries, map[string]string{}, nil, addMarks(wsOf(nil), globalUnder(noOther), stored, "work", nil, entries))
 	if len(sum) != 1 || sum[0].Key != "~"+key {
 		t.Fatalf("a stored mark must survive a plain retype in the preview: %+v", sum)
 	}
@@ -333,7 +333,7 @@ func TestBuildSummaryMarksWhatTheWriteKeeps(t *testing.T) {
 		t.Fatalf("the stored mark must mask the preview value: %+v", sum[0])
 	}
 
-	if err := commitAdd(path, "work", nil, entries, globalUnder(noOther), stored, false); err != nil {
+	if err := commitAdd(wsOf(nil), path, "work", nil, entries, globalUnder(noOther), stored, false); err != nil {
 		t.Fatalf("commitAdd: %v", err)
 	}
 	got, err := config.LoadFile(path)
@@ -354,7 +354,7 @@ func TestBuildSummaryMarksWhatTheWriteKeeps(t *testing.T) {
 		"work": {Extends: config.Extends{"base"}, Env: map[string]string{key: "old"}},
 	}}
 	sum = buildSummary(entries, map[string]string{key: "parent"}, map[string]bool{key: true},
-		addMarks(globalUnder(other), own, "work", config.Extends{"base"}, entries))
+		addMarks(wsOf(nil), globalUnder(other), own, "work", config.Extends{"base"}, entries))
 	if len(sum) != 1 || sum[0].Key != key {
 		t.Fatalf("an own entry outranks the inherited mark, so the preview must stay bare: %+v", sum)
 	}
@@ -402,14 +402,14 @@ func TestAddMarksInheritAcrossLayers(t *testing.T) {
 	}}
 	entries := []ui.EnvEntry{{Key: "GH_TOKEN", Value: "typed"}, {Key: "PLAIN", Value: "p"}}
 
-	marks := addMarks(globalUnder(other), config.Config{}, "work", config.Extends{"base"}, entries)
+	marks := addMarks(wsOf(nil), globalUnder(other), config.Config{}, "work", config.Extends{"base"}, entries)
 	if !marks["GH_TOKEN"] || marks["PLAIN"] {
 		t.Fatalf("marks = %#v, want GH_TOKEN marked and PLAIN not", marks)
 	}
 	own := config.Config{Profiles: map[string]config.Profile{
 		"work": {Env: map[string]string{"GH_TOKEN": "old"}},
 	}}
-	if marks := addMarks(globalUnder(other), own, "work", config.Extends{"base"}, entries); marks["GH_TOKEN"] {
+	if marks := addMarks(wsOf(nil), globalUnder(other), own, "work", config.Extends{"base"}, entries); marks["GH_TOKEN"] {
 		t.Fatalf("the target's own unmarked entry must win: %#v", marks)
 	}
 }
@@ -423,7 +423,7 @@ func TestCommitAddWritesInheritedMark(t *testing.T) {
 		"base": {Env: map[string]string{"GH_TOKEN": "parent"}, Marked: map[string]bool{"GH_TOKEN": true}},
 	}}
 	entries := []ui.EnvEntry{{Key: "GH_TOKEN", Value: "typed"}, {Key: "PLAIN", Value: "p"}}
-	if err := commitAdd(path, "work", config.Extends{"base"}, entries, globalUnder(other), config.Config{}, false); err != nil {
+	if err := commitAdd(wsOf(nil), path, "work", config.Extends{"base"}, entries, globalUnder(other), config.Config{}, false); err != nil {
 		t.Fatalf("commitAdd: %v", err)
 	}
 	got, err := config.LoadFile(path)
@@ -459,7 +459,7 @@ func TestCommitAddMergesTypedMarks(t *testing.T) {
 		{Key: "PROJECT_PATH", Value: "/tmp", Secret: true},
 		{Key: "~SECOND", Value: "s"},
 	}
-	if err := commitAdd(path, "work", config.Extends{"base"}, entries, globalUnder(other), config.Config{}, false); err != nil {
+	if err := commitAdd(wsOf(nil), path, "work", config.Extends{"base"}, entries, globalUnder(other), config.Config{}, false); err != nil {
 		t.Fatalf("commitAdd: %v", err)
 	}
 	got, err := config.LoadFile(path)
@@ -511,7 +511,7 @@ func TestAddRefusesToClobberCiphertextWithoutKey(t *testing.T) {
 	store.KeyPath = func() string { return filepath.Join(dir, "absent") }
 	t.Cleanup(func() { store.KeyPath = savedKeyFile })
 
-	if err := ciphertextClobberError(path, "work", entries); err != nil {
+	if err := ciphertextClobberError(wsOf(nil), path, "work", entries); err != nil {
 		t.Fatalf("a profile holding no ciphertext has nothing to clobber: %v", err)
 	}
 	// The file gains the sealed value after the command loaded it: the gate
@@ -519,19 +519,19 @@ func TestAddRefusesToClobberCiphertextWithoutKey(t *testing.T) {
 	if err := config.UpsertProfile(path, "work", config.Profile{Env: map[string]string{"TOKEN": sealed}}, false, false); err != nil {
 		t.Fatal(err)
 	}
-	err = ciphertextClobberError(path, "work", entries)
+	err = ciphertextClobberError(wsOf(nil), path, "work", entries)
 	const want = "refusing to overwrite the encrypted value of TOKEN: no key is available (`enver decrypt`, or set --key/ENVER_KEY)"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error = %v, want %q", err, want)
 	}
 
 	globalFlags.keyPath = kpath
-	if err := ciphertextClobberError(path, "work", entries); err != nil {
+	if err := ciphertextClobberError(wsOf(nil), path, "work", entries); err != nil {
 		t.Fatalf("with a key available the typed overwrite proceeds: %v", err)
 	}
 
 	globalFlags.keyPath = ""
-	if err := ciphertextClobberError(path, "missing", entries); err != nil {
+	if err := ciphertextClobberError(wsOf(nil), path, "missing", entries); err != nil {
 		t.Fatalf("a profile the file does not hold has nothing to clobber: %v", err)
 	}
 }
@@ -632,7 +632,7 @@ func remoteWriteFixture(t *testing.T, content string) (cfgPath string, merged co
 	globalFlags.configPath = cfgPath
 	globalFlags.global = false
 	globalFlags.noLocal = false
-	merged, err := app.Load(appOpts())
+	merged, err := app.Load(wsOf(nil).Opts)
 	if err != nil {
 		t.Fatalf("load merged: %v", err)
 	}
@@ -664,7 +664,7 @@ func TestAddBootstrapOverRemote(t *testing.T) {
 		t.Fatalf("fixture premise: the write target must not declare %q yet", name)
 	}
 
-	patchRemote, err := addPlacement(merged, targetCfg, target, name)
+	patchRemote, err := addPlacement(wsOf(nil), merged, targetCfg, target, name)
 	if err != nil {
 		t.Fatalf("a remote-provided name is the patch bootstrap, not a scope error: %v", err)
 	}
@@ -672,12 +672,12 @@ func TestAddBootstrapOverRemote(t *testing.T) {
 		t.Fatalf("patchRemote = %q, want llm", patchRemote)
 	}
 
-	under, err := underLayers(merged)
+	under, err := underLayers(wsOf(nil), merged)
 	if err != nil {
 		t.Fatalf("under layers: %v", err)
 	}
 	entries := []ui.EnvEntry{{Key: "GH_TOKEN", Value: "mine"}}
-	if err := commitAdd(target, name, nil, entries, under, targetCfg, false); err != nil {
+	if err := commitAdd(wsOf(nil), target, name, nil, entries, under, targetCfg, false); err != nil {
 		t.Fatalf("commitAdd: %v", err)
 	}
 
@@ -741,7 +741,7 @@ func TestAddRefusesCrossLayerShadow(t *testing.T) {
 	}, false, false); err != nil {
 		t.Fatal(err)
 	}
-	merged, err := app.Load(appOpts())
+	merged, err := app.Load(wsOf(nil).Opts)
 	if err != nil {
 		t.Fatalf("load merged: %v", err)
 	}
@@ -753,7 +753,7 @@ func TestAddRefusesCrossLayerShadow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := addPlacement(merged, targetCfg, localPath, name); err == nil || !strings.Contains(err.Error(), "--global") {
+	if _, err := addPlacement(wsOf(nil), merged, targetCfg, localPath, name); err == nil || !strings.Contains(err.Error(), "--global") {
 		t.Fatalf("a name the global layer owns must be refused with the scope hint, got %v", err)
 	}
 
@@ -762,12 +762,12 @@ func TestAddRefusesCrossLayerShadow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := addPlacement(merged, globalCfg, globalPath, name); err != nil {
+	if _, err := addPlacement(wsOf(nil), merged, globalCfg, globalPath, name); err != nil {
 		t.Fatalf("the layer that owns the profile writes it: %v", err)
 	}
 
 	globalFlags.global = false
-	if _, err := addPlacement(merged, targetCfg, localPath, "fresh"); err != nil {
+	if _, err := addPlacement(wsOf(nil), merged, targetCfg, localPath, "fresh"); err != nil {
 		t.Fatalf("a name no layer declares must be writable: %v", err)
 	}
 }
@@ -798,7 +798,7 @@ func remoteLocalOnlyFixture(t *testing.T) (globalPath string, merged config.Conf
 	globalFlags.configPath = globalPath
 	globalFlags.global = true
 	globalFlags.noLocal = false
-	merged, err := app.Load(appOpts())
+	merged, err := app.Load(wsOf(nil).Opts)
 	if err != nil {
 		t.Fatalf("load merged: %v", err)
 	}
@@ -825,7 +825,7 @@ func TestAddPlacementRefusesGlobalInvisibleRecord(t *testing.T) {
 		t.Fatal("fixture premise: the global target must not declare the record")
 	}
 
-	_, err = addPlacement(merged, targetCfg, globalPath, name)
+	_, err = addPlacement(wsOf(nil), merged, targetCfg, globalPath, name)
 	const want = `profile "llm/ollama" comes from remote "llm" not declared by the global config; a global patch would resolve differently outside this directory — re-run without -g`
 	if err == nil || err.Error() != want {
 		t.Fatalf("a global patch over a locally declared record must be refused with %q, got %v", want, err)
@@ -836,7 +836,7 @@ func TestAddPlacementRefusesGlobalInvisibleRecord(t *testing.T) {
 	if err := os.WriteFile(globalPath, []byte("remotes:\n  llm:\n    url: https://example.com/enver.yaml\n"), 0o600); err != nil {
 		t.Fatalf("write global config: %v", err)
 	}
-	merged, err = app.Load(appOpts())
+	merged, err = app.Load(wsOf(nil).Opts)
 	if err != nil {
 		t.Fatalf("load merged after declaring the record globally: %v", err)
 	}
@@ -844,7 +844,7 @@ func TestAddPlacementRefusesGlobalInvisibleRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load target after declaring the record globally: %v", err)
 	}
-	patchRemote, err := addPlacement(merged, targetCfg, globalPath, name)
+	patchRemote, err := addPlacement(wsOf(nil), merged, targetCfg, globalPath, name)
 	if err != nil {
 		t.Fatalf("a record the global file declares keeps the -g bootstrap working: %v", err)
 	}
@@ -863,14 +863,14 @@ func TestAddReportRemoteNamesTheRemoteUnderACopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	under, err := underLayers(merged)
+	under, err := underLayers(wsOf(nil), merged)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := commitAdd(target, "llm/ollama", nil, []ui.EnvEntry{{Key: "MODEL", Value: "llama3"}}, under, targetCfg, false); err != nil {
+	if err := commitAdd(wsOf(nil), target, "llm/ollama", nil, []ui.EnvEntry{{Key: "MODEL", Value: "llama3"}}, under, targetCfg, false); err != nil {
 		t.Fatal(err)
 	}
-	merged, err = app.Load(appOpts())
+	merged, err = app.Load(wsOf(nil).Opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -879,14 +879,14 @@ func TestAddReportRemoteNamesTheRemoteUnderACopy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	remote, err := addReportRemote(merged, targetCfg, "llm/ollama", "")
+	remote, err := addReportRemote(wsOf(nil), merged, targetCfg, "llm/ollama", "")
 	if err != nil || remote != "llm" {
 		t.Fatalf("report remote = %q err = %v, want llm", remote, err)
 	}
-	if remote, err := addReportRemote(merged, targetCfg, "llm/ollama", "bootstrap-wins"); err != nil || remote != "bootstrap-wins" {
+	if remote, err := addReportRemote(wsOf(nil), merged, targetCfg, "llm/ollama", "bootstrap-wins"); err != nil || remote != "bootstrap-wins" {
 		t.Fatalf("a bootstrap placement must pass through: %q %v", remote, err)
 	}
-	if remote, err := addReportRemote(merged, targetCfg, "fresh", ""); err != nil || remote != "" {
+	if remote, err := addReportRemote(wsOf(nil), merged, targetCfg, "fresh", ""); err != nil || remote != "" {
 		t.Fatalf("a new name reports no remote: %q %v", remote, err)
 	}
 }

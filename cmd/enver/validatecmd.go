@@ -16,6 +16,7 @@ import (
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/remote"
 	"github.com/neiromaster/enver/internal/store"
+	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
@@ -62,13 +63,14 @@ file the way a consumer's pull will.`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		ws := wsOf(cmd)
 		var paths []string
-		if globalFlags.file != "" {
-			paths = append(paths, globalFlags.file)
+		if ws.File != "" {
+			paths = append(paths, ws.File)
 		}
 		paths = append(paths, args...)
 		if len(paths) == 0 {
-			return validateMerged(cmd.OutOrStdout(), cmd.ErrOrStderr())
+			return validateMerged(ws, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		}
 		return runFileValidate(cmd.OutOrStdout(), paths, validateStrict)
 	},
@@ -81,17 +83,17 @@ func init() {
 // validateMerged is the no-files mode: the health of the merged config of the
 // current directory. The checks are the merged view's own, so an extends edge
 // that crosses layers is judged where it resolves.
-func validateMerged(w, errW io.Writer) error {
-	cfg, err := app.Load(appOpts())
+func validateMerged(ws *workspace.Workspace, w, errW io.Writer) error {
+	cfg, err := app.Load(ws.Opts)
 	if err != nil {
 		return err
 	}
 	// Isolated-global catches a global profile extending a local-only name.
-	globalIssues, err := config.ValidateGlobal(store.GlobalPath(globalFlags.configPath))
+	globalIssues, err := config.ValidateGlobal(store.GlobalPath(ws.ConfigPath))
 	if err != nil {
 		return err
 	}
-	accessIssues, err := fileAccessIssues()
+	accessIssues, err := fileAccessIssues(ws)
 	if err != nil {
 		return err
 	}
@@ -123,7 +125,7 @@ func validateMerged(w, errW io.Writer) error {
 			return err
 		}
 	}
-	if hint := markedPlaintextHint(cfg); hint != "" {
+	if hint := markedPlaintextHint(ws, cfg); hint != "" {
 		_, _ = fmt.Fprintln(errW, hint)
 	}
 	if hasErr {
@@ -138,9 +140,9 @@ func validateMerged(w, errW io.Writer) error {
 // fileAccessIssues checks the global and local files the merged view reads
 // for plaintext secrets others can read. Each file is judged by what it
 // declares itself, not by what it inherits.
-func fileAccessIssues() ([]config.Issue, error) {
-	files := []struct{ path, label string }{{store.GlobalPath(globalFlags.configPath), "global"}}
-	if !globalFlags.noLocal {
+func fileAccessIssues(ws *workspace.Workspace) ([]config.Issue, error) {
+	files := []struct{ path, label string }{{store.GlobalPath(ws.ConfigPath), "global"}}
+	if !ws.NoLocal {
 		files = append(files, struct{ path, label string }{store.LocalPath(), "local"})
 	}
 	var issues []config.Issue

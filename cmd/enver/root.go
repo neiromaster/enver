@@ -39,11 +39,11 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -55,6 +55,7 @@ import (
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/neiromaster/enver/internal/version"
+	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -101,10 +102,10 @@ func init() {
 	rootCmd.AddCommand(xCmd, showCmd, exportCmd, dotenvCmd, importCmd, listCmd, keygenCmd, encryptCmd, decryptCmd, addCmd, defaultCmd, validateCmd, publishCmd, removeCmd, renameCmd, duplicateCmd, editCmd, updateCmd, pullCmd, sealCmd)
 
 	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
-		if err := applyGlobalFlags(); err != nil {
+		if err := attachWorkspace(cmd); err != nil {
 			return err
 		}
-		return requireReadableFile(cmd)
+		return requireReadableFile(cmd, wsOf(cmd))
 	}
 
 	app.Interactive = ui.Interactive
@@ -149,89 +150,77 @@ func main() {
 	}
 }
 
-func appOpts() app.Options {
-	opts := app.Options{
+// flagsFromGlobals copies the parsed root flags. It is the one reader of
+// globalFlags: everything else takes the Workspace built from it.
+func flagsFromGlobals() workspace.Flags {
+	return workspace.Flags{
+		Chdir:      globalFlags.chdir,
 		ConfigPath: globalFlags.configPath,
 		KeyPath:    globalFlags.keyPath,
+		File:       globalFlags.file,
 		NoLocal:    globalFlags.noLocal,
 		NoExpand:   globalFlags.noExpand,
+		Global:     globalFlags.global,
 	}
-	if globalFlags.file != "" {
-		opts.ConfigPath = ""
-		opts.NoLocal = false
-		opts.FilePath = globalFlags.file
-	}
-	return opts
 }
 
-// applyChdir changes to --chdir before any command logic so that LocalPath and
-// relative --config resolve in the target directory. applyGlobalFlags runs it
-// first, so --file resolves against the new directory; tests call it directly.
+// buildWorkspace applies the root flags once — --chdir, then --file — and
+// returns the session the command runs in. PersistentPreRunE and the
+// completion functions, which bypass it, both come through here.
+func buildWorkspace() (*workspace.Workspace, error) {
+	ws, err := workspace.New(flagsFromGlobals())
+	if err != nil {
+		return nil, err
+	}
+	config.HintFlags = hintFlagsFor(ws)
+	return ws, nil
+}
+
+// wsOf returns the workspace PersistentPreRunE put on cmd's context. A
+// command run without it (a test calling RunE) gets the workspace the flags
+// describe, without applying --chdir or --file a second time.
+func wsOf(cmd *cobra.Command) *workspace.Workspace {
+	if cmd != nil {
+		if ws := workspace.FromContext(cmd.Context()); ws != nil {
+			return ws
+		}
+	}
+	return workspace.Describe(flagsFromGlobals())
+}
+
+// attachWorkspace builds the workspace for a completion function, which runs
+// without PersistentPreRunE, and puts it on cmd's context for wsOf.
+func attachWorkspace(cmd *cobra.Command) error {
+	ws, err := buildWorkspace()
+	if err != nil {
+		return err
+	}
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cmd.SetContext(workspace.WithContext(ctx, ws))
+	return nil
+}
+
+// applyGlobalFlags builds the workspace for callers that only need its side
+// effects applied (tests).
+func applyGlobalFlags() error {
+	_, err := buildWorkspace()
+	return err
+}
+
+// applyChdir applies --chdir alone (tests).
 func applyChdir() error {
 	return app.Chdir(globalFlags.chdir)
 }
 
-// applyGlobalFlags applies the root's directory and file flags in one pass, so
-// every entry point — PersistentPreRunE, the completion functions that bypass
-// it, and tests — resolves them the same way.
-func applyGlobalFlags() error {
-	if err := applyChdir(); err != nil {
-		return err
-	}
-	if err := applyFile(); err != nil {
-		return err
-	}
-	config.HintFlags = hintFlags()
-	return nil
-}
-
-// applyFile points the process at one config file, once, before any command
-// logic: it redirects the remote store beside the file, so every load and write
-// reads the file alone. Conflicts and unusable paths are refused here rather
-// than re-checked per command.
+// applyFile applies --file alone, without --chdir (tests).
 func applyFile() error {
-	if globalFlags.file == "" {
-		return nil
-	}
-	for _, conflict := range []struct {
-		set  bool
-		flag string
-	}{
-		{globalFlags.configPath != "", "config"},
-		{globalFlags.noLocal, "no-local"},
-		{globalFlags.global, "global"},
-	} {
-		if conflict.set {
-			return fmt.Errorf("--file cannot be combined with --%s: it is the whole config", conflict.flag)
-		}
-	}
-	abs, err := filepath.Abs(globalFlags.file)
-	if err != nil {
-		return err
-	}
-	if info, err := os.Stat(abs); err == nil && info.IsDir() {
-		return fmt.Errorf("--file %s is a directory; name a config file", abs)
-	}
-	// A missing parent is fine: a writer creates it, and a reader reports the
-	// missing file. Only a parent path that is a file cannot work.
-	for dir := filepath.Dir(abs); ; dir = filepath.Dir(dir) {
-		if info, err := os.Stat(dir); err == nil {
-			if !info.IsDir() {
-				return fmt.Errorf("--file %s: %s is not a directory", abs, dir)
-			}
-			break
-		}
-		if dir == filepath.Dir(dir) {
-			break
-		}
-	}
-	en := filepath.Join(filepath.Dir(abs), ".enver")
-	if info, err := os.Stat(en); err == nil && !info.IsDir() {
-		return fmt.Errorf("%s exists but is not a directory, so no content can be stored beside %s", en, abs)
-	}
-	storeDir := store.FileStoreDir(abs)
-	store.RemotesDir = func() string { return storeDir }
-	return nil
+	f := flagsFromGlobals()
+	f.Chdir = ""
+	_, err := workspace.New(f)
+	return err
 }
 
 // readsFile names the commands that only read the --file config. On a file
@@ -240,12 +229,12 @@ func applyFile() error {
 var readsFile = map[string]bool{"x": true, "show": true, "export": true, "dotenv": true, "list": true, "seal": true}
 
 // requireReadableFile refuses a read command whose --file does not exist.
-func requireReadableFile(cmd *cobra.Command) error {
-	if globalFlags.file == "" || !readsFile[cmd.Name()] {
+func requireReadableFile(cmd *cobra.Command, ws *workspace.Workspace) error {
+	if ws.File == "" || !readsFile[cmd.Name()] {
 		return nil
 	}
-	if _, err := os.Stat(globalFlags.file); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("config file %s does not exist; create it with `%s`", globalFlags.file, config.HintCommand("add"))
+	if _, err := os.Stat(ws.File); errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("config file %s does not exist; create it with `%s`", ws.File, config.HintCommand("add"))
 	}
 	return nil
 }
@@ -254,15 +243,17 @@ func requireReadableFile(cmd *cobra.Command) error {
 // order applyGlobalFlags applies them, so a hint copied back into the original
 // shell addresses the same config file. Layer-selecting flags stay out: -g and
 // --no-local pick the command's own layer rather than replaying the view.
-func hintFlags() string {
+func hintFlags() string { return hintFlagsFor(wsOf(nil)) }
+
+func hintFlagsFor(ws *workspace.Workspace) string {
 	var parts []string
 	for _, f := range []struct {
 		name  string
 		value string
 	}{
-		{"--chdir", globalFlags.chdir},
-		{"--config", globalFlags.configPath},
-		{"--file", globalFlags.file},
+		{"--chdir", ws.Chdir},
+		{"--config", ws.ConfigPath},
+		{"--file", ws.File},
 	} {
 		if f.value != "" {
 			parts = append(parts, f.name+" "+hintPath(f.value))
@@ -311,39 +302,15 @@ func aborted(w io.Writer) error {
 	return err
 }
 
-// writeTarget is the file mutators write: the --file file under --file, local
-// by default, global under --global.
-func writeTarget() string {
-	if globalFlags.file != "" {
-		return globalFlags.file
-	}
-	if globalFlags.global {
-		return store.GlobalPath(globalFlags.configPath)
-	}
-	return store.LocalPath()
-}
-
-// targetLayer names the config layer the write target is: config.LayerFile
-// under --file, config.LayerGlobal under --global, else config.LayerLocal.
-func targetLayer() string {
-	if globalFlags.file != "" {
-		return config.LayerFile
-	}
-	if globalFlags.global {
-		return config.LayerGlobal
-	}
-	return config.LayerLocal
-}
-
 // underViewFor answers the view a patch session's backdrop resolves against:
 // the merged view while the target holds no copy of name (a bootstrap bases on
 // the merged remote projection), else the under-view that holds the name out of
 // the target layer, so the remote shows through the copy.
-func underViewFor(merged config.Config, name string, bootstrap bool) (config.Config, error) {
+func underViewFor(ws *workspace.Workspace, merged config.Config, name string, bootstrap bool) (config.Config, error) {
 	if bootstrap {
 		return merged, nil
 	}
-	return app.LoadUnderView(appOpts(), targetLayer(), name)
+	return app.LoadUnderView(ws.Opts, ws.TargetLayer(), name)
 }
 
 // patchRemoteFor names the remote a patch session bases on, or "" when the name
@@ -351,12 +318,12 @@ func underViewFor(merged config.Config, name string, bootstrap bool) (config.Con
 // record the global file does not declare is refused while the target holds no
 // copy, and once it holds one the invisible record simply yields no base, since
 // the copy would mean nothing outside this directory.
-func patchRemoteFor(view, targetCfg config.Config, name string, bootstrap bool) (string, error) {
+func patchRemoteFor(ws *workspace.Workspace, view, targetCfg config.Config, name string, bootstrap bool) (string, error) {
 	remote, ok := config.RemoteName(view.ProfileLayer[name])
 	if !ok {
 		return "", nil
 	}
-	if globalFlags.global && !config.RemoteRecordVisible(view, targetCfg, name) {
+	if ws.Global && !config.RemoteRecordVisible(view, targetCfg, name) {
 		if bootstrap {
 			return "", patchRecordRefusal(name, remote)
 		}
@@ -374,14 +341,14 @@ func patchRemoteFor(view, targetCfg config.Config, name string, bootstrap bool) 
 // why they are dropped here. A secret mark inherited from any of those layers
 // cannot be guessed, so their read errors surface here rather than as a quietly
 // unmarked key.
-func underLayers(merged config.Config) ([]config.Layer, error) {
+func underLayers(ws *workspace.Workspace, merged config.Config) ([]config.Layer, error) {
 	remotes, _, err := config.RemoteLayers(merged.Remotes)
 	if err != nil {
 		return nil, err
 	}
 	under := make([]config.Layer, 0, len(remotes)+1)
-	if globalFlags.file == "" && !globalFlags.global {
-		global, err := config.LoadFile(store.GlobalPath(globalFlags.configPath))
+	if ws.File == "" && !ws.Global {
+		global, err := config.LoadFile(store.GlobalPath(ws.ConfigPath))
 		if err != nil {
 			return nil, err
 		}
@@ -398,8 +365,8 @@ func underLayers(merged config.Config) ([]config.Layer, error) {
 // loadTarget reads the file mutators rewrite: local by default, global under
 // --global. Existence is judged against this file, never the merged view — a
 // profile visible through extends but absent here is not a write target.
-func loadTarget() (path string, cfg config.Config, err error) {
-	path = writeTarget()
+func loadTarget(ws *workspace.Workspace) (path string, cfg config.Config, err error) {
+	path = ws.WriteTarget()
 	cfg, err = config.LoadFile(path)
 	return path, cfg, err
 }
@@ -407,9 +374,9 @@ func loadTarget() (path string, cfg config.Config, err error) {
 // requireTargetProfile reports notFound when the write target has no profile
 // named name, keeping the cross-layer hint in one place. verb is the mutator
 // asking, so the refusal can name the remedy that verb's user meant.
-func requireTargetProfile(cfg config.Config, path, name, verb string) error {
+func requireTargetProfile(ws *workspace.Workspace, cfg config.Config, path, name, verb string) error {
 	if _, ok := cfg.Profiles[name]; !ok {
-		return notFoundInTarget(name, path, verb)
+		return notFoundInTarget(ws, name, path, verb)
 	}
 	return nil
 }
@@ -419,22 +386,22 @@ func requireTargetProfile(cfg config.Config, path, name, verb string) error {
 // happens in the user's own copy, so a name only remote content provides is a
 // miss the scope hint answers. An unnamed run (encrypt --all) covers whatever
 // the target holds.
-func requireWriteTargetProfile(profile, verb string) (string, error) {
-	path, cfg, err := loadTarget()
+func requireWriteTargetProfile(ws *workspace.Workspace, profile, verb string) (string, error) {
+	path, cfg, err := loadTarget(ws)
 	if err != nil {
 		return "", err
 	}
 	if profile == "" {
 		return path, nil
 	}
-	return path, requireTargetProfile(cfg, path, profile, verb)
+	return path, requireTargetProfile(ws, cfg, path, profile, verb)
 }
 
 // pickerConfig is the extends-picker set: merged by default (a local profile may
 // extend a global one), global-only under --global.
-func pickerConfig(merged config.Config) (config.Config, error) {
-	if globalFlags.global {
-		return config.LoadFile(store.GlobalPath(globalFlags.configPath))
+func pickerConfig(ws *workspace.Workspace, merged config.Config) (config.Config, error) {
+	if ws.Global {
+		return config.LoadFile(store.GlobalPath(ws.ConfigPath))
 	}
 	return merged, nil
 }
@@ -443,15 +410,15 @@ func pickerConfig(merged config.Config) (config.Config, error) {
 // and at the remedy remote content leaves when the profile lives only there: a
 // patch copy for a writer, the removal of the record for a delete. Under --file
 // there is no other user layer to point at, so only the remote hint remains.
-func notFoundInTarget(name, target, verb string) error {
-	if globalFlags.file == "" {
+func notFoundInTarget(ws *workspace.Workspace, name, target, verb string) error {
+	if ws.File == "" {
 		other := store.LocalPath()
 		if target == other {
-			other = store.GlobalPath(globalFlags.configPath)
+			other = store.GlobalPath(ws.ConfigPath)
 		}
 		if c, err := config.LoadFile(other); err == nil {
 			if _, ok := c.Profiles[name]; ok {
-				if globalFlags.global {
+				if ws.Global {
 					return fmt.Errorf("profile %q not found in global config; it is local — run without --global", name)
 				}
 				return fmt.Errorf("profile %q not found in local .enver.yaml; it is global — pass --global (-g)", name)
@@ -460,9 +427,9 @@ func notFoundInTarget(name, target, verb string) error {
 	}
 	// A merged load that fails here would only replace a message the caller
 	// already knows is a miss, so the plain not-found answer stands.
-	if merged, err := app.Load(appOpts()); err == nil {
+	if merged, err := app.Load(ws.Opts); err == nil {
 		if remote, ok := config.RemoteName(merged.ProfileLayer[name]); ok {
-			return remoteOnlyRefusal(name, remote, verb)
+			return remoteOnlyRefusal(ws, name, remote, verb)
 		}
 	}
 	return fmt.Errorf("profile %q not found", name)
@@ -471,12 +438,12 @@ func notFoundInTarget(name, target, verb string) error {
 // remoteOnlyRefusal names the remedy for a profile only remote content provides.
 // A delete cannot patch anything, so it points at the pull that removes the
 // content; every other verb points at the patch copy that claims the name.
-func remoteOnlyRefusal(name, remote, verb string) error {
+func remoteOnlyRefusal(ws *workspace.Workspace, name, remote, verb string) error {
 	switch verb {
 	case "remove", "rename", "duplicate":
 		return fmt.Errorf("profile %q comes from remote %q and has no copy here; remove the remote content with `%s`", name, remote, config.PullCommand("--rm", topRecord(remote)))
 	}
-	return fmt.Errorf("profile %q comes from remote %q and has no copy here; add a patch copy first (`%s`)", name, remote, addCommandLine(name))
+	return fmt.Errorf("profile %q comes from remote %q and has no copy here; add a patch copy first (`%s`)", name, remote, addCommandLine(ws, name))
 }
 
 // topRecord is the record a nested record hangs off: pull --rm takes top-level
@@ -490,15 +457,15 @@ func topRecord(record string) string {
 // the write target, so it needs the same scope flag the refused write carried.
 // The relocation flags come through the hint seam; -g rides along as an
 // argument, since cobra accepts persistent flags in any position.
-func addCommandLine(name string) string {
-	if globalFlags.global {
+func addCommandLine(ws *workspace.Workspace, name string) string {
+	if ws.Global {
 		return config.HintCommand("add", "-g", name)
 	}
 	return config.HintCommand("add", name)
 }
 
 func targetProfiles(cmd *cobra.Command, toComplete string) []string {
-	if err := applyGlobalFlags(); err != nil {
+	if err := attachWorkspace(cmd); err != nil {
 		return nil
 	}
 	cfg, err := completionTarget(cmd)
@@ -557,7 +524,7 @@ func rawCompleteWords() []string {
 // file completion. Completion is a silent read: the candidates are the whole
 // output, so a load warning would be injected into the shell's own stream.
 func completeProfile(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	if err := applyGlobalFlags(); err != nil {
+	if err := attachWorkspace(cmd); err != nil {
 		return nil, cobra.ShellCompDirectiveError
 	}
 	raw := rawCompleteWords()

@@ -9,10 +9,10 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -22,12 +22,13 @@ var showCmd = &cobra.Command{
 	Args:              cobra.ArbitraryArgs,
 	ValidArgsFunction: completeProfile,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		ws := wsOf(cmd)
 		switch showFormat {
 		case "text", "json":
 		default:
 			return fmt.Errorf("unsupported show format %q (use text or json)", showFormat)
 		}
-		opts := appOpts()
+		opts := ws.Opts
 		// Text can say what it cannot read; JSON hands values to machines, where
 		// ciphertext is a trap and a non-zero exit is the honest answer. Remote
 		// ciphertext is the one value a key holder may legitimately not read
@@ -40,10 +41,10 @@ var showCmd = &cobra.Command{
 			return err
 		}
 		if showFormat == "json" {
-			return printEnvJSON(cmd.OutOrStdout(), p, r.Chain, r.Env, r.Sources, r.Unsets, r.Undecryptable)
+			return printEnvJSON(ws, cmd.OutOrStdout(), p, r.Chain, r.Env, r.Sources, r.Unsets, r.Undecryptable)
 		}
 		out := cmd.OutOrStdout()
-		if err := printEnv(out, r.Env, r.Chain, r.Sources, r.Unsets, envRender{
+		if err := printEnv(ws, out, r.Env, r.Chain, r.Sources, r.Unsets, envRender{
 			unmasked:      showNoMask,
 			color:         colorEnabled(out),
 			marked:        r.Marked,
@@ -52,7 +53,7 @@ var showCmd = &cobra.Command{
 		}); err != nil {
 			return err
 		}
-		if hint := encryptHint(r.Marked, r.Encrypted, r.Sources, keyAvailable()); hint != "" {
+		if hint := encryptHint(r.Marked, r.Encrypted, r.Sources, keyAvailable(ws)); hint != "" {
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), hint)
 		}
 		return nil
@@ -65,7 +66,8 @@ var exportCmd = &cobra.Command{
 	Args:              cobra.ArbitraryArgs,
 	ValidArgsFunction: completeProfile,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		_, r, err := app.ResolveProfiles(appOpts(), args)
+		ws := wsOf(cmd)
+		_, r, err := app.ResolveProfiles(ws.Opts, args)
 		if err != nil {
 			return err
 		}
@@ -111,8 +113,8 @@ type envRender struct {
 // layerLabel is the layer name a provenance render shows: under --file the one
 // file is the whole config, so a global-labeled entry presents as the file
 // layer.
-func layerLabel(layer string) string {
-	if globalFlags.file != "" && layer == config.LayerGlobal {
+func layerLabel(ws *workspace.Workspace, layer string) string {
+	if ws.File != "" && layer == config.LayerGlobal {
 		return config.LayerFile
 	}
 	return layer
@@ -120,13 +122,13 @@ func layerLabel(layer string) string {
 
 // relabelSources restamps each source's layer through layerLabel, so the JSON
 // provenance names layers the way the text comment does.
-func relabelSources(sources map[string]config.Source) map[string]config.Source {
-	if globalFlags.file == "" {
+func relabelSources(ws *workspace.Workspace, sources map[string]config.Source) map[string]config.Source {
+	if ws.File == "" {
 		return sources
 	}
 	out := make(map[string]config.Source, len(sources))
 	for k, s := range sources {
-		s.Layer = layerLabel(s.Layer)
+		s.Layer = layerLabel(ws, s.Layer)
 		out[k] = s
 	}
 	return out
@@ -151,7 +153,7 @@ const markNote = "~ marked, not encrypted"
 // render bold and every comment (header, provenance suffix, tombstones) renders
 // dim; the caller gates styling on the destination being a terminal (never
 // under NO_COLOR or TERM=dumb) so pipes stay clean.
-func printEnv(w io.Writer, env map[string]string, chain []string, sources, unsets map[string]config.Source, opts envRender) error {
+func printEnv(ws *workspace.Workspace, w io.Writer, env map[string]string, chain []string, sources, unsets map[string]config.Source, opts envRender) error {
 	var dim, bold lipgloss.Style
 	if opts.color {
 		dim, bold = dimStyle, boldStyle
@@ -175,7 +177,7 @@ func printEnv(w io.Writer, env map[string]string, chain []string, sources, unset
 		}
 		comment := ""
 		if s, ok := sources[k]; ok {
-			comment = fmt.Sprintf("# from %s (%s)", s.Profile, layerLabel(s.Layer))
+			comment = fmt.Sprintf("# from %s (%s)", s.Profile, layerLabel(ws, s.Layer))
 		}
 		if marked && !encrypted {
 			comment = strings.TrimSpace(comment + " " + markNote)
@@ -211,9 +213,9 @@ type showJSON struct {
 // without unsets keep their previous shape. A key whose ciphertext stayed unread
 // is reported instead of rendered: handing out enc:v3: text where a value
 // belongs is the trap the report exists to avoid.
-func printEnvJSON(w io.Writer, profile string, chain []string, env map[string]string, sources, unsets map[string]config.Source, undecryptable map[string]string) error {
-	sources = relabelSources(sources)
-	unsets = relabelSources(unsets)
+func printEnvJSON(ws *workspace.Workspace, w io.Writer, profile string, chain []string, env map[string]string, sources, unsets map[string]config.Source, undecryptable map[string]string) error {
+	sources = relabelSources(ws, sources)
+	unsets = relabelSources(ws, unsets)
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(showJSON{Profile: profile, Chain: chain, Env: readableOnly(env, undecryptable), Sources: sources, Unsets: unsets, Undecryptable: undecryptable})
