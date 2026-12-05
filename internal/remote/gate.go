@@ -54,7 +54,7 @@ type GateOpts struct {
 // extends cycle within the file, whose nested declarations a pull could not
 // act on (no URL, an unresolvable source, a name no filesystem can carry, a
 // case-fold sibling), whose ciphertext is
-// foreign-era or mixes eras, whose enc:v3 parameters sit beyond the parse caps,
+// foreign-era or mixes eras, whose KDF parameters sit beyond the parse caps,
 // or that carries more than maxEncryptedValues enc: values.
 //
 // It admits with a warning a no-prefix pull whose bare names collide with
@@ -550,12 +550,12 @@ func checkRemoteCiphertext(cfg config.Config, mode Mode, prefix string) []Findin
 func foreignEraError(foreign []encRef, mixed bool, mode Mode) error {
 	prefixes := foreignPrefixes(foreign)
 	if mixed {
-		return fmt.Errorf("mixes ciphertext eras: %s carries %s beside current-era enc:v3 values; re-encrypt every value with this enver build", joinRefs(foreign, false), prefixes)
+		return fmt.Errorf("mixes ciphertext eras: %s carries %s beside encrypted values this build reads; re-encrypt every value with this enver build", joinRefs(foreign, false), prefixes)
 	}
 	if mode == Local {
 		return fmt.Errorf("%s carries %s, which this enver build cannot read; re-encrypt them with this enver build", joinRefs(foreign, false), prefixes)
 	}
-	return fmt.Errorf("%s carries %s, which this enver build cannot read; remote content must carry current-era enc:v3 values", joinRefs(foreign, false), prefixes)
+	return fmt.Errorf("%s carries %s, which this enver build cannot read; remote content must carry enc:v4 values", joinRefs(foreign, false), prefixes)
 }
 
 // foreignPrefixes renders the distinct enc-family prefixes found in sorted

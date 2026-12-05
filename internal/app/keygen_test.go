@@ -98,7 +98,7 @@ func TestKeygenDeclinedConfirmReturnsErrAborted(t *testing.T) {
 	// prompted passphrase cannot decrypt the sample and the stranding
 	// confirm fires.
 	cfgKey := make([]byte, 32)
-	enc, err := crypto.EncryptValueWithParams("secret", cfgKey, salt, params)
+	enc, err := crypto.EncryptValue("secret", "K", cfgKey, salt, params)
 	if err != nil {
 		t.Fatal(err)
 	}

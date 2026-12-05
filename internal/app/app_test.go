@@ -279,7 +279,7 @@ func TestResolveLazyKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enc, err := crypto.EncryptValueWithParams("secret-value", key, salt, crypto.CurrentParams)
+	enc, err := crypto.EncryptValue("secret-value", "API_KEY", key, salt, crypto.CurrentParams)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func TestResolveRecordsEncrypted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enc, err := crypto.EncryptValueWithParams("secret-value", key, salt, crypto.CurrentParams)
+	enc, err := crypto.EncryptValue("secret-value", "API_KEY", key, salt, crypto.CurrentParams)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,15 +350,15 @@ func TestResolveRecordsEncrypted(t *testing.T) {
 	}
 }
 
-// encV3 encrypts value under a throwaway key and returns the ciphertext.
-func encV3(t *testing.T, value string) string {
+// encValue encrypts value as the value of key name under a throwaway key and returns the ciphertext.
+func encValue(t *testing.T, name, value string) string {
 	t.Helper()
 	salt := []byte("0123456789abcdef")
 	key, err := crypto.DeriveKey("hunter2", salt, crypto.CurrentParams)
 	if err != nil {
 		t.Fatalf("derive: %v", err)
 	}
-	enc, err := crypto.EncryptValueWithParams(value, key, salt, crypto.CurrentParams)
+	enc, err := crypto.EncryptValue(value, name, key, salt, crypto.CurrentParams)
 	if err != nil {
 		t.Fatalf("encrypt: %v", err)
 	}
@@ -376,7 +376,7 @@ func noKeyFixture(t *testing.T) string {
 	// Options carry no terminal by default, so resolve cannot prompt.
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	body := fmt.Sprintf("profiles:\n  work:\n    env:\n      TOKEN: %s\n      PLAIN: kept\n      DERIVED: '$PLAIN/x'\n      AUTH: 'Bearer $TOKEN'\n", encV3(t, "secret"))
+	body := fmt.Sprintf("profiles:\n  work:\n    env:\n      TOKEN: %s\n      PLAIN: kept\n      DERIVED: '$PLAIN/x'\n      AUTH: 'Bearer $TOKEN'\n", encValue(t, "TOKEN", "secret"))
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
@@ -393,7 +393,7 @@ func TestResolveToleratesMissingKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tolerant resolve must not fail: %v", err)
 	}
-	if !strings.HasPrefix(r.Env["TOKEN"], "enc:v3:") {
+	if !strings.HasPrefix(r.Env["TOKEN"], "enc:v4:") {
 		t.Fatalf("the ciphertext must be left untouched, got %q", r.Env["TOKEN"])
 	}
 	if !strings.Contains(r.Undecryptable["TOKEN"], "no key") {
@@ -415,7 +415,7 @@ func TestResolveToleratesMissingKey(t *testing.T) {
 // never turns a foreign prefix into a degraded row.
 func TestResolveToleranceDoesNotSwallowForeignEra(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	body := fmt.Sprintf("profiles:\n  work:\n    env:\n      TOKEN: %s\n      LEGACY: enc:v2:YWJj\n", encV3(t, "secret"))
+	body := fmt.Sprintf("profiles:\n  work:\n    env:\n      TOKEN: %s\n      LEGACY: enc:v2:YWJj\n", encValue(t, "TOKEN", "secret"))
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
@@ -503,7 +503,7 @@ func remoteFixture(t *testing.T, content, userBody string) string {
 // display paths work and report it per key while the exec path refuses loudly.
 func TestRemoteWrongKeyDegrades(t *testing.T) {
 	t.Setenv("ENVER_KEY", "")
-	content := fmt.Sprintf("profiles:\n  app:\n    env:\n      REMOTE_TOKEN: %s\n      PLAIN: remote-value\n", encV3(t, "author-secret"))
+	content := fmt.Sprintf("profiles:\n  app:\n    env:\n      REMOTE_TOKEN: %s\n      PLAIN: remote-value\n", encValue(t, "REMOTE_TOKEN", "author-secret"))
 	// The value interpolating the unreadable key lives in the user's patch: a
 	// remote value may not refer to an encrypted key at all, while the user's
 	// own values may.
@@ -548,7 +548,7 @@ func TestRemoteWrongKeyDegrades(t *testing.T) {
 			t.Fatalf("refusal %q misses %q", err.Error(), want)
 		}
 	}
-	if strings.Contains(err.Error(), "enc:v3:") {
+	if strings.Contains(err.Error(), "enc:v4:") {
 		t.Fatalf("the refusal must not echo ciphertext: %v", err)
 	}
 	// The guard above proves resolve fails here, so Run cannot reach exec.
@@ -570,12 +570,12 @@ func TestOwnWrongKeyOverRemoteBaseHardFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load key: %v", err)
 	}
-	readable, err := crypto.EncryptValueWithParams("remote-copy", key, salt, crypto.CurrentParams)
+	readable, err := crypto.EncryptValue("remote-copy", "API_KEY", key, salt, crypto.CurrentParams)
 	if err != nil {
 		t.Fatalf("encrypt: %v", err)
 	}
 	content := fmt.Sprintf("profiles:\n  base:\n    env:\n      API_KEY: %s\n", readable)
-	global := fmt.Sprintf("profiles:\n  dev:\n    extends: [llm/base]\n    env:\n      API_KEY: %s\n", encV3(t, "my-secret"))
+	global := fmt.Sprintf("profiles:\n  dev:\n    extends: [llm/base]\n    env:\n      API_KEY: %s\n", encValue(t, "API_KEY", "my-secret"))
 	cfgPath := remoteFixture(t, content, global)
 
 	cfg, err := config.LoadStack(cfgPath, false, "")
@@ -800,9 +800,9 @@ func TestResolveKeyOrPromptSkipsSourceWhenKeyResolves(t *testing.T) {
 		t.Fatalf("write cache: %v", err)
 	}
 	called := false
-	got, gotSalt, err := ResolveKeyOrPrompt(Options{KeyPath: cachePath}, func() ([]byte, crypto.Argon2Params, string, error) {
+	got, gotSalt, err := ResolveKeyOrPrompt(Options{KeyPath: cachePath}, func() ([]byte, crypto.Argon2Params, crypto.Sample, error) {
 		called = true
-		return nil, crypto.Argon2Params{}, "", nil
+		return nil, crypto.Argon2Params{}, crypto.Sample{}, nil
 	})
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
@@ -820,8 +820,8 @@ func TestResolveKeyOrPromptNoSaltErrors(t *testing.T) {
 	// A fresh user config directory holds no key cache.
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
-	_, _, err := ResolveKeyOrPrompt(Options{}, func() ([]byte, crypto.Argon2Params, string, error) {
-		return nil, crypto.Argon2Params{}, "", nil
+	_, _, err := ResolveKeyOrPrompt(Options{}, func() ([]byte, crypto.Argon2Params, crypto.Sample, error) {
+		return nil, crypto.Argon2Params{}, crypto.Sample{}, nil
 	})
 	if err == nil || !strings.Contains(err.Error(), "no key found") {
 		t.Fatalf("expected no-key-found error, got: %v", err)
@@ -840,7 +840,7 @@ func TestResolveRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("derive: %v", err)
 	}
-	enc, err := crypto.EncryptValueWithParams("secret", key, salt, crypto.CurrentParams)
+	enc, err := crypto.EncryptValue("secret", "API_KEY", key, salt, crypto.CurrentParams)
 	if err != nil {
 		t.Fatalf("encrypt: %v", err)
 	}
@@ -875,7 +875,7 @@ func TestResolveRecoveryNotifiesKeyCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enc, err := crypto.EncryptValueWithParams("secret", key, salt, crypto.CurrentParams)
+	enc, err := crypto.EncryptValue("secret", "API_KEY", key, salt, crypto.CurrentParams)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -911,7 +911,7 @@ func TestResolveRecoveryWrongPassphrase(t *testing.T) {
 
 	salt := []byte("0123456789abcdef")
 	key, _ := crypto.DeriveKey("right", salt, crypto.CurrentParams)
-	enc, _ := crypto.EncryptValueWithParams("secret", key, salt, crypto.CurrentParams)
+	enc, _ := crypto.EncryptValue("secret", "K", key, salt, crypto.CurrentParams)
 	cfg := config.Config{Profiles: map[string]config.Profile{
 		"e": {Env: map[string]string{"API_KEY": enc}},
 	}}
@@ -931,7 +931,7 @@ func TestResolveRecoveryNonInteractive(t *testing.T) {
 
 	salt := []byte("0123456789abcdef")
 	key, _ := crypto.DeriveKey("hunter2", salt, crypto.CurrentParams)
-	enc, _ := crypto.EncryptValueWithParams("secret", key, salt, crypto.CurrentParams)
+	enc, _ := crypto.EncryptValue("secret", "K", key, salt, crypto.CurrentParams)
 	cfg := config.Config{Profiles: map[string]config.Profile{
 		"e": {Env: map[string]string{"API_KEY": enc}},
 	}}
@@ -970,7 +970,7 @@ func TestResolveRecoveryUsesEmbeddedParams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enc, err := crypto.EncryptValueWithParams("secret", key, salt, custom)
+	enc, err := crypto.EncryptValue("secret", "TOKEN", key, salt, custom)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1050,8 +1050,8 @@ func TestResolveRecoveryConflictingEras(t *testing.T) {
 	saltB := []byte("fedcba9876543210")
 	keyA, _ := crypto.DeriveKey("hunter2", saltA, crypto.CurrentParams)
 	keyB, _ := crypto.DeriveKey("hunter2", saltB, crypto.CurrentParams)
-	encA, _ := crypto.EncryptValueWithParams("a", keyA, saltA, crypto.CurrentParams)
-	encB, _ := crypto.EncryptValueWithParams("b", keyB, saltB, crypto.CurrentParams)
+	encA, _ := crypto.EncryptValue("a", "K", keyA, saltA, crypto.CurrentParams)
+	encB, _ := crypto.EncryptValue("b", "K", keyB, saltB, crypto.CurrentParams)
 	h.prompt = func(prompt string) (string, error) { return "hunter2", nil }
 	h.interactive = true
 
@@ -1439,4 +1439,67 @@ func (h *testHooks) keygen(o KeygenOptions) KeygenOptions {
 func resolveCfg(cfg config.Config, profiles []string, opts Options) (config.Resolved, error) {
 	view := config.StackView{Stack: resolve.Stack{{Kind: resolve.Global, Doc: cfg.Model()}}}
 	return ResolveView(view, profiles, opts)
+}
+
+// TestRemoteValueYourKeyOpensWarns: a remote's author seals with their own
+// key, so remote ciphertext your key opens is most likely yours, copied out
+// of a config you published. It still resolves, with a warning naming it.
+func TestRemoteValueYourKeyOpensWarns(t *testing.T) {
+	t.Setenv("ENVER_KEY", "")
+	keyPath := wrongKeyFile(t)
+	key, salt, err := store.LoadKey(keyPath)
+	if err != nil {
+		t.Fatalf("load key: %v", err)
+	}
+	mine, err := crypto.EncryptValue("my-secret", "OTEL_HEADERS", key, salt, crypto.CurrentParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := "profiles:\n  base:\n    env:\n      OTEL_HEADERS: " + mine + "\n"
+	cfgPath := remoteFixture(t, content, "profiles:\n  dev:\n    extends: [llm/base]\n")
+	var warned []string
+	opts := Options{ConfigPath: cfgPath, NoLocal: true, KeyPath: keyPath, Warn: func(w []string) { warned = append(warned, w...) }}
+	_, r, err := ResolveProfiles(opts, []string{"dev"})
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if r.Env["OTEL_HEADERS"] != "my-secret" {
+		t.Fatal("the value must still resolve")
+	}
+	if !slices.ContainsFunc(warned, func(w string) bool {
+		return strings.Contains(w, "remote value decrypts with your key: OTEL_HEADERS")
+	}) {
+		t.Fatalf("want the remote-ciphertext warning, got %q", warned)
+	}
+	for _, w := range warned {
+		if strings.Contains(w, "my-secret") {
+			t.Fatal("the warning leaks the value")
+		}
+	}
+}
+
+// TestOwnValueYourKeyOpensIsQuiet: your own layer's ciphertext opening with
+// your key is the normal case and draws no warning.
+func TestOwnValueYourKeyOpensIsQuiet(t *testing.T) {
+	t.Setenv("ENVER_KEY", "")
+	keyPath := wrongKeyFile(t)
+	key, salt, err := store.LoadKey(keyPath)
+	if err != nil {
+		t.Fatalf("load key: %v", err)
+	}
+	mine, err := crypto.EncryptValue("my-secret", "TOKEN", key, salt, crypto.CurrentParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := remoteFixture(t, "profiles:\n  base:\n    env:\n      A: \"1\"\n", "profiles:\n  dev:\n    extends: [llm/base]\n    env:\n      TOKEN: "+mine+"\n")
+	var warned []string
+	opts := Options{ConfigPath: cfgPath, NoLocal: true, KeyPath: keyPath, Warn: func(w []string) { warned = append(warned, w...) }}
+	if _, _, err := ResolveProfiles(opts, []string{"dev"}); err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	for _, w := range warned {
+		if strings.Contains(w, "decrypts with your key") {
+			t.Fatalf("own ciphertext must not warn: %q", w)
+		}
+	}
 }

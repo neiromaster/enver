@@ -1,8 +1,10 @@
 // Package crypto encrypts and decrypts secret values at rest with
-// argon2id-derived keys and AES-256-GCM. The enc:v3 value header carries
-// its own KDF parameters, bounded at parse time so a hostile config
-// cannot inflate the derivation cost. Config readers decrypt
-// transparently; the master key file is created and written here.
+// argon2id-derived keys and AES-256-GCM. The value header carries its own
+// KDF parameters, bounded at parse time so a hostile config cannot inflate
+// the derivation cost. An enc:v4 value is bound to the name of the key it is
+// written under, so its ciphertext moved under another key does not decrypt;
+// enc:v3 values, which carry no such binding, are still read. Config readers
+// decrypt transparently; the master key file is created and written here.
 package crypto
 
 import (
@@ -20,23 +22,30 @@ import (
 	"golang.org/x/crypto/argon2"
 )
 
-const prefixV3 = "enc:v3:"
+const (
+	prefixV3 = "enc:v3:"
+	prefixV4 = "enc:v4:"
+)
+
+// aadPrefix starts the additional authenticated data of an enc:v4 value; the
+// key name follows it.
+const aadPrefix = "enver:v4:"
 
 const keySize = 32
 
 // argon2id parameters (RFC 9106).
 const (
 	kdfTime    = 3
-	kdfMemory  = 64 * 1024 // KiB
+	kdfMemory  = 256 * 1024 // KiB
 	kdfThreads = 4
 	saltSize   = 16
 )
 
-// Bounds on the KDF parameters an enc:v3 value may carry. The header is
+// Bounds on the KDF parameters an encrypted value may carry. The header is
 // attacker-controllable input: passphrase recovery derives with whatever it
 // says, so the bounds keep a committed config from turning each attempt into
 // a multi-gigabyte, minute-long computation. maxKDFCost caps t*m, the dominant
-// argon2id cost, at 16x CurrentParams.
+// argon2id cost, at 4x CurrentParams.
 const (
 	maxKDFTime    = 32
 	maxKDFMemory  = 1048576 // KiB (1 GiB)
@@ -50,14 +59,15 @@ const SaltSize = saltSize
 // KeySize is the length of a key in bytes.
 const KeySize = keySize
 
-// Argon2Params are the argon2id parameters carried in every enc:v3 value.
+// Argon2Params are the argon2id parameters carried in every encrypted value.
 type Argon2Params struct {
 	Time    uint32
 	Memory  uint32 // KiB
 	Threads uint8
 }
 
-// CurrentParams are the compile-time parameters new values are encrypted with.
+// CurrentParams are the parameters a new key is derived with. A value written
+// under an existing key carries that key's parameters instead.
 var CurrentParams = Argon2Params{kdfTime, kdfMemory, kdfThreads}
 
 // DecodeKey base64-decodes an inline key string (e.g. from ENVER_KEY).
@@ -78,15 +88,29 @@ func EncodeKey(key []byte) string {
 	return base64.StdEncoding.EncodeToString(key)
 }
 
-// IsEncrypted reports whether v carries the enc:v3: prefix.
+// IsEncrypted reports whether v is an encrypted value this build reads:
+// enc:v4, or the older enc:v3.
 func IsEncrypted(v string) bool {
+	return strings.HasPrefix(v, prefixV4) || strings.HasPrefix(v, prefixV3)
+}
+
+// IsLegacy reports whether v is an enc:v3 value: readable, but not bound to
+// its key name, so `enver encrypt --upgrade` rewrites it as enc:v4.
+func IsLegacy(v string) bool {
 	return strings.HasPrefix(v, prefixV3)
 }
 
-// EncryptValueWithParams encrypts with explicit KDF parameters embedded in the
-// value header, so decryption and passphrase recovery never depend on the
-// compile-time constants.
-func EncryptValueWithParams(plain string, key, salt []byte, p Argon2Params) (string, error) {
+// aad is the additional authenticated data binding an enc:v4 value to name:
+// the key exactly as written in the file, without the leading ~ that marks a
+// secret. Case is kept, so the binding is the same on every OS.
+func aad(name string) []byte {
+	return []byte(aadPrefix + strings.TrimPrefix(name, "~"))
+}
+
+// EncryptValue seals plain as an enc:v4 value bound to the key name, with
+// the KDF parameters embedded in the header so decryption and passphrase
+// recovery never depend on the compile-time constants.
+func EncryptValue(plain, name string, key, salt []byte, p Argon2Params) (string, error) {
 	if len(salt) != saltSize {
 		return "", fmt.Errorf("salt must be %d bytes, got %d", saltSize, len(salt))
 	}
@@ -101,64 +125,77 @@ func EncryptValueWithParams(plain string, key, salt []byte, p Argon2Params) (str
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
-	sealed := gcm.Seal(nil, nonce, []byte(plain), nil)
+	sealed := gcm.Seal(nil, nonce, []byte(plain), aad(name))
 	payload := make([]byte, 0, len(salt)+len(nonce)+len(sealed))
 	payload = append(payload, salt...)
 	payload = append(payload, nonce...)
 	payload = append(payload, sealed...)
-	header := fmt.Sprintf("%sargon2id:%d:%d:%d:", prefixV3, p.Time, p.Memory, p.Threads)
+	header := fmt.Sprintf("%sargon2id:%d:%d:%d:", prefixV4, p.Time, p.Memory, p.Threads)
 	return header + base64.StdEncoding.EncodeToString(payload), nil
 }
 
-// checkParams applies the enc:v3 parameter bounds to p. parseV3 and
-// EncryptValueWithParams share it, so the writer can never emit a header the
-// reader rejects — the bounds drift together or not at all.
+// checkParams applies the header parameter bounds to p. parseHeader and
+// EncryptValue share it, so the writer can never emit a header the reader
+// rejects — the bounds drift together or not at all.
 func checkParams(p Argon2Params) error {
 	if p.Time < 1 {
-		return errors.New("malformed enc:v3 header field t: must be >= 1")
+		return errors.New("malformed encrypted value header field t: must be >= 1")
 	}
 	if p.Time > maxKDFTime {
-		return fmt.Errorf("malformed enc:v3 header field t: must be <= %d", maxKDFTime)
+		return fmt.Errorf("malformed encrypted value header field t: must be <= %d", maxKDFTime)
 	}
 	if p.Threads < 1 {
-		return errors.New("malformed enc:v3 header field p: must be >= 1")
+		return errors.New("malformed encrypted value header field p: must be >= 1")
 	}
 	if p.Threads > maxKDFThreads {
-		return fmt.Errorf("malformed enc:v3 header field p: must be <= %d", maxKDFThreads)
+		return fmt.Errorf("malformed encrypted value header field p: must be <= %d", maxKDFThreads)
 	}
 	if p.Memory < 8*uint32(p.Threads) {
-		return fmt.Errorf("malformed enc:v3 header field m: must be >= 8*p (%d KiB)", 8*uint32(p.Threads))
+		return fmt.Errorf("malformed encrypted value header field m: must be >= 8*p (%d KiB)", 8*uint32(p.Threads))
 	}
 	if p.Memory > maxKDFMemory {
-		return fmt.Errorf("malformed enc:v3 header field m: must be <= %d KiB", maxKDFMemory)
+		return fmt.Errorf("malformed encrypted value header field m: must be <= %d KiB", maxKDFMemory)
 	}
 	if cost := uint64(p.Time) * uint64(p.Memory); cost > maxKDFCost {
-		return fmt.Errorf("malformed enc:v3 header: t*m must be <= %d (got %d)", maxKDFCost, cost)
+		return fmt.Errorf("malformed encrypted value header: t*m must be <= %d (got %d)", maxKDFCost, cost)
 	}
 	return nil
 }
 
-// parseV3 splits an enc:v3 value into its KDF parameters and base64 payload.
-func parseV3(v string) (Argon2Params, string, error) {
-	rest := strings.TrimPrefix(v, prefixV3)
+// versionPrefix returns the prefix of an encrypted value this build reads,
+// or "" for anything else.
+func versionPrefix(v string) string {
+	switch {
+	case strings.HasPrefix(v, prefixV4):
+		return prefixV4
+	case strings.HasPrefix(v, prefixV3):
+		return prefixV3
+	}
+	return ""
+}
+
+// parseHeader splits an encrypted value into its KDF parameters and base64
+// payload. enc:v3 and enc:v4 share the header layout.
+func parseHeader(v string) (Argon2Params, string, error) {
+	rest := strings.TrimPrefix(v, versionPrefix(v))
 	parts := strings.SplitN(rest, ":", 5)
 	if len(parts) != 5 {
-		return Argon2Params{}, "", errors.New("malformed enc:v3 header: want argon2id:<t>:<m>:<p>:<payload>")
+		return Argon2Params{}, "", errors.New("malformed encrypted value header: want argon2id:<t>:<m>:<p>:<payload>")
 	}
 	if parts[0] != "argon2id" {
 		return Argon2Params{}, "", fmt.Errorf("unsupported KDF %q", boundEcho(parts[0]))
 	}
 	t, err := strconv.ParseUint(parts[1], 10, 32)
 	if err != nil {
-		return Argon2Params{}, "", fmt.Errorf("malformed enc:v3 header field t: invalid number")
+		return Argon2Params{}, "", fmt.Errorf("malformed encrypted value header field t: invalid number")
 	}
 	m, err := strconv.ParseUint(parts[2], 10, 32)
 	if err != nil {
-		return Argon2Params{}, "", fmt.Errorf("malformed enc:v3 header field m: invalid number")
+		return Argon2Params{}, "", fmt.Errorf("malformed encrypted value header field m: invalid number")
 	}
 	pCount, err := strconv.ParseUint(parts[3], 10, 8)
 	if err != nil {
-		return Argon2Params{}, "", fmt.Errorf("malformed enc:v3 header field p: invalid number")
+		return Argon2Params{}, "", fmt.Errorf("malformed encrypted value header field p: invalid number")
 	}
 	p := Argon2Params{Time: uint32(t), Memory: uint32(m), Threads: uint8(pCount)}
 	if err := checkParams(p); err != nil {
@@ -167,13 +204,32 @@ func parseV3(v string) (Argon2Params, string, error) {
 	return p, parts[4], nil
 }
 
-// DecryptValue reverses EncryptValueWithParams. Returns an error if v is not an enc:v3:
-// value or the key/payload are invalid.
-func DecryptValue(v string, key []byte) (string, error) {
-	if !strings.HasPrefix(v, prefixV3) {
+// DecryptError is a value the key in play does not open: a wrong key, or,
+// for an enc:v4 value, ciphertext written under another key name. The CLI
+// gives it its own exit status.
+type DecryptError struct {
+	legacy bool
+	err    error
+}
+
+func (e *DecryptError) Error() string {
+	if e.legacy {
+		return fmt.Sprintf("decryption failed (wrong key?): %v", e.err)
+	}
+	return fmt.Sprintf("decryption failed: wrong key, or the value was encrypted for a different key name (%v)", e.err)
+}
+
+func (e *DecryptError) Unwrap() error { return e.err }
+
+// DecryptValue reverses EncryptValue for the value of key name, and reads an
+// enc:v3 value, which is bound to no name. Returns an error if v is not an
+// encrypted value or the key, name, or payload do not match.
+func DecryptValue(v, name string, key []byte) (string, error) {
+	prefix := versionPrefix(v)
+	if prefix == "" {
 		return "", errors.New("value is not encrypted")
 	}
-	_, payload, err := parseV3(v)
+	_, payload, err := parseHeader(v)
 	if err != nil {
 		return "", err
 	}
@@ -189,12 +245,34 @@ func DecryptValue(v string, key []byte) (string, error) {
 	if len(raw) < saltSize+ns+gcm.Overhead() {
 		return "", errors.New("ciphertext too short")
 	}
+	var data []byte
+	if prefix == prefixV4 {
+		data = aad(name)
+	}
 	nonce, sealed := raw[saltSize:saltSize+ns], raw[saltSize+ns:]
-	plain, err := gcm.Open(nil, nonce, sealed, nil)
+	plain, err := gcm.Open(nil, nonce, sealed, data)
 	if err != nil {
-		return "", fmt.Errorf("decryption failed (wrong key?): %w", err)
+		return "", &DecryptError{legacy: prefix == prefixV3, err: err}
 	}
 	return string(plain), nil
+}
+
+// Upgrade rewrites the enc:v3 value of key name as enc:v4 under the same key,
+// salt, and KDF parameters, so passphrase recovery keeps working. Any other
+// value is returned as it is.
+func Upgrade(v, name string, key []byte) (string, error) {
+	if !IsLegacy(v) {
+		return v, nil
+	}
+	salt, p, err := SaltFromValue(v)
+	if err != nil {
+		return "", err
+	}
+	plain, err := DecryptValue(v, name, key)
+	if err != nil {
+		return "", err
+	}
+	return EncryptValue(plain, name, key, salt, p)
 }
 
 // DeriveKey derives a 32-byte AES key from a passphrase and salt with the
@@ -206,13 +284,13 @@ func DeriveKey(passphrase string, salt []byte, p Argon2Params) ([]byte, error) {
 	return argon2.IDKey([]byte(passphrase), salt, p.Time, p.Memory, p.Threads, keySize), nil
 }
 
-// SaltFromValue extracts the salt and KDF parameters from an enc:v3 value.
+// SaltFromValue extracts the salt and KDF parameters from an encrypted value.
 // Errors for other values.
 func SaltFromValue(v string) ([]byte, Argon2Params, error) {
-	if !strings.HasPrefix(v, prefixV3) {
-		return nil, Argon2Params{}, errors.New("value is not enc:v3")
+	if versionPrefix(v) == "" {
+		return nil, Argon2Params{}, errors.New("value is not encrypted")
 	}
-	p, payload, err := parseV3(v)
+	p, payload, err := parseHeader(v)
 	if err != nil {
 		return nil, Argon2Params{}, err
 	}
@@ -227,7 +305,7 @@ func SaltFromValue(v string) ([]byte, Argon2Params, error) {
 }
 
 // CheckReadable reports whether v is a value this build can read: not a
-// foreign enc: value, and a well-formed enc:v3 value when encrypted. Config
+// foreign enc: value, and a well-formed value when encrypted. Config
 // walkers call it file-wide so unreadable values fail loudly even in profiles
 // a filtered run would not touch.
 func CheckReadable(v string) error {
@@ -241,20 +319,34 @@ func CheckReadable(v string) error {
 	return err
 }
 
+// Sample is one encrypted value and the key name it sits under: what a
+// derived key is checked against before it is trusted.
+type Sample struct {
+	Name  string
+	Value string
+}
+
+// Opens reports whether key decrypts the sample.
+func (s Sample) Opens(key []byte) bool {
+	_, err := DecryptValue(s.Value, s.Name, key)
+	return err == nil
+}
+
 // SaltScan accumulates the salt, KDF parameters, and a sample value across
-// enc:v3 values for passphrase recovery. One passphrase-derived key serves the
-// whole config, so a value whose salt or parameters disagree with the first
-// one recorded is a conflict, not a tie to break by map order. Foreign enc:
-// values and malformed enc:v3 values are errors: recovery must not silently
-// skip what it cannot read. The zero value accepts its first Add.
+// encrypted values for passphrase recovery. One passphrase-derived key serves
+// the whole config, so a value whose salt or parameters disagree with the
+// first one recorded is a conflict, not a tie to break by map order. Foreign
+// enc: values and malformed encrypted values are errors: recovery must not
+// silently skip what it cannot read. The zero value accepts its first Add.
 type SaltScan struct {
 	salt   []byte
 	params Argon2Params
-	sample string
+	sample Sample
 }
 
-// Add records v when it is enc:v3. Plaintext values are ignored.
-func (s *SaltScan) Add(v string) error {
+// Add records v, the value of key name, when it is encrypted. Plaintext
+// values are ignored.
+func (s *SaltScan) Add(name, v string) error {
 	if err := CheckReadable(v); err != nil {
 		return err
 	}
@@ -266,23 +358,23 @@ func (s *SaltScan) Add(v string) error {
 		return err
 	}
 	if s.salt == nil {
-		s.salt, s.params, s.sample = salt, params, v
+		s.salt, s.params, s.sample = salt, params, Sample{Name: name, Value: v}
 		return nil
 	}
 	if !bytes.Equal(s.salt, salt) || s.params != params {
-		return errors.New("enc:v3 values disagree on salt or KDF parameters; decrypt and re-encrypt with one key")
+		return errors.New("encrypted values disagree on salt or KDF parameters; decrypt and re-encrypt with one key")
 	}
 	return nil
 }
 
-// Found reports whether any enc:v3 value was recorded.
+// Found reports whether any encrypted value was recorded.
 func (s *SaltScan) Found() bool {
 	return s.salt != nil
 }
 
-// Result returns the recorded salt, KDF parameters, and the full sample value
-// they came from; zero values when nothing was recorded.
-func (s *SaltScan) Result() (salt []byte, p Argon2Params, sample string) {
+// Result returns the recorded salt, KDF parameters, and the sample they came
+// from; zero values when nothing was recorded.
+func (s *SaltScan) Result() (salt []byte, p Argon2Params, sample Sample) {
 	return s.salt, s.params, s.sample
 }
 
@@ -338,10 +430,10 @@ func ParseKeyCache(data []byte) (KeyCache, error) {
 }
 
 // ForeignEncPrefix returns the enc-family prefix of a value this build cannot
-// handle (for example "enc:v2:"), or "" when v is enc:v3 or not enc-family.
-// enver owns the "enc:" namespace in configs.
+// handle (for example "enc:v2:"), or "" when v is a value this build reads or
+// not enc-family. enver owns the "enc:" namespace in configs.
 func ForeignEncPrefix(v string) string {
-	if !strings.HasPrefix(v, "enc:") || strings.HasPrefix(v, prefixV3) {
+	if !strings.HasPrefix(v, "enc:") || versionPrefix(v) != "" {
 		return ""
 	}
 	if i := strings.IndexByte(v[4:], ':'); i >= 0 {

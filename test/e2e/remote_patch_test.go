@@ -334,7 +334,7 @@ func TestAddPatchBackdropFoldsMarks(t *testing.T) {
 	if r := s.run("encrypt", "llm/ollama"); r.ExitCode != 0 {
 		t.Fatalf("encrypt: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
-	if cfg := s.readLocal(); !strings.Contains(cfg, "~TOKEN: enc:v3:") {
+	if cfg := s.readLocal(); !strings.Contains(cfg, "~TOKEN: enc:v4:") {
 		t.Fatalf("the inherited mark must make encrypt seal the value:\n%s", cfg)
 	}
 }
@@ -344,7 +344,7 @@ func sealedExport(t *testing.T, cfg, key string) string {
 	t.Helper()
 	for _, line := range strings.Split(cfg, "\n") {
 		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "~"+key+": "); ok {
-			if !strings.HasPrefix(v, "enc:v3:") {
+			if !strings.HasPrefix(v, "enc:v4:") {
 				t.Fatalf("%s is not ciphertext: %q", key, v)
 			}
 			return v

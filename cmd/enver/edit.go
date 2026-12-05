@@ -99,7 +99,7 @@ func newEditState(name string, prof config.Profile, comments map[string]string, 
 		if crypto.IsEncrypted(entry.Value) {
 			entry.Encrypted = true
 			if crypter != nil {
-				plain, err := crypto.DecryptValue(entry.Value, crypter.Key)
+				plain, err := crypto.DecryptValue(entry.Value, k, crypter.Key)
 				if err != nil {
 					return editState{}, fmt.Errorf("decrypt %s: %w", k, err)
 				}
@@ -196,7 +196,7 @@ func (s editState) envForWrite(crypter *valueCrypter) (map[string]string, error)
 		}
 		value := e.Value
 		if e.Encrypted && crypter != nil && !crypto.IsEncrypted(value) {
-			sealed, err := crypter.Encrypt(value)
+			sealed, err := crypter.Encrypt(e.Key, value)
 			if err != nil {
 				return nil, fmt.Errorf("encrypt %s: %w", e.Key, err)
 			}
@@ -1113,9 +1113,11 @@ type valueCrypter struct {
 // came from ENVER_KEY, which carries no salt to seal new values under.
 var errSaltlessCrypter = errors.New("this key cannot encrypt (ENVER_KEY carries no salt)")
 
-// Encrypt seals plain into an enc:v3: value under the crypter's key and era.
-func (c *valueCrypter) Encrypt(plain string) (string, error) {
-	return crypto.EncryptValueWithParams(plain, c.Key, c.Salt, c.Params)
+// Encrypt seals plain as the value of key name under the crypter's key and
+// era. The value is bound to name: written under any other key, it does not
+// decrypt.
+func (c *valueCrypter) Encrypt(name, plain string) (string, error) {
+	return crypto.EncryptValue(plain, name, c.Key, c.Salt, c.Params)
 }
 
 // editCrypter resolves the crypter the editor writes with on first demand and
@@ -1177,7 +1179,7 @@ func crypterFor(ws *workspace.Workspace, path string) (*valueCrypter, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, salt, err := app.ResolveKeyOrPrompt(ws.Opts, func() ([]byte, crypto.Argon2Params, string, error) {
+	key, salt, err := app.ResolveKeyOrPrompt(ws.Opts, func() ([]byte, crypto.Argon2Params, crypto.Sample, error) {
 		return fileSalt, eraParams, sample, nil
 	})
 	if err != nil {
@@ -1228,7 +1230,7 @@ func editTitle(s editState) string {
 // itself, for read-only display, sorted, each with the secret mark its winning
 // entry carried and flagged when the value is sealed at rest. Resolution never
 // decrypts, so an inherited value arriving as ciphertext keeps that flag: the
-// menu masks the row instead of printing enc:v3: text, and a value taken from
+// menu masks the row instead of printing ciphertext, and a value taken from
 // such a row carries the flag, so the commit seals the typed replacement under
 // the session's key instead of writing what nobody could read in the clear — and
 // refuses to write at all when no key can seal it.

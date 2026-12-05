@@ -53,6 +53,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/neiromaster/enver/internal/version"
@@ -153,8 +154,16 @@ func (en *cli) main() {
 	if errors.As(err, &pe) || errors.As(err, &ue) {
 		os.Exit(policyExitCode)
 	}
+	var de *crypto.DecryptError
+	if errors.As(err, &de) {
+		os.Exit(decryptExitCode)
+	}
 	os.Exit(1)
 }
+
+// decryptExitCode is the exit status of a value the key in play does not
+// open: a wrong key, or ciphertext moved under another key name.
+const decryptExitCode = 4
 
 // policyExitCode is the exit status of a refusal on trust grounds — a
 // profile whose remote value breaks the rules for pulled content, or a write

@@ -168,7 +168,7 @@ func Chdir(dir string) error {
 	return os.Chdir(dir)
 }
 
-// finish decrypts any enc:v3: values of a resolved profile and expands $VAR
+// finish decrypts the encrypted values of a resolved profile and expands $VAR
 // interpolation unless opts.NoExpand. A key is required only when encrypted
 // values are present, and then only a missing key is forgivable: with
 // opts.TolerateMissingKey the ciphertext stays in place and each such key is
@@ -193,7 +193,7 @@ func finish(r config.Resolved, opts Options) (config.Resolved, error) {
 	if !hasEncrypted(r.Env) {
 		return expand(r, nil, opts)
 	}
-	key, _, err := ResolveKeyOrPrompt(opts, func() ([]byte, crypto.Argon2Params, string, error) {
+	key, _, err := ResolveKeyOrPrompt(opts, func() ([]byte, crypto.Argon2Params, crypto.Sample, error) {
 		return firstSaltAndSample(r.Env)
 	})
 	if err != nil {
@@ -215,12 +215,12 @@ func finish(r config.Resolved, opts Options) (config.Resolved, error) {
 	// key nobody here holds, so a failure there costs only that key; a user-layer
 	// failure is a key mismatch about the user's own file and stays loud. Every
 	// failure is collected before deciding, so a refusal names them all.
-	var remoteWrong []string
+	var remoteWrong, remoteOpened []string
 	for k, v := range r.Env {
 		if !crypto.IsEncrypted(v) {
 			continue
 		}
-		plain, err := crypto.DecryptValue(v, key)
+		plain, err := crypto.DecryptValue(v, k, key)
 		if err != nil {
 			if !remoteSourced(r.Sources, k) {
 				return config.Resolved{}, fmt.Errorf("decrypt %s: %w", k, err)
@@ -228,7 +228,14 @@ func finish(r config.Resolved, opts Options) (config.Resolved, error) {
 			remoteWrong = append(remoteWrong, k)
 			continue
 		}
+		if remoteSourced(r.Sources, k) {
+			remoteOpened = append(remoteOpened, k)
+		}
 		r.Env[k] = plain
+	}
+	if len(remoteOpened) > 0 && opts.Warn != nil {
+		slices.Sort(remoteOpened)
+		opts.Warn([]string{remoteOpenedWarning(remoteOpened)})
 	}
 	if len(remoteWrong) > 0 {
 		slices.Sort(remoteWrong)
@@ -253,6 +260,14 @@ func finish(r config.Resolved, opts Options) (config.Resolved, error) {
 func remoteSourced(sources map[string]config.Source, k string) bool {
 	s, ok := envname.Get(sources, k)
 	return ok && config.IsRemoteLayer(s.Layer)
+}
+
+// remoteOpenedWarning flags remote ciphertext that your own key opens. A
+// remote's author seals with their key, so a value yours decrypts is most
+// likely your own ciphertext, copied out of a config you published into a key
+// the remote decides where to send.
+func remoteOpenedWarning(keys []string) string {
+	return fmt.Sprintf("remote value decrypts with your key: %s; a remote should not carry your own ciphertext, check where it came from", strings.Join(keys, ", "))
 }
 
 // wrongRemoteKeyError refuses a path that must not carry a value it cannot
@@ -347,16 +362,16 @@ func ParseProfilesAndCmd(args []string, dashAt int) (profiles []string, cmdArgs 
 	return nil, nil
 }
 
-// SaltSource locates the salt, KDF parameters, and a full sample value of
-// some enc:v3: value, for passphrase recovery when no key is configured. A
+// SaltSource locates the salt, KDF parameters, and a sample of some
+// encrypted value, for passphrase recovery when no key is configured. A
 // nil salt means the source holds no encrypted value. Called only on the
 // no-key path, so expensive sources stay idle when a key resolves.
-type SaltSource func() (salt []byte, params crypto.Argon2Params, sample string, err error)
+type SaltSource func() (salt []byte, params crypto.Argon2Params, sample crypto.Sample, err error)
 
 // ResolveKeyOrPrompt resolves the decryption key from --key, the ENVER_KEY env
 // var, or the default key file, recovering it from a passphrase via saltSource
 // when none is available. salt is nil only for ENVER_KEY keys, which can
-// decrypt (the salt is embedded in each enc:v3: value) but not encrypt.
+// decrypt (the salt is embedded in each encrypted value) but not encrypt.
 func ResolveKeyOrPrompt(opts Options, saltSource SaltSource) (key, salt []byte, err error) {
 	key, salt, err = resolveKey(opts)
 	if err != nil || key != nil {
@@ -395,7 +410,7 @@ func resolveKey(opts Options) (key, salt []byte, err error) {
 // recoverKey prompts for a passphrase, derives the key from salt with the
 // value-embedded KDF parameters, verifies it by decrypting sample, and writes
 // the key cache. Returns the derived key.
-func recoverKey(opts Options, salt []byte, p crypto.Argon2Params, sample string) ([]byte, error) {
+func recoverKey(opts Options, salt []byte, p crypto.Argon2Params, sample crypto.Sample) ([]byte, error) {
 	if !opts.interactive() {
 		return nil, ErrNoKey
 	}
@@ -410,7 +425,7 @@ func recoverKey(opts Options, salt []byte, p crypto.Argon2Params, sample string)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := crypto.DecryptValue(sample, key); err != nil {
+	if !sample.Opens(key) {
 		return nil, fmt.Errorf("wrong passphrase")
 	}
 	path := store.KeyPath()
@@ -585,17 +600,17 @@ func childEnv(opts Options, profileEnv map[string]string) (env []string, notice 
 	return runner.MergedEnv(m, profileEnv), notice, nil
 }
 
-// firstSaltAndSample returns the salt, KDF parameters, and full value of an
-// enc:v3: value the map iteration reaches in env, or
-// (nil, crypto.Argon2Params{}, "", nil) when there is none. Values
+// firstSaltAndSample returns the salt, KDF parameters, and sample of an
+// encrypted value the map iteration reaches in env, or zero values when
+// there is none. Values
 // disagreeing on salt or KDF parameters are an error: one passphrase cannot
 // recover two eras, and picking one by map order would make recovery flip
 // between working and failing per run.
-func firstSaltAndSample(env map[string]string) ([]byte, crypto.Argon2Params, string, error) {
+func firstSaltAndSample(env map[string]string) ([]byte, crypto.Argon2Params, crypto.Sample, error) {
 	var scan crypto.SaltScan
-	for _, v := range env {
-		if err := scan.Add(v); err != nil {
-			return nil, crypto.Argon2Params{}, "", err
+	for k, v := range env {
+		if err := scan.Add(k, v); err != nil {
+			return nil, crypto.Argon2Params{}, crypto.Sample{}, err
 		}
 	}
 	salt, params, sample := scan.Result()

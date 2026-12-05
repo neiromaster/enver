@@ -501,7 +501,7 @@ func TestAddRefusesToClobberCiphertextWithoutKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := crypto.EncryptValueWithParams("hunter2", key, salt, crypto.CurrentParams)
+	sealed, err := crypto.EncryptValue("hunter2", "TOKEN", key, salt, crypto.CurrentParams)
 	if err != nil {
 		t.Fatal(err)
 	}

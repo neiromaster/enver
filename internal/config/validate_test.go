@@ -104,7 +104,7 @@ func TestValidatePlaintextSecret(t *testing.T) {
 		t.Errorf("issue text = %q, want %q", got.String(), want)
 	}
 
-	enc, err := crypto.EncryptValueWithParams("/home/anna", make([]byte, 32), []byte("0123456789abcdef"), crypto.CurrentParams)
+	enc, err := crypto.EncryptValue("/home/anna", "K", make([]byte, 32), []byte("0123456789abcdef"), crypto.CurrentParams)
 	if err != nil {
 		t.Fatal(err)
 	}

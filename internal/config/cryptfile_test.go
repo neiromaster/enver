@@ -16,7 +16,7 @@ import (
 // profile-scoped salt guard must let coexist with encrypting p.
 func writeMixedSaltConfig(t *testing.T, keyT, saltT []byte) (path, encT string) {
 	t.Helper()
-	encT, err := crypto.EncryptValueWithParams("old", keyT, saltT, crypto.CurrentParams)
+	encT, err := crypto.EncryptValue("old", "K", keyT, saltT, crypto.CurrentParams)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,11 +34,11 @@ func writeEncryptedFixture(t *testing.T) string {
 	t.Helper()
 	key := make([]byte, 32)
 	salt := []byte("0123456789abcdef")
-	encP, err := crypto.EncryptValueWithParams("one", key, salt, crypto.CurrentParams)
+	encP, err := crypto.EncryptValue("one", "K", key, salt, crypto.CurrentParams)
 	if err != nil {
 		t.Fatal(err)
 	}
-	encQ, err := crypto.EncryptValueWithParams("two", key, salt, crypto.CurrentParams)
+	encQ, err := crypto.EncryptValue("two", "K", key, salt, crypto.CurrentParams)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestScanCryptCollectsFirstSalt(t *testing.T) {
 		t.Fatal("ScanCrypt found no salt in an encrypted fixture")
 	}
 	salt, params, sample := salts.Result()
-	if len(salt) == 0 || sample == "" || params.Time == 0 || params.Memory == 0 || params.Threads == 0 {
+	if len(salt) == 0 || sample.Value == "" || params.Time == 0 || params.Memory == 0 || params.Threads == 0 {
 		t.Fatalf("Result = %v, %v, %q", salt, params, sample)
 	}
 }
@@ -103,7 +103,7 @@ func TestEncryptFileSaltGuardScopedToWrittenProfiles(t *testing.T) {
 			t.Fatalf("profile %q: n = %d, want 0 (nothing written on refusal)", profile, n)
 		}
 		data, _ = os.ReadFile(path)
-		if strings.Count(string(data), "enc:v3:") != 1 {
+		if strings.Count(string(data), "enc:v4:") != 1 {
 			t.Fatalf("profile %q: refused run must leave the file untouched", profile)
 		}
 	}
@@ -135,7 +135,7 @@ func TestEncryptFileJoinsFileWideSameSaltEra(t *testing.T) {
 	key := make([]byte, 32)
 	salt := []byte("aaaaaaaaaaaaaaaa")
 	old := crypto.Argon2Params{Time: 2, Memory: 16 * 1024, Threads: 1}
-	enc, err := crypto.EncryptValueWithParams("old", key, salt, old)
+	enc, err := crypto.EncryptValue("old", "K", key, salt, old)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestEncryptFileJoinsFileWideSameSaltEra(t *testing.T) {
 func TestDecryptFileTightensFileMode(t *testing.T) {
 	key := make([]byte, 32)
 	salt := []byte("aaaaaaaaaaaaaaaa")
-	enc, err := crypto.EncryptValueWithParams("v", key, salt, crypto.CurrentParams)
+	enc, err := crypto.EncryptValue("v", "TOKEN", key, salt, crypto.CurrentParams)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestDecryptFileWrongKeyActionableError(t *testing.T) {
 	keyB := make([]byte, 32)
 	keyB[0] = 1
 	salt := []byte("aaaaaaaaaaaaaaaa")
-	enc, err := crypto.EncryptValueWithParams("v", keyA, salt, crypto.CurrentParams)
+	enc, err := crypto.EncryptValue("v", "K", keyA, salt, crypto.CurrentParams)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestFirstSaltAndSampleEmptyConfigHasNoSalt(t *testing.T) {
 		t.Fatal(err)
 	}
 	salt, _, sample, err := FirstSaltAndSample(path)
-	if err != nil || salt != nil || sample != "" {
+	if err != nil || salt != nil || sample != (crypto.Sample{}) {
 		t.Fatalf("FirstSaltAndSample on empty config = %v, %q, %v; want no salt, no error", salt, sample, err)
 	}
 }
@@ -349,5 +349,106 @@ func TestCryptPathsErrorOnMissingProfile(t *testing.T) {
 	n, err = DecryptFile(path, key, "nosuch")
 	if err == nil || !strings.Contains(err.Error(), `profile "nosuch" not found`) {
 		t.Fatalf("decrypt: n=%d err=%v, want not found", n, err)
+	}
+}
+
+// legacyV3 is an enc:v3 value of "s3cret" under legacyTestKey: the older
+// format binds no key name, so it reads under any.
+const legacyV3 = "enc:v3:argon2id:1:8:1:MDEyMzQ1Njc4OWFiY2RlZgAAAAAAAAAAAAAAAH2P1qzQWBVc8e0kGquSH9SP1VpTdBQ="
+
+func legacyTestKey() []byte {
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i)
+	}
+	return key
+}
+
+func TestUpgradeFile(t *testing.T) {
+	key := legacyTestKey()
+	current, err := crypto.EncryptValue("kept", "NEW", key, []byte("0123456789abcdef"), crypto.Argon2Params{Time: 1, Memory: 8, Threads: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	body := "profiles:\n  p:\n    env:\n      # why\n      ~DB_PASS: " + legacyV3 + "\n      NEW: " + current + "\n      PLAIN: x\n  q:\n    env:\n      OTHER: " + legacyV3 + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	n, err := UpgradeFile(path, key, "p")
+	if err != nil || n != 1 {
+		t.Fatalf("upgrade p: n=%d err=%v, want 1/nil", n, err)
+	}
+	c, err := LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := c.Profiles["p"].Env["DB_PASS"]
+	if crypto.IsLegacy(up) || !crypto.IsEncrypted(up) {
+		t.Fatalf("DB_PASS = %.7s, want enc:v4", up)
+	}
+	if plain, err := crypto.DecryptValue(up, "DB_PASS", key); err != nil || plain != "s3cret" {
+		t.Fatalf("upgraded DB_PASS decrypts to %q, %v", plain, err)
+	}
+	if c.Profiles["p"].Env["NEW"] != current || c.Profiles["p"].Env["PLAIN"] != "x" {
+		t.Fatal("current and plaintext values must stay as they are")
+	}
+	if c.Profiles["q"].Env["OTHER"] != legacyV3 {
+		t.Fatal("a profile outside the filter must stay as it is")
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "# why") || !strings.Contains(string(data), "~DB_PASS: enc:v4:") {
+		t.Fatalf("the comment and the mark must survive:\n%s", data)
+	}
+	if runtime.GOOS != "windows" {
+		if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o640 {
+			t.Fatalf("mode = %v, want 0640 kept", fi.Mode().Perm())
+		}
+	}
+	if n, err := UpgradeFile(path, key, ""); err != nil || n != 1 {
+		t.Fatalf("upgrade all: n=%d err=%v, want 1/nil", n, err)
+	}
+	if n, err := UpgradeFile(path, key, ""); err != nil || n != 0 {
+		t.Fatalf("a second upgrade: n=%d err=%v, want 0/nil", n, err)
+	}
+	if _, err := UpgradeFile(path, key, "nope"); err == nil {
+		t.Fatal("an unknown profile must fail")
+	}
+}
+
+func TestUpgradeFileWrongKeyLeavesTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	body := "profiles:\n  p:\n    env:\n      DB_PASS: " + legacyV3 + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UpgradeFile(path, make([]byte, 32), ""); err == nil || !strings.Contains(err.Error(), "DB_PASS") {
+		t.Fatalf("a wrong key must fail naming the key: %v", err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != body {
+		t.Fatal("a failed upgrade must leave the file untouched")
+	}
+}
+
+func TestLoadStackWarnsOnceAboutLegacyValues(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	path := filepath.Join(dir, "config.yaml")
+	body := "profiles:\n  p:\n    env:\n      A: " + legacyV3 + "\n  q:\n    env:\n      B: " + legacyV3 + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	view, err := LoadStack(path, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, w := range view.Warnings {
+		if strings.Contains(w, "enc:v3 values found") && strings.Contains(w, "enver encrypt --upgrade") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("want one upgrade warning, got %q", view.Warnings)
 	}
 }

@@ -101,8 +101,8 @@ profiles:
 		t.Fatalf("encrypted %d values, want 1 (only the marked value is a candidate)", n)
 	}
 	enc, _ := os.ReadFile(path)
-	if !strings.Contains(string(enc), "enc:v3:") {
-		t.Fatal("encrypted value not found in file or lacks enc:v3: prefix")
+	if !strings.Contains(string(enc), "enc:v4:") {
+		t.Fatal("encrypted value not found in file or lacks enc:v4: prefix")
 	}
 	if !strings.Contains(string(enc), "claude-sonnet-5") {
 		t.Fatal("non-secret value got encrypted")
@@ -159,7 +159,7 @@ func TestEncryptFileEncodesURLSecrets(t *testing.T) {
 		t.Fatalf("encrypted %d values, want 1 (only DATABASE_URL carries credentials)", n)
 	}
 	enc, _ := os.ReadFile(path)
-	if !strings.Contains(string(enc), "enc:v3:") {
+	if !strings.Contains(string(enc), "enc:v4:") {
 		t.Fatal("DATABASE_URL not encrypted")
 	}
 	if strings.Contains(string(enc), "user:pass@db.internal") {
@@ -329,7 +329,7 @@ func TestFirstSaltAndSample(t *testing.T) {
 	path := filepath.Join(dir, "config.yaml")
 	key := make([]byte, 32)
 	salt := []byte("0123456789abcdef")
-	enc, err := crypto.EncryptValueWithParams("secret", key, salt, crypto.CurrentParams)
+	enc, err := crypto.EncryptValue("secret", "K", key, salt, crypto.CurrentParams)
 	if err != nil {
 		t.Fatalf("encrypt: %v", err)
 	}
@@ -338,7 +338,7 @@ func TestFirstSaltAndSample(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 	gotSalt, _, gotSample, err := FirstSaltAndSample(path)
-	if err != nil || gotSalt != nil || gotSample != "" {
+	if err != nil || gotSalt != nil || gotSample != (crypto.Sample{}) {
 		t.Fatalf("plain config: salt=%v sample=%q err=%v, want none", gotSalt, gotSample, err)
 	}
 	// One v3 value.
@@ -346,12 +346,12 @@ func TestFirstSaltAndSample(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 	gotSalt, _, gotSample, err = FirstSaltAndSample(path)
-	if err != nil || string(gotSalt) != string(salt) || gotSample != enc {
+	if err != nil || string(gotSalt) != string(salt) || gotSample != (crypto.Sample{Name: "A", Value: enc}) {
 		t.Fatalf("v3 config: salt=%q sample=%q err=%v, want %q/%q", gotSalt, gotSample, err, salt, enc)
 	}
 	// Missing file reads as an empty config: no salt, no error.
 	gotSalt, _, gotSample, err = FirstSaltAndSample(filepath.Join(dir, "nope.yaml"))
-	if err != nil || gotSalt != nil || gotSample != "" {
+	if err != nil || gotSalt != nil || gotSample != (crypto.Sample{}) {
 		t.Fatalf("missing file: salt=%v sample=%q err=%v, want none", gotSalt, gotSample, err)
 	}
 }
@@ -440,7 +440,7 @@ func TestEncryptFileReusesFileKDFParams(t *testing.T) {
 	key := make([]byte, 32)
 	salt := []byte("0123456789abcdef")
 	custom := crypto.Argon2Params{Time: 2, Memory: 16 * 1024, Threads: 1}
-	enc, err := crypto.EncryptValueWithParams("existing", key, salt, custom)
+	enc, err := crypto.EncryptValue("existing", "K", key, salt, custom)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +510,7 @@ func TestEncryptFileMalformedEncV3Fails(t *testing.T) {
 	}
 	key := make([]byte, 32)
 	salt := []byte("0123456789abcdef")
-	if _, err := EncryptFile(path, key, salt, "", true); err == nil || !strings.Contains(err.Error(), "malformed enc:v3 header") {
+	if _, err := EncryptFile(path, key, salt, "", true); err == nil || !strings.Contains(err.Error(), "malformed encrypted value header") {
 		t.Fatalf("EncryptFile must reject malformed enc:v3 value, got: %v", err)
 	}
 }
@@ -534,11 +534,11 @@ func TestFirstSaltAndSampleConflictingSalts(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
 	key := make([]byte, 32)
-	a, err := crypto.EncryptValueWithParams("a", key, []byte("0123456789abcdef"), crypto.CurrentParams)
+	a, err := crypto.EncryptValue("a", "K", key, []byte("0123456789abcdef"), crypto.CurrentParams)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := crypto.EncryptValueWithParams("b", key, []byte("fedcba9876543210"), crypto.CurrentParams)
+	b, err := crypto.EncryptValue("b", "K", key, []byte("fedcba9876543210"), crypto.CurrentParams)
 	if err != nil {
 		t.Fatal(err)
 	}

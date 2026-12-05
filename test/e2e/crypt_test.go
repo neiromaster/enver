@@ -47,7 +47,7 @@ func TestEncryptMarkedKey(t *testing.T) {
 		t.Fatalf("encrypt: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	cfg := s.readFile(s.configPath())
-	if !strings.Contains(cfg, "~PROJECT_PATH: enc:v3:") {
+	if !strings.Contains(cfg, "~PROJECT_PATH: enc:v4:") {
 		t.Fatalf("a marked key must be encrypted under its marked spelling, got: %q", cfg)
 	}
 	if !strings.Contains(cfg, "PLAIN: y") {
@@ -62,7 +62,7 @@ func TestDecryptKeepsMarkThroughRoundTrip(t *testing.T) {
 	if r := s.run("encrypt", "-g", "work"); r.ExitCode != 0 {
 		t.Fatalf("encrypt: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
-	if cfg := s.readFile(s.configPath()); !strings.Contains(cfg, "~PROJECT_PATH: enc:v3:") {
+	if cfg := s.readFile(s.configPath()); !strings.Contains(cfg, "~PROJECT_PATH: enc:v4:") {
 		t.Fatalf("encrypt must produce a value for the round trip to decrypt, got: %q", cfg)
 	}
 	if r := s.run("decrypt", "-g", "work"); r.ExitCode != 0 {
@@ -79,7 +79,7 @@ func TestDecryptKeepsMarkThroughRoundTrip(t *testing.T) {
 		t.Fatalf("second encrypt: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	cfg = s.readFile(s.configPath())
-	if !strings.Contains(cfg, "~PROJECT_PATH: enc:v3:") {
+	if !strings.Contains(cfg, "~PROJECT_PATH: enc:v4:") {
 		t.Fatalf("re-encrypting must pick the marked key again, got: %q", cfg)
 	}
 	if !strings.Contains(cfg, "PLAIN: y") {
@@ -114,7 +114,7 @@ func TestSecretMarkEndToEnd(t *testing.T) {
 		t.Fatalf("encrypt: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	cfg := s.readFile(s.configPath())
-	if !strings.Contains(cfg, "~PROJECT_PATH: enc:v3:") {
+	if !strings.Contains(cfg, "~PROJECT_PATH: enc:v4:") {
 		t.Fatalf("the mark must seal the value under its marked spelling, got: %q", cfg)
 	}
 	if !strings.Contains(cfg, "PLAIN: x") {
@@ -157,8 +157,8 @@ func TestEncryptShowDecryptLifecycle(t *testing.T) {
 	if r.ExitCode != 0 {
 		t.Fatalf("encrypt: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
-	if !strings.Contains(s.readLocal(), "enc:v3:") {
-		t.Fatalf("encrypt must write enc:v3 values, got: %q", s.readLocal())
+	if !strings.Contains(s.readLocal(), "enc:v4:") {
+		t.Fatalf("encrypt must write enc:v4 values, got: %q", s.readLocal())
 	}
 	r = s.run("show", "--no-mask", "p")
 	if r.ExitCode != 0 || !strings.Contains(r.Stdout, "plainvalue1") {
@@ -169,7 +169,7 @@ func TestEncryptShowDecryptLifecycle(t *testing.T) {
 		t.Fatalf("decrypt: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	local := s.readLocal()
-	if strings.Contains(local, "enc:v3:") || !strings.Contains(local, "plainvalue1") {
+	if strings.Contains(local, "enc:v4:") || !strings.Contains(local, "plainvalue1") {
 		t.Fatalf("decrypt must restore plaintext, got: %q", local)
 	}
 }
@@ -188,7 +188,7 @@ func TestEncryptLeavesUnmarkedKeyInClear(t *testing.T) {
 	if shown.ExitCode != 0 || !strings.Contains(shown.Stdout, "API_KEY=sk-plain-123") || !strings.Contains(shown.Stdout, "MAX_TOKENS=8192") {
 		t.Fatalf("show must print unmarked values in clear, got %d, %q, stderr: %s", shown.ExitCode, shown.Stdout, shown.Stderr)
 	}
-	if strings.Contains(s.readLocal(), "enc:v3:") {
+	if strings.Contains(s.readLocal(), "enc:v4:") {
 		t.Fatalf("encrypt sealed an unmarked key:\n%s", s.readLocal())
 	}
 }
@@ -213,7 +213,7 @@ func TestShowWithoutKeyDegrades(t *testing.T) {
 	if !strings.Contains(r.Stdout, "TOKEN=(cannot decrypt: no key — run enver keygen)") {
 		t.Fatalf("the degraded row must say why, got: %q", r.Stdout)
 	}
-	if strings.Contains(r.Stdout, "enc:v3:") {
+	if strings.Contains(r.Stdout, "enc:v4:") {
 		t.Fatalf("ciphertext must not reach the display, got: %q", r.Stdout)
 	}
 	r = s.run("show", "--format", "json", "p")
@@ -320,7 +320,7 @@ func TestEditDecryptsAndReencrypts(t *testing.T) {
 	if r := s.run("encrypt", "p"); r.ExitCode != 0 {
 		t.Fatalf("encrypt: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
-	if !strings.Contains(s.readLocal(), "enc:v3:") {
+	if !strings.Contains(s.readLocal(), "enc:v4:") {
 		t.Fatalf("setup: the value is not sealed: %s", s.readLocal())
 	}
 
@@ -381,7 +381,7 @@ func TestEditDecryptsAndReencrypts(t *testing.T) {
 	<-done
 
 	cfg := s.readLocal()
-	if !strings.Contains(cfg, "enc:v3:") {
+	if !strings.Contains(cfg, "enc:v4:") {
 		t.Fatalf("the saved value is not ciphertext: %s", cfg)
 	}
 	if strings.Contains(cfg, "plainvalue1Z") {
@@ -411,7 +411,7 @@ func TestAddRefusesToClobberSealedValueWithoutKey(t *testing.T) {
 			sealed = strings.TrimSpace(line)
 		}
 	}
-	if sealed == "" || !strings.Contains(sealed, "enc:v3:") {
+	if sealed == "" || !strings.Contains(sealed, "enc:v4:") {
 		t.Fatalf("setup: TOKEN is not sealed: %s", before)
 	}
 	// No key source: the generated key goes away, and the sandbox never set

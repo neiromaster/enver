@@ -73,7 +73,7 @@ func TestEncryptWithoutKeyNamesWhatItBlocked(t *testing.T) {
 
 	writeDoc(t, store.LocalPath(), fmt.Sprintf(
 		"profiles:\n  work:\n    env:\n      TOKEN: %s\n      OTHER: %s\n  extra:\n    env:\n      HIDDEN: %s\n",
-		ciphertextV3(t, "a"), ciphertextV3(t, "b"), ciphertextV3(t, "c")))
+		ciphertext(t, "a"), ciphertext(t, "b"), ciphertext(t, "c")))
 
 	cmd := &cobra.Command{}
 	cmd.Flags().Bool("all", false, "")
@@ -200,7 +200,7 @@ func TestKeygenReusesParamsFromConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enc, err := crypto.EncryptValueWithParams("secret", key, salt, custom)
+	enc, err := crypto.EncryptValue("secret", "TOKEN", key, salt, custom)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestKeygenVerifiesPassphraseAgainstConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enc, err := crypto.EncryptValueWithParams("secret", right, salt, params)
+	enc, err := crypto.EncryptValue("secret", "TOKEN", right, salt, params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +298,7 @@ func TestKeygenVerifiesPassphraseAgainstConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load written key: %v", err)
 	}
-	plain, err := crypto.DecryptValue(enc, key)
+	plain, err := crypto.DecryptValue(enc, "TOKEN", key)
 	if err != nil || plain != "secret" {
 		t.Fatalf("decrypt with written key = (%q, %v), want (secret, nil)", plain, err)
 	}
@@ -320,7 +320,7 @@ func TestKeygenDeclinedConfirmAbortsCleanly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enc, err := crypto.EncryptValueWithParams("secret", right, salt, params)
+	enc, err := crypto.EncryptValue("secret", "TOKEN", right, salt, params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +389,7 @@ func TestKeygenForceMatchingPassphraseSkipsStrandingConfirm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enc, err := crypto.EncryptValueWithParams("secret", right, salt, params)
+	enc, err := crypto.EncryptValue("secret", "TOKEN", right, salt, params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +425,7 @@ func TestKeygenForceMatchingPassphraseSkipsStrandingConfirm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plain, derr := crypto.DecryptValue(enc, key); derr != nil || plain != "secret" {
+	if plain, derr := crypto.DecryptValue(enc, "TOKEN", key); derr != nil || plain != "secret" {
 		t.Fatalf("decrypt with installed key = (%q, %v), want (secret, nil)", plain, derr)
 	}
 }
@@ -443,7 +443,7 @@ func TestKeygenForceWrongPassphraseConfirmsStranding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enc, err := crypto.EncryptValueWithParams("secret", right, salt, params)
+	enc, err := crypto.EncryptValue("secret", "TOKEN", right, salt, params)
 	if err != nil {
 		t.Fatal(err)
 	}

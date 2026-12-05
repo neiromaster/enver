@@ -18,13 +18,13 @@ import (
 var ErrAborted = errors.New("aborted")
 
 // CryptScan is what keygen needs to know about the configs' encrypted values:
-// an enc:v3 salt, its KDF parameters, and the full sample value it came from.
+// the salt of the encrypted values, their KDF parameters, and a sample value.
 // Salt is nil when the configs hold no encrypted value; a mixed-era config
 // errors at the source instead.
 type CryptScan struct {
 	Salt   []byte
 	Params crypto.Argon2Params
-	Sample string
+	Sample crypto.Sample
 }
 
 // KeygenOptions carries the keygen knobs the CLI layer binds flags and TTY
@@ -122,8 +122,7 @@ func Keygen(opts KeygenOptions) error {
 	// must refuse rather than cache a key no value in the configs opens with.
 	matches := false
 	if scan.Salt != nil {
-		_, derr := crypto.DecryptValue(scan.Sample, key)
-		matches = derr == nil
+		matches = scan.Sample.Opens(key)
 	}
 	risk, err := keygenRisk(opts.Force, opts.Path, key, func() (bool, error) { return scan.Salt != nil && !matches, nil })
 	if err != nil {

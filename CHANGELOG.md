@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Breaking:** encrypted values are now written as `enc:v4`, bound to the
+  name of the key they sit under (as the file spells it, without `~`).
+  Ciphertext copied into another key no longer decrypts: enver exits with
+  code 4 and says the value was encrypted for a different key name. Renaming
+  a key in `enver edit` seals the value again under the new name. Older
+  `enc:v3` values still decrypt in this release, with one warning per command;
+  run `enver encrypt --upgrade` once to rewrite them in your global config and
+  trusted `./.enver.yaml` (same key and salt, so your passphrase still
+  recovers the key). A later release stops reading `enc:v3`. New keys derive
+  with 256 MiB of argon2id memory.
+- **Security:** remote ciphertext that your own key decrypts now draws a
+  warning (`remote value decrypts with your key`): a remote's author seals with
+  their key, so such a value is most likely your own, copied from a config you
+  published.
 - **Breaking:** `./.enver.yaml` loads only after you trust it. A project file
   arrives with every clone and pull and can patch your global profiles, so
   enver records the content you allowed and skips the file while its content
