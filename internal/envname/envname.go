@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // Equal reports whether two env var names denote the same key on this
@@ -20,6 +21,30 @@ func Equal(a, b string) bool {
 		return strings.EqualFold(a, b)
 	}
 	return a == b
+}
+
+// Fold returns the canonical form of name under Equal: Fold(a) == Fold(b)
+// exactly when Equal(a, b), so it can key a Go map. On POSIX that is the name
+// itself; on Windows each rune maps to the smallest rune of its case-folding
+// orbit, the same equivalence strings.EqualFold uses.
+func Fold(name string) string {
+	if runtime.GOOS != "windows" {
+		return name
+	}
+	var b strings.Builder
+	b.Grow(len(name))
+	for _, r := range name {
+		b.WriteRune(foldRune(r))
+	}
+	return b.String()
+}
+
+func foldRune(r rune) rune {
+	lowest := r
+	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+		lowest = min(lowest, f)
+	}
+	return lowest
 }
 
 // HasPrefix reports whether name starts with prefix by Equal semantics:

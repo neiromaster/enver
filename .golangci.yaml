@@ -24,6 +24,7 @@ linters:
           files:
             - "!$test"
             - "**/internal/crypto/*.go"
+            - "**/internal/envmap/*.go"
             - "**/internal/envname/*.go"
             - "**/internal/remote/source/*.go"
             - "**/internal/varsubst/*.go"
