@@ -14,32 +14,28 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var (
-	dotenvOut      string
-	dotenvNoHeader bool
-	dotenvForce    bool
-)
-
 // confirmFunc mirrors ui.Confirm so the overwrite prompt can be stubbed in tests.
 type confirmFunc func(string, bool) (bool, error)
 
-var dotenvCmd = &cobra.Command{
-	Use:               "dotenv [profiles...]",
-	Short:             "Export a profile to a .env file (with comments)",
-	Args:              cobra.ArbitraryArgs,
-	SilenceUsage:      true,
-	SilenceErrors:     true,
-	ValidArgsFunction: completeProfile,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		ws := wsOf(cmd)
-		return runDotenv(ws, cmd.OutOrStdout(), args, dotenvOut, dotenvNoHeader, dotenvForce, ui.Confirm)
-	},
+func (en *cli) newDotenvCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               "dotenv [profiles...]",
+		Short:             "Export a profile to a .env file (with comments)",
+		Args:              cobra.ArbitraryArgs,
+		SilenceUsage:      true,
+		SilenceErrors:     true,
+		ValidArgsFunction: en.completeProfile,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ws := en.wsOf(cmd)
+			return runDotenv(ws, cmd.OutOrStdout(), args, en.dotenvOut, en.dotenvNoHeader, en.dotenvForce, ui.Confirm)
+		},
+	}
 }
 
-func init() {
-	dotenvCmd.Flags().StringVarP(&dotenvOut, "out", "o", "", "write to <file> instead of stdout")
-	dotenvCmd.Flags().BoolVar(&dotenvNoHeader, "no-header", false, "omit the generated-by header")
-	dotenvCmd.Flags().BoolVar(&dotenvForce, "force", false, "overwrite --out target without prompting")
+func (en *cli) initDotenvcmd() {
+	en.dotenvCmd.Flags().StringVarP(&en.dotenvOut, "out", "o", "", "write to <file> instead of stdout")
+	en.dotenvCmd.Flags().BoolVar(&en.dotenvNoHeader, "no-header", false, "omit the generated-by header")
+	en.dotenvCmd.Flags().BoolVar(&en.dotenvForce, "force", false, "overwrite --out target without prompting")
 }
 
 // runDotenv resolves the profile composition, formats it as a .env document,

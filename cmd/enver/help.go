@@ -170,13 +170,13 @@ Use "{{.CommandPath}} [command] --help" for more information about a command.{{e
 // applyHelpLayout groups the subcommands, attaches their examples and
 // aliases, and installs the usage template. Called once from init after every command is
 // registered.
-func applyHelpLayout(root *cobra.Command) {
+func (en *cli) applyHelpLayout(root *cobra.Command) {
 	root.AddGroup(helpGroups...)
 	root.SetHelpCommandGroupID("other")
 	root.SetCompletionCommandGroupID("other")
 	root.InitDefaultCompletionCmd()
 	if c, _, err := root.Find([]string{"completion"}); err == nil && c.Name() == "completion" {
-		c.AddCommand(completionInstallCmd)
+		c.AddCommand(en.completionInstallCmd)
 	}
 	root.SetUsageTemplate(usageTemplate)
 	for _, c := range root.Commands() {

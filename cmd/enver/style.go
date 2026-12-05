@@ -18,9 +18,11 @@ var (
 
 // writerIsTTY reports whether w is an interactive terminal. It is a var so
 // tests can force either side without a pty.
-var writerIsTTY = func(w io.Writer) bool {
-	f, ok := w.(*os.File)
-	return ok && term.IsTerminal(int(f.Fd()))
+func (en *cli) defaultWriterIsTTY() func(w io.Writer) bool {
+	return func(w io.Writer) bool {
+		f, ok := w.(*os.File)
+		return ok && term.IsTerminal(int(f.Fd()))
+	}
 }
 
 // colorEnabled reports whether text output may emit ANSI styling onto w:
@@ -28,9 +30,9 @@ var writerIsTTY = func(w io.Writer) bool {
 // empty counts as absent) or TERM=dumb. The decision follows the writer
 // itself, so any redirection of the command's output stays escape-free even
 // when the process stdout is a terminal.
-func colorEnabled(w io.Writer) bool {
+func (en *cli) colorEnabled(w io.Writer) bool {
 	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
 		return false
 	}
-	return writerIsTTY(w)
+	return en.writerIsTTY(w)
 }

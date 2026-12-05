@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"github.com/neiromaster/enver/internal/store"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,10 +12,12 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/store"
 	"github.com/spf13/cobra"
 )
 
 func TestDoListVarsColumn(t *testing.T) {
+	en := newCLI()
 	// base: 1 own var; also the default.
 	path := writeTempConfig(t, "base", map[string]string{"X": "1"}, nil, true)
 	// child extends base, 0 own vars → resolved total 1.
@@ -37,10 +38,10 @@ func TestDoListVarsColumn(t *testing.T) {
 	if err := config.UpsertProfile(path, "basedata", config.Profile{Extends: config.Extends{"base"}, Env: map[string]string{"Y": "2"}}, false, false); err != nil {
 		t.Fatalf("upsert basedata: %v", err)
 	}
-	withGlobalConfig(t, path)
+	en.withGlobalConfig(t, path)
 
 	var out bytes.Buffer
-	if err := doList(wsOf(nil), &out); err != nil {
+	if err := doList(en.wsOf(nil), &out); err != nil {
 		t.Fatalf("doList: %v", err)
 	}
 
@@ -94,10 +95,11 @@ func writeFencedConfig(t *testing.T) string {
 // by the profile's own unset list is absent from the resolved env, so both the
 // own count and the resolved count must exclude it.
 func TestDoListVarsColumnExcludesUnsetFenced(t *testing.T) {
-	withGlobalConfig(t, writeFencedConfig(t))
+	en := newCLI()
+	en.withGlobalConfig(t, writeFencedConfig(t))
 
 	var out bytes.Buffer
-	if err := doList(wsOf(nil), &out); err != nil {
+	if err := doList(en.wsOf(nil), &out); err != nil {
 		t.Fatalf("doList: %v", err)
 	}
 
@@ -125,18 +127,19 @@ func TestDoListVarsColumnExcludesUnsetFenced(t *testing.T) {
 // TestListEmptyTextHintsCreation pins the empty-config listing: the first line
 // stays, and the remedy names both working commands instead of a path.
 func TestListEmptyTextHintsCreation(t *testing.T) {
+	en := newCLI()
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte("profiles: {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	withGlobalConfig(t, path)
+	en.withGlobalConfig(t, path)
 
 	var out bytes.Buffer
-	if err := doList(wsOf(nil), &out); err != nil {
+	if err := doList(en.wsOf(nil), &out); err != nil {
 		t.Fatalf("doList: %v", err)
 	}
 	got := out.String()
-	for _, want := range []string{"(no profiles defined)", "enver add", hint(wsOf(nil), "import", "<file>", "<profile>")} {
+	for _, want := range []string{"(no profiles defined)", "enver add", hint(en.wsOf(nil), "import", "<file>", "<profile>")} {
 		if !strings.Contains(got, want) {
 			t.Errorf("output %q misses %q", got, want)
 		}
@@ -147,10 +150,11 @@ func TestListEmptyTextHintsCreation(t *testing.T) {
 }
 
 func TestDoListJSONUnsetFencedCounts(t *testing.T) {
-	withGlobalConfig(t, writeFencedConfig(t))
+	en := newCLI()
+	en.withGlobalConfig(t, writeFencedConfig(t))
 
 	var out bytes.Buffer
-	if err := doListJSON(wsOf(nil), &out); err != nil {
+	if err := doListJSON(en.wsOf(nil), &out); err != nil {
 		t.Fatalf("doListJSON: %v", err)
 	}
 	var got listJSON
@@ -172,6 +176,7 @@ func TestDoListJSONUnsetFencedCounts(t *testing.T) {
 }
 
 func TestDoListAlignsLongProfileNames(t *testing.T) {
+	en := newCLI()
 	const long = "a-very-long-profile-name-thirty-chars"
 	path := writeTempConfig(t, long, map[string]string{"X": "1"}, nil, true)
 	if err := config.UpsertProfile(path, "base", config.Profile{Env: map[string]string{"Y": "2"}}, false, false); err != nil {
@@ -180,10 +185,10 @@ func TestDoListAlignsLongProfileNames(t *testing.T) {
 	if err := config.UpsertProfile(path, "child", config.Profile{Extends: config.Extends{"base"}, Env: map[string]string{"Z": "3"}}, false, false); err != nil {
 		t.Fatalf("upsert child: %v", err)
 	}
-	withGlobalConfig(t, path)
+	en.withGlobalConfig(t, path)
 
 	var out bytes.Buffer
-	if err := doList(wsOf(nil), &out); err != nil {
+	if err := doList(en.wsOf(nil), &out); err != nil {
 		t.Fatalf("doList: %v", err)
 	}
 
@@ -224,6 +229,7 @@ func TestDoListAlignsLongProfileNames(t *testing.T) {
 }
 
 func TestDoListJSON(t *testing.T) {
+	en := newCLI()
 	path := writeTempConfig(t, "base", map[string]string{"X": "1"}, nil, false)
 	if err := config.UpsertProfile(path, "prod", config.Profile{Extends: config.Extends{"base"}, Env: map[string]string{"A": "1", "B": "2"}}, false, false); err != nil {
 		t.Fatalf("upsert prod: %v", err)
@@ -231,10 +237,10 @@ func TestDoListJSON(t *testing.T) {
 	if err := config.SetDefault(path, "prod"); err != nil {
 		t.Fatalf("set default: %v", err)
 	}
-	withGlobalConfig(t, path)
+	en.withGlobalConfig(t, path)
 
 	var out bytes.Buffer
-	if err := doListJSON(wsOf(nil), &out); err != nil {
+	if err := doListJSON(en.wsOf(nil), &out); err != nil {
 		t.Fatalf("doListJSON: %v", err)
 	}
 	var got listJSON
@@ -268,14 +274,15 @@ func TestDoListJSON(t *testing.T) {
 // Text output may fall back to own-count for human display; JSON consumers need
 // to know the profile is broken.
 func TestDoListJSONBrokenResolve(t *testing.T) {
+	en := newCLI()
 	path := writeTempConfig(t, "ok", map[string]string{"X": "1"}, nil, false)
 	if err := config.UpsertProfile(path, "broken", config.Profile{Extends: config.Extends{"ghost"}}, false, false); err != nil {
 		t.Fatalf("upsert broken: %v", err)
 	}
-	withGlobalConfig(t, path)
+	en.withGlobalConfig(t, path)
 
 	var out bytes.Buffer
-	if err := doListJSON(wsOf(nil), &out); err == nil {
+	if err := doListJSON(en.wsOf(nil), &out); err == nil {
 		t.Fatalf("doListJSON must fail on an unresolvable extends chain, got:\n%s", out.String())
 	}
 }
@@ -286,8 +293,9 @@ func TestDoListJSONBrokenResolve(t *testing.T) {
 // reference a pulled file can declare names a record inside its own remotes:
 // section, so that is the gap the listing refuses on.
 func TestListJSONRemoteDanglingFails(t *testing.T) {
+	en := newCLI()
 	t.Run("a declared-child gap fails the listing", func(t *testing.T) {
-		f := newPullCmdFixture(t)
+		f := en.newPullCmdFixture(t)
 		writePullFile(t, f.globalPath,
 			"remotes:\n  llm:\n    url: https://example.com/llm.yaml\n"+
 				"profiles:\n  good:\n    env:\n      K: v\n")
@@ -299,14 +307,14 @@ func TestListJSONRemoteDanglingFails(t *testing.T) {
 		}
 
 		var out bytes.Buffer
-		err := runListJSON(t, &out)
+		err := en.runListJSON(t, &out)
 		if err == nil || !strings.Contains(err.Error(), `profile "llm/claude/default" not found`) {
 			t.Fatalf("a dangling child target must fail the JSON listing, got: %v\n%s", err, out.String())
 		}
 	})
 
 	t.Run("a cycle among remote profiles still fails", func(t *testing.T) {
-		f := newPullCmdFixture(t)
+		f := en.newPullCmdFixture(t)
 		writePullFile(t, f.globalPath,
 			"remotes:\n  llm:\n    url: https://example.com/llm.yaml\n"+
 				"profiles:\n  good:\n    env:\n      K: v\n")
@@ -318,7 +326,7 @@ func TestListJSONRemoteDanglingFails(t *testing.T) {
 		}
 
 		var out bytes.Buffer
-		err := runListJSON(t, &out)
+		err := en.runListJSON(t, &out)
 		if !errors.Is(err, config.ErrExtendsCycle) {
 			t.Fatalf("a cycle is not a remote gap and must fail the listing, got: %v\n%s", err, out.String())
 		}
@@ -327,14 +335,14 @@ func TestListJSONRemoteDanglingFails(t *testing.T) {
 
 // runListJSON invokes the JSON listing the way a test can: RunE directly, with
 // the format flag set as a caller would set it.
-func runListJSON(t *testing.T, out io.Writer) error {
+func (en *cli) runListJSON(t *testing.T, out io.Writer) error {
 	t.Helper()
-	prev := listFormat
-	listFormat = "json"
-	t.Cleanup(func() { listFormat = prev })
+	prev := en.listFormat
+	en.listFormat = "json"
+	t.Cleanup(func() { en.listFormat = prev })
 	cmd := &cobra.Command{}
 	cmd.SetOut(out)
-	return listCmd.RunE(cmd, nil)
+	return en.listCmd.RunE(cmd, nil)
 }
 
 func findListLine(out, profile string) string {
@@ -358,6 +366,7 @@ func findListLine(out, profile string) string {
 // redefines it — the closest mention wins, so leaf's definition survives and
 // the own count claims it.
 func TestDoListVarsCountClosestWins(t *testing.T) {
+	en := newCLI()
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	mustUpsert := func(name string, p config.Profile) {
 		t.Helper()
@@ -368,10 +377,10 @@ func TestDoListVarsCountClosestWins(t *testing.T) {
 	mustUpsert("base", config.Profile{Env: map[string]string{"A": "0"}})
 	mustUpsert("mid", config.Profile{Extends: config.Extends{"base"}, Unset: []string{"A"}})
 	mustUpsert("leaf", config.Profile{Extends: config.Extends{"mid"}, Env: map[string]string{"A": "1"}})
-	withGlobalConfig(t, path)
+	en.withGlobalConfig(t, path)
 
 	var out bytes.Buffer
-	if err := doList(wsOf(nil), &out); err != nil {
+	if err := doList(en.wsOf(nil), &out); err != nil {
 		t.Fatal(err)
 	}
 	for _, line := range strings.Split(out.String(), "\n") {
@@ -382,7 +391,7 @@ func TestDoListVarsCountClosestWins(t *testing.T) {
 	}
 
 	var jout bytes.Buffer
-	if err := doListJSON(wsOf(nil), &jout); err != nil {
+	if err := doListJSON(en.wsOf(nil), &jout); err != nil {
 		t.Fatal(err)
 	}
 	var got listJSON

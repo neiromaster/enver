@@ -13,28 +13,28 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var listFormat string
-
-var listCmd = &cobra.Command{
-	Use:   "list",
-	Short: "List profiles",
-	Args:  cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		ws := wsOf(cmd)
-		switch listFormat {
-		case "text":
-			return doList(ws, cmd.OutOrStdout())
-		case "json":
-			return doListJSON(ws, cmd.OutOrStdout())
-		default:
-			return fmt.Errorf("unsupported list format %q (use text or json)", listFormat)
-		}
-	},
+func (en *cli) newListCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "list",
+		Short: "List profiles",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ws := en.wsOf(cmd)
+			switch en.listFormat {
+			case "text":
+				return doList(ws, cmd.OutOrStdout())
+			case "json":
+				return doListJSON(ws, cmd.OutOrStdout())
+			default:
+				return fmt.Errorf("unsupported list format %q (use text or json)", en.listFormat)
+			}
+		},
+	}
 }
 
-func init() {
-	listCmd.Flags().StringVar(&listFormat, "format", "text", "output format: text or json")
-	_ = listCmd.RegisterFlagCompletionFunc("format", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func (en *cli) initList() {
+	en.listCmd.Flags().StringVar(&en.listFormat, "format", "text", "output format: text or json")
+	_ = en.listCmd.RegisterFlagCompletionFunc("format", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		return []string{"text", "json"}, cobra.ShellCompDirectiveNoFileComp
 	})
 }

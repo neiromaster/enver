@@ -11,20 +11,15 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/spf13/cobra"
-
 	"github.com/neiromaster/enver/internal/store"
+	"github.com/spf13/cobra"
 )
 
-var (
-	completionShell     string
-	completionPrintPath bool
-)
-
-var completionInstallCmd = &cobra.Command{
-	Use:   "install",
-	Short: "Install the completion script for your shell",
-	Long: `Write the completion script where your shell loads it from, for the current
+func (en *cli) newCompletionInstallCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "install",
+		Short: "Install the completion script for your shell",
+		Long: `Write the completion script where your shell loads it from, for the current
 user. The shell is taken from $SHELL (PowerShell on Windows) unless --shell
 names it. Running it again refreshes the script and changes nothing else.
 
@@ -32,26 +27,27 @@ names it. Running it again refreshes the script and changes nothing else.
   zsh         the first writable directory on $fpath, else ~/.zfunc/_enver
   fish        ${XDG_CONFIG_HOME:-~/.config}/fish/completions/enver.fish
   powershell  a script under the data directory, dot-sourced from $PROFILE`,
-	Example: `  enver completion install
+		Example: `  enver completion install
   enver completion install --shell fish
   enver completion install --print-path`,
-	Args: cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		shell := completionShell
-		if shell == "" {
-			var err error
-			if shell, err = detectShell(); err != nil {
-				return err
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			shell := en.completionShell
+			if shell == "" {
+				var err error
+				if shell, err = detectShell(); err != nil {
+					return err
+				}
 			}
-		}
-		return installCompletion(cmd.OutOrStdout(), cmd.Root(), shell, completionPrintPath)
-	},
+			return en.installCompletion(cmd.OutOrStdout(), cmd.Root(), shell, en.completionPrintPath)
+		},
+	}
 }
 
-func init() {
-	completionInstallCmd.Flags().StringVar(&completionShell, "shell", "", "bash, zsh, fish, or powershell (default: from $SHELL)")
-	completionInstallCmd.Flags().BoolVar(&completionPrintPath, "print-path", false, "print where the script would go, without writing it")
-	_ = completionInstallCmd.RegisterFlagCompletionFunc("shell", cobra.FixedCompletions([]string{"bash", "zsh", "fish", "powershell"}, cobra.ShellCompDirectiveNoFileComp))
+func (en *cli) initCompletioninstall() {
+	en.completionInstallCmd.Flags().StringVar(&en.completionShell, "shell", "", "bash, zsh, fish, or powershell (default: from $SHELL)")
+	en.completionInstallCmd.Flags().BoolVar(&en.completionPrintPath, "print-path", false, "print where the script would go, without writing it")
+	_ = en.completionInstallCmd.RegisterFlagCompletionFunc("shell", cobra.FixedCompletions([]string{"bash", "zsh", "fish", "powershell"}, cobra.ShellCompDirectiveNoFileComp))
 }
 
 // detectShell names the user's shell from $SHELL; Windows has no $SHELL
@@ -69,16 +65,18 @@ func detectShell() (string, error) {
 	return "", errors.New("cannot tell your shell from $SHELL; pass --shell bash, zsh, fish, or powershell")
 }
 
-// Seams for the parts that depend on the machine. Tests replace them.
-var (
-	zshFpath = func() ([]string, error) {
+func (en *cli) defaultZshFpath() func() ([]string, error) {
+	return func() ([]string, error) {
 		out, err := exec.Command("zsh", "-c", `print -l $fpath`).Output()
 		if err != nil {
 			return nil, err
 		}
 		return strings.Fields(string(out)), nil
 	}
-	powerShellProfile = func() (string, error) {
+}
+
+func (en *cli) defaultPowerShellProfile() func() (string, error) {
+	return func() (string, error) {
 		for _, engine := range []string{"pwsh", "powershell"} {
 			out, err := exec.Command(engine, "-NoProfile", "-Command", "$PROFILE").Output()
 			if err == nil && strings.TrimSpace(string(out)) != "" {
@@ -87,7 +85,10 @@ var (
 		}
 		return "", errors.New("cannot find PowerShell to ask for $PROFILE")
 	}
-	dirWritable = func(dir string) bool {
+}
+
+func (en *cli) defaultDirWritable() func(dir string) bool {
+	return func(dir string) bool {
 		fi, err := os.Stat(dir)
 		if err != nil || !fi.IsDir() {
 			return false
@@ -100,7 +101,7 @@ var (
 		_ = os.Remove(f.Name())
 		return true
 	}
-)
+}
 
 // completionMarker tags the $PROFILE line enver adds; installMarker is the one
 // install.ps1 adds, which already does the same job.
@@ -109,7 +110,7 @@ const (
 	installMarker    = "# enver completions (added by install.ps1)"
 )
 
-func installCompletion(w io.Writer, root *cobra.Command, shell string, printOnly bool) error {
+func (en *cli) installCompletion(w io.Writer, root *cobra.Command, shell string, printOnly bool) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -121,7 +122,7 @@ func installCompletion(w io.Writer, root *cobra.Command, shell string, printOnly
 	case "fish":
 		path = filepath.Join(configHome(home), "fish", "completions", "enver.fish")
 	case "zsh":
-		path, hint = zshTarget(home)
+		path, hint = en.zshTarget(home)
 	case "powershell":
 		path = filepath.Join(dataHome(home), "enver", "completions", "enver.ps1")
 	default:
@@ -152,7 +153,7 @@ func installCompletion(w io.Writer, root *cobra.Command, shell string, printOnly
 		return err
 	}
 	if shell == "powershell" {
-		profile, err := powerShellProfile()
+		profile, err := en.powerShellProfile()
 		if err != nil {
 			return err
 		}
@@ -175,10 +176,10 @@ func installCompletion(w io.Writer, root *cobra.Command, shell string, printOnly
 
 // zshTarget picks the first writable $fpath directory, so the script loads
 // with no further setup; otherwise ~/.zfunc, which the user adds to $fpath.
-func zshTarget(home string) (path, hint string) {
-	if dirs, err := zshFpath(); err == nil {
+func (en *cli) zshTarget(home string) (path, hint string) {
+	if dirs, err := en.zshFpath(); err == nil {
 		for _, d := range dirs {
-			if dirWritable(d) {
+			if en.dirWritable(d) {
 				return filepath.Join(d, "_enver"), ""
 			}
 		}

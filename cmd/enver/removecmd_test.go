@@ -35,7 +35,8 @@ func TestGuardRemovable(t *testing.T) {
 
 // TestNotFoundInTarget covers the cross-layer --global hint vs plain not-found.
 func TestNotFoundInTarget(t *testing.T) {
-	saveGlobalFlags(t)
+	en := newCLI()
+	en.saveGlobalFlags(t)
 
 	dir := t.TempDir()
 	wd, err := os.Getwd()
@@ -56,20 +57,20 @@ func TestNotFoundInTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	globalFlags.configPath = global
+	en.globalFlags.configPath = global
 
 	// dev is global-only: targeting local should hint --global.
-	globalFlags.global = false
-	if err := notFoundInTarget(wsOf(nil), "dev", local, "default"); err == nil || !strings.Contains(err.Error(), "--global") {
+	en.globalFlags.global = false
+	if err := notFoundInTarget(en.wsOf(nil), "dev", local, "default"); err == nil || !strings.Contains(err.Error(), "--global") {
 		t.Fatalf("dev in local target: want --global hint, got %v", err)
 	}
 	// stage is local-only: targeting global should hint running without --global.
-	globalFlags.global = true
-	if err := notFoundInTarget(wsOf(nil), "stage", global, "default"); err == nil || !strings.Contains(err.Error(), "without --global") {
+	en.globalFlags.global = true
+	if err := notFoundInTarget(en.wsOf(nil), "stage", global, "default"); err == nil || !strings.Contains(err.Error(), "without --global") {
 		t.Fatalf("stage in global target: want without---global hint, got %v", err)
 	}
 	// ghost lives nowhere: plain not-found.
-	if err := notFoundInTarget(wsOf(nil), "ghost", global, "default"); err == nil || strings.Contains(err.Error(), "--global") {
+	if err := notFoundInTarget(en.wsOf(nil), "ghost", global, "default"); err == nil || strings.Contains(err.Error(), "--global") {
 		t.Fatalf("ghost: want plain not-found, got %v", err)
 	}
 }

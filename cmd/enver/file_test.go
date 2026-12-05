@@ -15,18 +15,19 @@ import (
 // config — resolution order, the store it redirects, and the helpers every
 // command resolves through.
 
-func resetFile(t *testing.T, file string) string {
+func (en *cli) resetFile(t *testing.T, file string) string {
 	t.Helper()
-	old := globalFlags
-	t.Cleanup(func() { globalFlags = old })
-	globalFlags = globalOptions{}
+	old := en.globalFlags
+	t.Cleanup(func() { en.globalFlags = old })
+	en.globalFlags = globalOptions{}
 	if file != "" {
-		globalFlags.file = file
+		en.globalFlags.file = file
 	}
 	return file
 }
 
 func TestHintFlags(t *testing.T) {
+	en := newCLI()
 	cases := []struct {
 		name string
 		g    globalOptions
@@ -42,10 +43,10 @@ func TestHintFlags(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			old := globalFlags
-			t.Cleanup(func() { globalFlags = old })
-			globalFlags = c.g
-			if got := hintFlags(); got != c.want {
+			old := en.globalFlags
+			t.Cleanup(func() { en.globalFlags = old })
+			en.globalFlags = c.g
+			if got := en.hintFlags(); got != c.want {
 				t.Fatalf("hintFlags() = %q, want %q", got, c.want)
 			}
 		})
@@ -78,18 +79,19 @@ func TestHintPath(t *testing.T) {
 }
 
 func TestApplyFileConflicts(t *testing.T) {
+	en := newCLI()
 	for _, c := range []struct {
 		name string
 		set  func()
 	}{
-		{"config", func() { globalFlags.configPath = "other.yaml" }},
-		{"no-local", func() { globalFlags.noLocal = true }},
-		{"global", func() { globalFlags.global = true }},
+		{"config", func() { en.globalFlags.configPath = "other.yaml" }},
+		{"no-local", func() { en.globalFlags.noLocal = true }},
+		{"global", func() { en.globalFlags.global = true }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			resetFile(t, "x.yaml")
+			en.resetFile(t, "x.yaml")
 			c.set()
-			err := applyFile()
+			err := en.applyFile()
 			if err == nil || !strings.Contains(err.Error(), c.name) {
 				t.Fatalf("applyFile() with --%s = %v, want an error naming the flag", c.name, err)
 			}
@@ -98,6 +100,7 @@ func TestApplyFileConflicts(t *testing.T) {
 }
 
 func TestApplyFileResolvesAgainstChdir(t *testing.T) {
+	en := newCLI()
 	wd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -111,101 +114,107 @@ func TestApplyFileResolvesAgainstChdir(t *testing.T) {
 	// Restore cwd before TempDir's cleanup removes dir: cleanups run LIFO, and
 	// Windows cannot remove a directory that is still the process cwd.
 	t.Cleanup(func() { _ = os.Chdir(wd) })
-	resetFile(t, filepath.Join("sub", "team.yaml"))
+	en.resetFile(t, filepath.Join("sub", "team.yaml"))
 	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	globalFlags.chdir = dir
-	if err := applyGlobalFlags(); err != nil {
+	en.globalFlags.chdir = dir
+	if err := en.applyGlobalFlags(); err != nil {
 		t.Fatal(err)
 	}
-	if got := wsOf(nil).Remotes().Root(); got != filepath.Join(dir, "sub", ".enver", "team.yaml") {
+	if got := en.wsOf(nil).Remotes().Root(); got != filepath.Join(dir, "sub", ".enver", "team.yaml") {
 		t.Fatalf("store = %q", got)
 	}
 }
 
 func TestApplyFileRefusesDirectoryAndDotEnver(t *testing.T) {
-	resetFile(t, t.TempDir())
-	if err := applyFile(); err == nil || !strings.Contains(err.Error(), "is a directory") {
+	en := newCLI()
+	en.resetFile(t, t.TempDir())
+	if err := en.applyFile(); err == nil || !strings.Contains(err.Error(), "is a directory") {
 		t.Fatalf("a directory as --file: %v", err)
 	}
-	en := filepath.Join(t.TempDir(), ".enver")
-	if err := os.WriteFile(en, []byte("x"), 0o600); err != nil {
+	dotEnver := filepath.Join(t.TempDir(), ".enver")
+	if err := os.WriteFile(dotEnver, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	resetFile(t, filepath.Join(filepath.Dir(en), "x.yaml"))
-	if err := applyFile(); err == nil || !strings.Contains(err.Error(), "is not a directory") {
+	en.resetFile(t, filepath.Join(filepath.Dir(dotEnver), "x.yaml"))
+	if err := en.applyFile(); err == nil || !strings.Contains(err.Error(), "is not a directory") {
 		t.Fatalf("a .enver file beside X: %v", err)
 	}
 	// A missing parent is accepted now — a writer creates it, a reader reports
 	// the missing file — so only a parent path that is a regular file fails.
-	resetFile(t, filepath.Join(t.TempDir(), "missing", "x.yaml"))
-	if err := applyFile(); err != nil {
+	en.resetFile(t, filepath.Join(t.TempDir(), "missing", "x.yaml"))
+	if err := en.applyFile(); err != nil {
 		t.Fatalf("a missing parent directory must be accepted: %v", err)
 	}
 	notDir := filepath.Join(t.TempDir(), "plain")
 	if err := os.WriteFile(notDir, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	resetFile(t, filepath.Join(notDir, "x.yaml"))
-	if err := applyFile(); err == nil || !strings.Contains(err.Error(), "is not a directory") {
+	en.resetFile(t, filepath.Join(notDir, "x.yaml"))
+	if err := en.applyFile(); err == nil || !strings.Contains(err.Error(), "is not a directory") {
 		t.Fatalf("a parent that is a file: %v", err)
 	}
 }
 
 func TestAppOptsUnderFile(t *testing.T) {
-	resetFile(t, "x.yaml")
-	o := wsOf(nil).Opts
+	en := newCLI()
+	en.resetFile(t, "x.yaml")
+	o := en.wsOf(nil).Opts
 	if o.FilePath != "x.yaml" || o.ConfigPath != "" || o.NoLocal {
 		t.Fatalf("wsOf(nil).Opts = %+v", o)
 	}
 }
 
 func TestWriteTargetAndAddCommandLineUnderFile(t *testing.T) {
-	resetFile(t, "x.yaml")
-	if err := applyGlobalFlags(); err != nil {
+	en := newCLI()
+	en.resetFile(t, "x.yaml")
+	if err := en.applyGlobalFlags(); err != nil {
 		t.Fatal(err)
 	}
-	if got := wsOf(nil).WriteTarget(); got != "x.yaml" {
+	if got := en.wsOf(nil).WriteTarget(); got != "x.yaml" {
 		t.Fatalf("wsOf(nil).WriteTarget() = %q", got)
 	}
-	if got := addCommandLine(wsOf(nil), "p"); got != "enver add --file x.yaml p" {
+	if got := addCommandLine(en.wsOf(nil), "p"); got != "enver add --file x.yaml p" {
 		t.Fatalf("addCommandLine(wsOf(nil)) = %q", got)
 	}
 }
 
 func TestAddCommandLineCarriesRelocationFlags(t *testing.T) {
-	old := globalFlags
-	t.Cleanup(func() { globalFlags = old })
-	globalFlags = globalOptions{chdir: "sub", configPath: "c.yaml", global: true}
-	if got := addCommandLine(wsOf(nil), "p"); got != "enver add --chdir sub --config c.yaml -g p" {
+	en := newCLI()
+	old := en.globalFlags
+	t.Cleanup(func() { en.globalFlags = old })
+	en.globalFlags = globalOptions{chdir: "sub", configPath: "c.yaml", global: true}
+	if got := addCommandLine(en.wsOf(nil), "p"); got != "enver add --chdir sub --config c.yaml -g p" {
 		t.Fatalf("addCommandLine(wsOf(nil)) = %q", got)
 	}
-	globalFlags = globalOptions{global: true}
-	if got := addCommandLine(wsOf(nil), "p"); got != "enver add -g p" {
+	en.globalFlags = globalOptions{global: true}
+	if got := addCommandLine(en.wsOf(nil), "p"); got != "enver add -g p" {
 		t.Fatalf("addCommandLine(wsOf(nil)) without relocation flags = %q", got)
 	}
 }
 
 func TestLayerLabelUnderFile(t *testing.T) {
-	resetFile(t, "")
-	if layerLabel(wsOf(nil), config.LayerGlobal) != config.LayerGlobal {
+	en := newCLI()
+	en.resetFile(t, "")
+	if layerLabel(en.wsOf(nil), config.LayerGlobal) != config.LayerGlobal {
 		t.Fatal("without --file the label is unchanged")
 	}
-	globalFlags.file = "x.yaml"
-	if layerLabel(wsOf(nil), config.LayerGlobal) != config.LayerFile || layerLabel(wsOf(nil), "remote:r") != "remote:r" {
-		t.Fatalf("layerLabel under --file = %q / %q", layerLabel(wsOf(nil), config.LayerGlobal), layerLabel(wsOf(nil), "remote:r"))
+	en.globalFlags.file = "x.yaml"
+	if layerLabel(en.wsOf(nil), config.LayerGlobal) != config.LayerFile || layerLabel(en.wsOf(nil), "remote:r") != "remote:r" {
+		t.Fatalf("layerLabel under --file = %q / %q", layerLabel(en.wsOf(nil), config.LayerGlobal), layerLabel(en.wsOf(nil), "remote:r"))
 	}
 }
 
 func TestScanCryptIncludesFile(t *testing.T) {
-	resetFile(t, "")
+	en := newCLI()
+	en.resetFile(t, "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	globalFlags.file = filepath.Join(t.TempDir(), "team.yaml")
-	if err := os.WriteFile(globalFlags.file, []byte("profiles:\n  p:\n    env:\n      K: "+sealedValue(t, "v")+"\n"), 0o600); err != nil {
+	en.globalFlags.file = filepath.Join(t.TempDir(), "team.yaml")
+	if err := os.WriteFile(en.globalFlags.file, []byte("profiles:\n  p:\n    env:\n      K: "+sealedValue(t, "v")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	scan, err := scanCryptForApp(wsOf(nil))
+	scan, err := scanCryptForApp(en.wsOf(nil))
 	if err != nil || scan.Salt == nil {
 		t.Fatalf("scan did not see the file's ciphertext: %+v, %v", scan, err)
 	}

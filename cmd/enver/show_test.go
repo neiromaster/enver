@@ -18,6 +18,7 @@ import (
 )
 
 func TestPrintEnvMasking(t *testing.T) {
+	en := newCLI()
 	env := map[string]string{
 		"API_KEY":         "sk-ant-secret-1234567890",
 		"ANTHROPIC_MODEL": "claude-sonnet-5",
@@ -26,7 +27,7 @@ func TestPrintEnvMasking(t *testing.T) {
 
 	// a bare name masks nothing: API_KEY prints in clear beside MODEL.
 	var unmarked bytes.Buffer
-	if err := printEnv(wsOf(nil), &unmarked, env, chain, nil, nil, envRender{}); err != nil {
+	if err := printEnv(en.wsOf(nil), &unmarked, env, chain, nil, nil, envRender{}); err != nil {
 		t.Fatalf("printEnv: %v", err)
 	}
 	if !strings.Contains(unmarked.String(), "API_KEY=sk-ant-secret-1234567890") {
@@ -39,7 +40,7 @@ func TestPrintEnvMasking(t *testing.T) {
 	// the same key marked masks, MODEL stays readable.
 	marked := map[string]bool{"API_KEY": true}
 	var masked bytes.Buffer
-	if err := printEnv(wsOf(nil), &masked, env, chain, nil, nil, envRender{marked: marked}); err != nil {
+	if err := printEnv(en.wsOf(nil), &masked, env, chain, nil, nil, envRender{marked: marked}); err != nil {
 		t.Fatalf("printEnv: %v", err)
 	}
 	if !strings.Contains(masked.String(), "len=24") {
@@ -55,13 +56,14 @@ func TestPrintEnvMasking(t *testing.T) {
 // carries a note saying so. Once the value is ciphertext at rest the note goes
 // away — the promise is kept and there is nothing to flag.
 func TestPrintEnvMarkedAnnotation(t *testing.T) {
+	en := newCLI()
 	env := map[string]string{"PROJECT_PATH": "/home/anna"}
 	chain := []string{"dev"}
 	sources := map[string]config.Source{"PROJECT_PATH": {Profile: "dev", Layer: "local"}}
 	marked := map[string]bool{"PROJECT_PATH": true}
 
 	var out bytes.Buffer
-	if err := printEnv(wsOf(nil), &out, env, chain, sources, nil, envRender{marked: marked}); err != nil {
+	if err := printEnv(en.wsOf(nil), &out, env, chain, sources, nil, envRender{marked: marked}); err != nil {
 		t.Fatalf("printEnv: %v", err)
 	}
 	s := out.String()
@@ -73,7 +75,7 @@ func TestPrintEnvMarkedAnnotation(t *testing.T) {
 	}
 
 	var enc bytes.Buffer
-	if err := printEnv(wsOf(nil), &enc, env, chain, sources, nil, envRender{marked: marked, encrypted: map[string]bool{"PROJECT_PATH": true}}); err != nil {
+	if err := printEnv(en.wsOf(nil), &enc, env, chain, sources, nil, envRender{marked: marked, encrypted: map[string]bool{"PROJECT_PATH": true}}); err != nil {
 		t.Fatalf("printEnv: %v", err)
 	}
 	es := enc.String()
@@ -87,7 +89,7 @@ func TestPrintEnvMarkedAnnotation(t *testing.T) {
 	// Without provenance the note rides the plain line, so the flag never
 	// depends on the per-key source being known.
 	var bare bytes.Buffer
-	if err := printEnv(wsOf(nil), &bare, env, chain, nil, nil, envRender{marked: marked}); err != nil {
+	if err := printEnv(en.wsOf(nil), &bare, env, chain, nil, nil, envRender{marked: marked}); err != nil {
 		t.Fatalf("printEnv: %v", err)
 	}
 	if bs := bare.String(); !strings.Contains(bs, "~ marked, not encrypted") {
@@ -99,10 +101,11 @@ func TestPrintEnvMarkedAnnotation(t *testing.T) {
 // renderer: show resolves the profile itself, so the annotation only appears if
 // the resolved marks reach printEnv.
 func TestShowWiresSecretMarks(t *testing.T) {
+	en := newCLI()
 	dir := t.TempDir()
 	globalPath := filepath.Join(dir, "global.yaml")
 	writeDoc(t, globalPath, "profiles:\n  dev:\n    env:\n      ~PROJECT_PATH: /home/anna\n")
-	out, err := runCommand(t, "--config", globalPath, "--chdir", dir, "show", "dev")
+	out, err := en.runCommand(t, "--config", globalPath, "--chdir", dir, "show", "dev")
 	if err != nil {
 		t.Fatalf("show: %v", err)
 	}
@@ -134,19 +137,20 @@ func ciphertextV3(t *testing.T, value string) string {
 // show names the key it cannot read and still exits 0, while the JSON contract
 // keeps failing loudly rather than handing machines ciphertext.
 func TestShowDegradesWithoutKey(t *testing.T) {
+	en := newCLI()
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("ENVER_KEY", "")
-	prevInteractive := interactive
-	interactive = func() bool { return false }
-	t.Cleanup(func() { interactive = prevInteractive })
-	savedFormat, savedNoMask := showFormat, showNoMask
-	t.Cleanup(func() { showFormat, showNoMask = savedFormat, savedNoMask })
+	prevInteractive := en.interactive
+	en.interactive = func() bool { return false }
+	t.Cleanup(func() { en.interactive = prevInteractive })
+	savedFormat, savedNoMask := en.showFormat, en.showNoMask
+	t.Cleanup(func() { en.showFormat, en.showNoMask = savedFormat, savedNoMask })
 
 	cfgPath := filepath.Join(dir, "config.yaml")
 	writeDoc(t, cfgPath, fmt.Sprintf("profiles:\n  work:\n    env:\n      TOKEN: %s\n      PLAIN: kept\n", ciphertextV3(t, "secret")))
 
-	out, err := runCommand(t, "--config", cfgPath, "--chdir", dir, "show", "work")
+	out, err := en.runCommand(t, "--config", cfgPath, "--chdir", dir, "show", "work")
 	if err != nil {
 		t.Fatalf("text show must degrade instead of failing: %v", err)
 	}
@@ -160,7 +164,7 @@ func TestShowDegradesWithoutKey(t *testing.T) {
 		t.Fatalf("plaintext row lost:\n%s", out)
 	}
 
-	if _, err := runCommand(t, "--config", cfgPath, "--chdir", dir, "show", "--format", "json", "work"); err == nil {
+	if _, err := en.runCommand(t, "--config", cfgPath, "--chdir", dir, "show", "--format", "json", "work"); err == nil {
 		t.Fatal("JSON show must fail loudly when no key can decrypt")
 	}
 }
@@ -170,12 +174,13 @@ func TestShowDegradesWithoutKey(t *testing.T) {
 // so text reports it in place, JSON reports it as data with the ciphertext out
 // of env, and the readable values still resolve.
 func TestShowWrongKeyRemote(t *testing.T) {
+	en := newCLI()
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("ENVER_KEY", "")
 	rs := store.DefaultRemotes()
-	savedFormat := showFormat
-	t.Cleanup(func() { showFormat = savedFormat })
+	savedFormat := en.showFormat
+	t.Cleanup(func() { en.showFormat = savedFormat })
 
 	content := fmt.Sprintf("profiles:\n  app:\n    env:\n      REMOTE_TOKEN: %s\n      PLAIN: remote-value\n", ciphertextV3(t, "author-secret"))
 	if err := config.WriteRemoteContent(rs, "llm", []byte(content)); err != nil {
@@ -191,7 +196,7 @@ func TestShowWrongKeyRemote(t *testing.T) {
 		t.Fatalf("generate key: %v", err)
 	}
 
-	out, err := runCommand(t, "--config", cfgPath, "--key", keyPath, "--chdir", dir, "show", "llm/app")
+	out, err := en.runCommand(t, "--config", cfgPath, "--key", keyPath, "--chdir", dir, "show", "llm/app")
 	if err != nil {
 		t.Fatalf("text show must report a remote wrong key instead of failing: %v", err)
 	}
@@ -205,7 +210,7 @@ func TestShowWrongKeyRemote(t *testing.T) {
 		t.Fatalf("ciphertext reached the display:\n%s", out)
 	}
 
-	jout, err := runCommand(t, "--config", cfgPath, "--key", keyPath, "--chdir", dir, "show", "--format", "json", "llm/app")
+	jout, err := en.runCommand(t, "--config", cfgPath, "--key", keyPath, "--chdir", dir, "show", "--format", "json", "llm/app")
 	if err != nil {
 		t.Fatalf("JSON show must report a remote wrong key instead of failing: %v", err)
 	}
@@ -233,6 +238,7 @@ func TestShowWrongKeyRemote(t *testing.T) {
 // prefix and a pulled record that simply lacks the profile keep the plain miss —
 // no pull can fix either.
 func TestUnpulledRemoteReferenceNamesPull(t *testing.T) {
+	en := newCLI()
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	rs := store.DefaultRemotes()
@@ -240,15 +246,15 @@ func TestUnpulledRemoteReferenceNamesPull(t *testing.T) {
 	writeDoc(t, cfgPath, "remotes:\n  other:\n    url: https://example.com/other.yaml\n")
 	// The fixture declares an unpulled record on purpose; keep its load advisory
 	// out of the test log.
-	prevWarnings := loadWarningsOut
-	loadWarningsOut = io.Discard
-	t.Cleanup(func() { loadWarningsOut = prevWarnings })
+	prevWarnings := en.loadWarningsOut
+	en.loadWarningsOut = io.Discard
+	t.Cleanup(func() { en.loadWarningsOut = prevWarnings })
 
 	for _, args := range [][]string{
 		{"show", "other/base"},
 		{"x", "other/base", "--", "true"},
 	} {
-		_, err := runCommand(t, append([]string{"--config", cfgPath, "--chdir", dir}, args...)...)
+		_, err := en.runCommand(t, append([]string{"--config", cfgPath, "--chdir", dir}, args...)...)
 		if err == nil {
 			t.Fatalf("%v resolved a profile no layer holds", args)
 		}
@@ -256,21 +262,21 @@ func TestUnpulledRemoteReferenceNamesPull(t *testing.T) {
 		// running it reads the same config file the show did.
 		pull := "enver pull --chdir " + hintPath(dir) + " --config " + hintPath(cfgPath) + " other"
 		// main renders the hint with the invocation's flags; do the same here.
-		msg := withHintFlags(err.Error(), hintFlags())
+		msg := withHintFlags(err.Error(), en.hintFlags())
 		for _, want := range []string{`profile "other/base" not found`, `remote "other"`, "so run `" + pull + "` to fetch it"} {
 			if !strings.Contains(msg, want) {
 				t.Errorf("%v error misses %q: %v", args, want, err)
 			}
 		}
 	}
-	if _, err := runCommand(t, "--config", cfgPath, "--chdir", dir, "show", "nosuch/base"); err == nil || strings.Contains(err.Error(), "enver pull") {
+	if _, err := en.runCommand(t, "--config", cfgPath, "--chdir", dir, "show", "nosuch/base"); err == nil || strings.Contains(err.Error(), "enver pull") {
 		t.Fatalf("an undeclared prefix must keep the plain miss, got: %v", err)
 	}
 
 	if err := config.WriteRemoteContent(rs, "other", []byte("profiles:\n  app:\n    env:\n      K: v\n")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runCommand(t, "--config", cfgPath, "--chdir", dir, "show", "other/base"); err == nil || strings.Contains(err.Error(), "enver pull") {
+	if _, err := en.runCommand(t, "--config", cfgPath, "--chdir", dir, "show", "other/base"); err == nil || strings.Contains(err.Error(), "enver pull") {
 		t.Fatalf("a pulled record that lacks the profile must keep the plain miss, got: %v", err)
 	}
 }
@@ -279,6 +285,7 @@ func TestUnpulledRemoteReferenceNamesPull(t *testing.T) {
 // unmasked. Text masking is for human eyes; a consumer piping JSON to a tool
 // needs the real values, and --no-mask stays a text-output concern.
 func TestPrintEnvJSON(t *testing.T) {
+	en := newCLI()
 	env := map[string]string{
 		"API_KEY":         "sk-ant-secret-1234567890",
 		"ANTHROPIC_MODEL": "claude-sonnet-5",
@@ -286,7 +293,7 @@ func TestPrintEnvJSON(t *testing.T) {
 	chain := []string{"anth"}
 
 	var out bytes.Buffer
-	if err := printEnvJSON(wsOf(nil), &out, "anth", chain, env, nil, nil, nil); err != nil {
+	if err := printEnvJSON(en.wsOf(nil), &out, "anth", chain, env, nil, nil, nil); err != nil {
 		t.Fatalf("printEnvJSON: %v", err)
 	}
 	var got showJSON
@@ -313,6 +320,7 @@ func TestPrintEnvJSON(t *testing.T) {
 // TestPrintEnvProvenance pins the per-key source annotation: text output marks
 // the defining profile and layer, and JSON carries a structured sources map.
 func TestPrintEnvProvenance(t *testing.T) {
+	en := newCLI()
 	env := map[string]string{
 		"API_KEY":         "sk-ant-secret",
 		"ANTHROPIC_MODEL": "claude-sonnet-5",
@@ -324,7 +332,7 @@ func TestPrintEnvProvenance(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := printEnv(wsOf(nil), &out, env, chain, sources, nil, envRender{}); err != nil {
+	if err := printEnv(en.wsOf(nil), &out, env, chain, sources, nil, envRender{}); err != nil {
 		t.Fatalf("printEnv: %v", err)
 	}
 	s := out.String()
@@ -339,7 +347,7 @@ func TestPrintEnvProvenance(t *testing.T) {
 	}
 
 	var jout bytes.Buffer
-	if err := printEnvJSON(wsOf(nil), &jout, "dev", chain, env, sources, nil, nil); err != nil {
+	if err := printEnvJSON(en.wsOf(nil), &jout, "dev", chain, env, sources, nil, nil); err != nil {
 		t.Fatalf("printEnvJSON: %v", err)
 	}
 	var got showJSON
@@ -466,6 +474,7 @@ func TestPrintExportOmitsUnsetKeys(t *testing.T) {
 // comment line naming the unsetting profile, and JSON carries a structured
 // unsets map mirroring sources.
 func TestPrintEnvUnsets(t *testing.T) {
+	en := newCLI()
 	env := map[string]string{"API_KEY": "sk-ant-secret", "PORT": "8080"}
 	chain := []string{"prod", "base"}
 	sources := map[string]config.Source{"PORT": {Profile: "base", Layer: "global"}}
@@ -474,7 +483,7 @@ func TestPrintEnvUnsets(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := printEnv(wsOf(nil), &out, env, chain, sources, unsets, envRender{}); err != nil {
+	if err := printEnv(en.wsOf(nil), &out, env, chain, sources, unsets, envRender{}); err != nil {
 		t.Fatalf("printEnv: %v", err)
 	}
 	s := out.String()
@@ -489,7 +498,7 @@ func TestPrintEnvUnsets(t *testing.T) {
 	}
 
 	var jout bytes.Buffer
-	if err := printEnvJSON(wsOf(nil), &jout, "prod", chain, env, sources, unsets, nil); err != nil {
+	if err := printEnvJSON(en.wsOf(nil), &jout, "prod", chain, env, sources, unsets, nil); err != nil {
 		t.Fatalf("printEnvJSON: %v", err)
 	}
 	var got showJSON
@@ -508,8 +517,9 @@ func TestPrintEnvUnsets(t *testing.T) {
 // no unsets produces no "unsets" key at all, so existing JSON consumers see
 // byte-identical output.
 func TestPrintEnvJSONOmitsEmptyUnsets(t *testing.T) {
+	en := newCLI()
 	var out bytes.Buffer
-	if err := printEnvJSON(wsOf(nil), &out, "p", []string{"p"}, map[string]string{"A": "1"}, nil, nil, nil); err != nil {
+	if err := printEnvJSON(en.wsOf(nil), &out, "p", []string{"p"}, map[string]string{"A": "1"}, nil, nil, nil); err != nil {
 		t.Fatalf("printEnvJSON: %v", err)
 	}
 	if strings.Contains(out.String(), "unsets") {
@@ -521,10 +531,11 @@ func TestPrintEnvJSONOmitsEmptyUnsets(t *testing.T) {
 // and unset (a Resolved invariant violation) renders exactly one row — the
 // live one — instead of hiding the value behind a tombstone.
 func TestPrintEnvLiveBeatsTombstone(t *testing.T) {
+	en := newCLI()
 	env := map[string]string{"SECRET": "real-value"}
 	unsets := map[string]config.Source{"SECRET": {Profile: "prod", Layer: "global"}}
 	var out bytes.Buffer
-	if err := printEnv(wsOf(nil), &out, env, []string{"p"}, nil, unsets, envRender{unmasked: true}); err != nil {
+	if err := printEnv(en.wsOf(nil), &out, env, []string{"p"}, nil, unsets, envRender{unmasked: true}); err != nil {
 		t.Fatalf("printEnv: %v", err)
 	}
 	s := out.String()
@@ -544,6 +555,7 @@ func TestPrintEnvLiveBeatsTombstone(t *testing.T) {
 // marked-but-plaintext note) is dim, and values stay plain so they read and
 // copy cleanly.
 func TestPrintEnvColor(t *testing.T) {
+	en := newCLI()
 	const (
 		ansiBold  = "\x1b[1m"
 		ansiDim   = "\x1b[2m"
@@ -558,7 +570,7 @@ func TestPrintEnvColor(t *testing.T) {
 	unsets := map[string]config.Source{"LEGACY_URL": {Profile: "anth", Layer: "local"}}
 
 	var out bytes.Buffer
-	if err := printEnv(wsOf(nil), &out, env, chain, sources, unsets, envRender{
+	if err := printEnv(en.wsOf(nil), &out, env, chain, sources, unsets, envRender{
 		unmasked: true,
 		color:    true,
 		marked:   map[string]bool{"PROJECT_PATH": true},
@@ -584,9 +596,10 @@ func TestPrintEnvColor(t *testing.T) {
 // seam treats every *os.File as a terminal — the situation a pty run
 // exposed when the gate probed the process stdout instead.
 func TestShowInjectedWriterStaysEscapeFree(t *testing.T) {
-	orig := writerIsTTY
-	t.Cleanup(func() { writerIsTTY = orig })
-	writerIsTTY = func(w io.Writer) bool {
+	en := newCLI()
+	orig := en.writerIsTTY
+	t.Cleanup(func() { en.writerIsTTY = orig })
+	en.writerIsTTY = func(w io.Writer) bool {
 		_, isFile := w.(*os.File)
 		return isFile
 	}
@@ -596,7 +609,7 @@ func TestShowInjectedWriterStaysEscapeFree(t *testing.T) {
 	dir := t.TempDir()
 	globalPath := filepath.Join(dir, "global.yaml")
 	writeDoc(t, globalPath, "profiles:\n  p:\n    env:\n      A: '1'\n")
-	out, err := runCommand(t, "--config", globalPath, "--chdir", dir, "show", "p")
+	out, err := en.runCommand(t, "--config", globalPath, "--chdir", dir, "show", "p")
 	if err != nil {
 		t.Fatalf("show: %v", err)
 	}

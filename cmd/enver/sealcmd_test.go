@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"github.com/neiromaster/enver/internal/store"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,17 +9,19 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/store"
 	"github.com/spf13/cobra"
 )
 
 func TestSealCmdHelpNamesTheContract(t *testing.T) {
+	en := newCLI()
 	for _, want := range []string{"self-contained", "no key is needed", "enver pull --file", "discards hand edits", "validate --strict"} {
-		if !strings.Contains(sealCmd.Long, want) {
+		if !strings.Contains(en.sealCmd.Long, want) {
 			t.Errorf("sealCmd.Long lacks %q", want)
 		}
 	}
 	found := false
-	for _, c := range rootCmd.Commands() {
+	for _, c := range en.rootCmd.Commands() {
 		found = found || c.Name() == "seal"
 	}
 	if !found {
@@ -29,14 +30,15 @@ func TestSealCmdHelpNamesTheContract(t *testing.T) {
 }
 
 func TestSealCmdRun(t *testing.T) {
+	en := newCLI()
 	dir := chdirTemp(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Cleanup(func() { sealOut, sealForce = "", false })
+	t.Cleanup(func() { en.sealOut, en.sealForce = "", false })
 	// The fixture writes pulled content with no pull state on purpose; keep its
 	// load advisory out of the test log.
-	prevWarnings := loadWarningsOut
-	loadWarningsOut = io.Discard
-	t.Cleanup(func() { loadWarningsOut = prevWarnings })
+	prevWarnings := en.loadWarningsOut
+	en.loadWarningsOut = io.Discard
+	t.Cleanup(func() { en.loadWarningsOut = prevWarnings })
 	if err := os.WriteFile(filepath.Join(dir, "team.yaml"), []byte("remotes:\n  llm:\n    url: https://example.invalid/llm.yaml\nprofiles:\n  team/base:\n    env:\n      K: v\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -45,12 +47,12 @@ func TestSealCmdRun(t *testing.T) {
 		var b bytes.Buffer
 		cmd := &cobra.Command{}
 		cmd.SetOut(&b)
-		sealOut, sealForce = out, force
-		err := sealCmd.RunE(cmd, nil)
+		en.sealOut, en.sealForce = out, force
+		err := en.sealCmd.RunE(cmd, nil)
 		return b.String(), err
 	}
-	resetFile(t, "team.yaml")
-	if err := applyGlobalFlags(); err != nil {
+	en.resetFile(t, "team.yaml")
+	if err := en.applyGlobalFlags(); err != nil {
 		t.Fatal(err)
 	}
 	_, err := run("", false)
@@ -58,7 +60,7 @@ func TestSealCmdRun(t *testing.T) {
 		t.Fatalf("err = %v, want the --out refusal", err)
 	}
 	// main renders the hint with the invocation's flags; do the same here.
-	if _, err := run("sealed.yaml", false); err == nil || !strings.Contains(withHintFlags(err.Error(), hintFlags()), "enver pull --file team.yaml") {
+	if _, err := run("sealed.yaml", false); err == nil || !strings.Contains(withHintFlags(err.Error(), en.hintFlags()), "enver pull --file team.yaml") {
 		t.Fatalf("err = %v, want the unpulled refusal through the command", err)
 	}
 	if err := config.WriteRemoteContent(store.FileRemotes("team.yaml"), "llm", []byte("profiles:\n  base:\n    env:\n      OTHER: keep\n")); err != nil {

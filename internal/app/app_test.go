@@ -370,9 +370,8 @@ func encV3(t *testing.T, value string) string {
 func noKeyFixture(t *testing.T) string {
 	t.Helper()
 	t.Setenv("ENVER_KEY", "")
-	restoreKeyFile := store.KeyPath
-	store.KeyPath = func() string { return filepath.Join(t.TempDir(), "missing-key") }
-	t.Cleanup(func() { store.KeyPath = restoreKeyFile })
+	// A fresh user config directory holds no key cache.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	// Options carry no terminal by default, so resolve cannot prompt.
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -758,10 +757,8 @@ func TestResolveKeyFromCache(t *testing.T) {
 func TestKeyAvailable(t *testing.T) {
 	t.Setenv("ENVER_KEY", "")
 	dir := t.TempDir()
-	keyFile := filepath.Join(dir, "key")
-	oldKeyFile := store.KeyPath
-	store.KeyPath = func() string { return keyFile }
-	t.Cleanup(func() { store.KeyPath = oldKeyFile })
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	keyFile := store.KeyPath()
 
 	if KeyAvailable(Options{}) {
 		t.Fatal("no key file and no ENVER_KEY must report false")
@@ -777,7 +774,7 @@ func TestKeyAvailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("ENVER_KEY", crypto.EncodeKey(key))
-	store.KeyPath = func() string { return filepath.Join(dir, "absent") }
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	if !KeyAvailable(Options{}) {
 		t.Fatal("ENVER_KEY must report true")
 	}
@@ -813,9 +810,8 @@ func TestResolveKeyOrPromptSkipsSourceWhenKeyResolves(t *testing.T) {
 
 func TestResolveKeyOrPromptNoSaltErrors(t *testing.T) {
 	t.Setenv("ENVER_KEY", "")
-	oldKeyFile := store.KeyPath
-	store.KeyPath = func() string { return filepath.Join(t.TempDir(), "absent") }
-	t.Cleanup(func() { store.KeyPath = oldKeyFile })
+	// A fresh user config directory holds no key cache.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	_, _, err := ResolveKeyOrPrompt(Options{}, func() ([]byte, crypto.Argon2Params, string, error) {
 		return nil, crypto.Argon2Params{}, "", nil
@@ -828,9 +824,7 @@ func TestResolveKeyOrPromptNoSaltErrors(t *testing.T) {
 func TestResolveRecovery(t *testing.T) {
 	h := &testHooks{}
 	dir := t.TempDir()
-	oldKeyFile := store.KeyPath
-	store.KeyPath = func() string { return filepath.Join(dir, "key") }
-	t.Cleanup(func() { store.KeyPath = oldKeyFile })
+	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("ENVER_KEY", "")
 
 	salt := []byte("0123456789abcdef")
@@ -866,9 +860,7 @@ func TestResolveRecovery(t *testing.T) {
 func TestResolveRecoveryNotifiesKeyCache(t *testing.T) {
 	h := &testHooks{}
 	dir := t.TempDir()
-	oldKeyFile := store.KeyPath
-	store.KeyPath = func() string { return filepath.Join(dir, "key") }
-	t.Cleanup(func() { store.KeyPath = oldKeyFile })
+	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("ENVER_KEY", "")
 
 	salt := []byte("0123456789abcdef")
@@ -898,7 +890,7 @@ func TestResolveRecoveryNotifiesKeyCache(t *testing.T) {
 	if _, err := resolve(cfg, []string{"e"}, h.apply(Options{})); err != nil {
 		t.Fatal(err)
 	}
-	want := "key cached at " + filepath.Join(dir, "key") + " (mode 0600); delete it to forget the key"
+	want := "key cached at " + store.KeyPath() + " (mode 0600); delete it to forget the key"
 	if len(notices) != 1 || notices[0] != want {
 		t.Fatalf("notices = %q, want [%q]", notices, want)
 	}
@@ -907,9 +899,7 @@ func TestResolveRecoveryNotifiesKeyCache(t *testing.T) {
 func TestResolveRecoveryWrongPassphrase(t *testing.T) {
 	h := &testHooks{}
 	dir := t.TempDir()
-	oldKeyFile := store.KeyPath
-	store.KeyPath = func() string { return filepath.Join(dir, "key") }
-	t.Cleanup(func() { store.KeyPath = oldKeyFile })
+	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("ENVER_KEY", "")
 
 	salt := []byte("0123456789abcdef")
@@ -929,9 +919,7 @@ func TestResolveRecoveryWrongPassphrase(t *testing.T) {
 func TestResolveRecoveryNonInteractive(t *testing.T) {
 	h := &testHooks{}
 	dir := t.TempDir()
-	oldKeyFile := store.KeyPath
-	store.KeyPath = func() string { return filepath.Join(dir, "key") }
-	t.Cleanup(func() { store.KeyPath = oldKeyFile })
+	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("ENVER_KEY", "")
 
 	salt := []byte("0123456789abcdef")
@@ -966,9 +954,7 @@ func TestResolveForeignEncFailsLoudly(t *testing.T) {
 func TestResolveRecoveryUsesEmbeddedParams(t *testing.T) {
 	h := &testHooks{}
 	dir := t.TempDir()
-	oldKeyFile := store.KeyPath
-	store.KeyPath = func() string { return filepath.Join(dir, "key") }
-	t.Cleanup(func() { store.KeyPath = oldKeyFile })
+	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("ENVER_KEY", "")
 
 	salt := make([]byte, crypto.SaltSize)
@@ -1050,9 +1036,7 @@ func TestResolveRecoveryConflictingEras(t *testing.T) {
 	// salt by map order would flip recovery between working and failing per
 	// run, so Resolve must report the conflict instead.
 	dir := t.TempDir()
-	oldKeyFile := store.KeyPath
-	store.KeyPath = func() string { return filepath.Join(dir, "key") }
-	t.Cleanup(func() { store.KeyPath = oldKeyFile })
+	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("ENVER_KEY", "")
 
 	saltA := []byte("0123456789abcdef")
@@ -1357,9 +1341,8 @@ func TestChildEnvForwardMaterializesKeyFileKey(t *testing.T) {
 func TestChildEnvForwardWithoutKeyLeavesNone(t *testing.T) {
 	t.Setenv("ENVER_KEY", "")
 	t.Setenv("ENVER_FORWARD_KEY", "1")
-	restore := store.KeyPath
-	store.KeyPath = func() string { return filepath.Join(t.TempDir(), "missing") }
-	t.Cleanup(func() { store.KeyPath = restore })
+	// A fresh user config directory holds no key cache.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	env, notice, err := childEnv(Options{}, map[string]string{"ENVER_INJECTED": "yes"})
 	if err != nil {
 		t.Fatalf("forwarding with no key anywhere must not error: %v", err)

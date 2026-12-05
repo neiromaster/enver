@@ -16,6 +16,7 @@ import (
 // instead of prompting or hanging. The recovery inside app.ResolveKeyOrPrompt
 // gates on interactive (bound at init), so pin the func vars directly.
 func TestXNonInteractiveNoKeyFailsLoudly(t *testing.T) {
+	en := newCLI()
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("ENVER_KEY", "")
@@ -37,19 +38,19 @@ func TestXNonInteractiveNoKeyFailsLoudly(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
-	withGlobalConfig(t, cfgPath)
+	en.withGlobalConfig(t, cfgPath)
 
-	prevInteractive := interactive
-	interactive = func() bool { return false }
-	t.Cleanup(func() { interactive = prevInteractive })
+	prevInteractive := en.interactive
+	en.interactive = func() bool { return false }
+	t.Cleanup(func() { en.interactive = prevInteractive })
 	// Safety net: if interactive were ever (incorrectly) true, fail before the
 	// runner can exec a child in the test process.
-	prevPrompt := promptPassword
-	promptPassword = func(string) (string, error) { return "", errors.New("should not prompt in non-interactive mode") }
-	t.Cleanup(func() { promptPassword = prevPrompt })
+	prevPrompt := en.promptPassword
+	en.promptPassword = func(string) (string, error) { return "", errors.New("should not prompt in non-interactive mode") }
+	t.Cleanup(func() { en.promptPassword = prevPrompt })
 
-	rootCmd.SetArgs([]string{"x", "anth", "--", "sh", "-c", "exit 9"})
-	if err := rootCmd.Execute(); err == nil || !strings.Contains(err.Error(), "no key found") {
+	en.rootCmd.SetArgs([]string{"x", "anth", "--", "sh", "-c", "exit 9"})
+	if err := en.rootCmd.Execute(); err == nil || !strings.Contains(err.Error(), "no key found") {
 		t.Fatalf("expected no-key-found error, got: %v", err)
 	}
 }

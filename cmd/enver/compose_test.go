@@ -39,27 +39,28 @@ func composeConfig(t *testing.T) string {
 
 // runRoot runs rootCmd with args, capturing stdout. It resets args and the
 // out writer on cleanup so later tests start from a clean command state.
-func runRoot(t *testing.T, args ...string) string {
+func (en *cli) runRoot(t *testing.T, args ...string) string {
 	t.Helper()
 	var out bytes.Buffer
-	rootCmd.SetArgs(args)
-	rootCmd.SetOut(&out)
+	en.rootCmd.SetArgs(args)
+	en.rootCmd.SetOut(&out)
 	t.Cleanup(func() {
-		rootCmd.SetArgs(nil)
-		rootCmd.SetOut(nil)
-		showFormat = "text"
-		exportFormat = "bash"
+		en.rootCmd.SetArgs(nil)
+		en.rootCmd.SetOut(nil)
+		en.showFormat = "text"
+		en.exportFormat = "bash"
 	})
-	if err := rootCmd.Execute(); err != nil {
+	if err := en.rootCmd.Execute(); err != nil {
 		t.Fatalf("%v: %v", args, err)
 	}
 	return out.String()
 }
 
 func TestShowComposesProfiles(t *testing.T) {
-	withGlobalConfig(t, composeConfig(t))
+	en := newCLI()
+	en.withGlobalConfig(t, composeConfig(t))
 
-	s := runRoot(t, "show", "base", "slotA")
+	s := en.runRoot(t, "show", "base", "slotA")
 	if !strings.Contains(s, "ENDPOINT=from-a") {
 		t.Fatalf("show must prefer the later profile's value:\n%s", s)
 	}
@@ -72,9 +73,10 @@ func TestShowComposesProfiles(t *testing.T) {
 }
 
 func TestShowJSONComposedLabel(t *testing.T) {
-	withGlobalConfig(t, composeConfig(t))
+	en := newCLI()
+	en.withGlobalConfig(t, composeConfig(t))
 
-	s := runRoot(t, "show", "base", "slotA", "--format", "json")
+	s := en.runRoot(t, "show", "base", "slotA", "--format", "json")
 	var doc showJSON
 	if err := json.Unmarshal([]byte(s), &doc); err != nil {
 		t.Fatalf("json: %v\n%s", err, s)
@@ -91,9 +93,10 @@ func TestShowJSONComposedLabel(t *testing.T) {
 }
 
 func TestExportComposesProfiles(t *testing.T) {
-	withGlobalConfig(t, composeConfig(t))
+	en := newCLI()
+	en.withGlobalConfig(t, composeConfig(t))
 
-	s := runRoot(t, "export", "base", "slotA")
+	s := en.runRoot(t, "export", "base", "slotA")
 	if !strings.Contains(s, "ENDPOINT='from-a'") {
 		t.Fatalf("export must prefer the later profile's value:\n%s", s)
 	}
@@ -103,10 +106,11 @@ func TestExportComposesProfiles(t *testing.T) {
 }
 
 func TestRunDotenvComposesProfiles(t *testing.T) {
-	withGlobalConfig(t, composeConfig(t))
+	en := newCLI()
+	en.withGlobalConfig(t, composeConfig(t))
 
 	var out bytes.Buffer
-	if err := runDotenv(wsOf(nil), &out, []string{"base", "slotA"}, "", false, false, nil); err != nil {
+	if err := runDotenv(en.wsOf(nil), &out, []string{"base", "slotA"}, "", false, false, nil); err != nil {
 		t.Fatalf("runDotenv: %v", err)
 	}
 	s := out.String()
@@ -119,10 +123,11 @@ func TestRunDotenvComposesProfiles(t *testing.T) {
 }
 
 func TestCompleteProfileOnEveryPosition(t *testing.T) {
+	en := newCLI()
 	path := composeConfig(t)
 	cmd := completeCmd(t, path)
 
-	got, directive := completeProfile(cmd, []string{"base"}, "")
+	got, directive := en.completeProfile(cmd, []string{"base"}, "")
 	if directive != cobra.ShellCompDirectiveNoFileComp {
 		t.Fatalf("directive = %v, want NoFileComp", directive)
 	}
@@ -137,16 +142,17 @@ func TestCompleteProfileOnEveryPosition(t *testing.T) {
 }
 
 func TestCompleteProfileAfterDashFallsToFileCompletion(t *testing.T) {
+	en := newCLI()
 	path := composeConfig(t)
 	cmd := completeCmd(t, path)
 	// Fake the raw __complete line `enver x base slotA -- <TAB>`: the cursor
 	// sits after the dash, so completion falls back to the shell's file
 	// completion.
-	prev := osArgs
-	osArgs = []string{"enver", "__complete", "x", "base", "slotA", "--", ""}
-	t.Cleanup(func() { osArgs = prev })
+	prev := en.osArgs
+	en.osArgs = []string{"enver", "__complete", "x", "base", "slotA", "--", ""}
+	t.Cleanup(func() { en.osArgs = prev })
 
-	got, directive := completeProfile(cmd, []string{"base", "slotA"}, "")
+	got, directive := en.completeProfile(cmd, []string{"base", "slotA"}, "")
 	if directive != cobra.ShellCompDirectiveDefault {
 		t.Fatalf("directive = %v, want Default (file completion) after --", directive)
 	}

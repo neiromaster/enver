@@ -35,16 +35,16 @@ func mockGitHub(t *testing.T, tag string, assets map[string]string) string {
 
 // pointClientAt routes the update client at the mock server and restores the
 // real API bases afterwards.
-func pointClientAt(t *testing.T, base string) {
+func (en *cli) pointClientAt(t *testing.T, base string) {
 	t.Helper()
-	old := newUpdateClient
-	newUpdateClient = func() *update.Client { return update.NewClient(base, base) }
-	t.Cleanup(func() { newUpdateClient = old })
+	old := en.newUpdateClient
+	en.newUpdateClient = func() *update.Client { return update.NewClient(base, base) }
+	t.Cleanup(func() { en.newUpdateClient = old })
 }
 
 // fakeUpdateSystem makes install detection see a machine built from fns: a
 // nil field finds or runs nothing.
-func fakeUpdateSystem(t *testing.T, s update.System) {
+func (en *cli) fakeUpdateSystem(t *testing.T, s update.System) {
 	t.Helper()
 	if s.LookPath == nil {
 		s.LookPath = func(string) (string, error) { return "", os.ErrNotExist }
@@ -58,9 +58,9 @@ func fakeUpdateSystem(t *testing.T, s update.System) {
 	if s.GoBinDir == nil {
 		s.GoBinDir = func() (string, bool) { return "", false }
 	}
-	old := updateSystem
-	updateSystem = func() update.System { return s }
-	t.Cleanup(func() { updateSystem = old })
+	old := en.updateSystem
+	en.updateSystem = func() update.System { return s }
+	t.Cleanup(func() { en.updateSystem = old })
 }
 
 // TestRunUpdateRefusesUnknownVersion pins the from-source guard: a build
@@ -68,17 +68,18 @@ func fakeUpdateSystem(t *testing.T, s update.System) {
 // v0.0.0 — always "update available" — and self-replace a locally built
 // binary with the latest release.
 func TestRunUpdateRefusesUnknownVersion(t *testing.T) {
-	oldVersion, oldPath := version.Version, execPath
+	en := newCLI()
+	oldVersion, oldPath := version.Version, en.execPath
 	version.Version = "dev"
 	exe := filepath.Join(t.TempDir(), "enver")
 	if err := os.WriteFile(exe, []byte("stub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	execPath = func() (string, error) { return exe, nil }
-	t.Cleanup(func() { version.Version, execPath = oldVersion, oldPath })
+	en.execPath = func() (string, error) { return exe, nil }
+	t.Cleanup(func() { version.Version, en.execPath = oldVersion, oldPath })
 
-	pointClientAt(t, mockGitHub(t, "v0.9.1", nil))
-	err := runUpdate(false)
+	en.pointClientAt(t, mockGitHub(t, "v0.9.1", nil))
+	err := en.runUpdate(false)
 	var ce *codedError
 	if !errors.As(err, &ce) || ce.code != 2 {
 		t.Fatalf("runUpdate err = %v, want an exit-2 codedError", err)
@@ -89,23 +90,25 @@ func TestRunUpdateRefusesUnknownVersion(t *testing.T) {
 }
 
 func TestRunUpdateUpToDate(t *testing.T) {
+	en := newCLI()
 	oldVersion := version.Version
 	version.Version = "9.9.9"
 	t.Cleanup(func() { version.Version = oldVersion })
 
-	pointClientAt(t, mockGitHub(t, "v0.9.1", nil))
-	if err := runUpdate(false); err != nil {
+	en.pointClientAt(t, mockGitHub(t, "v0.9.1", nil))
+	if err := en.runUpdate(false); err != nil {
 		t.Fatalf("runUpdate = %v, want nil", err)
 	}
 }
 
 func TestRunUpdateCheckReportsAvailable(t *testing.T) {
+	en := newCLI()
 	oldVersion := version.Version
 	version.Version = "0.0.1"
 	t.Cleanup(func() { version.Version = oldVersion })
 
-	pointClientAt(t, mockGitHub(t, "v0.9.1", nil))
-	err := runUpdate(true)
+	en.pointClientAt(t, mockGitHub(t, "v0.9.1", nil))
+	err := en.runUpdate(true)
 	var ce *codedError
 	if !errors.As(err, &ce) {
 		t.Fatalf("runUpdate err = %v, want codedError", err)
@@ -119,8 +122,9 @@ func TestRunUpdateCheckReportsAvailable(t *testing.T) {
 }
 
 func TestRunUpdateCheckError(t *testing.T) {
-	pointClientAt(t, mockGitHub(t, "", nil)) // server 404s the release call
-	err := runUpdate(true)
+	en := newCLI()
+	en.pointClientAt(t, mockGitHub(t, "", nil)) // server 404s the release call
+	err := en.runUpdate(true)
 	var ce *codedError
 	if !errors.As(err, &ce) {
 		t.Fatalf("runUpdate err = %v, want codedError", err)
@@ -131,22 +135,23 @@ func TestRunUpdateCheckError(t *testing.T) {
 }
 
 func TestRunUpdateDelegatesToLocalNPM(t *testing.T) {
-	oldPath, oldVersion := execPath, version.Version
+	en := newCLI()
+	oldPath, oldVersion := en.execPath, version.Version
 	exe := filepath.Join("work", "project", "node_modules", "@enver-go", "enver-darwin-arm64", "bin", "enver")
-	execPath = func() (string, error) { return exe, nil }
+	en.execPath = func() (string, error) { return exe, nil }
 	version.Version = "0.0.1"
-	t.Cleanup(func() { execPath, version.Version = oldPath, oldVersion })
+	t.Cleanup(func() { en.execPath, version.Version = oldPath, oldVersion })
 
-	fakeUpdateSystem(t, update.System{})
+	en.fakeUpdateSystem(t, update.System{})
 
 	var gotName string
 	var gotArgs []string
-	oldDelegate := delegate
-	delegate = func(name string, args []string) error { gotName, gotArgs = name, args; return nil }
-	t.Cleanup(func() { delegate = oldDelegate })
+	oldDelegate := en.delegate
+	en.delegate = func(name string, args []string) error { gotName, gotArgs = name, args; return nil }
+	t.Cleanup(func() { en.delegate = oldDelegate })
 
-	pointClientAt(t, mockGitHub(t, "v0.9.1", nil))
-	if err := runUpdate(false); err != nil {
+	en.pointClientAt(t, mockGitHub(t, "v0.9.1", nil))
+	if err := en.runUpdate(false); err != nil {
 		t.Fatal(err)
 	}
 	if gotName != "npm" || len(gotArgs) != 4 || gotArgs[0] != "update" {
@@ -155,13 +160,14 @@ func TestRunUpdateDelegatesToLocalNPM(t *testing.T) {
 }
 
 func TestRunUpdateDelegateFailureExits2(t *testing.T) {
-	oldPath, oldVersion := execPath, version.Version
-	execPath = func() (string, error) { return "/usr/local/bin/enver", nil }
+	en := newCLI()
+	oldPath, oldVersion := en.execPath, version.Version
+	en.execPath = func() (string, error) { return "/usr/local/bin/enver", nil }
 	version.Version = "0.0.1"
-	t.Cleanup(func() { execPath, version.Version = oldPath, oldVersion })
+	t.Cleanup(func() { en.execPath, version.Version = oldPath, oldVersion })
 
 	// Force brew detection so the update delegates to brew.
-	fakeUpdateSystem(t, update.System{
+	en.fakeUpdateSystem(t, update.System{
 		LookPath: func(string) (string, error) { return "/usr/local/bin/brew", nil },
 		Run: func(name string, args ...string) bool {
 			return name == "/usr/local/bin/brew" && len(args) == 2 &&
@@ -172,15 +178,15 @@ func TestRunUpdateDelegateFailureExits2(t *testing.T) {
 
 	var gotName string
 	var gotArgs []string
-	oldDelegate := delegate
-	delegate = func(name string, args []string) error {
+	oldDelegate := en.delegate
+	en.delegate = func(name string, args []string) error {
 		gotName, gotArgs = name, args
 		return errors.New("brew upgrade failed")
 	}
-	t.Cleanup(func() { delegate = oldDelegate })
+	t.Cleanup(func() { en.delegate = oldDelegate })
 
-	pointClientAt(t, mockGitHub(t, "v0.9.1", nil))
-	err := runUpdate(false)
+	en.pointClientAt(t, mockGitHub(t, "v0.9.1", nil))
+	err := en.runUpdate(false)
 	var ce *codedError
 	if !errors.As(err, &ce) {
 		t.Fatalf("runUpdate err = %v, want codedError", err)

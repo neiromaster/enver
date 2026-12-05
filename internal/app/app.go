@@ -13,6 +13,7 @@ import (
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/keys"
 	"github.com/neiromaster/enver/internal/runner"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/varsubst"
@@ -407,17 +408,7 @@ func KeyAvailable(opts Options) bool {
 // the default key file. It returns (nil, nil, nil) when no key is available;
 // callers decide whether that is an error.
 func resolveKey(opts Options) (key, salt []byte, err error) {
-	if opts.KeyPath != "" {
-		return store.LoadKey(opts.KeyPath)
-	}
-	if v := os.Getenv("ENVER_KEY"); v != "" {
-		k, err := crypto.DecodeKey(v)
-		return k, nil, err
-	}
-	if path := store.KeyPath(); fileExists(path) {
-		return store.LoadKey(path)
-	}
-	return nil, nil, nil
+	return keys.Resolve(opts.KeyPath, store.KeyPath(), os.Getenv)
 }
 
 // recoverKey prompts for a passphrase, derives the key from salt with the
@@ -539,11 +530,6 @@ func expandReadable(env map[string]string, unreadable map[string]bool) map[strin
 		out[k] = env[k]
 	}
 	return out
-}
-
-func fileExists(p string) bool {
-	_, err := os.Stat(p)
-	return err == nil
 }
 
 // osEnvMap snapshots the process environment as a map for varsubst.Expand and

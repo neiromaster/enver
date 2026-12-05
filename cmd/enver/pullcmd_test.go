@@ -37,26 +37,26 @@ type pullCmdFixture struct {
 	remotesDir string
 }
 
-func newPullCmdFixture(t *testing.T) *pullCmdFixture {
+func (en *cli) newPullCmdFixture(t *testing.T) *pullCmdFixture {
 	t.Helper()
 	dir := chdirTemp(t)
-	saveGlobalFlags(t)
+	en.saveGlobalFlags(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	remotes := store.DefaultRemotes().Dir
 
-	globalFlags.configPath = filepath.Join(dir, "config.yaml")
-	globalFlags.noLocal = false
-	globalFlags.global = false
+	en.globalFlags.configPath = filepath.Join(dir, "config.yaml")
+	en.globalFlags.noLocal = false
+	en.globalFlags.global = false
 
 	// Fixtures below create divergent views on purpose; keep their advisories out
 	// of the test log unless a test captures the sink.
-	prevOut := loadWarningsOut
-	loadWarningsOut = io.Discard
-	t.Cleanup(func() { loadWarningsOut = prevOut })
+	prevOut := en.loadWarningsOut
+	en.loadWarningsOut = io.Discard
+	t.Cleanup(func() { en.loadWarningsOut = prevOut })
 
 	return &pullCmdFixture{
-		globalPath: globalFlags.configPath,
+		globalPath: en.globalFlags.configPath,
 		localPath:  store.LocalPath(),
 		remotesDir: remotes,
 	}
@@ -64,22 +64,22 @@ func newPullCmdFixture(t *testing.T) *pullCmdFixture {
 
 // withPullFlags snapshots the pull globals, restores them on cleanup, and
 // installs an injected fetch that serves pullContent.
-func withPullFlags(t *testing.T, fetch func(url, ref string) ([]byte, string, error)) {
+func (en *cli) withPullFlags(t *testing.T, fetch func(url, ref string) ([]byte, string, error)) {
 	t.Helper()
-	prevAs, prevLocal, prevNoPrefix, prevRm, prevForce, prevList := pullAs, pullLocal, pullNoPrefix, pullRm, pullForce, pullList
-	prevFetch := pullFetch
+	prevAs, prevLocal, prevNoPrefix, prevRm, prevForce, prevList := en.pullAs, en.pullLocal, en.pullNoPrefix, en.pullRm, en.pullForce, en.pullList
+	prevFetch := en.pullFetch
 	t.Cleanup(func() {
-		pullAs, pullLocal, pullNoPrefix, pullRm, pullForce, pullList = prevAs, prevLocal, prevNoPrefix, prevRm, prevForce, prevList
-		pullFetch = prevFetch
+		en.pullAs, en.pullLocal, en.pullNoPrefix, en.pullRm, en.pullForce, en.pullList = prevAs, prevLocal, prevNoPrefix, prevRm, prevForce, prevList
+		en.pullFetch = prevFetch
 	})
-	pullAs, pullLocal, pullNoPrefix, pullRm, pullForce, pullList = "", false, false, false, false, false
+	en.pullAs, en.pullLocal, en.pullNoPrefix, en.pullRm, en.pullForce, en.pullList = "", false, false, false, false, false
 	if fetch == nil {
 		fetch = func(string, string) ([]byte, string, error) {
 			t.Error("no fetch expected on this path")
 			return nil, "", errors.New("unexpected fetch")
 		}
 	}
-	pullFetch = fetch
+	en.pullFetch = fetch
 }
 
 func writePullFile(t *testing.T, path, body string) {
@@ -94,13 +94,13 @@ func writePullFile(t *testing.T, path, body string) {
 
 // runPull invokes the command the way a test can: RunE directly, so inherited
 // persistent flags are read from globalFlags instead of being parsed.
-func runPull(t *testing.T, args ...string) (string, error) {
+func (en *cli) runPull(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
 	cmd := &cobra.Command{}
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	err := pullCmd.RunE(cmd, args)
+	err := en.pullCmd.RunE(cmd, args)
 	return out.String(), err
 }
 
@@ -114,16 +114,17 @@ func pullRemotes(t *testing.T, path string) map[string]config.RemoteRecord {
 }
 
 func TestPullCmdRegistersRemote(t *testing.T) {
-	setNonInteractive(t)
-	f := newPullCmdFixture(t)
+	en := newCLI()
+	en.setNonInteractive(t)
+	f := en.newPullCmdFixture(t)
 	var fetchedURL, fetchedRef string
-	withPullFlags(t, func(url, ref string) ([]byte, string, error) {
+	en.withPullFlags(t, func(url, ref string) ([]byte, string, error) {
 		fetchedURL, fetchedRef = url, ref
 		return []byte(pullContent), "9f2c1ab", nil
 	})
-	pullAs = "llm"
+	en.pullAs = "llm"
 
-	out, err := runPull(t, "github:someone/llm-profiles@v2")
+	out, err := en.runPull(t, "github:someone/llm-profiles@v2")
 	if err != nil {
 		t.Fatalf("pull: %v", err)
 	}
@@ -157,15 +158,16 @@ func TestPullCmdRegistersRemote(t *testing.T) {
 }
 
 func TestPullCmdLocalWritesProjectFile(t *testing.T) {
-	setNonInteractive(t)
-	f := newPullCmdFixture(t)
-	withPullFlags(t, func(string, string) ([]byte, string, error) {
+	en := newCLI()
+	en.setNonInteractive(t)
+	f := en.newPullCmdFixture(t)
+	en.withPullFlags(t, func(string, string) ([]byte, string, error) {
 		return []byte(pullContent), "", nil
 	})
-	pullAs = "llm"
-	pullLocal = true
+	en.pullAs = "llm"
+	en.pullLocal = true
 
-	if _, err := runPull(t, "https://example.com/llm.yaml"); err != nil {
+	if _, err := en.runPull(t, "https://example.com/llm.yaml"); err != nil {
 		t.Fatalf("pull --local: %v", err)
 	}
 	if _, ok := pullRemotes(t, f.localPath)["llm"]; !ok {
@@ -177,9 +179,10 @@ func TestPullCmdLocalWritesProjectFile(t *testing.T) {
 }
 
 func TestPullCmdRemoveBothLayers(t *testing.T) {
-	setNonInteractive(t)
+	en := newCLI()
+	en.setNonInteractive(t)
 	both := func(t *testing.T) *pullCmdFixture {
-		f := newPullCmdFixture(t)
+		f := en.newPullCmdFixture(t)
 		writePullFile(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/global.yaml\n")
 		writePullFile(t, f.localPath, "remotes:\n  llm:\n    url: https://example.com/local.yaml\n")
 		if err := config.WriteRemoteContent(store.DefaultRemotes(), "llm", []byte(pullContent)); err != nil {
@@ -190,10 +193,10 @@ func TestPullCmdRemoveBothLayers(t *testing.T) {
 
 	t.Run("closest declaration without a layer flag", func(t *testing.T) {
 		f := both(t)
-		withPullFlags(t, nil)
-		pullRm = true
+		en.withPullFlags(t, nil)
+		en.pullRm = true
 
-		out, err := runPull(t, "llm")
+		out, err := en.runPull(t, "llm")
 		if err != nil {
 			t.Fatalf("pull --rm: %v", err)
 		}
@@ -206,7 +209,7 @@ func TestPullCmdRemoveBothLayers(t *testing.T) {
 		if _, err := os.Stat(store.DefaultRemotes().ContentPath("llm")); err != nil {
 			t.Fatalf("content must survive a surviving declaration: %v", err)
 		}
-		for _, want := range []string{`remote "llm"`, "global", "https://example.com/global.yaml", hint(wsOf(nil), "pull", "llm")} {
+		for _, want := range []string{`remote "llm"`, "global", "https://example.com/global.yaml", hint(en.wsOf(nil), "pull", "llm")} {
 			if !strings.Contains(out, want) {
 				t.Errorf("summary misses %q:\n%s", want, out)
 			}
@@ -215,11 +218,11 @@ func TestPullCmdRemoveBothLayers(t *testing.T) {
 
 	t.Run("explicit global layer", func(t *testing.T) {
 		f := both(t)
-		withPullFlags(t, nil)
-		pullRm = true
-		globalFlags.global = true
+		en.withPullFlags(t, nil)
+		en.pullRm = true
+		en.globalFlags.global = true
 
-		out, err := runPull(t, "llm")
+		out, err := en.runPull(t, "llm")
 		if err != nil {
 			t.Fatalf("pull --rm -g: %v", err)
 		}
@@ -239,11 +242,11 @@ func TestPullCmdRemoveBothLayers(t *testing.T) {
 
 	t.Run("explicit local layer", func(t *testing.T) {
 		f := both(t)
-		withPullFlags(t, nil)
-		pullRm = true
-		pullLocal = true
+		en.withPullFlags(t, nil)
+		en.pullRm = true
+		en.pullLocal = true
 
-		if _, err := runPull(t, "llm"); err != nil {
+		if _, err := en.runPull(t, "llm"); err != nil {
 			t.Fatalf("pull --rm --local: %v", err)
 		}
 		if _, ok := pullRemotes(t, f.localPath)["llm"]; ok {
@@ -255,7 +258,7 @@ func TestPullCmdRemoveBothLayers(t *testing.T) {
 	})
 
 	t.Run("last declaration deletes content", func(t *testing.T) {
-		f := newPullCmdFixture(t)
+		f := en.newPullCmdFixture(t)
 		writePullFile(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/global.yaml\n")
 		writePullFile(t, f.localPath, "profiles:\n  llm/ollama:\n    env:\n      OLLAMA_API_KEY: sk-live\n")
 		if err := config.WriteRemoteContent(store.DefaultRemotes(), "llm", []byte(pullContent)); err != nil {
@@ -264,10 +267,10 @@ func TestPullCmdRemoveBothLayers(t *testing.T) {
 		if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{URL: "https://example.com/global.yaml"}); err != nil {
 			t.Fatal(err)
 		}
-		withPullFlags(t, nil)
-		pullRm = true
+		en.withPullFlags(t, nil)
+		en.pullRm = true
 
-		out, err := runPull(t, "llm")
+		out, err := en.runPull(t, "llm")
 		if err != nil {
 			t.Fatalf("pull --rm: %v", err)
 		}
@@ -286,33 +289,34 @@ func TestPullCmdRemoveBothLayers(t *testing.T) {
 }
 
 func TestPullCmdRejectsRmConflicts(t *testing.T) {
-	setNonInteractive(t)
-	f := newPullCmdFixture(t)
+	en := newCLI()
+	en.setNonInteractive(t)
+	f := en.newPullCmdFixture(t)
 	writePullFile(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/global.yaml\n")
 	writePullFile(t, f.localPath, "remotes:\n  llm:\n    url: https://example.com/local.yaml\n")
-	withPullFlags(t, nil)
-	pullRm = true
+	en.withPullFlags(t, nil)
+	en.pullRm = true
 
-	pullLocal, globalFlags.global = true, true
-	if _, err := runPull(t, "llm"); err == nil || !strings.Contains(err.Error(), "conflict") {
+	en.pullLocal, en.globalFlags.global = true, true
+	if _, err := en.runPull(t, "llm"); err == nil || !strings.Contains(err.Error(), "conflict") {
 		t.Fatalf("err = %v, want --rm --local -g to be rejected like any other pull", err)
 	}
 
-	pullLocal, globalFlags.global = false, false
-	pullAs = "other"
-	if _, err := runPull(t, "llm"); err == nil || !strings.Contains(err.Error(), "--as") {
+	en.pullLocal, en.globalFlags.global = false, false
+	en.pullAs = "other"
+	if _, err := en.runPull(t, "llm"); err == nil || !strings.Contains(err.Error(), "--as") {
 		t.Fatalf("err = %v, want --rm to reject --as", err)
 	}
-	pullAs = ""
+	en.pullAs = ""
 
-	pullNoPrefix = true
-	if _, err := runPull(t, "llm"); err == nil || !strings.Contains(err.Error(), "--no-prefix") {
+	en.pullNoPrefix = true
+	if _, err := en.runPull(t, "llm"); err == nil || !strings.Contains(err.Error(), "--no-prefix") {
 		t.Fatalf("err = %v, want --rm to reject --no-prefix", err)
 	}
-	pullNoPrefix = false
+	en.pullNoPrefix = false
 
-	pullForce = true
-	if _, err := runPull(t, "llm"); err == nil || !strings.Contains(err.Error(), "--force") {
+	en.pullForce = true
+	if _, err := en.runPull(t, "llm"); err == nil || !strings.Contains(err.Error(), "--force") {
 		t.Fatalf("err = %v, want --rm to reject --force", err)
 	}
 
@@ -326,8 +330,9 @@ func TestPullCmdRejectsRmConflicts(t *testing.T) {
 // A removal must see every declaration, --no-local included: deleting the
 // content a project file still declares would blank its profiles.
 func TestPullCmdRemoveNoLocalSeesTheProjectFile(t *testing.T) {
-	setNonInteractive(t)
-	f := newPullCmdFixture(t)
+	en := newCLI()
+	en.setNonInteractive(t)
+	f := en.newPullCmdFixture(t)
 	writePullFile(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/global.yaml\n")
 	writePullFile(t, f.localPath, "remotes:\n  llm:\n    url: https://example.com/local.yaml\n")
 	if err := config.WriteRemoteContent(store.DefaultRemotes(), "llm", []byte(pullContent)); err != nil {
@@ -336,12 +341,12 @@ func TestPullCmdRemoveNoLocalSeesTheProjectFile(t *testing.T) {
 	if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{URL: "https://example.com/local.yaml"}); err != nil {
 		t.Fatal(err)
 	}
-	withPullFlags(t, nil)
-	pullRm = true
-	globalFlags.noLocal = true
-	globalFlags.global = true
+	en.withPullFlags(t, nil)
+	en.pullRm = true
+	en.globalFlags.noLocal = true
+	en.globalFlags.global = true
 
-	out, err := runPull(t, "llm")
+	out, err := en.runPull(t, "llm")
 	if err != nil {
 		t.Fatalf("pull --rm --no-local -g: %v", err)
 	}
@@ -365,8 +370,9 @@ func TestPullCmdRemoveNoLocalSeesTheProjectFile(t *testing.T) {
 // --no-local means the global scope: the removal targets the global declaration,
 // while the project file stays visible for the content decision.
 func TestPullCmdRemoveNoLocalTargetsGlobal(t *testing.T) {
-	setNonInteractive(t)
-	f := newPullCmdFixture(t)
+	en := newCLI()
+	en.setNonInteractive(t)
+	f := en.newPullCmdFixture(t)
 	writePullFile(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/global.yaml\n")
 	writePullFile(t, f.localPath, "remotes:\n  llm:\n    url: https://example.com/local.yaml\n")
 	if err := config.WriteRemoteContent(store.DefaultRemotes(), "llm", []byte(pullContent)); err != nil {
@@ -375,11 +381,11 @@ func TestPullCmdRemoveNoLocalTargetsGlobal(t *testing.T) {
 	if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{URL: "https://example.com/local.yaml"}); err != nil {
 		t.Fatal(err)
 	}
-	withPullFlags(t, nil)
-	pullRm = true
-	globalFlags.noLocal = true
+	en.withPullFlags(t, nil)
+	en.pullRm = true
+	en.globalFlags.noLocal = true
 
-	out, err := runPull(t, "llm")
+	out, err := en.runPull(t, "llm")
 	if err != nil {
 		t.Fatalf("pull --rm --no-local: %v", err)
 	}
@@ -401,29 +407,31 @@ func TestPullCmdRemoveNoLocalTargetsGlobal(t *testing.T) {
 }
 
 func TestPullCmdRemoveNeedsName(t *testing.T) {
-	setNonInteractive(t)
-	newPullCmdFixture(t)
-	withPullFlags(t, nil)
-	pullRm = true
-	if _, err := runPull(t); err == nil || !strings.Contains(err.Error(), "name") {
+	en := newCLI()
+	en.setNonInteractive(t)
+	en.newPullCmdFixture(t)
+	en.withPullFlags(t, nil)
+	en.pullRm = true
+	if _, err := en.runPull(t); err == nil || !strings.Contains(err.Error(), "name") {
 		t.Fatalf("err = %v, want --rm to require a remote name", err)
 	}
 }
 
 func TestPullCmdTakeoverNeedsForceWhenNonInteractive(t *testing.T) {
-	setNonInteractive(t)
-	f := newPullCmdFixture(t)
+	en := newCLI()
+	en.setNonInteractive(t)
+	f := en.newPullCmdFixture(t)
 	writePullFile(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/old.yaml\n")
 	writePullFile(t, f.localPath, "profiles:\n  llm/ollama:\n    env:\n      OLLAMA_API_KEY: sk-live\n")
 	if err := config.WriteRemoteContent(store.DefaultRemotes(), "llm", []byte(pullContent)); err != nil {
 		t.Fatal(err)
 	}
-	withPullFlags(t, func(string, string) ([]byte, string, error) {
+	en.withPullFlags(t, func(string, string) ([]byte, string, error) {
 		return []byte(pullContent), "", nil
 	})
-	pullAs = "llm"
+	en.pullAs = "llm"
 
-	_, err := runPull(t, "https://example.com/new.yaml")
+	_, err := en.runPull(t, "https://example.com/new.yaml")
 	if err == nil || !strings.Contains(err.Error(), "--force") {
 		t.Fatalf("err = %v, want a non-zero error naming --force", err)
 	}
@@ -432,8 +440,8 @@ func TestPullCmdTakeoverNeedsForceWhenNonInteractive(t *testing.T) {
 	}
 
 	// --force is the non-interactive escape and still reports the takeover.
-	pullForce = true
-	out, err := runPull(t, "https://example.com/new.yaml")
+	en.pullForce = true
+	out, err := en.runPull(t, "https://example.com/new.yaml")
 	if err != nil {
 		t.Fatalf("pull --force: %v", err)
 	}
@@ -446,27 +454,29 @@ func TestPullCmdTakeoverNeedsForceWhenNonInteractive(t *testing.T) {
 }
 
 func TestPullCmdRegistrationNeedsAs(t *testing.T) {
-	setNonInteractive(t)
-	newPullCmdFixture(t)
-	withPullFlags(t, nil)
+	en := newCLI()
+	en.setNonInteractive(t)
+	en.newPullCmdFixture(t)
+	en.withPullFlags(t, nil)
 
-	if _, err := runPull(t, "https://example.com/llm.yaml"); err == nil || !strings.Contains(err.Error(), "--as") {
+	if _, err := en.runPull(t, "https://example.com/llm.yaml"); err == nil || !strings.Contains(err.Error(), "--as") {
 		t.Fatalf("err = %v, want registration to require --as", err)
 	}
-	if _, err := runPull(t, "not a source"); err == nil || !strings.Contains(err.Error(), "remote name") {
+	if _, err := en.runPull(t, "not a source"); err == nil || !strings.Contains(err.Error(), "remote name") {
 		t.Fatalf("err = %v, want a bare argument that is neither a source nor a registered name to fail", err)
 	}
 }
 
 func TestPullCmdRefetchesByName(t *testing.T) {
-	setNonInteractive(t)
-	f := newPullCmdFixture(t)
+	en := newCLI()
+	en.setNonInteractive(t)
+	f := en.newPullCmdFixture(t)
 	writePullFile(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/llm.yaml\n    ref: v2\n")
-	withPullFlags(t, func(url, ref string) ([]byte, string, error) {
+	en.withPullFlags(t, func(url, ref string) ([]byte, string, error) {
 		return []byte(pullContent), "", nil
 	})
 
-	out, err := runPull(t, "llm")
+	out, err := en.runPull(t, "llm")
 	if err != nil {
 		t.Fatalf("pull llm: %v", err)
 	}
@@ -480,21 +490,22 @@ func TestPullCmdRefetchesByName(t *testing.T) {
 		t.Fatalf("record = %+v, want the ref untouched by a re-fetch", rec)
 	}
 	// --as names a new registration; it cannot rename an existing record.
-	pullAs = "other"
-	if _, err := runPull(t, "llm"); err == nil || !strings.Contains(err.Error(), "--as") {
+	en.pullAs = "other"
+	if _, err := en.runPull(t, "llm"); err == nil || !strings.Contains(err.Error(), "--as") {
 		t.Fatalf("err = %v, want --as refused on a re-fetch", err)
 	}
 }
 
 func TestPullCmdWithoutArgumentsUpdatesAll(t *testing.T) {
-	setNonInteractive(t)
-	f := newPullCmdFixture(t)
+	en := newCLI()
+	en.setNonInteractive(t)
+	f := en.newPullCmdFixture(t)
 	writePullFile(t, f.globalPath, "remotes:\n  one:\n    url: https://example.com/one.yaml\n  two:\n    url: https://example.com/two.yaml\n")
-	withPullFlags(t, func(string, string) ([]byte, string, error) {
+	en.withPullFlags(t, func(string, string) ([]byte, string, error) {
 		return []byte(pullContent), "", nil
 	})
 
-	out, err := runPull(t)
+	out, err := en.runPull(t)
 	if err != nil {
 		t.Fatalf("pull: %v", err)
 	}
@@ -517,17 +528,18 @@ func TestPullCmdWithoutArgumentsUpdatesAll(t *testing.T) {
 // fails still prints what happened to every record: the run fails, and the
 // log shows both the record that was refreshed and the one that was not.
 func TestPullCmdPartialFailureKeepsSummary(t *testing.T) {
-	setNonInteractive(t)
-	f := newPullCmdFixture(t)
+	en := newCLI()
+	en.setNonInteractive(t)
+	f := en.newPullCmdFixture(t)
 	writePullFile(t, f.globalPath, "remotes:\n  a:\n    url: https://example.invalid/a.yaml\n  b:\n    url: https://example.invalid/b.yaml\n")
-	withPullFlags(t, func(url, ref string) ([]byte, string, error) {
+	en.withPullFlags(t, func(url, ref string) ([]byte, string, error) {
 		if strings.HasSuffix(url, "/b.yaml") {
 			return nil, "", errors.New("boom")
 		}
 		return []byte(pullContent), "", nil
 	})
 
-	out, err := runPull(t)
+	out, err := en.runPull(t)
 	if err == nil {
 		t.Fatal("want the failing record to fail the run")
 	}
@@ -539,7 +551,8 @@ func TestPullCmdPartialFailureKeepsSummary(t *testing.T) {
 }
 
 func TestPullCmdCompletesRecordNames(t *testing.T) {
-	f := newPullCmdFixture(t)
+	en := newCLI()
+	f := en.newPullCmdFixture(t)
 	writePullFile(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/llm.yaml\n  team-base:\n    url: https://example.com/team.yaml\n")
 
 	cmd := &cobra.Command{}
@@ -547,7 +560,7 @@ func TestPullCmdCompletesRecordNames(t *testing.T) {
 	cmd.Flags().Bool("no-local", false, "")
 	_ = cmd.Flags().Set("config", f.globalPath)
 
-	got, directive := completePull(cmd, nil, "")
+	got, directive := en.completePull(cmd, nil, "")
 	if directive != cobra.ShellCompDirectiveNoFileComp {
 		t.Fatalf("directive = %v, want NoFileComp", directive)
 	}
@@ -555,7 +568,7 @@ func TestPullCmdCompletesRecordNames(t *testing.T) {
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("completions = %v, want %v", got, want)
 	}
-	if got, _ := completePull(cmd, []string{"llm"}, ""); got != nil {
+	if got, _ := en.completePull(cmd, []string{"llm"}, ""); got != nil {
 		t.Fatalf("completions past arg 0 = %v, want none", got)
 	}
 }
@@ -563,8 +576,9 @@ func TestPullCmdCompletesRecordNames(t *testing.T) {
 // A remote that cannot be fetched keeps the old content and the record, and the
 // command fails: a pull never half-lands.
 func TestPullCmdFetchFailureKeepsEverything(t *testing.T) {
-	setNonInteractive(t)
-	f := newPullCmdFixture(t)
+	en := newCLI()
+	en.setNonInteractive(t)
+	f := en.newPullCmdFixture(t)
 	writePullFile(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/llm.yaml\n")
 	if err := config.WriteRemoteContent(store.DefaultRemotes(), "llm", []byte(pullContent)); err != nil {
 		t.Fatal(err)
@@ -572,11 +586,11 @@ func TestPullCmdFetchFailureKeepsEverything(t *testing.T) {
 	if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{URL: "https://example.com/llm.yaml"}); err != nil {
 		t.Fatal(err)
 	}
-	withPullFlags(t, func(string, string) ([]byte, string, error) {
+	en.withPullFlags(t, func(string, string) ([]byte, string, error) {
 		return nil, "", errors.New("connection reset")
 	})
 
-	if _, err := runPull(t, "llm"); err == nil || !strings.Contains(err.Error(), "connection reset") {
+	if _, err := en.runPull(t, "llm"); err == nil || !strings.Contains(err.Error(), "connection reset") {
 		t.Fatalf("err = %v, want the fetch failure", err)
 	}
 	content, err := os.ReadFile(store.DefaultRemotes().ContentPath("llm"))
@@ -589,8 +603,8 @@ func TestPullCmdFetchFailureKeepsEverything(t *testing.T) {
 	// remote.ErrDowngrade must not be how a plain-http registration fails: that
 	// is a source-grammar error, and conflating the two would hide a real
 	// redirect downgrade.
-	pullAs = "http"
-	_, err = runPull(t, "http://example.com/llm.yaml")
+	en.pullAs = "http"
+	_, err = en.runPull(t, "http://example.com/llm.yaml")
 	if err == nil || errors.Is(err, remote.ErrDowngrade) {
 		t.Fatalf("err = %v, want a plain source error, not ErrDowngrade", err)
 	}
@@ -601,8 +615,9 @@ func TestPullCmdFetchFailureKeepsEverything(t *testing.T) {
 // global patch profile sits under the prefix, so a non-interactive run must
 // refuse before fetching and name --force.
 func TestPullCmdRefetchTakeoverNeedsForceWhenNonInteractive(t *testing.T) {
-	setNonInteractive(t)
-	f := newPullCmdFixture(t)
+	en := newCLI()
+	en.setNonInteractive(t)
+	f := en.newPullCmdFixture(t)
 	writePullFile(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/global.yaml\nprofiles:\n  llm/secret:\n    extends: llm/base\n    env:\n      API_KEY: sk-live\n")
 	writePullFile(t, f.localPath, "remotes:\n  llm:\n    url: https://example.com/project.yaml\n")
 	if err := config.WriteRemoteContent(store.DefaultRemotes(), "llm", []byte(pullContent)); err != nil {
@@ -612,12 +627,12 @@ func TestPullCmdRefetchTakeoverNeedsForceWhenNonInteractive(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fetches int
-	withPullFlags(t, func(string, string) ([]byte, string, error) {
+	en.withPullFlags(t, func(string, string) ([]byte, string, error) {
 		fetches++
 		return []byte(pullContent), "bbbb222", nil
 	})
 
-	_, err := runPull(t, "llm")
+	_, err := en.runPull(t, "llm")
 	if err == nil || !strings.Contains(err.Error(), "--force") {
 		t.Fatalf("err = %v, want a non-zero error naming --force", err)
 	}
@@ -625,8 +640,8 @@ func TestPullCmdRefetchTakeoverNeedsForceWhenNonInteractive(t *testing.T) {
 		t.Fatalf("fetches = %d, want none before the takeover is accepted", fetches)
 	}
 
-	pullForce = true
-	out, err := runPull(t, "llm")
+	en.pullForce = true
+	out, err := en.runPull(t, "llm")
 	if err != nil {
 		t.Fatalf("pull --force llm: %v", err)
 	}
@@ -645,24 +660,25 @@ func TestPullCmdRefetchTakeoverNeedsForceWhenNonInteractive(t *testing.T) {
 // file itself triggers the takeover gate, and without a TTY the pull refuses
 // and names --force instead of hanging.
 func TestPullCmdFileTakeoverNeedsForceWhenNonInteractive(t *testing.T) {
-	setNonInteractive(t)
-	newPullCmdFixture(t)
+	en := newCLI()
+	en.setNonInteractive(t)
+	en.newPullCmdFixture(t)
 	dir := chdirTemp(t)
 	file := filepath.Join(dir, "team.yaml")
 	writePullFile(t, file, "remotes:\n  llm:\n    url: https://example.com/old.yaml\nprofiles:\n  llm/ollama:\n    env:\n      OLLAMA_API_KEY: sk-live\n")
-	resetFile(t, file)
-	if err := applyGlobalFlags(); err != nil {
+	en.resetFile(t, file)
+	if err := en.applyGlobalFlags(); err != nil {
 		t.Fatal(err)
 	}
 	if err := config.WriteRemoteContent(store.DefaultRemotes(), "llm", []byte(pullContent)); err != nil {
 		t.Fatal(err)
 	}
-	withPullFlags(t, func(string, string) ([]byte, string, error) {
+	en.withPullFlags(t, func(string, string) ([]byte, string, error) {
 		return []byte(pullContent), "", nil
 	})
-	pullAs = "llm"
+	en.pullAs = "llm"
 
-	_, err := runPull(t, "https://example.com/new.yaml")
+	_, err := en.runPull(t, "https://example.com/new.yaml")
 	if err == nil || !strings.Contains(err.Error(), "--force") {
 		t.Fatalf("err = %v, want a non-zero error naming --force", err)
 	}
@@ -676,12 +692,13 @@ func TestPullCmdFileTakeoverNeedsForceWhenNonInteractive(t *testing.T) {
 // and writes nothing, and the unpinned marker carries the commit an unpinned
 // record is actually held to.
 func TestPullCmdListsFreshness(t *testing.T) {
-	setNonInteractive(t)
-	f := newPullCmdFixture(t)
+	en := newCLI()
+	en.setNonInteractive(t)
+	f := en.newPullCmdFixture(t)
 	pulledAt := time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC)
-	prevNow := pullListNow
-	t.Cleanup(func() { pullListNow = prevNow })
-	pullListNow = func() time.Time { return pulledAt.Add(3 * time.Hour) }
+	prevNow := en.pullListNow
+	t.Cleanup(func() { en.pullListNow = prevNow })
+	en.pullListNow = func() time.Time { return pulledAt.Add(3 * time.Hour) }
 
 	writePullFile(t, f.globalPath, "remotes:\n  team:\n    url: https://example.com/team.yaml\n  llm:\n    url: github:someone/llm-profiles\n")
 	if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{
@@ -696,10 +713,10 @@ func TestPullCmdListsFreshness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	withPullFlags(t, nil) // a listing must not fetch
-	pullList = true
+	en.withPullFlags(t, nil) // a listing must not fetch
+	en.pullList = true
 
-	out, err := runPull(t)
+	out, err := en.runPull(t)
 	if err != nil {
 		t.Fatalf("pull --list: %v", err)
 	}
@@ -729,12 +746,13 @@ func TestPullCmdListsFreshness(t *testing.T) {
 
 // An empty registry says so instead of printing a bare header.
 func TestPullCmdListEmpty(t *testing.T) {
-	setNonInteractive(t)
-	newPullCmdFixture(t)
-	withPullFlags(t, nil)
-	pullList = true
+	en := newCLI()
+	en.setNonInteractive(t)
+	en.newPullCmdFixture(t)
+	en.withPullFlags(t, nil)
+	en.pullList = true
 
-	out, err := runPull(t)
+	out, err := en.runPull(t)
 	if err != nil {
 		t.Fatalf("pull --list: %v", err)
 	}
@@ -746,12 +764,13 @@ func TestPullCmdListEmpty(t *testing.T) {
 // The listing is a view, not an action: every flag that changes the registry is
 // refused instead of silently ignored.
 func TestPullCmdListRejectsChangingFlags(t *testing.T) {
-	setNonInteractive(t)
-	newPullCmdFixture(t)
-	withPullFlags(t, nil)
-	pullList = true
+	en := newCLI()
+	en.setNonInteractive(t)
+	en.newPullCmdFixture(t)
+	en.withPullFlags(t, nil)
+	en.pullList = true
 
-	if _, err := runPull(t, "llm"); err == nil || !strings.Contains(err.Error(), "no source") {
+	if _, err := en.runPull(t, "llm"); err == nil || !strings.Contains(err.Error(), "no source") {
 		t.Fatalf("err = %v, want --list to take no argument", err)
 	}
 	for _, tc := range []struct {
@@ -759,19 +778,19 @@ func TestPullCmdListRejectsChangingFlags(t *testing.T) {
 		set   func()
 		clear func()
 	}{
-		{"--as", func() { pullAs = "llm" }, func() { pullAs = "" }},
-		{"--no-prefix", func() { pullNoPrefix = true }, func() { pullNoPrefix = false }},
-		{"--rm", func() { pullRm = true }, func() { pullRm = false }},
-		{"--force", func() { pullForce = true }, func() { pullForce = false }},
+		{"--as", func() { en.pullAs = "llm" }, func() { en.pullAs = "" }},
+		{"--no-prefix", func() { en.pullNoPrefix = true }, func() { en.pullNoPrefix = false }},
+		{"--rm", func() { en.pullRm = true }, func() { en.pullRm = false }},
+		{"--force", func() { en.pullForce = true }, func() { en.pullForce = false }},
 	} {
 		tc.set()
-		if _, err := runPull(t); err == nil || !strings.Contains(err.Error(), tc.flag) {
+		if _, err := en.runPull(t); err == nil || !strings.Contains(err.Error(), tc.flag) {
 			t.Fatalf("err = %v, want --list to refuse %s", err, tc.flag)
 		}
 		tc.clear()
 	}
-	pullLocal = true
-	if _, err := runPull(t); err == nil || !strings.Contains(err.Error(), "--local") {
+	en.pullLocal = true
+	if _, err := en.runPull(t); err == nil || !strings.Contains(err.Error(), "--local") {
 		t.Fatalf("err = %v, want --list to refuse --local", err)
 	}
 }
@@ -780,15 +799,16 @@ func TestPullCmdListRejectsChangingFlags(t *testing.T) {
 // key and renders bold, the source stays plain, and the freshness note renders
 // dim.
 func TestPrintRemoteStatusesColor(t *testing.T) {
+	en := newCLI()
 	const (
 		ansiBold  = "\x1b[1m"
 		ansiDim   = "\x1b[2m"
 		ansiReset = "\x1b[m"
 	)
 	pulledAt := time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC)
-	prevNow := pullListNow
-	t.Cleanup(func() { pullListNow = prevNow })
-	pullListNow = func() time.Time { return pulledAt.Add(3 * time.Hour) }
+	prevNow := en.pullListNow
+	t.Cleanup(func() { en.pullListNow = prevNow })
+	en.pullListNow = func() time.Time { return pulledAt.Add(3 * time.Hour) }
 	rows := []app.RemoteStatus{{
 		Name:     "llm",
 		Source:   "github:someone/llm-profiles",
@@ -798,7 +818,7 @@ func TestPrintRemoteStatusesColor(t *testing.T) {
 	}}
 
 	var plain bytes.Buffer
-	if err := printRemoteStatuses(wsOf(nil), &plain, rows); err != nil {
+	if err := en.printRemoteStatuses(en.wsOf(nil), &plain, rows); err != nil {
 		t.Fatalf("printRemoteStatuses: %v", err)
 	}
 	if strings.ContainsRune(plain.String(), '\x1b') {
@@ -808,9 +828,9 @@ func TestPrintRemoteStatusesColor(t *testing.T) {
 		t.Fatalf("plain listing lost the row: %q", plain.String())
 	}
 
-	orig := writerIsTTY
-	t.Cleanup(func() { writerIsTTY = orig })
-	writerIsTTY = func(io.Writer) bool { return true }
+	orig := en.writerIsTTY
+	t.Cleanup(func() { en.writerIsTTY = orig })
+	en.writerIsTTY = func(io.Writer) bool { return true }
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TERM", "xterm-256color")
 	colored := filepath.Join(t.TempDir(), "listing.txt")
@@ -821,7 +841,7 @@ func TestPrintRemoteStatusesColor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := printRemoteStatuses(wsOf(nil), f, rows); err != nil {
+	if err := en.printRemoteStatuses(en.wsOf(nil), f, rows); err != nil {
 		t.Fatalf("printRemoteStatuses: %v", err)
 	}
 	if err := f.Close(); err != nil {
@@ -846,6 +866,7 @@ func TestPrintRemoteStatusesColor(t *testing.T) {
 // columns a flat listing renders, so nested records read as the tree a pull
 // stores.
 func TestPrintRemoteStatusesIndentsTree(t *testing.T) {
+	en := newCLI()
 	rows := []app.RemoteStatus{
 		{Name: "tree", Source: "https://example.com/tree.yaml", Depth: 1},
 		{Name: "tree/alpha", Source: "https://example.com/alpha.yaml", Depth: 2},
@@ -853,7 +874,7 @@ func TestPrintRemoteStatusesIndentsTree(t *testing.T) {
 	}
 
 	var plain bytes.Buffer
-	if err := printRemoteStatuses(wsOf(nil), &plain, rows); err != nil {
+	if err := en.printRemoteStatuses(en.wsOf(nil), &plain, rows); err != nil {
 		t.Fatalf("printRemoteStatuses: %v", err)
 	}
 	want := `# remotes: 3

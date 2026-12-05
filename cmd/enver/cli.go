@@ -1,0 +1,157 @@
+package main
+
+import (
+	"io"
+	"os"
+	"time"
+
+	"github.com/neiromaster/enver/internal/remote"
+	"github.com/neiromaster/enver/internal/ui"
+	"github.com/neiromaster/enver/internal/update"
+	"github.com/spf13/cobra"
+)
+
+// cli is one enver invocation's command tree and everything it reads that
+// is not a constant: the parsed flags, the commands themselves, and the seams
+// tests replace. newCLI builds a fresh one, so nothing lives in package state.
+type cli struct {
+	addCmd               *cobra.Command
+	completionShell      string
+	completionPrintPath  bool
+	completionInstallCmd *cobra.Command
+	zshFpath             func() ([]string, error)
+	powerShellProfile    func() (string, error)
+	dirWritable          func(dir string) bool
+	keygenRandom         bool
+	keygenForce          bool
+	uiConfirm            func(title string, defaultYes bool) (bool, error)
+	keygenCmd            *cobra.Command
+	encryptCmd           *cobra.Command
+	decryptCmd           *cobra.Command
+	defaultClear         bool
+	defaultCmd           *cobra.Command
+	dotenvOut            string
+	dotenvNoHeader       bool
+	dotenvForce          bool
+	dotenvCmd            *cobra.Command
+	duplicateCmd         *cobra.Command
+	editCmd              *cobra.Command
+	importReplace        bool
+	importForce          bool
+	importExtends        string
+	importCmd            *cobra.Command
+	listFormat           string
+	listCmd              *cobra.Command
+	publishSet           bool
+	publishClear         bool
+	publishCmd           *cobra.Command
+	// pullFetch is the network seam: production fetches with remote.Fetch, tests
+	// replace it so a pull runs hermetic.
+	pullFetch func(rawURL string, ref string) ([]byte, string, error)
+	// pullGistHead is the gist-revision seam, replaced by tests like pullFetch.
+	pullGistHead func(rawURL string) (string, string)
+	pullAs       string
+	pullLocal    bool
+	pullNoPrefix bool
+	pullRm       bool
+	pullForce    bool
+	pullList     bool
+	pullCmd      *cobra.Command
+	// pullListNow is the clock the freshness listing ages a pull against; tests pin
+	// it so the rendered age is stable.
+	pullListNow func() time.Time
+	removeYes   bool
+	removeCmd   *cobra.Command
+	renameCmd   *cobra.Command
+	globalFlags globalOptions
+	rootCmd     *cobra.Command
+	// loadWarningsOut is where the advisories a merged load collects are printed:
+	// stderr, so a command's stdout stays the machine-readable output it promises.
+	// A var so tests can capture the stream.
+	loadWarningsOut io.Writer
+	promptPassword  func(prompt string) (string, error)
+	interactive     func() bool
+	// uiSelect is the single-choice prompt; tests replace it.
+	uiSelect func(title string, options []ui.Option) (string, error)
+	// osArgs is the seam completion tests use to fake the raw __complete line.
+	osArgs          []string
+	sealOut         string
+	sealForce       bool
+	sealCmd         *cobra.Command
+	showCmd         *cobra.Command
+	exportCmd       *cobra.Command
+	showNoMask      bool
+	showFormat      string
+	exportFormat    string
+	writerIsTTY     func(w io.Writer) bool
+	updateCmd       *cobra.Command
+	execPath        func() (string, error)
+	delegate        func(name string, args []string) error
+	newUpdateClient func() *update.Client
+	updateSystem    func() update.System
+	// validateStrict is the --strict flag: a warning is graded as a failure.
+	validateStrict bool
+	validateCmd    *cobra.Command
+	xCmd           *cobra.Command
+}
+
+// newCLI builds the command tree with its defaults and flags.
+func newCLI() *cli {
+	en := &cli{}
+	en.addCmd = en.newAddCmd()
+	en.completionInstallCmd = en.newCompletionInstallCmd()
+	en.zshFpath = en.defaultZshFpath()
+	en.powerShellProfile = en.defaultPowerShellProfile()
+	en.dirWritable = en.defaultDirWritable()
+	en.uiConfirm = ui.Confirm
+	en.keygenCmd = en.newKeygenCmd()
+	en.encryptCmd = en.newEncryptCmd()
+	en.decryptCmd = en.newDecryptCmd()
+	en.defaultCmd = en.newDefaultCmd()
+	en.dotenvCmd = en.newDotenvCmd()
+	en.duplicateCmd = en.newDuplicateCmd()
+	en.editCmd = en.newEditCmd()
+	en.importCmd = en.newImportCmd()
+	en.listCmd = en.newListCmd()
+	en.publishCmd = en.newPublishCmd()
+	en.pullFetch = remote.Fetch
+	en.pullGistHead = remote.GistHead
+	en.pullCmd = en.newPullCmd()
+	en.pullListNow = time.Now
+	en.removeCmd = en.newRemoveCmd()
+	en.renameCmd = en.newRenameCmd()
+	en.rootCmd = en.newRootCmd()
+	en.loadWarningsOut = os.Stderr
+	en.promptPassword = ui.Password
+	en.interactive = ui.Interactive
+	en.uiSelect = ui.Select
+	en.osArgs = os.Args
+	en.sealCmd = en.newSealCmd()
+	en.showCmd = en.newShowCmd()
+	en.exportCmd = en.newExportCmd()
+	en.writerIsTTY = en.defaultWriterIsTTY()
+	en.updateCmd = en.newUpdateCmd()
+	en.execPath = en.defaultExecPath()
+	en.delegate = en.defaultDelegate()
+	en.newUpdateClient = func() *update.Client { return update.NewClient(update.APIBase, update.DownloadBase) }
+	en.updateSystem = update.DefaultSystem
+	en.validateCmd = en.newValidateCmd()
+	en.xCmd = en.newXCmd()
+	en.initCompletioninstall()
+	en.initCryptcmd()
+	en.initDefaultcmd()
+	en.initDotenvcmd()
+	en.initImportcmd()
+	en.initList()
+	en.initPublishcmd()
+	en.initPullcmd()
+	en.initRemovecmd()
+	en.initRoot()
+	en.initSealcmd()
+	en.initShow()
+	en.initUpdatecmd()
+	en.initValidatecmd()
+	return en
+}
+
+func main() { newCLI().main() }

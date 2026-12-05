@@ -307,6 +307,7 @@ func TestBuildSummaryMasksCiphertext(t *testing.T) {
 // retype with a plain name can neither unmark a stored secret nor show a mark the
 // write drops.
 func TestBuildSummaryMarksWhatTheWriteKeeps(t *testing.T) {
+	en := newCLI()
 	// PROJECT_PATH embeds no URL credentials, so only a mark
 	// can mask it.
 	const key, typed = "PROJECT_PATH", "plain-typed-value"
@@ -325,7 +326,7 @@ func TestBuildSummaryMarksWhatTheWriteKeeps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := buildSummary(entries, map[string]string{}, nil, addMarks(wsOf(nil), globalUnder(noOther), stored, "work", nil, entries))
+	sum := buildSummary(entries, map[string]string{}, nil, addMarks(en.wsOf(nil), globalUnder(noOther), stored, "work", nil, entries))
 	if len(sum) != 1 || sum[0].Key != "~"+key {
 		t.Fatalf("a stored mark must survive a plain retype in the preview: %+v", sum)
 	}
@@ -333,7 +334,7 @@ func TestBuildSummaryMarksWhatTheWriteKeeps(t *testing.T) {
 		t.Fatalf("the stored mark must mask the preview value: %+v", sum[0])
 	}
 
-	if err := commitAdd(wsOf(nil), path, "work", nil, entries, globalUnder(noOther), stored, false); err != nil {
+	if err := commitAdd(en.wsOf(nil), path, "work", nil, entries, globalUnder(noOther), stored, false); err != nil {
 		t.Fatalf("commitAdd: %v", err)
 	}
 	got, err := config.LoadFile(path)
@@ -354,7 +355,7 @@ func TestBuildSummaryMarksWhatTheWriteKeeps(t *testing.T) {
 		"work": {Extends: config.Extends{"base"}, Env: map[string]string{key: "old"}},
 	}}
 	sum = buildSummary(entries, map[string]string{key: "parent"}, map[string]bool{key: true},
-		addMarks(wsOf(nil), globalUnder(other), own, "work", config.Extends{"base"}, entries))
+		addMarks(en.wsOf(nil), globalUnder(other), own, "work", config.Extends{"base"}, entries))
 	if len(sum) != 1 || sum[0].Key != key {
 		t.Fatalf("an own entry outranks the inherited mark, so the preview must stay bare: %+v", sum)
 	}
@@ -397,19 +398,20 @@ func TestParentEnvForResolvesThroughMergedParents(t *testing.T) {
 // an entry the picked chain marks is written marked, a key marked nowhere is
 // not, and the target file's own unmarked entry outranks the inherited mark.
 func TestAddMarksInheritAcrossLayers(t *testing.T) {
+	en := newCLI()
 	other := config.Config{Profiles: map[string]config.Profile{
 		"base": {Env: map[string]string{"GH_TOKEN": "parent"}, Marked: map[string]bool{"GH_TOKEN": true}},
 	}}
 	entries := []ui.EnvEntry{{Key: "GH_TOKEN", Value: "typed"}, {Key: "PLAIN", Value: "p"}}
 
-	marks := addMarks(wsOf(nil), globalUnder(other), config.Config{}, "work", config.Extends{"base"}, entries)
+	marks := addMarks(en.wsOf(nil), globalUnder(other), config.Config{}, "work", config.Extends{"base"}, entries)
 	if !marks["GH_TOKEN"] || marks["PLAIN"] {
 		t.Fatalf("marks = %#v, want GH_TOKEN marked and PLAIN not", marks)
 	}
 	own := config.Config{Profiles: map[string]config.Profile{
 		"work": {Env: map[string]string{"GH_TOKEN": "old"}},
 	}}
-	if marks := addMarks(wsOf(nil), globalUnder(other), own, "work", config.Extends{"base"}, entries); marks["GH_TOKEN"] {
+	if marks := addMarks(en.wsOf(nil), globalUnder(other), own, "work", config.Extends{"base"}, entries); marks["GH_TOKEN"] {
 		t.Fatalf("the target's own unmarked entry must win: %#v", marks)
 	}
 }
@@ -418,12 +420,13 @@ func TestAddMarksInheritAcrossLayers(t *testing.T) {
 // the helper: the profile the command commits carries the mark its picked parent
 // supplies from the other layer, and a key nothing marks stays plain.
 func TestCommitAddWritesInheritedMark(t *testing.T) {
+	en := newCLI()
 	path := filepath.Join(t.TempDir(), ".enver.yaml")
 	other := config.Config{Profiles: map[string]config.Profile{
 		"base": {Env: map[string]string{"GH_TOKEN": "parent"}, Marked: map[string]bool{"GH_TOKEN": true}},
 	}}
 	entries := []ui.EnvEntry{{Key: "GH_TOKEN", Value: "typed"}, {Key: "PLAIN", Value: "p"}}
-	if err := commitAdd(wsOf(nil), path, "work", config.Extends{"base"}, entries, globalUnder(other), config.Config{}, false); err != nil {
+	if err := commitAdd(en.wsOf(nil), path, "work", config.Extends{"base"}, entries, globalUnder(other), config.Config{}, false); err != nil {
 		t.Fatalf("commitAdd: %v", err)
 	}
 	got, err := config.LoadFile(path)
@@ -450,6 +453,7 @@ func TestCommitAddWritesInheritedMark(t *testing.T) {
 // mark survives an entry the user typed plainly — a plain entry carries no
 // information, so it can neither mark nor unmark.
 func TestCommitAddMergesTypedMarks(t *testing.T) {
+	en := newCLI()
 	path := filepath.Join(t.TempDir(), ".enver.yaml")
 	other := config.Config{Profiles: map[string]config.Profile{
 		"base": {Env: map[string]string{"GH_TOKEN": "parent"}, Marked: map[string]bool{"GH_TOKEN": true}},
@@ -459,7 +463,7 @@ func TestCommitAddMergesTypedMarks(t *testing.T) {
 		{Key: "PROJECT_PATH", Value: "/tmp", Secret: true},
 		{Key: "~SECOND", Value: "s"},
 	}
-	if err := commitAdd(wsOf(nil), path, "work", config.Extends{"base"}, entries, globalUnder(other), config.Config{}, false); err != nil {
+	if err := commitAdd(en.wsOf(nil), path, "work", config.Extends{"base"}, entries, globalUnder(other), config.Config{}, false); err != nil {
 		t.Fatalf("commitAdd: %v", err)
 	}
 	got, err := config.LoadFile(path)
@@ -484,6 +488,7 @@ func TestCommitAddMergesTypedMarks(t *testing.T) {
 // a typed value over a value only a key can read destroys that secret, so the add
 // refuses and names the keys instead of overwriting them.
 func TestAddRefusesToClobberCiphertextWithoutKey(t *testing.T) {
+	en := newCLI()
 	dir := t.TempDir()
 	kpath := filepath.Join(dir, "key")
 	if err := store.GenerateKey(kpath, true); err != nil {
@@ -504,14 +509,13 @@ func TestAddRefusesToClobberCiphertextWithoutKey(t *testing.T) {
 	entries := []ui.EnvEntry{{Key: "TOKEN", Value: "typed"}, {Key: "PLAIN", Value: "typed"}, {Key: "~MARKED", Value: "typed"}}
 
 	t.Setenv("ENVER_KEY", "")
-	savedKeyPath := globalFlags.keyPath
-	t.Cleanup(func() { globalFlags.keyPath = savedKeyPath })
-	globalFlags.keyPath = ""
-	savedKeyFile := store.KeyPath
-	store.KeyPath = func() string { return filepath.Join(dir, "absent") }
-	t.Cleanup(func() { store.KeyPath = savedKeyFile })
+	savedKeyPath := en.globalFlags.keyPath
+	t.Cleanup(func() { en.globalFlags.keyPath = savedKeyPath })
+	en.globalFlags.keyPath = ""
+	// A fresh user config directory holds no key cache.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
-	if err := ciphertextClobberError(wsOf(nil), path, "work", entries); err != nil {
+	if err := ciphertextClobberError(en.wsOf(nil), path, "work", entries); err != nil {
 		t.Fatalf("a profile holding no ciphertext has nothing to clobber: %v", err)
 	}
 	// The file gains the sealed value after the command loaded it: the gate
@@ -519,19 +523,19 @@ func TestAddRefusesToClobberCiphertextWithoutKey(t *testing.T) {
 	if err := config.UpsertProfile(path, "work", config.Profile{Env: map[string]string{"TOKEN": sealed}}, false, false); err != nil {
 		t.Fatal(err)
 	}
-	err = ciphertextClobberError(wsOf(nil), path, "work", entries)
+	err = ciphertextClobberError(en.wsOf(nil), path, "work", entries)
 	const want = "refusing to overwrite the encrypted value of TOKEN: no key is available (`enver decrypt`, or set --key/ENVER_KEY)"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error = %v, want %q", err, want)
 	}
 
-	globalFlags.keyPath = kpath
-	if err := ciphertextClobberError(wsOf(nil), path, "work", entries); err != nil {
+	en.globalFlags.keyPath = kpath
+	if err := ciphertextClobberError(en.wsOf(nil), path, "work", entries); err != nil {
 		t.Fatalf("with a key available the typed overwrite proceeds: %v", err)
 	}
 
-	globalFlags.keyPath = ""
-	if err := ciphertextClobberError(wsOf(nil), path, "missing", entries); err != nil {
+	en.globalFlags.keyPath = ""
+	if err := ciphertextClobberError(en.wsOf(nil), path, "missing", entries); err != nil {
 		t.Fatalf("a profile the file does not hold has nothing to clobber: %v", err)
 	}
 }
@@ -540,8 +544,9 @@ func TestAddRefusesToClobberCiphertextWithoutKey(t *testing.T) {
 // names like every other profile-argument mutator: an existing name is a
 // valid re-seed for the extends/env flow.
 func TestAddCompletesExistingProfiles(t *testing.T) {
+	en := newCLI()
 	path := writeTempConfig(t, "dev", map[string]string{"A": "1"}, nil, true)
-	withGlobalConfig(t, path)
+	en.withGlobalConfig(t, path)
 
 	cmd := &cobra.Command{}
 	cmd.Flags().String("config", "", "")
@@ -549,10 +554,10 @@ func TestAddCompletesExistingProfiles(t *testing.T) {
 	_ = cmd.Flags().Set("config", path)
 	_ = cmd.Flags().Set("global", "true")
 
-	if addCmd.ValidArgsFunction == nil {
+	if en.addCmd.ValidArgsFunction == nil {
 		t.Fatal("add has no profile completion")
 	}
-	got, dir := addCmd.ValidArgsFunction(cmd, nil, "")
+	got, dir := en.addCmd.ValidArgsFunction(cmd, nil, "")
 	if dir != cobra.ShellCompDirectiveNoFileComp {
 		t.Fatalf("dir=%v, want NoFileComp", dir)
 	}
@@ -610,10 +615,10 @@ func TestPromptProfileNameAbortsOnReadFailure(t *testing.T) {
 // declaring its record, and returns the merged view a writer answers against. The
 // cwd is the fixture's directory, so the local layer is store.LocalPath() and the
 // remote's content sits where a re-pull would look for it.
-func remoteWriteFixture(t *testing.T, content string) (cfgPath string, merged config.Config) {
+func (en *cli) remoteWriteFixture(t *testing.T, content string) (cfgPath string, merged config.Config) {
 	t.Helper()
 	dir := chdirTemp(t)
-	saveGlobalFlags(t)
+	en.saveGlobalFlags(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	rs := store.DefaultRemotes()
 
@@ -628,10 +633,10 @@ func remoteWriteFixture(t *testing.T, content string) (cfgPath string, merged co
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
-	globalFlags.configPath = cfgPath
-	globalFlags.global = false
-	globalFlags.noLocal = false
-	merged, err := app.Load(wsOf(nil).Opts)
+	en.globalFlags.configPath = cfgPath
+	en.globalFlags.global = false
+	en.globalFlags.noLocal = false
+	merged, err := app.Load(en.wsOf(nil).Opts)
 	if err != nil {
 		t.Fatalf("load merged: %v", err)
 	}
@@ -644,8 +649,9 @@ func remoteWriteFixture(t *testing.T, content string) (cfgPath string, merged co
 // says which remote it patches, and the pulled content stays byte-identical so a
 // re-pull finds what it expects.
 func TestAddBootstrapOverRemote(t *testing.T) {
+	en := newCLI()
 	const content = "profiles:\n  ollama:\n    env:\n      ~GH_TOKEN: remote-secret\n      MODEL: llama\n"
-	cfgPath, merged := remoteWriteFixture(t, content)
+	cfgPath, merged := en.remoteWriteFixture(t, content)
 	const name = "llm/ollama"
 
 	if _, ok := merged.Profiles[name]; !ok {
@@ -663,7 +669,7 @@ func TestAddBootstrapOverRemote(t *testing.T) {
 		t.Fatalf("fixture premise: the write target must not declare %q yet", name)
 	}
 
-	patchRemote, err := addPlacement(wsOf(nil), merged, targetCfg, target, name)
+	patchRemote, err := addPlacement(en.wsOf(nil), merged, targetCfg, target, name)
 	if err != nil {
 		t.Fatalf("a remote-provided name is the patch bootstrap, not a scope error: %v", err)
 	}
@@ -671,12 +677,12 @@ func TestAddBootstrapOverRemote(t *testing.T) {
 		t.Fatalf("patchRemote = %q, want llm", patchRemote)
 	}
 
-	under, err := underLayers(wsOf(nil), merged)
+	under, err := underLayers(en.wsOf(nil), merged)
 	if err != nil {
 		t.Fatalf("under layers: %v", err)
 	}
 	entries := []ui.EnvEntry{{Key: "GH_TOKEN", Value: "mine"}}
-	if err := commitAdd(wsOf(nil), target, name, nil, entries, under, targetCfg, false); err != nil {
+	if err := commitAdd(en.wsOf(nil), target, name, nil, entries, under, targetCfg, false); err != nil {
 		t.Fatalf("commitAdd: %v", err)
 	}
 
@@ -695,7 +701,7 @@ func TestAddBootstrapOverRemote(t *testing.T) {
 		t.Fatalf("the local file must spell the inherited mark:\n%s", data)
 	}
 
-	sum := addSummary(wsOf(nil), name, target, patchRemote, false)
+	sum := addSummary(en.wsOf(nil), name, target, patchRemote, false)
 	if !strings.Contains(sum, `remote "llm"`) || !strings.Contains(sum, "patches") {
 		t.Fatalf("the summary must say the copy patches remote content:\n%s", sum)
 	}
@@ -731,8 +737,9 @@ func TestAddBootstrapOverRemote(t *testing.T) {
 // layer would override the user's own profile per key. The refusal is the shared
 // scope hint, and the layer that owns the profile still writes it.
 func TestAddRefusesCrossLayerShadow(t *testing.T) {
-	globalPath, localPath := twoLayers(t)
-	globalFlags.noLocal = false
+	en := newCLI()
+	globalPath, localPath := en.twoLayers(t)
+	en.globalFlags.noLocal = false
 	const name = "llm/ollama"
 	if err := config.UpsertProfile(globalPath, name, config.Profile{
 		Env:    map[string]string{"MODEL": "x"},
@@ -740,7 +747,7 @@ func TestAddRefusesCrossLayerShadow(t *testing.T) {
 	}, false, false); err != nil {
 		t.Fatal(err)
 	}
-	merged, err := app.Load(wsOf(nil).Opts)
+	merged, err := app.Load(en.wsOf(nil).Opts)
 	if err != nil {
 		t.Fatalf("load merged: %v", err)
 	}
@@ -752,21 +759,21 @@ func TestAddRefusesCrossLayerShadow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := addPlacement(wsOf(nil), merged, targetCfg, localPath, name); err == nil || !strings.Contains(err.Error(), "--global") {
+	if _, err := addPlacement(en.wsOf(nil), merged, targetCfg, localPath, name); err == nil || !strings.Contains(err.Error(), "--global") {
 		t.Fatalf("a name the global layer owns must be refused with the scope hint, got %v", err)
 	}
 
-	globalFlags.global = true
+	en.globalFlags.global = true
 	globalCfg, err := config.LoadFile(globalPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := addPlacement(wsOf(nil), merged, globalCfg, globalPath, name); err != nil {
+	if _, err := addPlacement(en.wsOf(nil), merged, globalCfg, globalPath, name); err != nil {
 		t.Fatalf("the layer that owns the profile writes it: %v", err)
 	}
 
-	globalFlags.global = false
-	if _, err := addPlacement(wsOf(nil), merged, targetCfg, localPath, "fresh"); err != nil {
+	en.globalFlags.global = false
+	if _, err := addPlacement(en.wsOf(nil), merged, targetCfg, localPath, "fresh"); err != nil {
 		t.Fatalf("a name no layer declares must be writable: %v", err)
 	}
 }
@@ -775,10 +782,10 @@ func TestAddRefusesCrossLayerShadow(t *testing.T) {
 // in the local .enver.yaml alone, which is what a -g write cannot see: the
 // merged view the guard is answered against still carries the record, the
 // global file the patch would land in does not.
-func remoteLocalOnlyFixture(t *testing.T) (globalPath string, merged config.Config) {
+func (en *cli) remoteLocalOnlyFixture(t *testing.T) (globalPath string, merged config.Config) {
 	t.Helper()
 	dir := chdirTemp(t)
-	saveGlobalFlags(t)
+	en.saveGlobalFlags(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	rs := store.DefaultRemotes()
 
@@ -793,10 +800,10 @@ func remoteLocalOnlyFixture(t *testing.T) (globalPath string, merged config.Conf
 		t.Fatalf("write local config: %v", err)
 	}
 	globalPath = filepath.Join(dir, "global.yaml")
-	globalFlags.configPath = globalPath
-	globalFlags.global = true
-	globalFlags.noLocal = false
-	merged, err := app.Load(wsOf(nil).Opts)
+	en.globalFlags.configPath = globalPath
+	en.globalFlags.global = true
+	en.globalFlags.noLocal = false
+	merged, err := app.Load(en.wsOf(nil).Opts)
 	if err != nil {
 		t.Fatalf("load merged: %v", err)
 	}
@@ -810,7 +817,8 @@ func remoteLocalOnlyFixture(t *testing.T) (globalPath string, merged config.Conf
 // outside this directory — the refusal says so and points at dropping -g. A
 // global file declaring the same record keeps the bootstrap working.
 func TestAddPlacementRefusesGlobalInvisibleRecord(t *testing.T) {
-	globalPath, merged := remoteLocalOnlyFixture(t)
+	en := newCLI()
+	globalPath, merged := en.remoteLocalOnlyFixture(t)
 	const name = "llm/ollama"
 	if _, ok := merged.Profiles[name]; !ok {
 		t.Fatalf("fixture premise: %q must resolve through the local record's projection (%v)", name, merged.ProfileNames())
@@ -823,7 +831,7 @@ func TestAddPlacementRefusesGlobalInvisibleRecord(t *testing.T) {
 		t.Fatal("fixture premise: the global target must not declare the record")
 	}
 
-	_, err = addPlacement(wsOf(nil), merged, targetCfg, globalPath, name)
+	_, err = addPlacement(en.wsOf(nil), merged, targetCfg, globalPath, name)
 	const want = `profile "llm/ollama" comes from remote "llm" not declared by the global config; a global patch would resolve differently outside this directory — re-run without -g`
 	if err == nil || err.Error() != want {
 		t.Fatalf("a global patch over a locally declared record must be refused with %q, got %v", want, err)
@@ -834,7 +842,7 @@ func TestAddPlacementRefusesGlobalInvisibleRecord(t *testing.T) {
 	if err := os.WriteFile(globalPath, []byte("remotes:\n  llm:\n    url: https://example.com/enver.yaml\n"), 0o600); err != nil {
 		t.Fatalf("write global config: %v", err)
 	}
-	merged, err = app.Load(wsOf(nil).Opts)
+	merged, err = app.Load(en.wsOf(nil).Opts)
 	if err != nil {
 		t.Fatalf("load merged after declaring the record globally: %v", err)
 	}
@@ -842,7 +850,7 @@ func TestAddPlacementRefusesGlobalInvisibleRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load target after declaring the record globally: %v", err)
 	}
-	patchRemote, err := addPlacement(wsOf(nil), merged, targetCfg, globalPath, name)
+	patchRemote, err := addPlacement(en.wsOf(nil), merged, targetCfg, globalPath, name)
 	if err != nil {
 		t.Fatalf("a record the global file declares keeps the -g bootstrap working: %v", err)
 	}
@@ -855,20 +863,21 @@ func TestAddPlacementRefusesGlobalInvisibleRecord(t *testing.T) {
 // existing copy: it names the remote the copy patches, and nothing for a name
 // nothing provides.
 func TestAddReportRemoteNamesTheRemoteUnderACopy(t *testing.T) {
-	_, merged := remoteWriteFixture(t, "profiles:\n  ollama:\n    env:\n      MODEL: glm\n")
+	en := newCLI()
+	_, merged := en.remoteWriteFixture(t, "profiles:\n  ollama:\n    env:\n      MODEL: glm\n")
 	target := store.LocalPath()
 	targetCfg, err := config.LoadFile(target)
 	if err != nil {
 		t.Fatal(err)
 	}
-	under, err := underLayers(wsOf(nil), merged)
+	under, err := underLayers(en.wsOf(nil), merged)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := commitAdd(wsOf(nil), target, "llm/ollama", nil, []ui.EnvEntry{{Key: "MODEL", Value: "llama3"}}, under, targetCfg, false); err != nil {
+	if err := commitAdd(en.wsOf(nil), target, "llm/ollama", nil, []ui.EnvEntry{{Key: "MODEL", Value: "llama3"}}, under, targetCfg, false); err != nil {
 		t.Fatal(err)
 	}
-	merged, err = app.Load(wsOf(nil).Opts)
+	merged, err = app.Load(en.wsOf(nil).Opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -877,14 +886,14 @@ func TestAddReportRemoteNamesTheRemoteUnderACopy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	remote, err := addReportRemote(wsOf(nil), merged, targetCfg, "llm/ollama", "")
+	remote, err := addReportRemote(en.wsOf(nil), merged, targetCfg, "llm/ollama", "")
 	if err != nil || remote != "llm" {
 		t.Fatalf("report remote = %q err = %v, want llm", remote, err)
 	}
-	if remote, err := addReportRemote(wsOf(nil), merged, targetCfg, "llm/ollama", "bootstrap-wins"); err != nil || remote != "bootstrap-wins" {
+	if remote, err := addReportRemote(en.wsOf(nil), merged, targetCfg, "llm/ollama", "bootstrap-wins"); err != nil || remote != "bootstrap-wins" {
 		t.Fatalf("a bootstrap placement must pass through: %q %v", remote, err)
 	}
-	if remote, err := addReportRemote(wsOf(nil), merged, targetCfg, "fresh", ""); err != nil || remote != "" {
+	if remote, err := addReportRemote(en.wsOf(nil), merged, targetCfg, "fresh", ""); err != nil || remote != "" {
 		t.Fatalf("a new name reports no remote: %q %v", remote, err)
 	}
 }

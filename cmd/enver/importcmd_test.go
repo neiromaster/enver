@@ -114,6 +114,7 @@ func TestImportReplaceKeepsDefault(t *testing.T) {
 }
 
 func TestCompleteImport(t *testing.T) {
+	en := newCLI()
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	for _, p := range []string{"prod", "dev", "stage"} {
 		if err := config.UpsertProfile(path, p, config.Profile{Env: map[string]string{"A": "1"}}, false, false); err != nil {
@@ -122,19 +123,19 @@ func TestCompleteImport(t *testing.T) {
 	}
 	// Completion reads the parsed root flags through the workspace, as a real
 	// __complete run does.
-	saveGlobalFlags(t)
-	globalFlags.configPath = path
-	globalFlags.global = true
+	en.saveGlobalFlags(t)
+	en.globalFlags.configPath = path
+	en.globalFlags.global = true
 	cmd := &cobra.Command{}
 
 	// arg 0 is a file path: defer to the shell, no suggestions.
-	got, dir := completeImport(cmd, nil, "")
+	got, dir := en.completeImport(cmd, nil, "")
 	if dir != cobra.ShellCompDirectiveDefault || len(got) != 0 {
 		t.Errorf("arg0: got %v (dir=%v), want Default with no suggestions", got, dir)
 	}
 
 	// arg 1 is a profile name: list profiles, no file completion.
-	got, dir = completeImport(cmd, []string{"file.env"}, "")
+	got, dir = en.completeImport(cmd, []string{"file.env"}, "")
 	if dir != cobra.ShellCompDirectiveNoFileComp {
 		t.Errorf("arg1: dir=%v, want NoFileComp", dir)
 	}
@@ -143,13 +144,14 @@ func TestCompleteImport(t *testing.T) {
 	}
 
 	// prefix filtering: "d" matches only dev.
-	got, _ = completeImport(cmd, []string{"file.env"}, "d")
+	got, _ = en.completeImport(cmd, []string{"file.env"}, "d")
 	if len(got) != 1 || got[0] != "dev" {
 		t.Errorf("arg1 prefix \"d\": got %v, want [dev]", got)
 	}
 }
 
 func TestCompleteImportExtends(t *testing.T) {
+	en := newCLI()
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	for _, p := range []string{"prod", "dev", "stage"} {
 		if err := config.UpsertProfile(path, p, config.Profile{Env: map[string]string{"A": "1"}}, false, false); err != nil {
@@ -162,7 +164,7 @@ func TestCompleteImportExtends(t *testing.T) {
 	_ = cmd.Flags().Set("config", path)
 	_ = cmd.Flags().Set("no-local", "true")
 
-	got, dir := completeImportExtends(cmd, nil, "")
+	got, dir := en.completeImportExtends(cmd, nil, "")
 	if dir != cobra.ShellCompDirectiveNoFileComp {
 		t.Errorf("empty: dir=%v, want NoFileComp", dir)
 	}
@@ -170,12 +172,12 @@ func TestCompleteImportExtends(t *testing.T) {
 		t.Errorf("empty: got %v, want 3 profiles", got)
 	}
 
-	got, _ = completeImportExtends(cmd, nil, "d")
+	got, _ = en.completeImportExtends(cmd, nil, "d")
 	if len(got) != 1 || got[0] != "dev" {
 		t.Errorf("segment \"d\": got %v, want [dev]", got)
 	}
 
-	got, _ = completeImportExtends(cmd, nil, "prod,")
+	got, _ = en.completeImportExtends(cmd, nil, "prod,")
 	if len(got) != 2 {
 		t.Fatalf("after comma: got %v, want stage and dev", got)
 	}
@@ -185,7 +187,7 @@ func TestCompleteImportExtends(t *testing.T) {
 		}
 	}
 
-	got, _ = completeImportExtends(cmd, nil, "prod,d")
+	got, _ = en.completeImportExtends(cmd, nil, "prod,d")
 	if len(got) != 1 || got[0] != "prod,dev" {
 		t.Errorf("segment after prefix: got %v, want [prod,dev]", got)
 	}
@@ -215,12 +217,13 @@ func TestImportExtendsCreate(t *testing.T) {
 // TestImportExtendsMissingParent runs at the command level: parents are
 // validated against the merged view in RunE, not inside app.ImportEnv.
 func TestImportExtendsMissingParent(t *testing.T) {
-	global := importFixtureLayers(t)
-	globalFlags.configPath = global
-	globalFlags.global = true
-	globalFlags.noLocal = true
+	en := newCLI()
+	global := en.importFixtureLayers(t)
+	en.globalFlags.configPath = global
+	en.globalFlags.global = true
+	en.globalFlags.noLocal = true
 
-	err := runImportCmd(t, "A=1\n", "p", "--extends", "ghost")
+	err := en.runImportCmd(t, "A=1\n", "p", "--extends", "ghost")
 	if err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Fatalf("expected missing-parent error, got: %v", err)
 	}
@@ -536,23 +539,23 @@ func TestImportSummaryNotesSkippedLines(t *testing.T) {
 // holding global.yaml; the caller has already wired globalFlags. Flags are
 // parsed through the command's own flag set — calling RunE with raw args
 // would leave the bound vars unset.
-func runImportCmd(t *testing.T, envBody string, args ...string) error {
+func (en *cli) runImportCmd(t *testing.T, envBody string, args ...string) error {
 	t.Helper()
 	envFile := filepath.Join(t.TempDir(), "vars.env")
 	if err := os.WriteFile(envFile, []byte(envBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	savedExtends, savedReplace, savedForce := importExtends, importReplace, importForce
-	t.Cleanup(func() { importExtends, importReplace, importForce = savedExtends, savedReplace, savedForce })
-	if err := importCmd.ParseFlags(append([]string{envFile}, args...)); err != nil {
+	savedExtends, savedReplace, savedForce := en.importExtends, en.importReplace, en.importForce
+	t.Cleanup(func() { en.importExtends, en.importReplace, en.importForce = savedExtends, savedReplace, savedForce })
+	if err := en.importCmd.ParseFlags(append([]string{envFile}, args...)); err != nil {
 		t.Fatal(err)
 	}
-	return importCmd.RunE(&cobra.Command{}, importCmd.Flags().Args())
+	return en.importCmd.RunE(&cobra.Command{}, en.importCmd.Flags().Args())
 }
 
-func importFixtureLayers(t *testing.T) string {
+func (en *cli) importFixtureLayers(t *testing.T) string {
 	t.Helper()
-	saveGlobalFlags(t)
+	en.saveGlobalFlags(t)
 
 	dir := t.TempDir()
 	wd, err := os.Getwd()
@@ -570,15 +573,16 @@ func importFixtureLayers(t *testing.T) string {
 // an extends value that loops, like add and edit do, instead of writing a
 // profile that fails resolution later.
 func TestImportExtendsSelfCycleRefused(t *testing.T) {
-	global := importFixtureLayers(t)
+	en := newCLI()
+	global := en.importFixtureLayers(t)
 	if err := config.UpsertProfile(global, "a", config.Profile{Env: map[string]string{"A": "1"}}, false, false); err != nil {
 		t.Fatal(err)
 	}
-	globalFlags.configPath = global
-	globalFlags.global = true
-	globalFlags.noLocal = true
+	en.globalFlags.configPath = global
+	en.globalFlags.global = true
+	en.globalFlags.noLocal = true
 
-	err := runImportCmd(t, "OWN=2\n", "a", "--extends", "a")
+	err := en.runImportCmd(t, "OWN=2\n", "a", "--extends", "a")
 	if err == nil || !strings.Contains(err.Error(), "would create a cycle") {
 		t.Fatalf("err=%v, want cycle refusal", err)
 	}
@@ -592,17 +596,18 @@ func TestImportExtendsSelfCycleRefused(t *testing.T) {
 // a parent living only in the other layer is a valid extends target for
 // import, exactly as it is for add and edit.
 func TestImportExtendsParentFromOtherLayerAccepted(t *testing.T) {
-	global := importFixtureLayers(t)
+	en := newCLI()
+	global := en.importFixtureLayers(t)
 	if err := config.UpsertProfile(global, "gparent", config.Profile{Env: map[string]string{"ROOT": "1"}}, false, false); err != nil {
 		t.Fatal(err)
 	}
-	globalFlags.configPath = global
-	globalFlags.global = false
-	globalFlags.noLocal = false
+	en.globalFlags.configPath = global
+	en.globalFlags.global = false
+	en.globalFlags.noLocal = false
 	// A new profile goes to the user config unless pinned; this one is local.
-	globalFlags.local = true
+	en.globalFlags.local = true
 
-	if err := runImportCmd(t, "OWN=2\n", "child", "--extends", "gparent"); err != nil {
+	if err := en.runImportCmd(t, "OWN=2\n", "child", "--extends", "gparent"); err != nil {
 		t.Fatalf("merged-view parent rejected: %v", err)
 	}
 	local := store.LocalPath()
@@ -617,9 +622,10 @@ func TestImportExtendsParentFromOtherLayerAccepted(t *testing.T) {
 // record it patches. The copy the import writes then owns the name, so the
 // steady state — a base under an existing copy — is the same open item edit has.
 func TestImportIntoRemoteNameNamesIt(t *testing.T) {
-	cfgPath, _ := remoteWriteFixture(t, "profiles:\n  base:\n    env:\n      OTHER: keep\n")
+	en := newCLI()
+	cfgPath, _ := en.remoteWriteFixture(t, "profiles:\n  base:\n    env:\n      OTHER: keep\n")
 	out := captureStdout(t, func() {
-		if err := runImportCmd(t, "A=1\n", "llm/base"); err != nil {
+		if err := en.runImportCmd(t, "A=1\n", "llm/base"); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -638,8 +644,9 @@ func TestImportIntoRemoteNameNamesIt(t *testing.T) {
 // record the name resolves through. Import wrote the copy regardless; the
 // refusal is now add's, byte for byte, and the refusal writes nothing.
 func TestImportRefusesGlobalInvisibleRecord(t *testing.T) {
-	globalPath, _ := remoteLocalOnlyFixture(t)
-	err := runImportCmd(t, "A=1\n", "llm/ollama")
+	en := newCLI()
+	globalPath, _ := en.remoteLocalOnlyFixture(t)
+	err := en.runImportCmd(t, "A=1\n", "llm/ollama")
 	const want = `profile "llm/ollama" comes from remote "llm" not declared by the global config; a global patch would resolve differently outside this directory — re-run without -g`
 	if err == nil || err.Error() != want {
 		t.Fatalf("a global import over a locally declared record must be refused with %q, got %v", want, err)
@@ -655,7 +662,7 @@ func TestImportRefusesGlobalInvisibleRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := captureStdout(t, func() {
-		if err := runImportCmd(t, "A=1\n", "llm/ollama"); err != nil {
+		if err := en.runImportCmd(t, "A=1\n", "llm/ollama"); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -668,12 +675,13 @@ func TestImportRefusesGlobalInvisibleRecord(t *testing.T) {
 // creates: the second import into the same name still reports the remote the
 // copy patches, because the under-view keeps showing it under the copy.
 func TestImportIntoPatchedCopyKeepsTheNote(t *testing.T) {
-	remoteWriteFixture(t, "profiles:\n  ollama:\n    env:\n      MODEL: glm\n")
-	if err := runImportCmd(t, "MODEL=llama3\n", "llm/ollama"); err != nil {
+	en := newCLI()
+	en.remoteWriteFixture(t, "profiles:\n  ollama:\n    env:\n      MODEL: glm\n")
+	if err := en.runImportCmd(t, "MODEL=llama3\n", "llm/ollama"); err != nil {
 		t.Fatal(err)
 	}
 	out := captureStdout(t, func() {
-		if err := runImportCmd(t, "TEMP=0.7\n", "llm/ollama"); err != nil {
+		if err := en.runImportCmd(t, "TEMP=0.7\n", "llm/ollama"); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -685,8 +693,9 @@ func TestImportIntoPatchedCopyKeepsTheNote(t *testing.T) {
 // TestImportIntoPatchedCopyUnderFileKeepsTheNote pins the --file target: the
 // file's own record and copy, the under-view skipping the file fold.
 func TestImportIntoPatchedCopyUnderFileKeepsTheNote(t *testing.T) {
+	en := newCLI()
 	dir := chdirTemp(t)
-	saveGlobalFlags(t)
+	en.saveGlobalFlags(t)
 	storeDir := filepath.Join(dir, ".enver", "team.yaml")
 	if err := os.MkdirAll(storeDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -701,10 +710,10 @@ func TestImportIntoPatchedCopyUnderFileKeepsTheNote(t *testing.T) {
 	if err := os.WriteFile(file, []byte("remotes:\n  llm:\n    url: https://example.com/team.yaml\nprofiles:\n  llm/ollama:\n    env:\n      MODEL: from-file\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	globalFlags.file = file
+	en.globalFlags.file = file
 
 	out := captureStdout(t, func() {
-		if err := runImportCmd(t, "TEMP=0.7\n", "llm/ollama"); err != nil {
+		if err := en.runImportCmd(t, "TEMP=0.7\n", "llm/ollama"); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -717,15 +726,16 @@ func TestImportIntoPatchedCopyUnderFileKeepsTheNote(t *testing.T) {
 // existing copy: no note for a record the global file does not declare, and
 // none of the bootstrap's refusal.
 func TestImportGlobalCopyOfLocalRecordStaysPlain(t *testing.T) {
-	globalPath, _ := remoteLocalOnlyFixture(t)
-	saveGlobalFlags(t)
-	globalFlags.global = true
+	en := newCLI()
+	globalPath, _ := en.remoteLocalOnlyFixture(t)
+	en.saveGlobalFlags(t)
+	en.globalFlags.global = true
 	if err := config.UpsertProfile(globalPath, "llm/ollama", config.Profile{Env: map[string]string{"MODEL": "llama3"}}, false, true); err != nil {
 		t.Fatal(err)
 	}
 
 	out := captureStdout(t, func() {
-		if err := runImportCmd(t, "TEMP=0.7\n", "llm/ollama"); err != nil {
+		if err := en.runImportCmd(t, "TEMP=0.7\n", "llm/ollama"); err != nil {
 			t.Fatalf("an existing global copy must not be refused: %v", err)
 		}
 	})
@@ -739,7 +749,8 @@ func TestImportGlobalCopyOfLocalRecordStaysPlain(t *testing.T) {
 // name resolves through, patchRemoteFor returns that record, so a -g import
 // into the copy it holds names the remote rather than going plain.
 func TestImportGlobalCopyOfVisibleRecordKeepsTheNote(t *testing.T) {
-	globalPath, _ := remoteLocalOnlyFixture(t)
+	en := newCLI()
+	globalPath, _ := en.remoteLocalOnlyFixture(t)
 	record := "remotes:\n  llm:\n    url: https://example.com/enver.yaml\n"
 	if err := os.WriteFile(globalPath, []byte(record), 0o600); err != nil {
 		t.Fatal(err)
@@ -749,7 +760,7 @@ func TestImportGlobalCopyOfVisibleRecordKeepsTheNote(t *testing.T) {
 	}
 
 	out := captureStdout(t, func() {
-		if err := runImportCmd(t, "TEMP=0.7\n", "llm/ollama"); err != nil {
+		if err := en.runImportCmd(t, "TEMP=0.7\n", "llm/ollama"); err != nil {
 			t.Fatalf("a global import over a visible record must not be refused: %v", err)
 		}
 	})

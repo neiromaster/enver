@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"github.com/neiromaster/enver/internal/store"
 	"io"
 	"os"
 	"strings"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/store"
 	"github.com/spf13/cobra"
 )
 
@@ -21,9 +21,9 @@ const loadWarningsBody = "profiles:\n  dev:\n    env:\n      A: \"1\"\n"
 
 // divergentConfig builds a config whose one record points at a source its stored
 // content was not fetched from, which the load reports as a warning.
-func divergentConfig(t *testing.T) *pullCmdFixture {
+func (en *cli) divergentConfig(t *testing.T) *pullCmdFixture {
 	t.Helper()
-	f := newPullCmdFixture(t)
+	f := en.newPullCmdFixture(t)
 	writePullFile(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/new.yaml\n"+loadWarningsBody)
 	if err := config.WriteRemoteContent(store.DefaultRemotes(), "llm", []byte("profiles:\n  base:\n    env:\n      K: pulled\n")); err != nil {
 		t.Fatal(err)
@@ -31,52 +31,54 @@ func divergentConfig(t *testing.T) *pullCmdFixture {
 	if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{URL: "https://example.com/old.yaml"}); err != nil {
 		t.Fatal(err)
 	}
-	globalFlags.noLocal = true
+	en.globalFlags.noLocal = true
 	return f
 }
 
 // captureLoadWarnings swaps the warning sink for a buffer.
-func captureLoadWarnings(t *testing.T) *bytes.Buffer {
+func (en *cli) captureLoadWarnings(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	var buf bytes.Buffer
-	prev := loadWarningsOut
-	loadWarningsOut = &buf
-	t.Cleanup(func() { loadWarningsOut = prev })
+	prev := en.loadWarningsOut
+	en.loadWarningsOut = &buf
+	t.Cleanup(func() { en.loadWarningsOut = prev })
 	return &buf
 }
 
 // TestRenderNoticeGoesToStderrSink pins the notice line format: one line on
 // the same stderr sink as load warnings, prefixed like CLI errors.
 func TestRenderNoticeGoesToStderrSink(t *testing.T) {
-	buf := captureLoadWarnings(t)
-	renderNotice("key cached at /k (mode 0600); delete it to forget the key")
+	en := newCLI()
+	buf := en.captureLoadWarnings(t)
+	en.renderNotice("key cached at /k (mode 0600); delete it to forget the key")
 	if got := buf.String(); got != "enver: key cached at /k (mode 0600); delete it to forget the key\n" {
 		t.Fatalf("notice = %q", got)
 	}
 }
 
 func TestLoadWarningsRenderOnReadCommands(t *testing.T) {
+	en := newCLI()
 	commands := map[string]func(out io.Writer) error{
 		"show": func(out io.Writer) error {
 			cmd := &cobra.Command{}
 			cmd.SetOut(out)
-			return showCmd.RunE(cmd, []string{"dev"})
+			return en.showCmd.RunE(cmd, []string{"dev"})
 		},
 		"list": func(out io.Writer) error {
 			cmd := &cobra.Command{}
 			cmd.SetOut(out)
-			return listCmd.RunE(cmd, nil)
+			return en.listCmd.RunE(cmd, nil)
 		},
 		"validate": func(out io.Writer) error {
 			cmd := &cobra.Command{}
 			cmd.SetOut(out)
-			return validateCmd.RunE(cmd, nil)
+			return en.validateCmd.RunE(cmd, nil)
 		},
 	}
 	for name, run := range commands {
 		t.Run(name, func(t *testing.T) {
-			divergentConfig(t)
-			warnings := captureLoadWarnings(t)
+			en.divergentConfig(t)
+			warnings := en.captureLoadWarnings(t)
 			var out bytes.Buffer
 			if err := run(&out); err != nil {
 				t.Fatalf("%s: %v", name, err)
@@ -98,10 +100,11 @@ func TestLoadWarningsRenderOnReadCommands(t *testing.T) {
 // add and edit reach the same sink through the shared load path; the sink is
 // what a non-TTY test can reach without driving the TUI.
 func TestLoadWarningsReachEveryLoadPath(t *testing.T) {
+	en := newCLI()
 	t.Run("app.Load", func(t *testing.T) {
-		divergentConfig(t)
-		warnings := captureLoadWarnings(t)
-		cfg, err := app.Load(wsOf(nil).Opts)
+		en.divergentConfig(t)
+		warnings := en.captureLoadWarnings(t)
+		cfg, err := app.Load(en.wsOf(nil).Opts)
 		if err != nil {
 			t.Fatalf("Load: %v", err)
 		}
@@ -109,15 +112,15 @@ func TestLoadWarningsReachEveryLoadPath(t *testing.T) {
 			t.Fatal("fixture should have produced a load warning")
 		}
 		// The sink adds the invocation's flags to the warning's hint.
-		if !strings.Contains(warnings.String(), withHintFlags(cfg.Warnings[0], hintFlags())) {
+		if !strings.Contains(warnings.String(), withHintFlags(cfg.Warnings[0], en.hintFlags())) {
 			t.Fatalf("sink = %q, want the load warning", warnings.String())
 		}
 	})
 
 	t.Run("app.ResolveDefault before the exec path", func(t *testing.T) {
-		divergentConfig(t)
-		warnings := captureLoadWarnings(t)
-		if _, _, err := app.ResolveProfiles(wsOf(nil).Opts, []string{"dev"}); err != nil {
+		en.divergentConfig(t)
+		warnings := en.captureLoadWarnings(t)
+		if _, _, err := app.ResolveProfiles(en.wsOf(nil).Opts, []string{"dev"}); err != nil {
 			t.Fatalf("ResolveDefault: %v", err)
 		}
 		if !strings.Contains(warnings.String(), `remote "llm"`) {
@@ -127,15 +130,16 @@ func TestLoadWarningsReachEveryLoadPath(t *testing.T) {
 }
 
 func TestLoadWarningsSilentInCompletions(t *testing.T) {
-	f := divergentConfig(t)
-	warnings := captureLoadWarnings(t)
+	en := newCLI()
+	f := en.divergentConfig(t)
+	warnings := en.captureLoadWarnings(t)
 
 	cmd := &cobra.Command{}
 	cmd.Flags().String("config", "", "")
 	cmd.Flags().Bool("no-local", false, "")
 	_ = cmd.Flags().Set("config", f.globalPath)
 
-	got, directive := completeProfile(cmd, nil, "")
+	got, directive := en.completeProfile(cmd, nil, "")
 	if directive != cobra.ShellCompDirectiveNoFileComp {
 		t.Fatalf("directive = %v, want NoFileComp", directive)
 	}
@@ -150,19 +154,21 @@ func TestLoadWarningsSilentInCompletions(t *testing.T) {
 // A remotes directory that is not isolated by the fixtures still must not leak
 // into tests through the default sink.
 func TestLoadWarningsDefaultSinkIsStderr(t *testing.T) {
-	if loadWarningsOut != os.Stderr {
-		t.Fatalf("default warning sink = %T, want os.Stderr", loadWarningsOut)
+	en := newCLI()
+	if en.loadWarningsOut != os.Stderr {
+		t.Fatalf("default warning sink = %T, want os.Stderr", en.loadWarningsOut)
 	}
 }
 
 func TestPullCommandWarnsAboutItsOwnConfig(t *testing.T) {
-	f := divergentConfig(t)
-	warnings := captureLoadWarnings(t)
-	withPullFlags(t, func(string, string) ([]byte, string, error) {
+	en := newCLI()
+	f := en.divergentConfig(t)
+	warnings := en.captureLoadWarnings(t)
+	en.withPullFlags(t, func(string, string) ([]byte, string, error) {
 		return []byte(pullContent), "", nil
 	})
 
-	if _, err := runPull(t, "llm"); err != nil {
+	if _, err := en.runPull(t, "llm"); err != nil {
 		t.Fatalf("pull llm: %v", err)
 	}
 	if !strings.Contains(warnings.String(), `remote "llm"`) {
@@ -177,18 +183,19 @@ func TestPullCommandWarnsAboutItsOwnConfig(t *testing.T) {
 // The default sink must be os.Stderr and stay untouched when the caller supplies
 // nothing, so a warning cannot be lost by a missing wiring step.
 func TestRenderLoadWarningsPrefixesEachLine(t *testing.T) {
+	en := newCLI()
 	var buf bytes.Buffer
-	prev := loadWarningsOut
-	loadWarningsOut = &buf
-	t.Cleanup(func() { loadWarningsOut = prev })
+	prev := en.loadWarningsOut
+	en.loadWarningsOut = &buf
+	t.Cleanup(func() { en.loadWarningsOut = prev })
 
-	renderLoadWarnings([]string{"first", "second"})
+	en.renderLoadWarnings([]string{"first", "second"})
 	want := "warning: first\nwarning: second\n"
 	if got := buf.String(); got != want {
 		t.Fatalf("renderLoadWarnings = %q, want %q", got, want)
 	}
 	buf.Reset()
-	renderLoadWarnings(nil)
+	en.renderLoadWarnings(nil)
 	if buf.Len() != 0 {
 		t.Fatalf("no warnings must print nothing, got %q", buf.String())
 	}
