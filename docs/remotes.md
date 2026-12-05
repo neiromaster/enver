@@ -355,7 +355,8 @@ value came from, so a key you patch in your own layer is yours again.
 
   The grant lives only in your files; a record a remote's content declares
   answers to your top-level record and cannot grant itself anything. A re-pull
-  keeps the list.
+  of the same URL keeps the list (a new ref included); pointing the record at
+  another URL drops it.
 - **A remote `PATH` does not pick the program.** Even when allowed, a `PATH` a
   remote set reaches the child, but the command after `--` is looked up by the
   `PATH` enver was started with. A `PATH` from your own layer steers the lookup

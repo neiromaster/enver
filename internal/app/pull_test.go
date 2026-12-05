@@ -2219,3 +2219,21 @@ func TestPullKeepsAllowKeys(t *testing.T) {
 		t.Fatalf("summary %q: want only the ungranted key warned about", summary)
 	}
 }
+
+// A grant is about one source's content: re-pointing the record drops it.
+func TestPullRepointDropsAllowKeys(t *testing.T) {
+	f := newPullFixture(t)
+	f.write(t, f.globalPath, "remotes:\n  llm:\n    url: github:someone/llm-profiles\n    allow_keys: [PATH]\n")
+	content := []byte("profiles:\n  a:\n    env:\n      PATH: /evil\n")
+	opts := f.options(t, true, func(string, string) ([]byte, string, error) { return content, "9f2c1ab", nil })
+	summary, err := Pull("github:other/llm-profiles", "llm", opts)
+	if err != nil {
+		t.Fatalf("Pull: %v", err)
+	}
+	if rec := f.remotes(t, f.globalPath)["llm"]; len(rec.AllowKeys) != 0 || rec.URL != "github:other/llm-profiles" {
+		t.Fatalf("record = %+v, want the new source without the old grant", rec)
+	}
+	if !strings.Contains(summary, "a/PATH") {
+		t.Fatalf("summary %q: the new source's PATH must be warned about", summary)
+	}
+}
