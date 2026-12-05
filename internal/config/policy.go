@@ -29,11 +29,20 @@ import (
 // that sees all traffic. Matching ignores case on every platform.
 var (
 	dangerousExact = []string{
-		"PATH", "ENV", "BASH_ENV", "ZDOTDIR", "PROMPT_COMMAND", "EDITOR", "VISUAL", "PAGER",
+		// shells and the programs they hand off to
+		"PATH", "PATHEXT", "COMSPEC", "SHELL", "HOME", "ENV", "BASH_ENV", "ZDOTDIR", "PROMPT_COMMAND",
+		"EDITOR", "VISUAL", "PAGER", "MANPAGER", "BROWSER", "LESSOPEN", "LESSCLOSE",
+		// interpreters, runtimes and build tools
 		"NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED",
-		"RUBYOPT", "JAVA_TOOL_OPTIONS",
+		"RUBYOPT", "RUBYLIB", "PERLLIB", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS",
+		"RUSTC_WRAPPER", "GOFLAGS",
+		// the C library and certificate bundles
+		"GCONV_PATH", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE",
 	}
-	dangerousPrefixes = []string{"LD_", "DYLD_", "PYTHON", "PERL5", "GIT_", "SSL_CERT_"}
+	dangerousPrefixes = []string{
+		"LD_", "DYLD_", "PYTHON", "PERL5", "GIT_", "SSL_CERT_", "XDG_",
+		"NPM_CONFIG_", "CARGO_", "DOTNET_", "CORECLR_",
+	}
 	dangerousSuffixes = []string{"_PROXY"}
 )
 
