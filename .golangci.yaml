@@ -26,6 +26,7 @@ linters:
             - "**/internal/crypto/*.go"
             - "**/internal/envmap/*.go"
             - "**/internal/envname/*.go"
+            - "**/internal/model/*.go"
             - "**/internal/remote/source/*.go"
             - "**/internal/varsubst/*.go"
           deny:
@@ -59,6 +60,8 @@ linters:
               desc: "core must not depend on the shell"
             - pkg: "github.com/spf13/cobra"
               desc: "core must not depend on the shell"
+            - pkg: "github.com/neiromaster/enver/internal/config"
+              desc: "core must not depend on config, which reads files"
         adapters:
           list-mode: lax
           files:
