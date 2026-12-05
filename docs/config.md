@@ -41,12 +41,59 @@ enver resolves against a fixed stack, lowest first:
 
 The order holds no matter which layer declares a remote's record: a remote
 never rises above your own config, so pulling one cannot silently change what a
-hand-authored global profile resolves to.
+hand-authored global profile resolves to. With `--file <path>` the named file
+replaces the two user layers: the stack is remote content, then that one file
+(see [Working on one file](#working-on-one-file)).
 
-Between the two user layers, env keys overlay per-key (local wins) and
-`extends` lists concatenate as `[global…, local…]` (deduped), so local mixins
-compose with rather than replace global ones. Use the local file for
-project-specific overrides, or for profiles that extend global ones:
+A profile name stands for all its **copies**, one per
+[layer](./glossary.md#layer) that defines it: `dev` may have a `global:dev`
+copy and a `local:dev` copy, and `llm/dev` in your global config is a copy
+that [patches](./glossary.md#patch) the remote's `dev`. The copies are one
+profile, and each of its keys is looked up like this:
+
+```text
+key K of profile `dev`
+│
+├─ 1. the copies of `dev`, top copy first    local:dev → global:dev → remote
+│      the first mention of K decides: a value, or an `unset`
+│
+└─ 2. the parents, only when no copy mentions K
+       the `extends` of every copy, bottom copy first (global…, then local…)
+       a parent several copies list keeps the place the topmost copy gives it
+       a later parent wins a shared key; an `unset` fences its own branch only
+```
+
+A copy adds its keys to the ones below and need not repeat them. Its own
+mention of a key — a value or an `unset` — beats anything inherited, so a
+mixin that a higher copy brings in cannot override what a lower copy sets or
+unsets itself.
+
+Examples, each for key `K` of profile `dev`; `dev: {K: g}` stands for
+`dev: {env: {K: g}}`, and a dash means the layer is silent:
+
+| remote `llm` | global | local | `K` is |
+|---|---|---|---|
+| — | `dev: {K: g}` | `dev: {K: l}` | `l` — the top copy's value |
+| — | `dev: {K: g}` | `dev: {unset: [K]}` | unset — the top copy's `unset` |
+| — | `base: {K: b}`, `dev: {extends: base}` | `dev: {unset: [K]}` | unset — a copy's own mention beats what it inherits |
+| — | `base: {K: b}`, `dev: {unset: [K]}` | `dev: {extends: [base]}` | unset — every copy is read before any parent |
+| — | `mix: {K: m}`, `dev: {K: g}` | `dev: {extends: [mix]}` | `g` — the same, for a value |
+| — | `a: {K: a}`, `b: {K: b}`, `dev: {extends: [a]}` | `dev: {extends: [b]}` | `b` — the lower copy's parents come first, and a later parent wins |
+| — | `a: {K: a}`, `b: {K: b}`, `dev: {extends: [a, b]}` | `dev: {extends: [a]}` | `a` — a parent listed twice keeps the topmost copy's place |
+| `dev: {K: r}` | `llm/dev: {K: g}` | — | `g` — your patch wins over the remote's base |
+
+An `unset` hides what any parent brings, whichever layer the parent comes
+from, while a sibling parent still contributes its own values (see
+[Multiple parents](#multiple-parents)). One copy may not both set and unset a
+key: the file does not load.
+
+The rest of a document layers simply: `default` is overridden when set, an
+empty `default:` never clears the default set below it — clear it in the copy
+that set it with `enver default --clear` — and every profile name from every
+layer is available.
+
+Use the local file for project-specific overrides, or for profiles that extend
+global ones:
 
 ```yaml
 # ./.enver.yaml — a project profile built on the global `anth`
@@ -100,15 +147,6 @@ you named it. There is no environment variable to switch the check off — in
 CI, read the config with `--file` or run `enver allow` as a step. The key is
 the file's real path, so a symlinked `./.enver.yaml` is trusted through its
 target.
-
-Layering rules: `default` is overridden when set; an empty local `default:`
-never clears the global default — clear it in the layer that set it with
-`enver default --clear`; profiles union; a profile name stands for all its
-copies, and each key is decided by its first mention — a value or an `unset` —
-from the top copy down; the parents of all copies combine as
-`[global…, local…]`, so a local parent takes priority over a global parent on
-a shared key, and a parent several copies list keeps the place the topmost
-copy gives it.
 
 ## Working on one file
 
@@ -192,7 +230,9 @@ profiles:
     unset: [ANTHROPIC_API_KEY]   # never set this key from the config
 ```
 
-`unset` accepts a single key (`unset: ANTHROPIC_API_KEY`) or a list. It keeps
+A profile's `unset` entries are its **fences** — the name the editor's menus
+and the [glossary](./glossary.md#fence-unset) use. `unset` accepts a single
+key (`unset: ANTHROPIC_API_KEY`) or a list. It keeps
 the key out of the profile's resolved env (so `show`, `export`, and `dotenv`
 drop it) and out of what `enver x` overlays on your shell. It does **not**
 remove a key your shell already exports: `enver x bare -- claude` leaves a
@@ -232,14 +272,11 @@ falls back only when the shell sets no `PATH`. Only the value's own name
 works like that. A reference loop through other keys is still a cycle and
 expands to an empty string.
 
-Unsets are layered like everything else. A profile name stands for all its
-copies — remote content, the global file, the cwd file — and a key is looked
-up in those copies from the top layer down: the first mention, a value or an
-`unset`, decides. Only when no copy mentions the key do the parents count. So
-a key the cwd copy defines beats the global copy's unset, and a cwd unset
-hides a key the global copy sets. An unset also hides what any parent brings,
-whichever layer the parent comes from: to keep an inherited value a lower
-copy unsets, set the key in the higher copy itself. Along extends chains a
+Unsets are layered like every other mention (see [Layers](#layers)): a key
+the top copy defines beats a lower copy's unset, and a top copy's unset hides
+a key a lower copy sets. An unset also hides what any parent brings, whichever
+layer the parent comes from: to keep an inherited value a lower copy unsets,
+set the key in the higher copy itself. Along extends chains a
 profile's own unset strips what its ancestors supplied, while a sibling parent
 listed alongside contributes fresh values regardless of unsets inside the
 other parent's branch.

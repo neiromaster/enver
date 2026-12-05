@@ -11,8 +11,8 @@ that enver fetches on request and stores locally. Resolution never touches the
 network: `show`, `x`, `list` and the TUI read the stored copy, and `enver pull`
 is the only command that fetches.
 
-Records live in the `remotes:` section of a config file, layer-scoped like
-everything else:
+[Records](./glossary.md#record) live in the `remotes:` section of a config
+file, layer-scoped like everything else:
 
 ```yaml
 remotes:
@@ -196,7 +196,8 @@ stored content is missing contributes no profiles and warns, naming the
   exports. Under `--file` the same content and sidecars live in
   `.enver/<file>/` beside the file (see
   [Working on one file](./config.md#working-on-one-file)).
-- **Provenance** lives in a machine-local sidecar, `remotes/<name>.meta`: the
+- **Provenance** lives in a machine-local [sidecar](./glossary.md#sidecar),
+  `remotes/<name>.meta`: the
   fetched URL, the resolved ref, the commit sha a fetch resolved, and when the
   pull ran. Recording it in the record would dirty a checked-in `.enver.yaml`
   with machine-local state.
@@ -322,6 +323,14 @@ endpoints and registry URLs — everything your local secret attaches to — and
 masking, marks and layer order do nothing about that. enver narrows what a
 remote value can do; the rules apply to each key by the layer its winning
 value came from, so a key you patch in your own layer is yours again.
+
+Two kinds of content reach your machine without you writing them: what you
+pull from a remote, and the `./.enver.yaml` of a repository you clone. Both
+are matters of [trust](./glossary.md#trust). The project file can patch your
+global profiles exactly as a remote can, so it loads only after you allow it,
+and enver asks or skips it once its content differs; that rule is in
+[Trusting `./.enver.yaml`](./config.md#trusting-enveryaml). The rest of this
+section is about pulled content.
 
 - **No process environment.** `$VAR` in a remote value sees the profile's own
   keys only: `${HOME}` in remote content expands to an empty string. That
@@ -473,7 +482,8 @@ the rules its own content declares:
 - A file marked `publish: true` is checked by the rules a consumer's `pull`
   applies: own profile names must be bare, `extends` only inside the file's
   own namespace or the records it declares, no in-file cycles, usable record
-  declarations, current-era ciphertext — plus the health checks above.
+  declarations, encrypted values this build can read — plus the health checks
+  above.
 - A file with an enver section (`profiles`, `remotes`, `default`) and no mark
   is checked as a local config, where a profile may be named `llm/ollama`.
 - A file with neither is skipped and reported as such; it never fails the

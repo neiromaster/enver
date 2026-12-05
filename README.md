@@ -155,14 +155,16 @@ store, inherits like code, and hands the result to a single child process.
 1. Load every pulled remote's stored content, overlay the global config, then
    the local `./.enver.yaml` — once you have trusted it with `enver allow`
    ([`config.md`](docs/config.md#trusting-enveryaml)).
-2. Resolve the selected profiles — one, or several composed left to right —
-   walking `extends` with cycle detection: root first, child overrides parent.
+2. Resolve the selected profiles — one, or several composed left to right.
+   Each key is decided by its first mention from the top copy of a profile
+   down, then by the profile's parents; a later parent wins a shared key
+   ([`config.md`](docs/config.md#layers)).
 3. For `enver x`: child env = current environment ⊕ the composed profile env,
    then exec with stdio connected and the exit code propagated.
 
 ## Full manual
 
-- [`docs/config.md`](docs/config.md) — layers, merge rules, `extends`,
+- [`docs/config.md`](docs/config.md) — layers and copies, `extends`,
   suppressing variables
 - [`docs/remotes.md`](docs/remotes.md) — `enver pull`, nesting, trust,
   authoring a config to publish, `validate`
@@ -173,6 +175,8 @@ store, inherits like code, and hands the result to a single child process.
 - [`docs/dotenv.md`](docs/dotenv.md) — `.env` import/export
 - [`docs/secrets.md`](docs/secrets.md) — encryption, key management, threat
   model
+- [`docs/glossary.md`](docs/glossary.md) — layer, copy, patch, fence, record,
+  projection, sidecar, seal, trust
 - [`docs/contributing.md`](docs/contributing.md) — local checks, hooks,
   conventions
 

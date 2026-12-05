@@ -35,8 +35,8 @@ layers.
 | `internal/crypto` | core | |
 | `internal/varsubst` | core | |
 | `internal/envname` | core | |
-| `internal/envmap` | core | Env map with the platform's name rule; not wired in yet |
-| `internal/model` | core | Config document types and their YAML decoding; not wired in yet |
+| `internal/envmap` | core | Env map with the platform's name rule |
+| `internal/model` | core | Config document types and their YAML decoding |
 | `internal/remote/project` | core | Moves a remote's document into its record's namespace; the namespace rule the pull gate shares |
 | `internal/remote/source` | core | |
 | `internal/resolve` | core | Resolves profiles over a stack of documents, with provenance |
