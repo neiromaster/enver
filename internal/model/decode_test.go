@@ -203,7 +203,8 @@ func TestDecodeErrors(t *testing.T) {
 		{"invalid requires name", "profiles:\n  w:\n    requires: [1X]\n", `requires invalid env key name "1X"`},
 		{"invalid record name", "remotes:\n  a/b:\n    url: x\n", `invalid record name "a/b"`},
 		{"profile name with space", "profiles:\n  \"my dev\":\n    env: {A: x}\n", `invalid profile name "my dev"`},
-		{"profile name with two slashes", "profiles:\n  a/b/c:\n    env: {A: x}\n", `invalid profile name "a/b/c"`},
+		{"profile name with an empty segment", "profiles:\n  a//c:\n    env: {A: x}\n", `invalid profile name "a//c"`},
+		{"published profile name with two slashes", "publish: true\nprofiles:\n  a/b/c:\n    env: {A: x}\n", `invalid profile name "a/b/c"`},
 		{"profile name starting with dash", "profiles:\n  -x:\n    env: {A: x}\n", `invalid profile name "-x"`},
 		{"set and unset in one copy", "profiles:\n  dev:\n    env: {K: v}\n    unset: [K]\n", `profile "dev" both sets and unsets "K"`},
 		{"set and unset across a mark", "profiles:\n  dev:\n    env: {~K: v}\n    unset: [K]\n", `both sets and unsets "K"`},
@@ -229,8 +230,8 @@ func TestDecodePublishMark(t *testing.T) {
 
 func TestDecodeValidProfileNames(t *testing.T) {
 	t.Parallel()
-	doc := decode(t, "profiles:\n  dev: {}\n  a_b-1: {}\n  9x: {}\n  team/dev: {}\n  empty:\n")
-	if len(doc.Profiles) != 5 {
+	doc := decode(t, "profiles:\n  dev: {}\n  a_b-1: {}\n  9x: {}\n  team/dev: {}\n  team/llm/own: {}\n  empty:\n")
+	if len(doc.Profiles) != 6 {
 		t.Fatalf("profiles = %v", doc.Profiles)
 	}
 }
@@ -257,14 +258,35 @@ func TestDecodeSetAndUnsetCaseVariant(t *testing.T) {
 
 func TestValidProfileName(t *testing.T) {
 	t.Parallel()
-	for _, n := range []string{"a", "A9", "dev-1", "x_y", "team/dev"} {
+	for _, n := range []string{"a", "A9", "dev-1", "x_y", "team/dev", "a/b/c"} {
 		if !ValidProfileName(n) {
 			t.Errorf("ValidProfileName(%q) = false", n)
 		}
 	}
-	for _, n := range []string{"", "-a", "_a", "a/", "/a", "a/b/c", "a b", "a.b", "a/-b"} {
+	for _, n := range []string{"", "-a", "_a", "a/", "/a", "a//b", "a b", "a.b", "a/-b"} {
 		if ValidProfileName(n) {
 			t.Errorf("ValidProfileName(%q) = true", n)
 		}
+	}
+	for n, want := range map[string]bool{"a": true, "team/dev": true, "a/b/c": false, "a/": false} {
+		if got := ValidPublishedProfileName(n); got != want {
+			t.Errorf("ValidPublishedProfileName(%q) = %v", n, got)
+		}
+	}
+}
+
+// Content others pull keeps the one-'/' rule whether or not it carries the
+// publishing mark; the user's own files may nest.
+func TestDecodeRemoteNameRule(t *testing.T) {
+	t.Parallel()
+	src := []byte("profiles:\n  team/llm/own: {}\n")
+	if _, err := Decode(src, "global"); err != nil {
+		t.Fatalf("a user file may nest: %v", err)
+	}
+	if _, err := DecodeRemote(src, "remote"); err == nil || !strings.Contains(err.Error(), "at most one '/'") {
+		t.Fatalf("DecodeRemote = %v, want the published rule", err)
+	}
+	if _, err := DecodeRemote([]byte("profiles:\n  sub/x: {}\n"), "remote"); err != nil {
+		t.Fatalf("one '/' is fine in remote content: %v", err)
 	}
 }

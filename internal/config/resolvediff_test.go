@@ -127,7 +127,7 @@ func (f stackFixture) newStack() (resolve.Stack, error) {
 		if !ok {
 			return nil
 		}
-		doc, err := model.Decode([]byte(data), "remote "+path)
+		doc, err := model.DecodeRemote([]byte(data), "remote "+path)
 		if err != nil {
 			return err
 		}

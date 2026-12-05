@@ -16,8 +16,20 @@ import (
 // unambiguously: a malformed secret mark, two spellings of one variable in one
 // env mapping, env, unset, required and record names outside their rules, a
 // profile name outside the profile-name rule, and a copy of a profile that both
-// sets and unsets the same variable.
+// sets and unsets the same variable. A file marked for publishing gets the
+// published profile-name rule; see DecodeRemote.
 func Decode(data []byte, label string) (Document, error) {
+	return decodeDocument(data, label, false)
+}
+
+// DecodeRemote is Decode for content pulled from a remote: profile names must
+// follow the published rule, at most one '/', whether or not the content
+// carries the publishing mark.
+func DecodeRemote(data []byte, label string) (Document, error) {
+	return decodeDocument(data, label, true)
+}
+
+func decodeDocument(data []byte, label string, published bool) (Document, error) {
 	var raw struct {
 		Default  string                `yaml:"default"`
 		Profiles map[string]rawProfile `yaml:"profiles"`
@@ -47,7 +59,7 @@ func Decode(data []byte, label string) (Document, error) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(raw.Profiles)) {
 		p := raw.Profiles[name].Profile
-		if err := checkProfile(name, p); err != nil {
+		if err := checkProfile(name, p, published || doc.Publish); err != nil {
 			return Document{}, fmt.Errorf("parse %s: %w", label, err)
 		}
 		if doc.Profiles == nil {
@@ -64,9 +76,12 @@ type rawRecord struct {
 	NoPrefix bool   `yaml:"no_prefix"`
 }
 
-func checkProfile(name string, p Profile) error {
-	if !ValidProfileName(name) {
-		return fmt.Errorf("invalid profile name %q (want letters, digits, '-' or '_', starting with a letter or digit, with at most one '/')", name)
+func checkProfile(name string, p Profile, published bool) error {
+	switch {
+	case published && !ValidPublishedProfileName(name):
+		return fmt.Errorf("invalid profile name %q (want letters, digits, '-' or '_', starting with a letter or digit, with at most one '/' in a published or pulled file)", name)
+	case !ValidProfileName(name):
+		return fmt.Errorf("invalid profile name %q (want '/'-separated segments of letters, digits, '-' or '_', each starting with a letter or digit)", name)
 	}
 	for _, k := range p.Env.Keys() {
 		if !envname.Valid(k) {
