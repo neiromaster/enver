@@ -1,0 +1,5 @@
+# Layer-semantics case 18; the new resolver gives K = b.
+global: |
+  profiles: {a: {env: {K: a}}, b: {env: {K: b}}, dev: {extends: [a]}}
+local: |
+  profiles: {dev: {extends: [b]}}

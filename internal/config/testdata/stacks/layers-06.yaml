@@ -1,0 +1,5 @@
+# Layer-semantics case 06; the new resolver gives K = g.
+global: |
+  profiles: {mix: {env: {K: m}}, dev: {env: {K: g}}}
+local: |
+  profiles: {dev: {extends: [mix]}}

@@ -22,12 +22,19 @@ func Decode(data []byte, label string) (Document, error) {
 		Default  string                `yaml:"default"`
 		Profiles map[string]rawProfile `yaml:"profiles"`
 		Remotes  map[string]rawRecord  `yaml:"remotes"`
-		Publish  bool                  `yaml:"publish"`
+		Publish  yaml.Node             `yaml:"publish"`
 	}
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return Document{}, fmt.Errorf("parse %s: %w", label, err)
 	}
-	doc := Document{Default: ProfileName(raw.Default), Publish: raw.Publish}
+	// Only the boolean true marks a file for publishing. Any other publish
+	// value leaves the file unmarked rather than unloadable: validate reports
+	// the malformed mark, and a load has no business refusing the profiles.
+	var publish bool
+	if raw.Publish.Tag == "!!bool" {
+		_ = raw.Publish.Decode(&publish)
+	}
+	doc := Document{Default: ProfileName(raw.Default), Publish: publish}
 	for _, name := range slices.Sorted(maps.Keys(raw.Remotes)) {
 		if !ValidRecordName(name) {
 			return Document{}, fmt.Errorf("parse %s: remotes defines invalid record name %q (want [A-Za-z0-9][A-Za-z0-9_-]*)", label, name)

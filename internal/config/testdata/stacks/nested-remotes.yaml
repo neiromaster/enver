@@ -1,0 +1,23 @@
+# Nested and no-prefix records, with patches in both user layers.
+remotes:
+  llm: |
+    remotes: {sub: {url: "https://example.com/sub.yaml"}, flat: {url: "https://example.com/flat.yaml", no_prefix: true}}
+    profiles:
+      base: {env: {K: r, ~TOKEN: t}}
+      dev: {extends: [base, sub/x], unset: [OLD]}
+  llm/sub: |
+    profiles:
+      x: {env: {X: sx, K: sub}}
+  llm/flat: |
+    profiles:
+      shared: {env: {F: flat}}
+global: |
+  remotes: {llm: {url: "https://example.com/llm.yaml"}}
+  profiles:
+    llm/dev: {env: {OLD: g}, extends: [mine]}
+    mine: {env: {M: g, TOKEN: plain}}
+local: |
+  profiles:
+    llm/base: {unset: [K]}
+    mine: {env: {M: l}}
+    work: {extends: [llm/dev, shared]}

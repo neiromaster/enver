@@ -53,28 +53,28 @@ func TestVectors(t *testing.T) {
 		call                  []model.ProfileName
 		want                  string
 	}{
-		{"V01", "", "profiles: {dev: {env: {K: g}}}", "profiles: {dev: {env: {K: l}}}", names("dev"), "l"},
-		{"V02", "", "profiles: {dev: {env: {K: g}}}", "profiles: {dev: {unset: [K]}}", names("dev"), "-"},
-		{"V03", "", "profiles: {base: {env: {K: b}}, dev: {extends: base, unset: [K]}}", "profiles: {dev: {env: {K: l}}}", names("dev"), "l"},
-		{"V04", "", "profiles: {base: {env: {K: b}}, dev: {extends: base}}", "profiles: {dev: {unset: [K]}}", names("dev"), "-"},
-		{"V05", "", "profiles: {base: {env: {K: b}}, dev: {unset: [K]}}", "profiles: {dev: {extends: [base]}}", names("dev"), "-"},
-		{"V06", "", "profiles: {mix: {env: {K: m}}, dev: {env: {K: g}}}", "profiles: {dev: {extends: [mix]}}", names("dev"), "g"},
-		{"V07", "", "profiles: {a: {env: {K: a}}, b: {unset: [K]}, dev: {extends: [a, b]}}", "", names("dev"), "a"},
-		{"V08", "", "profiles: {a: {unset: [K]}, b: {env: {K: b}}, dev: {extends: [a, b]}}", "", names("dev"), "b"},
-		{"V09", "", "profiles: {base: {env: {K: x}}, a: {extends: base, unset: [K]}, dev: {extends: [a]}}", "", names("dev"), "-"},
-		{"V10", "", "profiles: {base: {env: {K: x}}, dev: {extends: base, unset: [K]}}", "", names("dev"), "-"},
-		// V11 (env and unset of K in one copy) is a decode error; see TestVectorV11.
-		{"V12", "", "profiles: {a: {env: {K: a}}, b: {unset: [K]}}", "", names("a", "b"), "a"},
-		{"V13", "", "profiles: {dev: {env: {K: g}}}", "profiles: {dev: {env: {OTHER: o}}}", names("dev"), "g"},
-		{"V14", "", "profiles: {base: {env: {K: b}}, dev: {extends: base}}", "profiles: {base: {env: {K: lb}}}", names("dev"), "lb"},
-		{"V15", "profiles: {dev: {env: {K: r}}}", "profiles: {llm/dev: {env: {K: g}}}", "", names("llm/dev"), "g"},
-		{"V16", "profiles: {dev: {env: {K: r}}}", "profiles: {llm/dev: {env: {K: g}}}", "profiles: {llm/dev: {unset: [K]}}", names("llm/dev"), "-"},
-		{"V17", "profiles: {base: {env: {K: rb}}, dev: {extends: base}}", "profiles: {llm/dev: {unset: [K]}}", "", names("llm/dev"), "-"},
-		{"V18", "", "profiles: {a: {env: {K: a}}, b: {env: {K: b}}, dev: {extends: [a]}}", "profiles: {dev: {extends: [b]}}", names("dev"), "b"},
-		{"V19", "", "profiles: {a: {env: {K: a}}, b: {env: {K: b}}, dev: {extends: [a, b]}}", "profiles: {dev: {extends: [a]}}", names("dev"), "a"},
-		{"V20", "", "profiles: {dev: {unset: [K]}}", "profiles: {dev: {env: {K: l}}}", names("dev"), "l"},
-		{"V21", "", "profiles: {base: {env: {K: b}}, dev: {extends: base}}", "profiles: {base: {unset: [K]}}", names("dev"), "-"},
-		{"V22", "profiles: {dev: {unset: [K]}}", "profiles: {llm/dev: {env: {K: g}}}", "", names("llm/dev"), "g"},
+		{"case 01", "", "profiles: {dev: {env: {K: g}}}", "profiles: {dev: {env: {K: l}}}", names("dev"), "l"},
+		{"case 02", "", "profiles: {dev: {env: {K: g}}}", "profiles: {dev: {unset: [K]}}", names("dev"), "-"},
+		{"case 03", "", "profiles: {base: {env: {K: b}}, dev: {extends: base, unset: [K]}}", "profiles: {dev: {env: {K: l}}}", names("dev"), "l"},
+		{"case 04", "", "profiles: {base: {env: {K: b}}, dev: {extends: base}}", "profiles: {dev: {unset: [K]}}", names("dev"), "-"},
+		{"case 05", "", "profiles: {base: {env: {K: b}}, dev: {unset: [K]}}", "profiles: {dev: {extends: [base]}}", names("dev"), "-"},
+		{"case 06", "", "profiles: {mix: {env: {K: m}}, dev: {env: {K: g}}}", "profiles: {dev: {extends: [mix]}}", names("dev"), "g"},
+		{"case 07", "", "profiles: {a: {env: {K: a}}, b: {unset: [K]}, dev: {extends: [a, b]}}", "", names("dev"), "a"},
+		{"case 08", "", "profiles: {a: {unset: [K]}, b: {env: {K: b}}, dev: {extends: [a, b]}}", "", names("dev"), "b"},
+		{"case 09", "", "profiles: {base: {env: {K: x}}, a: {extends: base, unset: [K]}, dev: {extends: [a]}}", "", names("dev"), "-"},
+		{"case 10", "", "profiles: {base: {env: {K: x}}, dev: {extends: base, unset: [K]}}", "", names("dev"), "-"},
+		// Case 11 (env and unset of K in one copy) is a decode error; see TestSetAndUnsetInOneCopy.
+		{"case 12", "", "profiles: {a: {env: {K: a}}, b: {unset: [K]}}", "", names("a", "b"), "a"},
+		{"case 13", "", "profiles: {dev: {env: {K: g}}}", "profiles: {dev: {env: {OTHER: o}}}", names("dev"), "g"},
+		{"case 14", "", "profiles: {base: {env: {K: b}}, dev: {extends: base}}", "profiles: {base: {env: {K: lb}}}", names("dev"), "lb"},
+		{"case 15", "profiles: {dev: {env: {K: r}}}", "profiles: {llm/dev: {env: {K: g}}}", "", names("llm/dev"), "g"},
+		{"case 16", "profiles: {dev: {env: {K: r}}}", "profiles: {llm/dev: {env: {K: g}}}", "profiles: {llm/dev: {unset: [K]}}", names("llm/dev"), "-"},
+		{"case 17", "profiles: {base: {env: {K: rb}}, dev: {extends: base}}", "profiles: {llm/dev: {unset: [K]}}", "", names("llm/dev"), "-"},
+		{"case 18", "", "profiles: {a: {env: {K: a}}, b: {env: {K: b}}, dev: {extends: [a]}}", "profiles: {dev: {extends: [b]}}", names("dev"), "b"},
+		{"case 19", "", "profiles: {a: {env: {K: a}}, b: {env: {K: b}}, dev: {extends: [a, b]}}", "profiles: {dev: {extends: [a]}}", names("dev"), "a"},
+		{"case 20", "", "profiles: {dev: {unset: [K]}}", "profiles: {dev: {env: {K: l}}}", names("dev"), "l"},
+		{"case 21", "", "profiles: {base: {env: {K: b}}, dev: {extends: base}}", "profiles: {base: {unset: [K]}}", names("dev"), "-"},
+		{"case 22", "profiles: {dev: {unset: [K]}}", "profiles: {llm/dev: {env: {K: g}}}", "", names("llm/dev"), "g"},
 	}
 	for _, c := range cases {
 		t.Run(c.id, func(t *testing.T) {
@@ -95,7 +95,7 @@ func TestVectors(t *testing.T) {
 	}
 }
 
-func TestVectorV11(t *testing.T) {
+func TestSetAndUnsetInOneCopy(t *testing.T) {
 	t.Parallel()
 	_, err := model.Decode([]byte("profiles: {dev: {env: {K: v}, unset: [K]}}"), "global")
 	if err == nil || !strings.Contains(err.Error(), "both sets and unsets") {
