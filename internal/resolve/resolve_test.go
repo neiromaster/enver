@@ -187,6 +187,64 @@ func TestWithout(t *testing.T) {
 	}
 }
 
+// The view an edit of one copy sits on: that copy and every copy above it
+// left out, the copies below still standing.
+func TestUnder(t *testing.T) {
+	t.Parallel()
+	s := layers(t,
+		"profiles: {dev: {env: {K: r, R: r}}}",
+		"profiles: {llm/dev: {env: {K: g}, unset: [R]}, other: {env: {O: g}}}",
+		"profiles: {llm/dev: {env: {K: l}}}")
+	r := resolve(t, s.Under(Global, "llm/dev"), "llm/dev")
+	if src := source(t, r, "K"); src.Layer != Remote {
+		t.Fatalf("K source = %v, the global and local copies are both left out", src)
+	}
+	if e, _ := r.Env.Get("R"); e.Value != "r" {
+		t.Fatalf("R = %q, the global unset is left out with its copy", e.Value)
+	}
+	if !s.Under(Global, "llm/dev").Has("other") {
+		t.Fatal("Under dropped another profile")
+	}
+	if e, _ := resolve(t, s.Under(Local, "llm/dev"), "llm/dev").Env.Get("K"); e.Value != "g" {
+		t.Fatalf("K = %q, under the local copy the global copy stands", e.Value)
+	}
+	if e, _ := resolve(t, s, "llm/dev").Env.Get("K"); e.Value != "l" {
+		t.Fatal("Under modified its receiver")
+	}
+	if got := s.Under(File, "llm/dev"); !got.Has("llm/dev") || len(got) != len(s) {
+		t.Fatal("Under of a kind the stack lacks changed the stack")
+	}
+}
+
+// A working copy stands in for the copy a layer holds, or lands in a new top
+// layer when the stack has none of that kind.
+func TestWithCopy(t *testing.T) {
+	t.Parallel()
+	s := layers(t,
+		"profiles: {dev: {env: {K: r}}}",
+		"profiles: {llm/dev: {env: {K: g}}}",
+		"")
+	s = s[:2] // no local layer
+	var p model.Profile
+	p.Env.Set("L", model.EnvEntry{Value: "l"})
+	p.Unset = []string{"K"}
+	got := s.WithCopy(Local, "llm/dev", p)
+	if len(got) != 3 || got[2].Kind != Local {
+		t.Fatalf("WithCopy did not add a local layer: %d layers", len(got))
+	}
+	r := resolve(t, got, "llm/dev")
+	if r.Env.Has("K") || !r.Env.Has("L") {
+		t.Fatalf("env = %v, want the working copy over the others", r.Env.Keys())
+	}
+	r = resolve(t, s.WithCopy(Global, "llm/dev", p), "llm/dev")
+	if e, _ := r.Env.Get("K"); r.Env.Has("K") || e.Value != "" {
+		t.Fatalf("K = %q, the global working copy replaces the global copy and its unset decides", e.Value)
+	}
+	if e, _ := resolve(t, s, "llm/dev").Env.Get("K"); e.Value != "g" {
+		t.Fatal("WithCopy modified its receiver")
+	}
+}
+
 func TestErrors(t *testing.T) {
 	t.Parallel()
 	s := layers(t, "", "profiles: {a: {extends: b}, b: {extends: c}, c: {extends: a}, d: {extends: missing}, self: {extends: self}}", "")

@@ -66,11 +66,11 @@ func (en *cli) newRenameCmd() *cobra.Command {
 			}
 			// RenameProfile rewrites extends refs in the target file only, so a
 			// profile extended from the other layer would dangle its children.
-			merged, err := app.Load(ws.Opts)
+			view, err := app.LoadStack(ws.Opts)
 			if err != nil {
 				return err
 			}
-			if err := guardRemovable(merged, oldName, "rename"); err != nil {
+			if err := guardRemovable(view, oldName, "rename"); err != nil {
 				return err
 			}
 			if err := config.RenameProfile(path, oldName, newName); err != nil {

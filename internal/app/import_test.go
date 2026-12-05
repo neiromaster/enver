@@ -9,6 +9,8 @@ import (
 
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/dotenv"
+	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/resolve"
 )
 
 // TestImportEnvMergeAndReplaceSummary pins the app-level import seam: merge
@@ -135,14 +137,11 @@ func TestImportEnvKeepsInheritedMark(t *testing.T) {
 			writeFile(t, globalPath, tt.global)
 			writeFile(t, targetPath, tt.target)
 
-			globalCfg, err := config.LoadFile(globalPath)
-			if err != nil {
-				t.Fatal(err)
-			}
 			if _, err := ImportEnv(strings.NewReader("GH_TOKEN=new\n"), targetPath, "work", "", ImportOptions{
 				Replace: tt.replace,
 				Force:   true,
-				Under:   []config.Layer{{Label: config.LayerGlobal, Config: globalCfg}},
+				View:    viewOfFiles(t, resolve.Global, globalPath, resolve.Local, targetPath),
+				Target:  resolve.Local,
 			}); err != nil {
 				t.Fatalf("ImportEnv: %v", err)
 			}
@@ -170,11 +169,10 @@ func TestImportEnvKeepsInheritedMark(t *testing.T) {
 	}
 }
 
-// TestImportEnvFoldsUnderStack pins the fold direction of a write into the global
-// layer: the stack the target sits on folds first, deepest layer first, and the
-// target folds over it. Extends concatenate base-first, so a nearer layer wins a
-// shared key's value and mark — and a fence keeps the era it was declared in,
-// whichever layer that is.
+// TestImportEnvFoldsUnderStack pins the stack a write into the global layer is
+// read against: the target's copies sit over the remote's, so a nearer copy
+// wins a shared key's value and mark, and a remote unset strips the key it
+// names from the parent below it.
 func TestImportEnvFoldsUnderStack(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -197,7 +195,7 @@ func TestImportEnvFoldsUnderStack(t *testing.T) {
 		{
 			name:       "a remote fence strips the key it fences",
 			target:     "profiles:\n  work:\n    extends: [fenced]\n",
-			under:      "profiles:\n  fenced:\n    unset: [GH_TOKEN]\n    env:\n      ~GH_TOKEN: m\n",
+			under:      "profiles:\n  seed:\n    env:\n      ~GH_TOKEN: m\n  fenced:\n    extends: seed\n    unset: [GH_TOKEN]\n",
 			wantMarked: false,
 		},
 	}
@@ -209,14 +207,10 @@ func TestImportEnvFoldsUnderStack(t *testing.T) {
 			writeFile(t, targetPath, tt.target)
 			writeFile(t, underPath, tt.under)
 
-			underCfg, err := config.LoadFile(underPath)
-			if err != nil {
-				t.Fatal(err)
-			}
 			if _, err := ImportEnv(strings.NewReader("GH_TOKEN=new\n"), targetPath, "work", "", ImportOptions{
-				Force:          true,
-				Under:          []config.Layer{{Label: config.RemoteLayer("llm"), Config: underCfg}},
-				TargetIsGlobal: true,
+				Force:  true,
+				View:   viewOfFiles(t, resolve.Remote, underPath, resolve.Global, targetPath),
+				Target: resolve.Global,
 			}); err != nil {
 				t.Fatalf("ImportEnv: %v", err)
 			}
@@ -344,4 +338,26 @@ func TestImportSummaryNamesTheRemoteBase(t *testing.T) {
 	if strings.Contains(summary, "patches remote") {
 		t.Errorf("a local profile must not get the note:\n%s", summary)
 	}
+}
+
+// viewOfFiles stacks the files of a two-layer view, the lower first, each as
+// a layer of the kind it is paired with.
+func viewOfFiles(t *testing.T, lowerKind resolve.LayerKind, lower string, upperKind resolve.LayerKind, upper string) config.StackView {
+	t.Helper()
+	var stack resolve.Stack
+	for _, l := range []struct {
+		kind resolve.LayerKind
+		path string
+	}{{lowerKind, lower}, {upperKind, upper}} {
+		data, err := os.ReadFile(l.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := model.Decode(data, l.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stack = append(stack, resolve.Layer{Kind: l.kind, Doc: doc, Path: l.path})
+	}
+	return config.StackView{Stack: stack}
 }

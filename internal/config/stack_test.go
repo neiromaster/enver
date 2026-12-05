@@ -8,8 +8,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/store"
 )
+
+// viewOf stands cfg up as the one layer of a view.
+func viewOf(cfg Config) StackView {
+	return StackView{Stack: resolve.Stack{{Kind: resolve.Global, Doc: cfg.Model()}}}
+}
 
 func TestLoadStackFileView(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -59,5 +66,75 @@ profiles:
 	}
 	if _, err := v.Resolve([]string{"bsae"}); err == nil || !strings.Contains(err.Error(), `did you mean "base"?`) {
 		t.Fatalf("typo = %v", err)
+	}
+}
+
+// A working copy resolves over the copies below its layer, never under the
+// ones above it, and the profiles naming it as a parent are found in any copy.
+func TestStackViewProbe(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dir := t.TempDir()
+	path := filepath.Join(dir, "team.yaml")
+	if err := os.WriteFile(path, []byte(`profiles:
+  base: {env: {A: b}}
+  dev: {env: {K: f}}
+  kid: {extends: dev}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v, err := LoadStack("", false, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Profile{Extends: Extends{"base"}, Env: map[string]string{"S": "1"}, Marked: map[string]bool{"S": true}, Comments: map[string]string{"S": "why"}}
+	r, err := v.Probe(KindOf(LayerFile), "dev", p).Resolve([]string{"dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Env["A"] != "b" || r.Env["S"] != "1" || r.Env["K"] != "" || !r.Marked["S"] || r.Comments["S"] != "why" {
+		t.Fatalf("probe resolved %v marked=%v comments=%v", r.Env, r.Marked, r.Comments)
+	}
+	if v.Under(KindOf(LayerFile), "dev").Stack.Has("dev") {
+		t.Fatal("Under left the file's copy in place")
+	}
+	if got := v.ExtendedBy("dev"); !slices.Equal(got, []string{"kid"}) {
+		t.Fatalf("ExtendedBy(dev) = %v", got)
+	}
+	if r, _ := v.Resolve([]string{"dev"}); r.Env["K"] != "f" {
+		t.Fatal("Probe modified the view")
+	}
+}
+
+// A global working copy previews only over remote copies whose record the
+// global file declares: outside this directory it overrides nothing else.
+func TestStackViewProbeGlobalSkipsForeignRemoteCopies(t *testing.T) {
+	layer := func(kind resolve.LayerKind, record, src string) resolve.Layer {
+		doc, err := model.Decode([]byte(src), "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resolve.Layer{Kind: kind, Record: record, Doc: doc}
+	}
+	remote := layer(resolve.Remote, "llm", "profiles: {llm/dev: {env: {R: r}}}")
+	local := layer(resolve.Local, "", `remotes: {llm: {url: "https://example.com/x.yaml"}}`)
+	for _, c := range []struct {
+		global string
+		want   string
+	}{
+		{"", ""},
+		{`remotes: {llm: {url: "https://example.com/x.yaml"}}`, "r"},
+		{`remotes: {llm: {url: "https://example.com/other.yaml"}}`, ""},
+	} {
+		v := StackView{Stack: resolve.Stack{remote, layer(resolve.Global, "", c.global), local}}
+		r, err := v.Probe(resolve.Global, "llm/dev", Profile{Env: map[string]string{"G": "g"}}).Resolve([]string{"llm/dev"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Env["R"] != c.want || r.Env["G"] != "g" {
+			t.Fatalf("global %q: env = %v, want R=%q", c.global, r.Env, c.want)
+		}
+		if r, _ := v.Probe(resolve.Local, "llm/dev", Profile{}).Resolve([]string{"llm/dev"}); r.Env["R"] != "r" {
+			t.Fatalf("global %q: a local copy previews over every remote copy, env = %v", c.global, r.Env)
+		}
 	}
 }

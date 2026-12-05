@@ -12,7 +12,7 @@ func TestProfileOptionsAnnotatesExtends(t *testing.T) {
 		"anth":  {},
 		"local": {Extends: config.Extends{"anth"}},
 	}}
-	opts := profileOptions(cfg, "")
+	opts := profileOptions(pickerOf(cfg), "")
 	if len(opts) != 2 {
 		t.Fatalf("got %d options, want 2", len(opts))
 	}
@@ -26,7 +26,7 @@ func TestProfileOptionsAnnotatesExtends(t *testing.T) {
 
 func TestProfileOptionsExcludes(t *testing.T) {
 	cfg := config.Config{Profiles: map[string]config.Profile{"a": {}, "b": {}}}
-	opts := profileOptions(cfg, "a")
+	opts := profileOptions(pickerOf(cfg), "a")
 	for _, o := range opts {
 		if o.Value == "a" {
 			t.Fatal("excluded profile still present")

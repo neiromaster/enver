@@ -36,12 +36,12 @@ func (en *cli) newDefaultCmd() *cobra.Command {
 					// Reads print the merged default, so a default the other layer
 					// holds is the one the user saw; the clear cannot reach it from
 					// here, and the note names the command that can.
-					if merged, err := app.Load(ws.Opts); err == nil && merged.Default != "" {
+					if view, err := app.LoadStack(ws.Opts); err == nil && view.Default() != "" {
 						if ws.Global {
-							fmt.Printf("(the default profile %q is set in the local .enver.yaml, not in the global config — run `%s` without --global)\n", merged.Default, hint(ws, "default", "--clear"))
+							fmt.Printf("(the default profile %q is set in the local .enver.yaml, not in the global config — run `%s` without --global)\n", view.Default(), hint(ws, "default", "--clear"))
 							return nil
 						}
-						fmt.Printf("(the default profile %q is set in the global config, not in this file — run `%s`)\n", merged.Default, hint(ws, "default", "--clear", "-g"))
+						fmt.Printf("(the default profile %q is set in the global config, not in this file — run `%s`)\n", view.Default(), hint(ws, "default", "--clear", "-g"))
 						return nil
 					}
 					fmt.Println("(no default set in this file)")
@@ -53,18 +53,18 @@ func (en *cli) newDefaultCmd() *cobra.Command {
 				fmt.Printf("✓ cleared default profile in %s\n", displayPath(path))
 				return nil
 			}
-			cfg, err := app.Load(ws.Opts)
+			view, err := app.LoadStack(ws.Opts)
 			if err != nil {
 				return err
 			}
 			if len(args) == 0 {
-				if len(cfg.Profiles) == 0 && len(cfg.Remotes) == 0 {
+				if len(view.ProfileNames()) == 0 && len(view.Records()) == 0 {
 					return app.NoProfilesError()
 				}
-				if cfg.Default == "" {
+				if view.Default() == "" {
 					return fmt.Errorf("no default profile set; set one with `%s`", hint(ws, "default", "<profile>"))
 				}
-				fmt.Println(cfg.Default)
+				fmt.Println(view.Default())
 				return nil
 			}
 			name := args[0]

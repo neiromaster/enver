@@ -45,37 +45,28 @@ func promptProfileName(title string, input func(string) (string, error)) (string
 }
 
 // parentEnvFor resolves the picked extends chain as the inherited backdrop for
-// the collecting summary: parents merge left-to-right, while the target
-// profile's own env and working fences are stripped, so its own keys never
-// read as inherited and a declared unset cannot hide a parent key from the
-// summary. The marks come from the same resolution as the values, so the
-// summary masks what a reader would mask. When the chain does not resolve, each
-// parent's subtree resolves on its own — one broken ancestor must not blank
-// every healthy parent — and the healthy ones still merge in pick order, a later
-// parent's mark travelling with its value, while the broken ones come back as
-// warnings for the caller to print.
-func parentEnvFor(cfg config.Config, self string, extends config.Extends) (map[string]string, map[string]bool, []string) {
+// the collecting summary: the target copy stands with the picked parents and
+// neither env nor unsets of its own, so its own keys never read as inherited
+// and a declared unset cannot hide a parent key from the summary. The copies of
+// the profile below the target still contribute, since the copy overrides them
+// as it overrides its parents. The marks come from the same resolution as the
+// values, so the summary masks what a reader would mask. When the chain does
+// not resolve, each parent's subtree resolves on its own — one broken ancestor
+// must not blank every healthy parent — and the healthy ones still merge in
+// pick order, a later parent's mark travelling with its value, while the broken
+// ones come back as warnings for the caller to print.
+func parentEnvFor(st stage, self string, extends config.Extends) (map[string]string, map[string]bool, []string) {
 	if len(extends) == 0 {
 		return map[string]string{}, nil, nil
 	}
-	blankSelf := func(p *config.Profile) {
-		p.Env = nil
-		*p = stripWorkingFences(*p)
-	}
-	if r, err := probeWith(cfg, self, func(p *config.Profile) {
-		p.Extends = extends
-		blankSelf(p)
-	}).ResolveProfile(self); err == nil {
+	if r, err := st.resolveAs(self, config.Profile{Extends: extends}); err == nil {
 		return r.Env, r.Marked, nil
 	}
 	backdrop := map[string]string{}
 	var marked map[string]bool
 	var warns []string
 	for _, parent := range extends {
-		br, berr := probeWith(cfg, self, func(p *config.Profile) {
-			p.Extends = config.Extends{parent}
-			blankSelf(p)
-		}).ResolveProfile(self)
+		br, berr := st.resolveAs(self, config.Profile{Extends: config.Extends{parent}})
 		if berr != nil {
 			warns = append(warns, fmt.Sprintf("note: parent %q is unresolvable (%v) — its inherited keys are hidden", parent, berr))
 			continue
@@ -112,8 +103,8 @@ func isDegradedValue(v string) bool {
 }
 
 // remoteBackdrop resolves the remote-provided name into the effective base a
-// saved copy overrides: the merged view while the copy does not exist yet — the
-// copy lands as the top user layer — and the under-view once it does, so the
+// saved copy overrides: the full view while the copy does not exist yet — the
+// copy lands in the top user layer — and the view under it once it does, so the
 // remote keeps showing through the copy. The resolution composes the remote
 // profile under any user copies of its parents.
 // Resolution rides the display seam the show command uses: an undecryptable
@@ -123,14 +114,14 @@ func isDegradedValue(v string) bool {
 // value would mask the note, so the mark is dropped for display only) and one
 // warning per key. A resolution failure is a note too: the collector still
 // opens, just without a base, rather than refusing a patch the writer accepts.
-func remoteBackdrop(ws *workspace.Workspace, view config.Config, name string) (map[string]string, map[string]bool, []string) {
-	if _, ok := config.RemoteName(view.ProfileLayer[name]); !ok {
+func remoteBackdrop(ws *workspace.Workspace, view config.StackView, name string) (map[string]string, map[string]bool, []string) {
+	if _, ok := config.RemoteName(view.Layer(name)); !ok {
 		return map[string]string{}, nil, nil
 	}
 	opts := ws.Opts
 	opts.TolerateMissingKey = true
 	opts.TolerateRemoteWrongKey = true
-	r, err := app.ResolveConfig(view, []string{name}, opts)
+	r, err := app.ResolveView(view, []string{name}, opts)
 	if err != nil {
 		return map[string]string{}, nil, []string{fmt.Sprintf("note: remote base for %q is unresolvable (%v) — its inherited keys are hidden", name, err)}
 	}
@@ -235,29 +226,29 @@ func buildSummary(entries []ui.EnvEntry, parentEnv map[string]string, parentMark
 // write-mark helper with add's picked extends, which the write sets outright,
 // and the working fences, which an upsert never clears. The query is keyed by
 // the runtime names the write actually writes.
-func addMarks(ws *workspace.Workspace, under []config.Layer, target config.Config, name string, extends config.Extends, entries []ui.EnvEntry) map[string]bool {
+func addMarks(st stage, target config.Config, name string, extends config.Extends, entries []ui.EnvEntry) map[string]bool {
 	keys := make([]string, 0, len(entries))
 	for _, e := range entries {
 		key, _ := envname.SplitMarked(e.Key)
 		keys = append(keys, key)
 	}
 	return app.WriteMarks(app.WriteQuery{
-		Under:          under,
-		Target:         target,
-		TargetIsGlobal: ws.Global,
-		Name:           name,
-		Extends:        extends,
-		Keys:           keys,
+		View:    st.view,
+		Target:  st.target,
+		Copy:    target.Profiles[name],
+		Name:    name,
+		Extends: extends,
+		Keys:    keys,
 	})
 }
 
 // commitAdd writes the collected profile into the target file, carrying the
 // marks its picked chain supplies from the layers below so an inherited secret
 // stays a secret, and the ones the user typed, which outrank them.
-func commitAdd(ws *workspace.Workspace, cfgPath, name string, extends config.Extends, entries []ui.EnvEntry, under []config.Layer, target config.Config, setDefault bool) error {
+func commitAdd(ws *workspace.Workspace, cfgPath, name string, extends config.Extends, entries []ui.EnvEntry, st stage, target config.Config, setDefault bool) error {
 	profile, comments := buildProfile(extends, entries)
 	profile.Comments = comments
-	profile.Marked = mergeMarks(addMarks(ws, under, target, name, extends, entries), profile.Marked)
+	profile.Marked = mergeMarks(addMarks(st, target, name, extends, entries), profile.Marked)
 	return config.UpsertProfile(cfgPath, name, profile, setDefault, true)
 }
 
@@ -270,18 +261,18 @@ func commitAdd(ws *workspace.Workspace, cfgPath, name string, extends config.Ext
 // declares is neither: writing it here would shadow the user's own profile
 // rather than patch anything, so the scope hint sends the user to the layer that
 // owns it. A global patch additionally needs the global file to declare the
-// record the merged view resolves the name through, since that is the file every
+// record the view resolves the name through, since that is the file every
 // other directory reads the copy against.
-func addPlacement(ws *workspace.Workspace, merged, target config.Config, path, name string) (patchRemote string, err error) {
+func addPlacement(ws *workspace.Workspace, view config.StackView, target config.Config, path, name string) (patchRemote string, err error) {
 	if _, ok := target.Profiles[name]; ok {
 		return "", nil
 	}
-	layer, ok := merged.ProfileLayer[name]
-	if !ok {
+	layer := view.Layer(name)
+	if layer == "" {
 		return "", nil
 	}
 	if remote, isRemote := config.RemoteName(layer); isRemote {
-		if ws.Global && !config.RemoteRecordVisible(merged, target, name) {
+		if ws.Global && !view.RecordVisible(target, name) {
 			return "", patchRecordRefusal(name, remote)
 		}
 		return remote, nil
@@ -292,21 +283,16 @@ func addPlacement(ws *workspace.Workspace, merged, target config.Config, path, n
 // addReportRemote names the remote the closing summary reports. A placement's
 // answer wins outright — the collector has already based the session's backdrop
 // on it — so it passes through untouched. Otherwise only an existing copy asks
-// the under-view: holding the target's own copy out of the fold shows the
-// remote content the copy overrides. A name the target does not declare reports
-// nothing, without a second load.
-func addReportRemote(ws *workspace.Workspace, merged, targetCfg config.Config, name, placementRemote string) (string, error) {
+// the view under it: holding the target's own copy out shows the remote content
+// the copy overrides. A name the target does not declare reports nothing.
+func addReportRemote(ws *workspace.Workspace, st stage, targetCfg config.Config, name, placementRemote string) (string, error) {
 	if placementRemote != "" {
 		return placementRemote, nil
 	}
 	if _, ok := targetCfg.Profiles[name]; !ok {
 		return "", nil
 	}
-	view, err := underViewFor(ws, merged, name, false)
-	if err != nil {
-		return "", err
-	}
-	return patchRemoteFor(ws, view, targetCfg, name, false)
+	return patchRemoteFor(ws, st.under(name), targetCfg, name, false)
 }
 
 // patchRecordRefusal reports a global patch bootstrap the global file cannot see:
@@ -406,27 +392,24 @@ func (en *cli) doAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	// Resolution spans every layer, so the merged view answers the extends
+	// Resolution spans every layer, so the full view answers the extends
 	// judgments and the marks alike; the picker narrows to the global file under
 	// --global, where a local parent is not the user's to compose with.
-	merged, err := app.Load(ws.Opts)
+	view, err := app.LoadStack(ws.Opts)
 	if err != nil {
 		return err
 	}
-	pickerCfg, err := pickerConfig(ws, merged)
+	st := stageFor(ws, view)
+	pick, err := pickerFor(ws, view)
 	if err != nil {
 		return err
 	}
-	under, err := underLayers(ws, merged)
+	names := pick.names
+	patchRemote, err := addPlacement(ws, view, targetCfg, cfgPath, name)
 	if err != nil {
 		return err
 	}
-	names := pickerCfg.ProfileNames()
-	patchRemote, err := addPlacement(ws, merged, targetCfg, cfgPath, name)
-	if err != nil {
-		return err
-	}
-	reportRemote, err := addReportRemote(ws, merged, targetCfg, name, patchRemote)
+	reportRemote, err := addReportRemote(ws, st, targetCfg, name, patchRemote)
 	if err != nil {
 		return err
 	}
@@ -434,18 +417,18 @@ func (en *cli) doAdd(cmd *cobra.Command, args []string) error {
 	var extends config.Extends
 	if len(names) > 0 {
 		seed := targetCfg.Profiles[name].Extends
-		opts := seedOptions(seed, profileOptions(pickerCfg, name))
+		opts := seedOptions(seed, profileOptions(pick, name))
 		picked, confirmed, err := ui.MultiSelectOrdered("Extends", opts, seed)
 		if err != nil || !confirmed {
 			return nil
 		}
 		extends = picked
 	}
-	// Resolution spans both layers, so every extends judgment uses the merged
+	// Resolution spans every layer, so every extends judgment uses the full
 	// view: a global pick can loop through a local parent and vice versa, and
 	// the inherited backdrop must resolve through the same parents the cycle
 	// check just cleared.
-	if err := extendsCycleError(merged, name, extends); err != nil {
+	if err := extendsCycleError(st, name, extends); err != nil {
 		return err
 	}
 
@@ -455,9 +438,9 @@ func (en *cli) doAdd(cmd *cobra.Command, args []string) error {
 	if patchRemote != "" {
 		// The bootstrap case: the name has no copy here, so its base is the
 		// remote content itself rather than a picked extends chain.
-		parentEnv, parentMarked, inheritedWarns = remoteBackdrop(ws, merged, name)
+		parentEnv, parentMarked, inheritedWarns = remoteBackdrop(ws, view, name)
 	} else {
-		parentEnv, parentMarked, inheritedWarns = parentEnvFor(merged, name, extends)
+		parentEnv, parentMarked, inheritedWarns = parentEnvFor(st, name, extends)
 	}
 	for _, w := range inheritedWarns {
 		fmt.Println("  " + w)
@@ -466,7 +449,7 @@ func (en *cli) doAdd(cmd *cobra.Command, args []string) error {
 	var entries []ui.EnvEntry
 	for {
 		entry, err := ui.EnvCardCollecting(ui.EnvEntry{},
-			buildSummary(entries, parentEnv, parentMarked, addMarks(ws, under, targetCfg, name, extends, entries)))
+			buildSummary(entries, parentEnv, parentMarked, addMarks(st, targetCfg, name, extends, entries)))
 		if err != nil {
 			return nil
 		}
@@ -498,7 +481,7 @@ func (en *cli) doAdd(cmd *cobra.Command, args []string) error {
 		setDefault = ans
 	}
 
-	if err := commitAdd(ws, cfgPath, name, extends, entries, under, targetCfg, setDefault); err != nil {
+	if err := commitAdd(ws, cfgPath, name, extends, entries, st, targetCfg, setDefault); err != nil {
 		return err
 	}
 	fmt.Print(addSummary(ws, name, cfgPath, reportRemote, setDefault))

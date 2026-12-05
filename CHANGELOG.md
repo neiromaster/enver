@@ -23,6 +23,12 @@
     content and files marked `publish: true` allow at most one `/`.
 - **Changed:** an `extends` cycle error names the whole loop
   (`extends cycle: a -> b -> a`).
+- **Changed:** `add`, `edit` and `import` preview and mark a profile by the
+  same rule: the copies of the profile in lower layers count as what your copy
+  overrides. Editing your `./.enver.yaml` copy of a global profile now lists
+  the global copy's keys as inherited rows, and secret marks come from them
+  too. A `--global` copy still ignores remote content whose record only the
+  local file declares.
 
 ## v0.19.0 - 2026-12-05
 
