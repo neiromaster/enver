@@ -338,13 +338,21 @@ value came from, so a key you patch in your own layer is yours again.
   A plain key of yours is fair game: remote `URL: "https://h/${MODEL}"` with
   `MODEL: m` in your layer resolves to `https://h/m`.
 - **No keys that change what runs**, unless you allow them. A remote value of
-  `PATH`, `ENV`, `BASH_ENV`, `ZDOTDIR`, `PROMPT_COMMAND`, `EDITOR`, `VISUAL`,
-  `PAGER`, `NODE_OPTIONS`, `NODE_PATH`, `NODE_EXTRA_CA_CERTS`,
-  `NODE_TLS_REJECT_UNAUTHORIZED`, `RUBYOPT`, `JAVA_TOOL_OPTIONS`, any key
-  starting with `LD_`, `DYLD_`, `PYTHON`, `PERL5`, `GIT_` or `SSL_CERT_`, or
-  ending in `_PROXY` (case does not matter) refuses the profile with exit code 3
-  — until you patch the key in your layer or list it under `allow_keys:` of the
-  record in your own file:
+  one of these keys (case does not matter) refuses the profile with exit code 3:
+
+  - shells and what they hand off to: `PATH`, `PATHEXT`, `COMSPEC`, `SHELL`,
+    `HOME`, `ENV`, `BASH_ENV`, `ZDOTDIR`, `PROMPT_COMMAND`, `EDITOR`, `VISUAL`,
+    `PAGER`, `MANPAGER`, `BROWSER`, `LESSOPEN`, `LESSCLOSE`, and any `XDG_*`;
+  - interpreters, runtimes and build tools: `NODE_OPTIONS`, `NODE_PATH`,
+    `NODE_EXTRA_CA_CERTS`, `NODE_TLS_REJECT_UNAUTHORIZED`, `RUBYOPT`,
+    `RUBYLIB`, `PERLLIB`, `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`,
+    `JDK_JAVA_OPTIONS`, `RUSTC_WRAPPER`, `GOFLAGS`, and any `PYTHON*`,
+    `PERL5*`, `GIT_*`, `NPM_CONFIG_*`, `CARGO_*`, `DOTNET_*` or `CORECLR_*`;
+  - the dynamic loader and TLS: `GCONV_PATH`, `CURL_CA_BUNDLE`,
+    `REQUESTS_CA_BUNDLE`, and any `LD_*`, `DYLD_*`, `SSL_CERT_*` or `*_PROXY`.
+
+  The refusal holds until you patch the key in your layer or list it under
+  `allow_keys:` of the record in your own file:
 
   ```yaml
   remotes:

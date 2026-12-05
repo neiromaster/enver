@@ -16,13 +16,17 @@ func TestDangerousKey(t *testing.T) {
 		"JAVA_TOOL_OPTIONS", "LD_PRELOAD", "ld_library_path", "DYLD_INSERT_LIBRARIES",
 		"PYTHONPATH", "PYTHONSTARTUP", "PERL5LIB", "PERL5OPT", "GIT_SSH_COMMAND",
 		"git_dir", "SSL_CERT_FILE", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "NO_PROXY",
+		"PATHEXT", "ComSpec", "SHELL", "HOME", "MANPAGER", "BROWSER", "LESSOPEN", "LESSCLOSE",
+		"RUBYLIB", "PERLLIB", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "RUSTC_WRAPPER", "GOFLAGS",
+		"GCONV_PATH", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "XDG_CONFIG_HOME",
+		"npm_config_registry", "CARGO_HOME", "DOTNET_ROOT", "CORECLR_PROFILER",
 	} {
 		if !DangerousKey(k) {
 			t.Errorf("DangerousKey(%q) = false, want true", k)
 		}
 	}
 	for _, k := range []string{
-		"HOME", "PATHS", "MYPATH", "ENVIRONMENT", "API_KEY", "LD", "GIT", "PROXY",
+		"HOMEPAGE", "PATHS", "MYPATH", "ENVIRONMENT", "API_KEY", "LD", "GIT", "PROXY",
 		"PROXY_URL", "NODE_ENV", "SSL_CERT", "OPENAI_BASE_URL",
 	} {
 		if DangerousKey(k) {

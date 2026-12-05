@@ -33,8 +33,9 @@
   - a remote value may refer only to keys that are not secrets (not
     `~`-marked, not encrypted): `remote value of H (remote:llm) references
     secret API; patch H in your layer`. Patch the key in your layer;
-  - a remote value of a key that can change what runs (`PATH`, `NODE_OPTIONS`,
-    `LD_*`, `*_PROXY` and the others listed in `docs/remotes.md`) is refused
+  - a remote value of a key that can change what runs (`PATH`, `HOME`,
+    `SHELL`, `NODE_OPTIONS`, `LD_*`, `XDG_*`, `NPM_CONFIG_*`, `*_PROXY` and the
+    others listed in `docs/remotes.md`) is refused
     unless your record lists it under the new `allow_keys:` field, or you patch
     the key yourself;
   - a `PATH` from remote content still reaches the child, but the command is
