@@ -14,9 +14,19 @@ import (
 )
 
 // viewOf stands cfg up as the one layer of a view.
-func viewOf(cfg Config) StackView {
-	return StackView{Stack: resolve.Stack{{Kind: resolve.Global, Doc: cfg.Model()}}}
+func viewOf(v viewer) StackView {
+	return v.view()
 }
+
+// viewer is what a test resolves through: a decoded file standing alone as
+// the global layer, or a loaded view as it is.
+type viewer interface{ view() StackView }
+
+func (c Config) view() StackView {
+	return StackView{Stack: resolve.Stack{{Kind: resolve.Global, Doc: c.Model()}}, Store: c.Store}
+}
+
+func (v StackView) view() StackView { return v }
 
 func TestLoadStackFileView(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -137,4 +147,16 @@ func TestStackViewProbeGlobalSkipsForeignRemoteCopies(t *testing.T) {
 			t.Fatalf("global %q: a local copy previews over every remote copy, env = %v", c.global, r.Env)
 		}
 	}
+}
+
+// flat is a view's profiles each folded into the one copy that resolves as all
+// its copies do, with the default and the records the user files declare, so a
+// test can read what a profile carries without spelling the layers.
+func flat(v viewer) Config {
+	view := v.view()
+	out := Config{Profiles: map[string]Profile{}, Default: view.Default(), Remotes: view.Records(), Store: view.Store}
+	for _, n := range view.ProfileNames() {
+		out.Profiles[n] = profileFromModel(view.Stack.Flatten(model.ProfileName(n)))
+	}
+	return out
 }

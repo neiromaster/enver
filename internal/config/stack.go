@@ -62,27 +62,137 @@ func LoadStack(globalOverride string, useLocal bool, filePath string) (StackView
 			records[string(name)] = RemoteRecord{URL: r.URL, Ref: r.Ref, NoPrefix: r.NoPrefix}
 		}
 	}
-	// The current composition supplies the advisories and refuses content it
-	// cannot use, so both views report a remote store alike.
-	_, skipped, err := RemoteLayers(rs, records)
+	stack, skipped, err := composeRemotes(rs, records)
 	if err != nil {
 		return StackView{}, err
-	}
-	var stack resolve.Stack
-	for _, name := range slices.Sorted(maps.Keys(records)) {
-		prefix := name
-		if records[name].NoPrefix {
-			prefix = ""
-		}
-		layers, err := composeStack(rs, name, prefix, 1)
-		if err != nil {
-			return StackView{}, err
-		}
-		stack = append(stack, layers...)
 	}
 	stack = append(stack, user...)
 	warnings := slices.Concat(skipped, orphanWarnings(rs, records), remoteWarnings(rs, records))
 	return StackView{Stack: stack, Store: rs, Warnings: warnings}, nil
+}
+
+// composeRemotes returns the stored content of every record that has some,
+// composed: each top-level record contributes its whole subtree via
+// ComposeTree, records in sorted order, so a later record wins a profile an
+// earlier one also declares. A record with no content contributes no layer.
+// The warnings cover content that is on disk but unreadable, which resolution
+// had to skip, children declared but never pulled, and duplicate profile
+// names, where the fold makes one record's version of a profile unreachable.
+func composeRemotes(rs store.Remotes, records map[string]RemoteRecord) (resolve.Stack, []string, error) {
+	var stack resolve.Stack
+	var warnings []string
+	owner := map[string]string{}
+	read := func(path string) ([]byte, bool) {
+		data, err := os.ReadFile(rs.ContentPath(path))
+		if err != nil {
+			if _, statErr := os.Stat(rs.ContentPath(path)); statErr != nil {
+				return nil, false
+			}
+			warnings = append(warnings, fmt.Sprintf("remote %q: stored content cannot be read (%v), so none of its profiles are loaded; fix its permissions or run `%s` to re-fetch it", path, err, PullCommand(path)))
+			return nil, false
+		}
+		return data, true
+	}
+	for _, name := range slices.Sorted(maps.Keys(records)) {
+		sub, subWarnings, err := composeTree(name, recordPrefix(name, records[name].NoPrefix), read, owner, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		stack = append(stack, sub...)
+		warnings = append(warnings, subWarnings...)
+	}
+	for i := range stack {
+		stack[i].Path = rs.ContentPath(stack[i].Record)
+	}
+	return stack, warnings, nil
+}
+
+// ComposeTree loads the stored subtree of one top-level record: the record's
+// own content first, then every child its content's remotes: section declares,
+// each recursively, so the layers fold parent-first with siblings in sorted
+// record order. contentOf supplies a record's stored bytes and reports absence,
+// which keeps composition independent of where the content lives. See
+// composeTree for the full composition contract.
+func ComposeTree(root string, rootNoPrefix bool, contentOf func(path string) ([]byte, bool)) (resolve.Stack, []string, error) {
+	return composeTree(root, recordPrefix(root, rootNoPrefix), contentOf, map[string]string{}, nil)
+}
+
+// composeTree is ComposeTree with the fold state threaded through the
+// recursion: prefix is the namespace this record's profiles land under, owner
+// maps each loaded profile name to the record that currently owns it, and chain
+// is the record path from the subtree root, for the depth cap and the re-pull
+// hint. A record with no content contributes nothing — silently for the root,
+// whose absence the divergence check already reports, and as an advisory for a
+// declared child, whose parent promised content that is not there. Content that
+// is present but unparseable or invalid is an error, exactly as it would be for
+// a user layer: resolving without the user's declared remote would hide the
+// breakage. A duplicate profile name warns, naming the record that wins it.
+func composeTree(path, prefix string, contentOf func(path string) ([]byte, bool), owner map[string]string, chain []string) (resolve.Stack, []string, error) {
+	chain = append(slices.Clone(chain), path)
+	if len(chain) > MaxRemoteDepth {
+		return nil, nil, fmt.Errorf("remote %q: nested remotes stack deeper than the %d record cap: %s", path, MaxRemoteDepth, strings.Join(chain, " -> "))
+	}
+	data, ok := contentOf(path)
+	if !ok {
+		if len(chain) == 1 {
+			return nil, nil, nil
+		}
+		return nil, []string{fmt.Sprintf("remote %q: declared by remote %q but no stored content could be loaded, so its profiles are not loaded; run `%s` to fetch the subtree", path, chain[len(chain)-2], PullCommand(chain[0]))}, nil
+	}
+	// The wrap names the record, so the decode labels the content by its role
+	// rather than spelling the record path a second time back-to-back.
+	doc, err := model.DecodeRemote(data, "stored content")
+	if err != nil {
+		return nil, nil, fmt.Errorf("remote %q: %w", path, err)
+	}
+	projected, err := project.Document(doc, prefix)
+	if err != nil {
+		return nil, nil, fmt.Errorf("remote %q: %w", path, err)
+	}
+	warnings := duplicateNameWarnings(path, projected, owner)
+	stack := resolve.Stack{{Kind: resolve.Remote, Record: path, Doc: projected}}
+	for _, child := range slices.Sorted(maps.Keys(doc.Remotes)) {
+		childPrefix := prefix
+		if !doc.Remotes[child].NoPrefix {
+			childPrefix = string(child)
+			if prefix != "" {
+				childPrefix = prefix + "/" + string(child)
+			}
+		}
+		sub, subWarnings, err := composeTree(path+"/"+string(child), childPrefix, contentOf, owner, chain)
+		if err != nil {
+			return nil, nil, err
+		}
+		stack = append(stack, sub...)
+		warnings = append(warnings, subWarnings...)
+	}
+	return stack, warnings, nil
+}
+
+// recordPrefix is the namespace a record's own profiles land under: its path,
+// or nothing under a no-prefix record.
+func recordPrefix(path string, noPrefix bool) string {
+	if noPrefix {
+		return ""
+	}
+	return path
+}
+
+// duplicateNameWarnings reports the profile names a record lands on top of in
+// the fold, recording each name's owner as the fold passes. The fold runs
+// parent-first then in sorted record order, so the later record wins; saying so
+// is the only way a user learns that the earlier record's version of that
+// profile is now unreachable.
+func duplicateNameWarnings(path string, projected model.Document, owner map[string]string) []string {
+	var out []string
+	for _, pname := range slices.Sorted(maps.Keys(projected.Profiles)) {
+		name := string(pname)
+		if prev, taken := owner[name]; taken {
+			out = append(out, fmt.Sprintf("remote %q: its profile %q collides with the same profile name already loaded from remote %q; the fold runs parent-first then in sorted record order, so %q wins", path, name, prev, path))
+		}
+		owner[name] = path
+	}
+	return out
 }
 
 func readLayer(kind resolve.LayerKind, path string) (resolve.Layer, error) {
@@ -98,43 +208,6 @@ func readLayer(kind resolve.LayerKind, path string) (resolve.Layer, error) {
 		return resolve.Layer{}, err
 	}
 	return resolve.Layer{Kind: kind, Doc: doc, Path: path}, nil
-}
-
-// composeStack loads one record's stored content and the subtree its remotes
-// section declares. Content that is missing or unreadable contributes nothing;
-// RemoteLayers has already reported it.
-func composeStack(rs store.Remotes, path, prefix string, depth int) ([]resolve.Layer, error) {
-	if depth > MaxRemoteDepth {
-		return nil, nil
-	}
-	data, err := os.ReadFile(rs.ContentPath(path))
-	if err != nil {
-		return nil, nil
-	}
-	doc, err := model.DecodeRemote(data, "stored content")
-	if err != nil {
-		return nil, fmt.Errorf("remote %q: %w", path, err)
-	}
-	projected, err := project.Document(doc, prefix)
-	if err != nil {
-		return nil, fmt.Errorf("remote %q: %w", path, err)
-	}
-	layers := []resolve.Layer{{Kind: resolve.Remote, Record: path, Doc: projected, Path: rs.ContentPath(path)}}
-	for _, child := range slices.Sorted(maps.Keys(doc.Remotes)) {
-		childPrefix := prefix
-		if !doc.Remotes[child].NoPrefix {
-			childPrefix = string(child)
-			if prefix != "" {
-				childPrefix = prefix + "/" + string(child)
-			}
-		}
-		sub, err := composeStack(rs, path+"/"+string(child), childPrefix, depth+1)
-		if err != nil {
-			return nil, err
-		}
-		layers = append(layers, sub...)
-	}
-	return layers, nil
 }
 
 // Default is the default profile the view names: the topmost user file that
@@ -261,7 +334,12 @@ func (v StackView) Layer(name string) string {
 }
 
 // RecordVisible reports whether target declares the record a remote-projected
-// name resolves through, exactly as the view does; see RemoteRecordVisible.
+// name resolves through, exactly as the view does. The comparison is on the
+// top-level segment of the record path: that segment is the declaration a user
+// file carries, while a nested path names a record inside the pulled content. A
+// name no remote provides raises no question here and reports true. The whole
+// record is compared, so a target pointing the same name at another source or
+// ref does not count as declaring it.
 func (v StackView) RecordVisible(target Config, name string) bool {
 	record, ok := RemoteName(v.Layer(name))
 	if !ok {

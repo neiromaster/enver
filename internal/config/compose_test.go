@@ -35,7 +35,7 @@ func TestResolveProfilesFoldsLeftToRight(t *testing.T) {
 		"b": {Env: map[string]string{"SHARED": "from-b", "ONLY_B": "b"}},
 	}}
 
-	r, err := cfg.ResolveProfiles([]string{"a", "b"})
+	r, err := viewOf(cfg).Resolve([]string{"a", "b"})
 	if err != nil {
 		t.Fatalf("ResolveProfiles: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestResolveProfilesSiblingUnsetNeverStripsSiblingDefine(t *testing.T) {
 		"definer", Profile{Env: map[string]string{"X": "live"}},
 	)
 	for _, names := range [][]string{{"fenced", "definer"}, {"definer", "fenced"}} {
-		r, err := cfg.ResolveProfiles(names)
+		r, err := viewOf(cfg).Resolve(names)
 		if err != nil {
 			t.Fatalf("ResolveProfiles(%v): %v", names, err)
 		}
@@ -77,7 +77,7 @@ func TestResolveProfilesUnsetWithinOwnChainStillFences(t *testing.T) {
 		"base", Profile{Env: map[string]string{"X": "from-base"}},
 		"leaf", Profile{Extends: Extends{"base"}, Unset: Unsets{"X"}},
 	)
-	r, err := cfg.ResolveProfiles([]string{"leaf"})
+	r, err := viewOf(cfg).Resolve([]string{"leaf"})
 	if err != nil {
 		t.Fatalf("ResolveProfiles: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestResolveProfilesMarksMoveWithValues(t *testing.T) {
 		"a", Profile{Env: map[string]string{"K": "secret"}, Marked: map[string]bool{"K": true}},
 		"b", Profile{Env: map[string]string{"K": "plain"}},
 	)
-	r, err := cfg.ResolveProfiles([]string{"a", "b"})
+	r, err := viewOf(cfg).Resolve([]string{"a", "b"})
 	if err != nil {
 		t.Fatalf("ResolveProfiles: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestResolveProfilesMarksMoveWithValues(t *testing.T) {
 		t.Fatalf("K = %q, want plain", r.Env["K"])
 	}
 
-	r, err = cfg.ResolveProfiles([]string{"b", "a"})
+	r, err = viewOf(cfg).Resolve([]string{"b", "a"})
 	if err != nil {
 		t.Fatalf("ResolveProfiles: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestResolveProfilesSourcesAndCommentsFollowWinner(t *testing.T) {
 			Comments: map[string]string{"K": "note b"},
 		},
 	)
-	r, err := cfg.ResolveProfiles([]string{"a", "b"})
+	r, err := viewOf(cfg).Resolve([]string{"a", "b"})
 	if err != nil {
 		t.Fatalf("ResolveProfiles: %v", err)
 	}
@@ -145,11 +145,11 @@ func TestResolveProfilesDuplicateNamesAreIdempotent(t *testing.T) {
 	cfg := cfgOf(t,
 		"a", Profile{Env: map[string]string{"K": "v"}},
 	)
-	once, err := cfg.ResolveProfiles([]string{"a"})
+	once, err := viewOf(cfg).Resolve([]string{"a"})
 	if err != nil {
 		t.Fatalf("ResolveProfiles: %v", err)
 	}
-	twice, err := cfg.ResolveProfiles([]string{"a", "a"})
+	twice, err := viewOf(cfg).Resolve([]string{"a", "a"})
 	if err != nil {
 		t.Fatalf("ResolveProfiles: %v", err)
 	}
@@ -164,14 +164,14 @@ func TestResolveProfilesErrorsLikeASingleResolve(t *testing.T) {
 			"loop", Profile{Extends: Extends{"loop"}},
 			"b", Profile{Env: map[string]string{"K": "v"}},
 		)
-		if _, err := cfg.ResolveProfiles([]string{"loop", "b"}); !errors.Is(err, ErrExtendsCycle) {
+		if _, err := viewOf(cfg).Resolve([]string{"loop", "b"}); !errors.Is(err, ErrExtendsCycle) {
 			t.Fatalf("err = %v, want ErrExtendsCycle", err)
 		}
 	})
 
 	t.Run("unknown member name", func(t *testing.T) {
 		cfg := cfgOf(t, "a", Profile{})
-		_, err := cfg.ResolveProfiles([]string{"a", "ghost"})
+		_, err := viewOf(cfg).Resolve([]string{"a", "ghost"})
 		if err == nil || !strings.Contains(err.Error(), `profile "ghost" not found`) {
 			t.Fatalf("err = %v, want the not-found message for ghost", err)
 		}

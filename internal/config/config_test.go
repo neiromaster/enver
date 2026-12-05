@@ -12,95 +12,10 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/store"
 	"gopkg.in/yaml.v3"
 )
-
-func TestMerge(t *testing.T) {
-	base := Config{
-		Default: "a",
-		Profiles: map[string]Profile{
-			"a": {Env: map[string]string{"K1": "base", "K2": "base"}},
-			"b": {Env: map[string]string{"K3": "base"}},
-		},
-	}
-	over := Config{
-		Default: "c",
-		Profiles: map[string]Profile{
-			"a": {Env: map[string]string{"K2": "over", "K4": "over"}},
-			"c": {Extends: Extends{"a"}, Env: map[string]string{"K5": "over"}},
-		},
-	}
-	got := Merge(base, over, LayerGlobal, LayerLocal)
-	if got.Default != "c" {
-		t.Fatalf("default = %q, want c", got.Default)
-	}
-	a := got.Profiles["a"]
-	if a.Env["K1"] != "base" || a.Env["K2"] != "over" || a.Env["K4"] != "over" {
-		t.Fatalf("merge of a wrong: %v", a.Env)
-	}
-	if _, ok := got.Profiles["b"]; !ok {
-		t.Fatal("profile b dropped by merge")
-	}
-	if !got.Profiles["c"].Extends.Has("a") {
-		t.Fatalf("c.extends = %q, want a", got.Profiles["c"].Extends)
-	}
-}
-
-// Warnings describe the view a config was loaded as, so a fold does not carry
-// them into a different view: LoadMerged computes the merged view's own after
-// every fold.
-func TestMergeDropsWarnings(t *testing.T) {
-	base := Config{Warnings: []string{`remote "llm": content was fetched from elsewhere`}}
-	over := Config{Warnings: []string{`remote "other": content was fetched from elsewhere`}}
-	if got := Merge(base, over, LayerGlobal, LayerLocal).Warnings; got != nil {
-		t.Fatalf("merged warnings = %q, want none", got)
-	}
-	if len(base.Warnings) != 1 {
-		t.Fatalf("base warnings mutated: %q", base.Warnings)
-	}
-}
-
-func TestMergeExtends(t *testing.T) {
-	cases := []struct {
-		name       string
-		base, over Extends
-		want       Extends
-	}{
-		{"dedup overlap", Extends{"a", "b"}, Extends{"b", "c"}, Extends{"a", "b", "c"}},
-		{"empty over keeps base", Extends{"a"}, nil, Extends{"a"}},
-		{"empty base takes over", nil, Extends{"x"}, Extends{"x"}},
-		{"both empty", nil, nil, nil},
-	}
-	for _, c := range cases {
-		got := mergeExtends(c.base, c.over)
-		if !slices.Equal(got, c.want) {
-			t.Fatalf("%s: mergeExtends(%v, %v) = %v, want %v", c.name, c.base, c.over, got, c.want)
-		}
-	}
-
-	// A profile defined in both layers composes extends as [global…, local…].
-	base := Config{Profiles: map[string]Profile{"p": {Extends: Extends{"g"}, Env: map[string]string{"K": "base"}}}}
-	over := Config{Profiles: map[string]Profile{"p": {Extends: Extends{"l"}, Env: map[string]string{"K2": "over"}}}}
-	merged := Merge(base, over, LayerGlobal, LayerLocal)
-	if got := merged.Profiles["p"].Extends; !slices.Equal(got, Extends{"g", "l"}) {
-		t.Fatalf("merged extends = %v, want [g l]", got)
-	}
-
-	// Local (later) parent wins over a global parent on a shared key.
-	cfg := Config{Profiles: map[string]Profile{
-		"g": {Env: map[string]string{"S": "global"}},
-		"l": {Env: map[string]string{"S": "local"}},
-		"p": {Extends: Extends{"g", "l"}},
-	}}
-	r, err := cfg.ResolveProfile("p")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.Env["S"] != "local" {
-		t.Fatalf("S = %q, want local (later parent wins)", r.Env["S"])
-	}
-}
 
 func TestResolveProfileExtends(t *testing.T) {
 	cfg := Config{Profiles: map[string]Profile{
@@ -108,7 +23,7 @@ func TestResolveProfileExtends(t *testing.T) {
 		"mid":  {Extends: Extends{"root"}, Env: map[string]string{"B": "2", "C": "2"}},
 		"leaf": {Extends: Extends{"mid"}, Env: map[string]string{"C": "3"}},
 	}}
-	r, err := cfg.ResolveProfile("leaf")
+	r, err := viewOf(cfg).Resolve([]string{"leaf"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +41,7 @@ func TestResolveProfileCycle(t *testing.T) {
 		"a": {Extends: Extends{"b"}},
 		"b": {Extends: Extends{"a"}},
 	}}
-	_, err := cfg.ResolveProfile("a")
+	_, err := viewOf(cfg).Resolve([]string{"a"})
 	if !errors.Is(err, ErrExtendsCycle) {
 		t.Fatalf("cycle not detected as ErrExtendsCycle: %v", err)
 	}
@@ -134,7 +49,7 @@ func TestResolveProfileCycle(t *testing.T) {
 
 func TestResolveProfileNotFound(t *testing.T) {
 	cfg := Config{Profiles: map[string]Profile{}}
-	_, err := cfg.ResolveProfile("nope")
+	_, err := viewOf(cfg).Resolve([]string{"nope"})
 	if err == nil {
 		t.Fatal("missing profile not reported")
 	}
@@ -310,11 +225,11 @@ func TestLoadMergedLayering(t *testing.T) {
 	restore := chdir(t, proj)
 	defer restore()
 
-	cfg, err := LoadMerged("", true)
+	cfg, err := LoadStack("", true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := cfg.ResolveProfile("p")
+	r, err := viewOf(cfg).Resolve([]string{"p"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,11 +238,11 @@ func TestLoadMergedLayering(t *testing.T) {
 	}
 
 	// --no-local falls back to global only.
-	cfg2, err := LoadMerged("", false)
+	cfg2, err := LoadStack("", false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	r2, _ := cfg2.ResolveProfile("p")
+	r2, _ := viewOf(cfg2).Resolve([]string{"p"})
 	if r2.Env["K"] != "base" {
 		t.Fatalf("no-local K = %q, want base", r2.Env["K"])
 	}
@@ -339,11 +254,11 @@ func TestLoadMergedLayering(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer chdir(t, sub)()
-	cfg3, err := LoadMerged("", true)
+	cfg3, err := LoadStack("", true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	r3, _ := cfg3.ResolveProfile("p")
+	r3, _ := viewOf(cfg3).Resolve([]string{"p"})
 	if r3.Env["K"] != "base" {
 		t.Fatalf("K = %q, want base (parent .enver.yaml must not be walked)", r3.Env["K"])
 	}
@@ -402,12 +317,12 @@ func TestExtendedBy(t *testing.T) {
 		"leaf":  {Extends: Extends{"mid"}},
 		"other": {Extends: Extends{"base"}},
 	}}
-	got := cfg.ExtendedBy("base")
+	got := viewOf(cfg).ExtendedBy("base")
 	want := []string{"mid", "other"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("ExtendedBy(base) = %v, want %v", got, want)
 	}
-	if got := cfg.ExtendedBy("leaf"); len(got) != 0 {
+	if got := viewOf(cfg).ExtendedBy("leaf"); len(got) != 0 {
 		t.Fatalf("ExtendedBy(leaf) = %v, want none", got)
 	}
 }
@@ -437,7 +352,7 @@ func TestResolveCommentsChainFold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := cfg.ResolveProfile("leaf")
+	r, err := viewOf(cfg).Resolve([]string{"leaf"})
 	if err != nil {
 		t.Fatalf("ResolveProfile: %v", err)
 	}
@@ -481,11 +396,11 @@ func TestResolveCommentsMergedGlobalOnly(t *testing.T) {
 	if err := os.WriteFile(path, []byte(yamlDoc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := LoadMerged(path, false)
+	cfg, err := LoadStack(path, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := cfg.ResolveProfile("leaf")
+	r, err := viewOf(cfg).Resolve([]string{"leaf"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,11 +455,11 @@ func TestResolveCommentsMergedLocalWins(t *testing.T) {
 	restore := chdir(t, proj)
 	defer restore()
 
-	cfg, err := LoadMerged("", true)
+	cfg, err := LoadStack("", true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := cfg.ResolveProfile("p")
+	r, err := viewOf(cfg).Resolve([]string{"p"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -553,11 +468,11 @@ func TestResolveCommentsMergedLocalWins(t *testing.T) {
 	}
 
 	// With local layering disabled, the global comment is used.
-	cfgG, err := LoadMerged("", false)
+	cfgG, err := LoadStack("", false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	rG, err := cfgG.ResolveProfile("p")
+	rG, err := viewOf(cfgG).Resolve([]string{"p"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -575,7 +490,7 @@ func TestEditProbeResolvesCommentsAlongWorkingChain(t *testing.T) {
 		"other": {Env: map[string]string{"FOO": "ov"}, Comments: map[string]string{"FOO": "other cmt"}},
 		"dev":   {Extends: Extends{"other"}, Env: map[string]string{"OWN": "x"}},
 	}}
-	r, err := probe.ResolveProfile("dev")
+	r, err := viewOf(probe).Resolve([]string{"dev"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -585,14 +500,14 @@ func TestEditProbeResolvesCommentsAlongWorkingChain(t *testing.T) {
 }
 
 // TestResolveMissingConfigErrorsOnProfile verifies a missing global file does not
-// panic: LoadMerged yields an empty Config and ResolveProfile reports the
+// panic: the load yields an empty view and resolution reports the
 // missing profile as an error.
 func TestResolveMissingConfigErrorsOnProfile(t *testing.T) {
-	cfg, err := LoadMerged(filepath.Join(t.TempDir(), "missing.yaml"), false)
+	cfg, err := LoadStack(filepath.Join(t.TempDir(), "missing.yaml"), false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cfg.ResolveProfile("p"); err == nil {
+	if _, err := viewOf(cfg).Resolve([]string{"p"}); err == nil {
 		t.Fatal("expected profile-not-found error for missing config")
 	}
 }
@@ -604,7 +519,7 @@ func TestResolveProfileMultipleExtends(t *testing.T) {
 		"trait2": {Extends: Extends{"base"}, Env: map[string]string{"C": "t2", "D": "t2"}},
 		"mix":    {Extends: Extends{"trait1", "trait2"}, Env: map[string]string{"D": "own"}},
 	}}
-	r, err := cfg.ResolveProfile("mix")
+	r, err := viewOf(cfg).Resolve([]string{"mix"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,7 +541,7 @@ func TestResolveProfileMultiCycle(t *testing.T) {
 		"b": {Extends: Extends{"c"}},
 		"c": {Extends: Extends{"a"}},
 	}}
-	if _, err := cfg.ResolveProfile("a"); err == nil {
+	if _, err := viewOf(cfg).Resolve([]string{"a"}); err == nil {
 		t.Fatal("multi-parent cycle not detected")
 	}
 }
@@ -679,7 +594,7 @@ func TestResolveCommentsMixinOverlap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := cfg.ResolveProfile("self")
+	r, err := viewOf(cfg).Resolve([]string{"self"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -717,7 +632,7 @@ func TestCommentProvenanceMatchesValueProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := Merge(g, l, LayerGlobal, LayerLocal).ResolveProfile("self")
+	r, err := viewOf(stackOfConfigs(g, l)).Resolve([]string{"self"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -788,7 +703,7 @@ func TestMergeCommentsSticky(t *testing.T) {
 			Comments: map[string]string{"C": "local c"},
 		},
 	}}
-	got := Merge(base, over, LayerGlobal, LayerLocal).Profiles["p"]
+	got := flat(stackOfConfigs(base, over)).Profiles["p"]
 	if v := got.Comments["A"]; v != "global a" {
 		t.Fatalf("A comment = %q, want %q (redefined without comment keeps base)", v, "global a")
 	}
@@ -887,7 +802,7 @@ func TestLoadRejectsInvalidEnvNames(t *testing.T) {
 func TestMergeCaseVariantOverlay(t *testing.T) {
 	base := Config{Profiles: map[string]Profile{"p": {Env: map[string]string{"PATH": "g"}}}}
 	over := Config{Profiles: map[string]Profile{"p": {Env: map[string]string{"Path": "l"}}}}
-	got := Merge(base, over, LayerGlobal, LayerLocal).Profiles["p"].Env
+	got := flat(stackOfConfigs(base, over)).Profiles["p"].Env
 	if runtime.GOOS == "windows" {
 		if len(got) != 1 || got["Path"] != "l" {
 			t.Fatalf("merged env = %v, want the local variant only: {Path: l}", got)
@@ -902,7 +817,7 @@ func TestResolveCaseVariantChildWins(t *testing.T) {
 		"base":  {Env: map[string]string{"PATH": "g"}},
 		"child": {Extends: Extends{"base"}, Env: map[string]string{"path": "l"}},
 	}}
-	r, err := cfg.ResolveProfile("child")
+	r, err := viewOf(cfg).Resolve([]string{"child"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -935,79 +850,26 @@ func TestUnsetDedupCaseVariants(t *testing.T) {
 func TestMergeExtendsKeepsCaseDistinctNames(t *testing.T) {
 	base := Config{Profiles: map[string]Profile{"c": {Extends: Extends{"prod"}}}}
 	over := Config{Profiles: map[string]Profile{"c": {Extends: Extends{"Prod"}}}}
-	got := Merge(base, over, LayerGlobal, LayerLocal).Profiles["c"].Extends
+	got := flat(stackOfConfigs(base, over)).Profiles["c"].Extends
 	if !reflect.DeepEqual([]string(got), []string{"prod", "Prod"}) {
 		t.Fatalf("extends = %v, want [prod Prod] (names are case-sensitive everywhere)", got)
 	}
 }
 
-// TestMergeDoesNotMutateInputs pins the purity contract: Merge writes into
-// clones, so callers may reuse base or override as the pre-merge view
-// afterwards, including provenance maps filled by earlier merges.
-func TestMergeDoesNotMutateInputs(t *testing.T) {
-	base := Config{Profiles: map[string]Profile{
-		"shared": {Env: map[string]string{"A": "1", "B": "2"}, Unset: Unsets{"B"}},
-		"quiet":  {Env: map[string]string{"C": "3"}},
-	},
-		Origins:      map[string]map[string]string{"shared": {"A": LayerGlobal}},
-		UnsetOrigins: map[string]map[string]string{"shared": {"B": LayerGlobal}},
-		ProfileLayer: map[string]string{"shared": LayerGlobal, "quiet": LayerGlobal},
-	}
-	override := Config{Profiles: map[string]Profile{
-		"shared": {Env: map[string]string{"A": "9"}, Unset: Unsets{"A"}},
-	}}
-
-	merged := Merge(base, override, LayerGlobal, LayerLocal)
-
-	// Base profiles unchanged.
-	if !maps.Equal(base.Profiles["shared"].Env, map[string]string{"A": "1", "B": "2"}) {
-		t.Errorf("base shared.Env mutated: %v", base.Profiles["shared"].Env)
-	}
-	if !slices.Equal(base.Profiles["shared"].Unset, Unsets{"B"}) {
-		t.Errorf("base shared.Unset mutated: %v", base.Profiles["shared"].Unset)
-	}
-	if !maps.Equal(base.Profiles["quiet"].Env, map[string]string{"C": "3"}) {
-		t.Errorf("base quiet.Env mutated: %v", base.Profiles["quiet"].Env)
-	}
-
-	// Base provenance unchanged.
-	if !maps.Equal(base.Origins["shared"], map[string]string{"A": LayerGlobal}) {
-		t.Errorf("base.Origins[shared] mutated: %v", base.Origins["shared"])
-	}
-	if !maps.Equal(base.UnsetOrigins["shared"], map[string]string{"B": LayerGlobal}) {
-		t.Errorf("base.UnsetOrigins[shared] mutated: %v", base.UnsetOrigins["shared"])
-	}
-	if !maps.Equal(base.ProfileLayer, map[string]string{"shared": LayerGlobal, "quiet": LayerGlobal}) {
-		t.Errorf("base.ProfileLayer mutated: %v", base.ProfileLayer)
-	}
-
-	// Override unchanged.
-	if !maps.Equal(override.Profiles["shared"].Env, map[string]string{"A": "9"}) {
-		t.Errorf("override shared.Env mutated: %v", override.Profiles["shared"].Env)
-	}
-	if !slices.Equal(override.Profiles["shared"].Unset, Unsets{"A"}) {
-		t.Errorf("override shared.Unset mutated: %v", override.Profiles["shared"].Unset)
-	}
-
-	// Merged result correctness.
-	if v := merged.Profiles["shared"].Env["A"]; v != "9" {
-		t.Errorf("merged shared.A = %q, want 9", v)
-	}
-	if _, ok := merged.Profiles["shared"].Env["B"]; ok {
-		t.Errorf("merged shared.B survived the inherited fence: %v", merged.Profiles["shared"].Env)
-	}
-}
-
-// TestMergeThreeLayerFences pins the carried-fence gate across the three-layer
-// fold: a fence strips every mention from its own era or lower and goes silent
-// the moment a higher layer owns the key. The positional stamping this test
-// replaces mislabeled global content as local under a remote base, so the gate
-// misfired and the fenced value resurrected — the case the era-ranked gate
-// exists to keep fenced.
-func TestMergeThreeLayerFences(t *testing.T) {
+// TestUnsetAcrossThreeLayers pins the unset rule over remote content, the
+// global file and the local file: a profile's copies are read from the top
+// layer down and the first mention of a key decides, so an unset in a copy
+// hides the key whichever layer the parent that brings it sits in. A higher
+// layer redefining the key in that parent does not bring it back; only a
+// mention in a higher copy of the profile itself would.
+func TestUnsetAcrossThreeLayers(t *testing.T) {
 	const remoteLabel = "remote:llm"
-	fold := func(remote, global, local Config) Config {
-		return Merge(Merge(remote, global, remoteLabel, LayerGlobal), local, LayerGlobal, LayerLocal)
+	fold := func(remote, global, local Config) StackView {
+		return StackView{Stack: resolve.Stack{
+			{Kind: resolve.Remote, Record: "llm", Doc: remote.Model()},
+			{Kind: resolve.Global, Doc: global.Model()},
+			{Kind: resolve.Local, Doc: local.Model()},
+		}}
 	}
 	remoteFence := Config{Profiles: map[string]Profile{
 		"vic":  {Env: map[string]string{"K": "r"}},
@@ -1033,15 +895,21 @@ func TestMergeThreeLayerFences(t *testing.T) {
 			wantFence: remoteLabel,
 		},
 		{
-			name:   "remote fence goes silent before a global redefinition",
+			name:   "remote fence still hides a global redefinition in the parent",
 			remote: remoteFence,
 			global: Config{Profiles: map[string]Profile{"vic": {Env: map[string]string{"K": "g"}}}},
-			wantK:  "g", wantSource: LayerGlobal,
+			wantK:  "", wantFence: remoteLabel,
 		},
 		{
-			name:   "remote fence goes silent before a local redefinition",
+			name:   "remote fence still hides a local redefinition in the parent",
 			remote: remoteFence,
 			local:  Config{Profiles: map[string]Profile{"vic": {Env: map[string]string{"K": "l"}}}},
+			wantK:  "", wantFence: remoteLabel,
+		},
+		{
+			name:   "a local copy of the profile itself outranks the remote fence",
+			remote: remoteFence,
+			local:  Config{Profiles: map[string]Profile{"leaf": {Env: map[string]string{"K": "l"}}}},
 			wantK:  "l", wantSource: LayerLocal,
 		},
 		{
@@ -1051,14 +919,14 @@ func TestMergeThreeLayerFences(t *testing.T) {
 			wantK:  "", wantFence: LayerGlobal,
 		},
 		{
-			name:   "global fence goes silent before a local redefinition",
+			name:   "global fence still hides a local redefinition in the parent",
 			global: globalFence,
 			local:  Config{Profiles: map[string]Profile{"vic": {Env: map[string]string{"K": "l"}}}},
-			wantK:  "l", wantSource: LayerLocal,
+			wantK:  "", wantFence: LayerGlobal,
 		},
 	}
 	for _, tc := range cases {
-		r, err := fold(tc.remote, tc.global, tc.local).ResolveProfile("leaf")
+		r, err := viewOf(fold(tc.remote, tc.global, tc.local)).Resolve([]string{"leaf"})
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
@@ -1072,7 +940,7 @@ func TestMergeThreeLayerFences(t *testing.T) {
 			continue
 		}
 		if v := r.Env["K"]; v != tc.wantK {
-			t.Errorf("%s: K = %q, want %q: the user redefinition must win", tc.name, v, tc.wantK)
+			t.Errorf("%s: K = %q, want %q: the higher copy's own value must win", tc.name, v, tc.wantK)
 		}
 		if s := r.Sources["K"]; s.Layer != tc.wantSource {
 			t.Errorf("%s: K source = %+v, want layer %s", tc.name, s, tc.wantSource)
@@ -1082,9 +950,9 @@ func TestMergeThreeLayerFences(t *testing.T) {
 		}
 	}
 
-	// Invariant: a remote base must not change the resolution of a chain that
-	// never references remote content — the three-layer fold must answer what
-	// the two-layer fold answers, sources and tombstones included.
+	// Invariant: remote content must not change the resolution of a chain that
+	// never references it — the three-layer view must answer what the
+	// two-layer view answers, sources and tombstones included.
 	invGlobal := Config{Profiles: map[string]Profile{
 		"vic":   {Env: map[string]string{"K": "g"}},
 		"leaf":  {Extends: Extends{"vic"}, Unset: Unsets{"K"}},
@@ -1093,11 +961,11 @@ func TestMergeThreeLayerFences(t *testing.T) {
 	invLocal := Config{Profiles: map[string]Profile{"other": {Env: map[string]string{"Y": "l"}}}}
 	invRemote := Config{Profiles: map[string]Profile{"unref": {Env: map[string]string{"X": "r"}}}}
 	for _, name := range []string{"leaf", "plain"} {
-		two, err := Merge(invGlobal, invLocal, LayerGlobal, LayerLocal).ResolveProfile(name)
+		two, err := viewOf(stackOfConfigs(invGlobal, invLocal)).Resolve([]string{name})
 		if err != nil {
 			t.Fatal(err)
 		}
-		three, err := fold(invRemote, invGlobal, invLocal).ResolveProfile(name)
+		three, err := viewOf(fold(invRemote, invGlobal, invLocal)).Resolve([]string{name})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1105,220 +973,6 @@ func TestMergeThreeLayerFences(t *testing.T) {
 			!reflect.DeepEqual(two.Sources, three.Sources) {
 			t.Errorf("%s: remote base changed resolution: two-layer %v/%v, three-layer %v/%v",
 				name, two.Env, two.Unsets, three.Env, three.Unsets)
-		}
-	}
-}
-
-// TestMergeProfileLayerStamping pins the per-profile declaring layer across the
-// nested fold: an overriding copy restamps the name, a carried entry keeps its
-// layer, and a remote-only profile must not decay to the outer fold's base
-// label.
-func TestMergeProfileLayerStamping(t *testing.T) {
-	const remoteLabel = "remote:llm"
-	remote := Config{Profiles: map[string]Profile{
-		"only": {Env: map[string]string{"A": "r"}},
-		"both": {Env: map[string]string{"B": "r"}},
-	}}
-	global := Config{Profiles: map[string]Profile{
-		"both": {Env: map[string]string{"B": "g"}},
-		"gn":   {Env: map[string]string{"C": "g"}},
-	}}
-	local := Config{Profiles: map[string]Profile{"ln": {Env: map[string]string{"D": "l"}}}}
-	merged := Merge(Merge(remote, global, remoteLabel, LayerGlobal), local, LayerGlobal, LayerLocal)
-	want := map[string]string{
-		"only": remoteLabel,
-		"both": LayerGlobal,
-		"gn":   LayerGlobal,
-		"ln":   LayerLocal,
-	}
-	if !maps.Equal(merged.ProfileLayer, want) {
-		t.Fatalf("ProfileLayer = %v, want %v", merged.ProfileLayer, want)
-	}
-}
-
-// TestMergeWithoutLeavesTheBaseCopy pins the fold that holds one profile
-// back: the override's copy of the name is ignored as if undeclared, so the
-// base copy survives under its own label and provenance while every other
-// profile folds as usual, and neither input is touched.
-func TestMergeWithoutLeavesTheBaseCopy(t *testing.T) {
-	base := Config{Profiles: map[string]Profile{
-		"llm/x": {Env: map[string]string{"A": "remote"}},
-		"own":   {Env: map[string]string{"B": "b"}},
-	}}
-	base.ProfileLayer = map[string]string{"llm/x": "remote:llm", "own": "remote:llm"}
-	base.Origins = map[string]map[string]string{"llm/x": {"A": "remote:llm"}, "own": {"B": "remote:llm"}}
-	override := Config{Profiles: map[string]Profile{
-		"llm/x": {Env: map[string]string{"A": "mine", "C": "c"}},
-		"":      {Env: map[string]string{"E": "e"}},
-	}}
-
-	if got := Merge(base, override, "remote:llm", LayerLocal).ProfileLayer["llm/x"]; got != LayerLocal {
-		t.Fatalf("control: the plain fold must stamp the copy, got %q", got)
-	}
-	if got := Merge(base, override, "remote:llm", LayerLocal).ProfileLayer[""]; got != LayerLocal {
-		t.Fatalf("an empty name must fold as usual, got %q", got)
-	}
-	under := MergeWithout(base, override, "remote:llm", LayerLocal, "llm/x")
-	if got := under.ProfileLayer["llm/x"]; got != "remote:llm" {
-		t.Fatalf("held-back name layer = %q, want remote:llm", got)
-	}
-	if want := map[string]string{"A": "remote"}; !maps.Equal(under.Profiles["llm/x"].Env, want) {
-		t.Fatalf("held-back name env = %v, want the base copy alone %v", under.Profiles["llm/x"].Env, want)
-	}
-	if got := under.Origins["llm/x"]["A"]; got != "remote:llm" {
-		t.Fatalf("held-back name origin = %q, want remote:llm", got)
-	}
-	if got := under.ProfileLayer["own"]; got != "remote:llm" {
-		t.Fatalf("an untouched name must keep its layer, got %q", got)
-	}
-	if got := base.Profiles["llm/x"].Env["A"]; got != "remote" {
-		t.Fatalf("base input mutated: A = %q", got)
-	}
-	if _, ok := override.Profiles["llm/x"]; !ok {
-		t.Fatal("override input mutated: llm/x removed")
-	}
-}
-
-// TestMergeWithoutTreatsTheNameAsUndeclared pins the definition across both
-// fold loops: the held-back name goes through the same fence-carry pass as a
-// profile the override does not declare, so a fence its base copy declares on
-// a key arriving through a parent lands era-carried rather than declared, and
-// the whole Profiles map is indistinguishable from the fold of an override
-// that never wrote the name.
-func TestMergeWithoutTreatsTheNameAsUndeclared(t *testing.T) {
-	base := Config{Profiles: map[string]Profile{
-		"llm/parent": {Env: map[string]string{"K": "remote"}},
-		"llm/x":      {Extends: Extends{"llm/parent"}, Unset: Unsets{"K"}},
-	}}
-	override := Config{Profiles: map[string]Profile{"llm/x": {Env: map[string]string{"PATCH": "p"}}}}
-	without := Config{Profiles: map[string]Profile{}}
-
-	held := MergeWithout(base, override, "remote:llm", LayerLocal, "llm/x")
-	genuine := Merge(base, without, "remote:llm", LayerLocal)
-	if !reflect.DeepEqual(held.Profiles, genuine.Profiles) {
-		t.Fatalf("held-back Profiles = %+v, want the genuine no-copy fold %+v", held.Profiles, genuine.Profiles)
-	}
-	if len(held.Profiles["llm/x"].Unset) != 0 {
-		t.Fatalf("held-back fence stayed declared: %v", held.Profiles["llm/x"].Unset)
-	}
-	if want := []CarriedFence{{Key: "K", Layer: "remote:llm"}}; !slices.Equal(held.Profiles["llm/x"].Carried, want) {
-		t.Fatalf("held-back Carried = %v, want the fence era-carried %v", held.Profiles["llm/x"].Carried, want)
-	}
-}
-
-// TestMergeWithoutEmptySkipHoldsNothingBack pins both fold loops against one
-// hold rule: an empty skip (the plain fold) and a skip naming a different
-// profile never turn a fence the override declares against the base copy into
-// a carried one. Only a genuinely held-back name sheds its declared fence.
-func TestMergeWithoutEmptySkipHoldsNothingBack(t *testing.T) {
-	base := Config{Profiles: map[string]Profile{
-		"": {Env: map[string]string{"X": "base"}},
-	}}
-	override := Config{Profiles: map[string]Profile{
-		"":    {Unset: Unsets{"X"}},
-		"own": {Env: map[string]string{"Y": "o"}},
-	}}
-
-	for _, tc := range []struct {
-		label string
-		got   Config
-	}{
-		{"plain fold", Merge(base, override, "remote:llm", LayerLocal)},
-		{"another name held back", MergeWithout(base, override, "remote:llm", LayerLocal, "own")},
-	} {
-		p := tc.got.Profiles[""]
-		if want := (Unsets{"X"}); !slices.Equal(p.Unset, want) {
-			t.Errorf("%s: declared fence = %v, want %v", tc.label, p.Unset, want)
-			continue
-		}
-		if len(p.Carried) != 0 {
-			t.Errorf("%s: Carried = %v, want none", tc.label, p.Carried)
-		}
-		if got := p.Env["X"]; got != "base" {
-			t.Errorf("%s: env X = %q, want base", tc.label, got)
-		}
-	}
-}
-
-// TestSkipFor pins the hold-back rule: a fold holds a name back only when the
-// override sits at or above dropFrom and both are named; an empty dropFrom or
-// an empty name holds nothing back.
-func TestSkipFor(t *testing.T) {
-	if got := skipFor("", LayerLocal, "llm/prod"); got != "" {
-		t.Fatalf("skipFor(empty dropFrom) = %q, want nothing held back", got)
-	}
-	if got := skipFor(LayerLocal, LayerLocal, ""); got != "" {
-		t.Fatalf("skipFor(empty name) = %q, want nothing held back", got)
-	}
-	if got := skipFor(LayerLocal, LayerGlobal, "llm/prod"); got != "" {
-		t.Fatalf("skipFor(below dropFrom) = %q, want nothing held back", got)
-	}
-	if got := skipFor(LayerLocal, LayerLocal, "llm/prod"); got != "llm/prod" {
-		t.Fatalf("skipFor(at dropFrom) = %q, want the name held back", got)
-	}
-	if got := skipFor(LayerGlobal, LayerGlobal, "llm/prod"); got != "llm/prod" {
-		t.Fatalf("skipFor(at dropFrom) = %q, want the name held back", got)
-	}
-}
-
-// TestMergeExtendsOriginsStamping pins the authorship of each extends target
-// across the fold: projection attributes the references a remote's file
-// declares to that remote, a user patch takes over the profile name without
-// inheriting authorship of references it did not write, and a target the patch
-// writes itself is the patch's.
-func TestMergeExtendsOriginsStamping(t *testing.T) {
-	remote, err := Project(Config{
-		Remotes: map[string]RemoteRecord{"claude": {URL: "https://example.com/claude.yaml"}},
-		Profiles: map[string]Profile{
-			"ollama": {Env: map[string]string{"OLLAMA_HOST": "localhost"}},
-			"qwen":   {Extends: Extends{"ollama", "claude/default"}},
-		},
-	}, "llm", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantRemote := map[string]string{
-		"llm/ollama":         RemoteLayer("llm"),
-		"llm/claude/default": RemoteLayer("llm"),
-	}
-	if got := remote.ExtendsOrigins["llm/qwen"]; !maps.Equal(got, wantRemote) {
-		t.Fatalf("projected ExtendsOrigins = %v, want %v", got, wantRemote)
-	}
-
-	patch := Config{Profiles: map[string]Profile{
-		"llm/qwen": {Extends: Extends{"mine"}, Env: map[string]string{"MODEL": "mine"}},
-	}}
-	merged := Merge(remote, patch, RemoteLayer("llm"), LayerGlobal)
-	want := map[string]string{
-		"llm/ollama":         RemoteLayer("llm"),
-		"llm/claude/default": RemoteLayer("llm"),
-		"mine":               LayerGlobal,
-	}
-	if got := merged.ExtendsOrigins["llm/qwen"]; !maps.Equal(got, want) {
-		t.Fatalf("patched ExtendsOrigins = %v, want %v", got, want)
-	}
-	if got := merged.ProfileLayer["llm/qwen"]; got != LayerGlobal {
-		t.Fatalf("ProfileLayer = %q, want the patch to own the name", got)
-	}
-	if got := merged.ExtendsOrigins["llm/ollama"]; got != nil {
-		t.Fatalf("ExtendsOrigins[llm/ollama] = %v, want no entries for a profile without extends", got)
-	}
-}
-
-func TestLayerEra(t *testing.T) {
-	cases := []struct {
-		layer string
-		want  int
-	}{
-		{"remote:llm", 0},
-		{"remote:", 0},
-		{LayerGlobal, 1},
-		{"", 1},
-		{LayerLocal, 2},
-	}
-	for _, tc := range cases {
-		if got := LayerEra(tc.layer); got != tc.want {
-			t.Errorf("LayerEra(%q) = %d, want %d", tc.layer, got, tc.want)
 		}
 	}
 }
@@ -1566,7 +1220,7 @@ func profileConfig(name string, env map[string]string, markedKey string) Config 
 func TestMergeLocalPlainKeyClearsInheritedMark(t *testing.T) {
 	base := profileConfig("work", map[string]string{"TOKEN": "a"}, "TOKEN")
 	local := profileConfig("work", map[string]string{"TOKEN": "b"}, "")
-	got := Merge(base, local, LayerGlobal, LayerLocal).Profiles["work"]
+	got := flat(stackOfConfigs(base, local)).Profiles["work"]
 	if got.Marked["TOKEN"] {
 		t.Fatal("local unmarked override must clear the mark")
 	}
@@ -1580,7 +1234,7 @@ func TestResolveCloserOverrideClearsMark(t *testing.T) {
 		"base": {Env: map[string]string{"TOKEN": "a"}, Marked: map[string]bool{"TOKEN": true}},
 		"work": {Extends: Extends{"base"}, Env: map[string]string{"TOKEN": "b"}},
 	}}
-	r, err := cfg.ResolveProfile("work")
+	r, err := viewOf(cfg).Resolve([]string{"work"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1597,7 +1251,7 @@ func TestResolveInheritsMarkWhenUntouched(t *testing.T) {
 		"base": {Env: map[string]string{"TOKEN": "a"}, Marked: map[string]bool{"TOKEN": true}},
 		"work": {Extends: Extends{"base"}},
 	}}
-	r, err := cfg.ResolveProfile("work")
+	r, err := viewOf(cfg).Resolve([]string{"work"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1611,7 +1265,7 @@ func TestUnsetFenceDropsMark(t *testing.T) {
 		"base": {Env: map[string]string{"TOKEN": "a"}, Marked: map[string]bool{"TOKEN": true}},
 		"work": {Extends: Extends{"base"}, Unset: Unsets{"TOKEN"}},
 	}}
-	r, err := cfg.ResolveProfile("work")
+	r, err := viewOf(cfg).Resolve([]string{"work"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1628,7 +1282,7 @@ func TestResolveCaseVariantClearsMarkOnWindows(t *testing.T) {
 		"base": {Env: map[string]string{"Path": "a"}, Marked: map[string]bool{"Path": true}},
 		"work": {Extends: Extends{"base"}, Env: map[string]string{"PATH": "b"}},
 	}}
-	r, err := cfg.ResolveProfile("work")
+	r, err := viewOf(cfg).Resolve([]string{"work"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1643,7 +1297,7 @@ func TestResolveSiblingParentUnmarkedOverrideClearsMark(t *testing.T) {
 		"b":    {Env: map[string]string{"TOKEN": "y"}},
 		"work": {Extends: Extends{"a", "b"}},
 	}}
-	r, err := cfg.ResolveProfile("work")
+	r, err := viewOf(cfg).Resolve([]string{"work"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1652,38 +1306,6 @@ func TestResolveSiblingParentUnmarkedOverrideClearsMark(t *testing.T) {
 	}
 	if r.Marked != nil {
 		t.Fatalf("a later parent's unmarked entry must clear the mark: %#v", r.Marked)
-	}
-}
-
-func TestCarriedFenceDropsMark(t *testing.T) {
-	global := Config{Profiles: map[string]Profile{
-		"base": {Env: map[string]string{"TOKEN": "a"}, Marked: map[string]bool{"TOKEN": true}},
-		"work": {Extends: Extends{"base"}, Unset: Unsets{"TOKEN"}},
-	}}
-	local := profileConfig("work", map[string]string{"OTHER": "b"}, "")
-	r, err := Merge(global, local, LayerGlobal, LayerLocal).ResolveProfile("work")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := r.Env["TOKEN"]; ok {
-		t.Fatalf("the carried fence must strip the inherited value: %#v", r.Env)
-	}
-	if r.Marked["TOKEN"] {
-		t.Fatalf("a fenced key keeps no mark: %#v", r.Marked)
-	}
-}
-
-func TestMergeFencedOwnKeyDropsMark(t *testing.T) {
-	base := Config{Profiles: map[string]Profile{
-		"work": {Env: map[string]string{"TOKEN": "a"}, Marked: map[string]bool{"TOKEN": true}, Unset: Unsets{"TOKEN"}},
-	}}
-	local := profileConfig("work", map[string]string{"OTHER": "b"}, "")
-	got := Merge(base, local, LayerGlobal, LayerLocal).Profiles["work"]
-	if _, ok := got.Env["TOKEN"]; ok {
-		t.Fatalf("the fence must strip the profile's own value: %#v", got.Env)
-	}
-	if got.Marked["TOKEN"] {
-		t.Fatalf("a fenced key keeps no mark: %#v", got.Marked)
 	}
 }
 
@@ -1758,7 +1380,7 @@ func TestMarksForWriteAnswersEveryKey(t *testing.T) {
 // remoteContentSource names (so the divergence check stays silent and only the
 // behavior under test warns), and an optional .enver.yaml as the local layer.
 // The returned loader reads the merged view with or without that local layer.
-func useRemoteFixture(t *testing.T, global, local string, content map[string]string) func(useLocal bool) Config {
+func useRemoteFixture(t *testing.T, global, local string, content map[string]string) func(useLocal bool) StackView {
 	t.Helper()
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
@@ -1783,11 +1405,11 @@ func useRemoteFixture(t *testing.T, global, local string, content map[string]str
 		write(filepath.Join(proj, store.LocalFilename), local)
 		t.Cleanup(chdir(t, proj))
 	}
-	return func(useLocal bool) Config {
+	return func(useLocal bool) StackView {
 		t.Helper()
-		cfg, err := LoadMerged("", useLocal)
+		cfg, err := LoadStack("", useLocal, "")
 		if err != nil {
-			t.Fatalf("LoadMerged(useLocal=%v) err = %v, want no error", useLocal, err)
+			t.Fatalf("LoadStack(useLocal=%v) err = %v, want no error", useLocal, err)
 		}
 		return cfg
 	}
@@ -1809,7 +1431,7 @@ func remoteRecordsYAML(names ...string) string {
 
 // prefixed collects the profile names a record's projection contributes, so a
 // test can assert a record contributed nothing at all.
-func prefixed(cfg Config, name string) []string {
+func prefixed(cfg StackView, name string) []string {
 	var out []string
 	for _, n := range cfg.ProfileNames() {
 		if strings.HasPrefix(n, name+"/") {
@@ -1844,23 +1466,23 @@ profiles:
 		}
 		// Prefixed profiles are addressed by their full name: no bare aliases.
 		for _, bare := range []string{"ollama", "qwen"} {
-			if _, ok := cfg.Profiles[bare]; ok {
+			if _, ok := flat(cfg).Profiles[bare]; ok {
 				t.Fatalf("profile %q exists unprefixed; the prefix is the namespace", bare)
 			}
 		}
 		// Which profile is default is the user's call, never the remote author's.
-		if cfg.Default != "" {
-			t.Fatalf("default = %q, want the remote's default dropped", cfg.Default)
+		if cfg.Default() != "" {
+			t.Fatalf("default = %q, want the remote's default dropped", cfg.Default())
 		}
 		if want := map[string]string{
 			"OLLAMA_HOST":         "http://localhost:11434",
 			"OLLAMA_MODEL_SERIES": "v0.5",
 			"OLLAMA_API_KEY":      "from-user",
-		}; !maps.Equal(cfg.Profiles["llm/ollama"].Env, want) {
-			t.Fatalf("llm/ollama env = %v, want %v", cfg.Profiles["llm/ollama"].Env, want)
+		}; !maps.Equal(flat(cfg).Profiles["llm/ollama"].Env, want) {
+			t.Fatalf("llm/ollama env = %v, want %v", flat(cfg).Profiles["llm/ollama"].Env, want)
 		}
 
-		r, err := cfg.ResolveProfile("llm/qwen")
+		r, err := viewOf(cfg).Resolve([]string{"llm/qwen"})
 		if err != nil {
 			t.Fatalf("ResolveProfile(llm/qwen) err = %v", err)
 		}
@@ -1882,10 +1504,10 @@ profiles:
 		if got := r.Sources["OLLAMA_API_KEY"]; got != (Source{Profile: "llm/ollama", Layer: LayerGlobal}) {
 			t.Fatalf("OLLAMA_API_KEY source = %+v, want the user's global patch", got)
 		}
-		if got := cfg.ProfileLayer["llm/ollama"]; got != LayerGlobal {
+		if got := cfg.Layer("llm/ollama"); got != LayerGlobal {
 			t.Fatalf("llm/ollama declaring layer = %q, want the patching layer global", got)
 		}
-		if got := cfg.ProfileLayer["llm/qwen"]; got != "remote:llm" {
+		if got := cfg.Layer("llm/qwen"); got != "remote:llm" {
 			t.Fatalf("llm/qwen declaring layer = %q, want remote:llm", got)
 		}
 	})
@@ -1897,7 +1519,7 @@ profiles:
 		if got := prefixed(cfg, "later"); len(got) != 0 {
 			t.Fatalf("profiles = %v, want none for a record never pulled", got)
 		}
-		if _, ok := cfg.Remotes["later"]; !ok {
+		if _, ok := flat(cfg).Remotes["later"]; !ok {
 			t.Fatal("the unpulled record itself must stay declared")
 		}
 		if len(cfg.Warnings) != 0 {
@@ -1910,8 +1532,8 @@ profiles:
 			"profiles:\n  base:\n    env:\n      K: v\n"
 		cfg := useRemoteFixture(t, remoteRecordsYAML("llm"), "", map[string]string{"llm": content})(false)
 
-		if len(cfg.Remotes) != 1 || cfg.Remotes["llm"].URL != remoteContentSource("llm") {
-			t.Fatalf("merged remotes = %v, want only the user's record", cfg.Remotes)
+		if len(flat(cfg).Remotes) != 1 || flat(cfg).Remotes["llm"].URL != remoteContentSource("llm") {
+			t.Fatalf("merged remotes = %v, want only the user's record", flat(cfg).Remotes)
 		}
 		if got, want := prefixed(cfg, "llm"), []string{"llm/base"}; !slices.Equal(got, want) {
 			t.Fatalf("projected profiles = %v, want %v", got, want)
@@ -1930,7 +1552,7 @@ profiles:
 			wantK    string
 		}{{true, "local"}, {false, "global"}} {
 			cfg := load(tc.useLocal)
-			r, err := cfg.ResolveProfile("llm/base")
+			r, err := viewOf(cfg).Resolve([]string{"llm/base"})
 			if err != nil {
 				t.Fatalf("ResolveProfile(llm/base) err = %v", err)
 			}
@@ -1940,7 +1562,7 @@ profiles:
 			if r.Env["REMOTE_ONLY"] != "r" {
 				t.Fatalf("useLocal=%v: REMOTE_ONLY = %q, want the remote's value to survive", tc.useLocal, r.Env["REMOTE_ONLY"])
 			}
-			plain, err := cfg.ResolveProfile("plain")
+			plain, err := viewOf(cfg).Resolve([]string{"plain"})
 			if err != nil {
 				t.Fatalf("ResolveProfile(plain) err = %v", err)
 			}
@@ -1958,10 +1580,12 @@ profiles:
 		}
 	})
 
-	t.Run("a remote fence bites only remote-era values", func(t *testing.T) {
-		// The remote's child fences K while its parent supplies one, and the user
-		// layer redefines K on that parent. The fence is carried when the user
-		// patches child, and it must stand down for the higher layer's value.
+	t.Run("a remote unset hides the key a user parent brings", func(t *testing.T) {
+		// The remote's child unsets K while its parent supplies one, and the user
+		// layer redefines K on that parent. The remote copy's unset is the first
+		// mention of K among child's copies — the user's patch of child does not
+		// mention it — so K stays hidden; only setting K in the patch itself
+		// would bring it back.
 		content := "profiles:\n" +
 			"  parent:\n    env:\n      K: remote\n" +
 			"  child:\n    extends: parent\n    unset: [K]\n"
@@ -1970,119 +1594,17 @@ profiles:
 			"  llm/child:\n    env:\n      PATCH: x\n"
 		cfg := useRemoteFixture(t, global, "", map[string]string{"llm": content})(false)
 
-		r, err := cfg.ResolveProfile("llm/child")
+		r, err := viewOf(cfg).Resolve([]string{"llm/child"})
 		if err != nil {
 			t.Fatalf("ResolveProfile(llm/child) err = %v", err)
 		}
-		if r.Env["K"] != "user" {
-			t.Fatalf("K = %q, want the user layer's value to survive the remote fence", r.Env["K"])
+		if v, ok := r.Env["K"]; ok {
+			t.Fatalf("K = %q, want it hidden by the remote copy's unset", v)
 		}
-		if _, tombstoned := r.Unsets["K"]; tombstoned {
-			t.Fatalf("K reported as unset (%+v) although the user layer defines it", r.Unsets["K"])
+		if s := r.Unsets["K"]; s != (Source{Profile: "llm/child", Layer: "remote:llm"}) {
+			t.Fatalf("K unset source = %+v, want {llm/child remote:llm}", s)
 		}
 	})
-}
-
-// TestLoadUnderViewDropsTheTargetCopyAndAbove pins the under-view at the
-// load level: a local write drops the local copy alone, so a global copy
-// surfaces; a global write drops both user copies, so the remote surfaces with
-// its own provenance; other names fold exactly as the merged view folds them,
-// including a user patch on the remote profile's parent; a name no user layer
-// declares yields the merged view itself; no advisories ride along.
-func TestLoadUnderViewDropsTheTargetCopyAndAbove(t *testing.T) {
-	const remoteBody = "profiles:\n  base:\n    env:\n      HOST: http://remote\n  prod:\n    extends: base\n    env:\n      MODEL: glm\n  qwen:\n    env:\n      Q: \"1\"\n"
-	global := remoteRecordsYAML("llm") + "profiles:\n  llm/prod:\n    env:\n      MODEL: from-global\n"
-	local := "profiles:\n  llm/prod:\n    env:\n      MODEL: from-local\n  llm/base:\n    env:\n      HOST: http://patched\n"
-	load := useRemoteFixture(t, global, local, map[string]string{"llm": remoteBody, "ghost": "profiles:\n  base:\n    env:\n      K: stale\n"})
-
-	merged := load(true)
-	if got := merged.ProfileLayer["llm/prod"]; got != LayerLocal {
-		t.Fatalf("control: the merged view must name the local copy, got %q", got)
-	}
-	if len(merged.Warnings) == 0 {
-		t.Fatal("control: the merged view must report the orphan advisory, got none")
-	}
-
-	localWrite, err := LoadUnderView("", true, LayerLocal, "llm/prod")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if localWrite.Warnings != nil {
-		t.Fatalf("the local-write under-view must carry no advisories, got %v", localWrite.Warnings)
-	}
-	if got := localWrite.ProfileLayer["llm/prod"]; got != LayerGlobal {
-		t.Fatalf("local write: llm/prod layer = %q, want the global copy global", got)
-	}
-	if got := localWrite.Profiles["llm/prod"].Env["MODEL"]; got != "from-global" {
-		t.Fatalf("local write: MODEL = %q, want the global copy's", got)
-	}
-
-	globalWrite, err := LoadUnderView("", true, LayerGlobal, "llm/prod")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := globalWrite.ProfileLayer["llm/prod"]; got != "remote:llm" {
-		t.Fatalf("global write: llm/prod layer = %q, want remote:llm", got)
-	}
-	if want := map[string]string{"MODEL": "glm"}; !maps.Equal(globalWrite.Profiles["llm/prod"].Env, want) {
-		t.Fatalf("global write: llm/prod env = %v, want the remote copy alone %v (the parent resolves at read time)", globalWrite.Profiles["llm/prod"].Env, want)
-	}
-	if got := globalWrite.Origins["llm/prod"]["MODEL"]; got != "remote:llm" {
-		t.Fatalf("global write: MODEL origin = %q, want remote:llm", got)
-	}
-	if got := globalWrite.ProfileLayer["llm/base"]; got != LayerLocal {
-		t.Fatalf("another name must keep its copy: llm/base layer = %q, want local", got)
-	}
-	if got := globalWrite.ProfileLayer["llm/qwen"]; got != "remote:llm" {
-		t.Fatalf("llm/qwen layer = %q, want remote:llm", got)
-	}
-	r, err := globalWrite.ResolveProfile("llm/prod")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := r.Env["HOST"]; got != "http://patched" {
-		t.Fatalf("resolved HOST = %q, want the user's patch of the remote parent", got)
-	}
-	if got := r.Sources["HOST"]; got != (Source{Profile: "llm/base", Layer: LayerLocal}) {
-		t.Fatalf("HOST source = %+v, want the local patch of the parent", got)
-	}
-	if globalWrite.Warnings != nil {
-		t.Fatalf("the under-view must carry no advisories, got %v", globalWrite.Warnings)
-	}
-
-	same, err := LoadUnderView("", true, LayerLocal, "llm/qwen")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(same.Profiles, merged.Profiles) || !maps.Equal(same.ProfileLayer, merged.ProfileLayer) || !reflect.DeepEqual(same.Origins, merged.Origins) {
-		t.Fatal("a name no user layer declares must yield the merged view itself")
-	}
-}
-
-// TestLoadStandaloneUnderSkipsTheFileFold pins the --file target: the file's
-// copy of the name is left out and the content it pulled surfaces under it.
-func TestLoadStandaloneUnderSkipsTheFileFold(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	path := filepath.Join(t.TempDir(), "team.yaml")
-	body := remoteRecordsYAML("llm") + "profiles:\n  llm/ollama:\n    env:\n      MODEL: from-file\n"
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// A --file config reads the content pulled for it from its own store.
-	if err := WriteRemoteContent(store.FileRemotes(path), "llm", []byte("profiles:\n  ollama:\n    env:\n      MODEL: glm\n")); err != nil {
-		t.Fatal(err)
-	}
-
-	under, err := LoadStandaloneUnder(path, LayerFile, "llm/ollama")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := under.ProfileLayer["llm/ollama"]; got != "remote:llm" {
-		t.Fatalf("layer = %q, want remote:llm", got)
-	}
-	if got := under.Profiles["llm/ollama"].Env["MODEL"]; got != "glm" {
-		t.Fatalf("MODEL = %q, want the remote's", got)
-	}
 }
 
 // Content left behind for a record no layer declares can never load and no pull
@@ -2094,7 +1616,7 @@ func TestLoadMergedOrphanContent(t *testing.T) {
 	if got := prefixed(cfg, "stale"); len(got) != 0 {
 		t.Fatalf("profiles = %v, want none from orphaned content", got)
 	}
-	if _, ok := cfg.Remotes["stale"]; ok {
+	if _, ok := flat(cfg).Remotes["stale"]; ok {
 		t.Fatal("orphaned content must not register its own record")
 	}
 	if len(cfg.Warnings) != 1 {
@@ -2112,10 +1634,10 @@ func TestLoadMergedOrphanContent(t *testing.T) {
 func TestLoadMergedEmptyContentFile(t *testing.T) {
 	cfg := useRemoteFixture(t, remoteRecordsYAML("llm"), "", map[string]string{"llm": ""})(false)
 
-	if len(cfg.Profiles) != 0 {
+	if len(flat(cfg).Profiles) != 0 {
 		t.Fatalf("profiles = %v, want none from an empty content file", cfg.ProfileNames())
 	}
-	if _, ok := cfg.Remotes["llm"]; !ok {
+	if _, ok := flat(cfg).Remotes["llm"]; !ok {
 		t.Fatal("the record must stay declared when its content is empty")
 	}
 	if len(cfg.Warnings) != 0 {
@@ -2140,8 +1662,8 @@ func TestLoadMergedMultipleRemotes(t *testing.T) {
 	load := useRemoteFixture(t, global, local, content)
 
 	cfg := load(true)
-	if _, ok := cfg.Remotes["b"]; !ok {
-		t.Fatalf("merged remotes = %v, want the record the local layer declares", cfg.Remotes)
+	if _, ok := flat(cfg).Remotes["b"]; !ok {
+		t.Fatalf("merged remotes = %v, want the record the local layer declares", flat(cfg).Remotes)
 	}
 	if got, want := prefixed(cfg, "a"), []string{"a/app"}; !slices.Equal(got, want) {
 		t.Fatalf("a's profiles = %v, want %v", got, want)
@@ -2151,7 +1673,7 @@ func TestLoadMergedMultipleRemotes(t *testing.T) {
 	}
 	// A user profile is what composes across records: a remote file cannot name
 	// another record's projection, but the layer above both can.
-	r, err := cfg.ResolveProfile("combo")
+	r, err := viewOf(cfg).Resolve([]string{"combo"})
 	if err != nil {
 		t.Fatalf("ResolveProfile(combo) err = %v", err)
 	}
@@ -2196,7 +1718,7 @@ func TestLoadMergedRefusesOutOfNamespaceStoredContent(t *testing.T) {
       MODEL: qwen
 `
 	useRemoteFixture(t, remoteRecordsYAML("llm"), "", map[string]string{"llm": legacy})
-	_, err := LoadMerged("", false)
+	_, err := LoadStack("", false, "")
 	if err == nil {
 		t.Fatal("LoadMerged accepted stored content whose extends target reaches outside the file's own namespace")
 	}
@@ -2224,7 +1746,7 @@ func TestLoadMergedUnreadableContentFile(t *testing.T) {
 	}
 
 	cfg := load(false)
-	if len(cfg.Profiles) != 0 {
+	if len(flat(cfg).Profiles) != 0 {
 		t.Fatalf("profiles = %v, want none from content that cannot be read", cfg.ProfileNames())
 	}
 	if len(cfg.Warnings) != 1 {

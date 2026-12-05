@@ -852,20 +852,13 @@ func (w *pullWalk) checkTree(root string, noPrefix bool) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defined := make(map[string]bool)
 	for _, layer := range layers {
-		for name := range layer.Config.Profiles {
-			defined[name] = true
-		}
-	}
-	for _, layer := range layers {
-		record, _ := config.RemoteName(layer.Label)
-		for _, name := range layer.Config.ProfileNames() {
-			for _, target := range layer.Config.Profiles[name].Extends {
-				if defined[target] {
+		for _, name := range slices.Sorted(maps.Keys(layer.Doc.Profiles)) {
+			for _, target := range layer.Doc.Profiles[name].Extends {
+				if layers.Has(target) {
 					continue
 				}
-				return nil, danglingError(record, name, target, w.scopes[record])
+				return nil, danglingError(layer.Record, string(name), string(target), w.scopes[layer.Record])
 			}
 		}
 	}

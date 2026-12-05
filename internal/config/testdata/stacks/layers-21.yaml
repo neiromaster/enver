@@ -1,5 +1,0 @@
-# Layer-semantics case 21; the new resolver gives K = -.
-global: |
-  profiles: {base: {env: {K: b}}, dev: {extends: base}}
-local: |
-  profiles: {base: {unset: [K]}}

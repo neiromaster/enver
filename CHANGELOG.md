@@ -29,6 +29,9 @@
 - **Changed:** `enver seal` writes each profile as one copy that stands for
   all its copies under the rule above: the parents of every copy, and each
   key's first mention from the top layer down, a value or an `unset`.
+- **Fixed:** `enver import` into a profile that unsets an imported key no
+  longer writes a file that fails to load: the import lifts the profile's own
+  `unset` of that key and says so (`unset A lifted: …`), as `edit` does.
 - **Changed:** `enver edit` no longer saves a profile that both sets and
   unsets a key. Adding or redefining a variable lifts the profile's own
   `unset` of it, with a note; unsetting a variable the profile defines asks

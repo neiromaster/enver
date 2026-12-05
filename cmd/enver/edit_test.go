@@ -211,8 +211,8 @@ func TestMenuOptionsMasksInheritedRemoteCiphertext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Merge(remote, config.Config{}, "remote:llm", "global")
-	pr, err := cfg.ResolveProfile("llm/base")
+	cfg := config.StackView{Stack: resolve.Stack{{Kind: resolve.Remote, Record: "llm", Doc: remote.Model()}}}
+	pr, err := cfg.Resolve([]string{"llm/base"})
 	if err != nil {
 		t.Fatalf("resolve the remote profile: %v", err)
 	}
@@ -224,7 +224,7 @@ func TestMenuOptionsMasksInheritedRemoteCiphertext(t *testing.T) {
 		Extends: config.Extends{"llm/base"},
 		Env:     map[string]string{"OWN": "x"},
 	}, nil, false)
-	opts := s.menuOptions(listedInheritedForState(stageOf(cfg), s), nil)
+	opts := s.menuOptions(listedInheritedForState(stage{view: cfg, target: resolve.Global}, s), nil)
 
 	row := findOption(t, opts, "inherited:REMOTE_DATA")
 	if strings.Contains(row.Label, sealed) {
@@ -1176,8 +1176,11 @@ func TestEditOverrideResealsInheritedCiphertext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Merge(remote, config.Config{Profiles: map[string]config.Profile{"llm/local": prof}}, "remote:llm", "global")
-	pr, err := cfg.ResolveProfile("llm/local")
+	cfg := config.StackView{Stack: resolve.Stack{
+		{Kind: resolve.Remote, Record: "llm", Doc: remote.Model()},
+		{Kind: resolve.Global, Doc: config.Config{Profiles: map[string]config.Profile{"llm/local": prof}}.Model()},
+	}}
+	pr, err := cfg.Resolve([]string{"llm/local"})
 	if err != nil {
 		t.Fatalf("resolve the user profile: %v", err)
 	}
@@ -1190,7 +1193,7 @@ func TestEditOverrideResealsInheritedCiphertext(t *testing.T) {
 	if c, cerr := onDemand.own(prof); c != nil || cerr != nil {
 		t.Fatalf("fixture premise broken: the profile's own env holds no sealed value, got (%v, %v)", c, cerr)
 	}
-	inherited := listedInheritedForState(stageOf(cfg), s)
+	inherited := listedInheritedForState(stage{view: cfg, target: resolve.Global}, s)
 	var row ui.EnvEntry
 	for _, e := range inherited {
 		if e.Key == "REMOTE_DATA" {
@@ -1216,7 +1219,7 @@ func TestEditOverrideResealsInheritedCiphertext(t *testing.T) {
 	if crypter == nil {
 		t.Fatal("a typed value over an inherited sealed row must get a key to seal it")
 	}
-	if err := commitEdit(path, stageOf(cfg), s, false, crypter); err != nil {
+	if err := commitEdit(path, stage{view: cfg, target: resolve.Global}, s, false, crypter); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 

@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/resolve"
 )
 
 func TestResolveUnsetRemovesInheritedKey(t *testing.T) {
@@ -19,7 +20,7 @@ func TestResolveUnsetRemovesInheritedKey(t *testing.T) {
 		"anth": {Env: map[string]string{"API_KEY": "base", "MODEL": "m"}, Comments: map[string]string{"API_KEY": "hint"}},
 		"bare": {Extends: Extends{"anth"}, Unset: Unsets{"API_KEY"}},
 	}}
-	r, err := cfg.ResolveProfile("bare")
+	r, err := viewOf(cfg).Resolve([]string{"bare"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +41,7 @@ func TestResolveUnsetCarriesThroughChain(t *testing.T) {
 		"mid":  {Extends: Extends{"root"}, Unset: Unsets{"A"}},
 		"leaf": {Extends: Extends{"mid"}, Env: map[string]string{"C": "3"}},
 	}}
-	r, err := cfg.ResolveProfile("leaf")
+	r, err := viewOf(cfg).Resolve([]string{"leaf"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +57,7 @@ func TestResolveUnsetWinsOverOwnEnv(t *testing.T) {
 	cfg := Config{Profiles: map[string]Profile{
 		"p": {Env: map[string]string{"A": "1"}, Unset: Unsets{"A"}},
 	}}
-	r, err := cfg.ResolveProfile("p")
+	r, err := viewOf(cfg).Resolve([]string{"p"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +86,7 @@ func TestUnsetYAMLScalarAndSequence(t *testing.T) {
 func TestMergeCrossLayerDefineBeatsLayerUnset(t *testing.T) {
 	global := Config{Profiles: map[string]Profile{"dev": {Unset: Unsets{"TOKEN"}}}}
 	local := Config{Profiles: map[string]Profile{"dev": {Env: map[string]string{"TOKEN": "v"}}}}
-	r, err := Merge(global, local, LayerGlobal, LayerLocal).ResolveProfile("dev")
+	r, err := viewOf(stackOfConfigs(global, local)).Resolve([]string{"dev"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,8 +103,8 @@ func TestMergeConsumesInheritedUnsetsBeforeOverride(t *testing.T) {
 		"dev":  {Env: map[string]string{"TOKEN": "t"}},
 		"leaf": {Extends: Extends{"dev"}},
 	}}
-	cfg := Merge(global, local, LayerGlobal, LayerLocal)
-	r, err := cfg.ResolveProfile("dev")
+	cfg := stackOfConfigs(global, local)
+	r, err := viewOf(cfg).Resolve([]string{"dev"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +114,7 @@ func TestMergeConsumesInheritedUnsetsBeforeOverride(t *testing.T) {
 	if r.Env["MODEL"] != "m" || r.Env["TOKEN"] != "t" {
 		t.Fatalf("env = %v, want MODEL=m TOKEN=t", r.Env)
 	}
-	lp, err := cfg.ResolveProfile("leaf")
+	lp, err := viewOf(cfg).Resolve([]string{"leaf"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,20 +126,24 @@ func TestMergeConsumesInheritedUnsetsBeforeOverride(t *testing.T) {
 	}
 }
 
-// TestMergeUnsetListIsTheOverridingLayers replaces the old union contract:
-// inherited unsets were applied during the fold, so the merged profile's list
-// is the overriding layer's own.
-func TestMergeUnsetListIsTheOverridingLayers(t *testing.T) {
+// TestFlattenedUnsetsAreTheFirstMentions pins which unsets a profile's
+// copies carry together: each key's first mention from the top copy down, so
+// a lower copy's unset stands unless a higher copy mentions the key.
+func TestFlattenedUnsetsAreTheFirstMentions(t *testing.T) {
 	base := Config{Profiles: map[string]Profile{
 		"p": {Unset: Unsets{"A"}, Env: map[string]string{"K": "base"}},
 	}}
 	overNoUnset := Config{Profiles: map[string]Profile{"p": {Env: map[string]string{"K": "over"}}}}
-	if u := Merge(base, overNoUnset, LayerGlobal, LayerLocal).Profiles["p"].Unset; len(u) != 0 {
-		t.Fatalf("merged unset = %v, want none: the inherited list was consumed, not carried", u)
+	if u := flat(stackOfConfigs(base, overNoUnset)).Profiles["p"].Unset; !slices.Equal(u, []string{"A"}) {
+		t.Fatalf("unset = %v, want [A]: no higher copy mentions A", u)
+	}
+	overSetsA := Config{Profiles: map[string]Profile{"p": {Env: map[string]string{"A": "over"}}}}
+	if u := flat(stackOfConfigs(base, overSetsA)).Profiles["p"].Unset; len(u) != 0 {
+		t.Fatalf("unset = %v, want none: the higher copy's value of A decides", u)
 	}
 	baseNoUnset := Config{Profiles: map[string]Profile{"p": {Env: map[string]string{"K": "base"}}}}
 	over := Config{Profiles: map[string]Profile{"p": {Unset: Unsets{"B", "C"}}}}
-	if u := Merge(baseNoUnset, over, LayerGlobal, LayerLocal).Profiles["p"].Unset; !slices.Equal(u, []string{"B", "C"}) {
+	if u := flat(stackOfConfigs(baseNoUnset, over)).Profiles["p"].Unset; !slices.Equal(u, []string{"B", "C"}) {
 		t.Fatalf("merged unset = %v, want [B C]", u)
 	}
 }
@@ -153,7 +158,7 @@ func TestMergeCarriedChainFenceBeatsAncestorDefine(t *testing.T) {
 		"bare": {Extends: Extends{"anth"}, Unset: Unsets{"ANTHROPIC_API_KEY"}},
 	}}
 	local := Config{Profiles: map[string]Profile{"bare": {Env: map[string]string{"MODEL": "lm"}}}}
-	r, err := Merge(global, local, LayerGlobal, LayerLocal).ResolveProfile("bare")
+	r, err := viewOf(stackOfConfigs(global, local)).Resolve([]string{"bare"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,60 +170,26 @@ func TestMergeCarriedChainFenceBeatsAncestorDefine(t *testing.T) {
 	}
 }
 
-// TestMergeLocalRefillThroughAncestorBeatsGlobalChainFence pins the era gate:
-// a carried fence strips what the earlier layer supplied, but a value the
-// later layer explicitly puts into the ancestor is a closer mention and wins.
-func TestMergeLocalRefillThroughAncestorBeatsGlobalChainFence(t *testing.T) {
+// TestLocalRefillThroughAncestorStaysHidden pins the unset rule across
+// layers: the global copy's unset is the first mention of the key among the
+// profile's copies, so it hides the key even when the local file puts a value
+// into the ancestor. Only a mention in a higher copy of the profile itself
+// would bring the key back.
+func TestLocalRefillThroughAncestorStaysHidden(t *testing.T) {
 	global := Config{Profiles: map[string]Profile{
 		"anth": {Env: map[string]string{"API_KEY": "g"}},
 		"bare": {Extends: Extends{"anth"}, Unset: Unsets{"API_KEY"}},
 	}}
 	local := Config{Profiles: map[string]Profile{"anth": {Env: map[string]string{"API_KEY": "l"}}}}
-	r, err := Merge(global, local, LayerGlobal, LayerLocal).ResolveProfile("bare")
+	r, err := viewOf(stackOfConfigs(global, local)).Resolve([]string{"bare"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Env["API_KEY"] != "l" {
-		t.Fatalf("API_KEY = %q (%v), want l — a later-era mention outranks an earlier-era fence", r.Env["API_KEY"], r.Env)
+	if v, ok := r.Env["API_KEY"]; ok {
+		t.Fatalf("API_KEY = %q (%v), want it hidden by the global copy's unset", v, r.Env)
 	}
-	if s := r.Sources["API_KEY"]; s.Layer != LayerLocal {
-		t.Fatalf("API_KEY source = %+v, want layer local", s)
-	}
-}
-
-// TestMergeSelfFenceStaysStrippedAcrossLayers pins the self-fence fate: a
-// fence that consumed its own entry must still ride against extends
-// ancestors, or the presence of an unrelated local file alone would flip a
-// stripped key back on; a same-name local refill still wins at its turn.
-func TestMergeSelfFenceStaysStrippedAcrossLayers(t *testing.T) {
-	selfFenceGlobal := func() Config {
-		return Config{Profiles: map[string]Profile{
-			"anth": {Env: map[string]string{"K": "g"}},
-			"bare": {Extends: Extends{"anth"}, Env: map[string]string{"K": "s"}, Unset: Unsets{"K"}},
-		}}
-	}
-	base, err := selfFenceGlobal().ResolveProfile("bare")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := base.Env["K"]; ok {
-		t.Fatalf("unmerged global leaked K: %v", base.Env)
-	}
-	unrelated := Config{Profiles: map[string]Profile{"foo": {Env: map[string]string{"X": "1"}}}}
-	merged, err := Merge(selfFenceGlobal(), unrelated, LayerGlobal, LayerLocal).ResolveProfile("bare")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := merged.Env["K"]; ok {
-		t.Fatalf("K = %q (%v): an unrelated local file must not undo the global fence", merged.Env["K"], merged.Env)
-	}
-	refill := Config{Profiles: map[string]Profile{"bare": {Env: map[string]string{"K": "l"}}}}
-	won, err := Merge(selfFenceGlobal(), refill, LayerGlobal, LayerLocal).ResolveProfile("bare")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if won.Env["K"] != "l" {
-		t.Fatalf("K = %q (%v), want l — the refill layer's turn comes last", won.Env["K"], won.Env)
+	if s := r.Unsets["API_KEY"]; s != (Source{Profile: "bare", Layer: LayerGlobal}) {
+		t.Fatalf("API_KEY unset source = %+v, want {bare global}", s)
 	}
 }
 
@@ -231,7 +202,7 @@ func TestResolveSiblingParentUnsetStaysInItsOwnBranch(t *testing.T) {
 		"a": {Env: map[string]string{"K": "v"}},
 		"b": {Extends: Extends{"a"}, Unset: Unsets{"K"}},
 	}}
-	solo, err := cfg.ResolveProfile("b")
+	solo, err := viewOf(cfg).Resolve([]string{"b"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +214,7 @@ func TestResolveSiblingParentUnsetStaysInItsOwnBranch(t *testing.T) {
 		for name, p := range cfg.Profiles {
 			child.Profiles[name] = p
 		}
-		r, err := child.ResolveProfile("c")
+		r, err := viewOf(child).Resolve([]string{"c"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -259,7 +230,7 @@ func TestResolveSourcesProvenance(t *testing.T) {
 		"proxy": {Env: map[string]string{"BASE": "p-url"}},
 		"dev":   {Extends: Extends{"anth", "proxy"}, Env: map[string]string{"API_KEY": "sk-dev"}},
 	}}
-	r, err := cfg.ResolveProfile("dev")
+	r, err := viewOf(cfg).Resolve([]string{"dev"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,8 +253,8 @@ func TestResolveSourcesMergedLayers(t *testing.T) {
 		"anth": {Env: map[string]string{"BASE": "l-url"}},
 		"dev":  {Extends: Extends{"anth"}, Env: map[string]string{"API_KEY": "sk-dev"}},
 	}}
-	cfg := Merge(global, local, LayerGlobal, LayerLocal)
-	r, err := cfg.ResolveProfile("dev")
+	cfg := stackOfConfigs(global, local)
+	r, err := viewOf(cfg).Resolve([]string{"dev"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +316,7 @@ func TestResolveChildRedefinitionOverridesInheritedUnset(t *testing.T) {
 		"mid":  {Extends: Extends{"base"}, Unset: Unsets{"A"}},
 		"leaf": {Extends: Extends{"mid"}, Env: map[string]string{"A": "child", "B": "2"}, Comments: map[string]string{"A": "hint"}},
 	}}
-	r, err := cfg.ResolveProfile("leaf")
+	r, err := viewOf(cfg).Resolve([]string{"leaf"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +391,7 @@ func TestUnsetCoversBothSpellings(t *testing.T) {
 		Env:   map[string]string{"PATH": "/bin", "Path": "/win"},
 		Unset: Unsets{"Path"},
 	}}}
-	r, err := cfg.ResolveProfile("p")
+	r, err := viewOf(cfg).Resolve([]string{"p"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,7 +430,7 @@ func TestResolveUnsetsReportOwnUnset(t *testing.T) {
 		"anth": {Env: map[string]string{"API_KEY": "base", "MODEL": "m"}},
 		"bare": {Extends: Extends{"anth"}, Unset: Unsets{"API_KEY"}},
 	}}
-	r, err := cfg.ResolveProfile("bare")
+	r, err := viewOf(cfg).Resolve([]string{"bare"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +444,7 @@ func TestResolveUnsetsReportOwnUnset(t *testing.T) {
 
 func TestResolveUnsetsDeclaredRidesWithoutVictim(t *testing.T) {
 	cfg := Config{Profiles: map[string]Profile{"p": {Unset: Unsets{"GHOST"}}}}
-	r, err := cfg.ResolveProfile("p")
+	r, err := viewOf(cfg).Resolve([]string{"p"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +459,7 @@ func TestResolveUnsetsCloserRedefinitionClears(t *testing.T) {
 		"mid":  {Extends: Extends{"base"}, Unset: Unsets{"A"}},
 		"leaf": {Extends: Extends{"mid"}, Env: map[string]string{"A": "child"}},
 	}}
-	r, err := cfg.ResolveProfile("leaf")
+	r, err := viewOf(cfg).Resolve([]string{"leaf"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,7 +473,7 @@ func TestResolveUnsetsSiblingDefineLeavesNoTombstone(t *testing.T) {
 		"a": {Env: map[string]string{"K": "v"}},
 		"b": {Extends: Extends{"a"}, Unset: Unsets{"K"}},
 	}}
-	solo, err := cfg.ResolveProfile("b")
+	solo, err := viewOf(cfg).Resolve([]string{"b"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,7 +485,7 @@ func TestResolveUnsetsSiblingDefineLeavesNoTombstone(t *testing.T) {
 		for name, p := range cfg.Profiles {
 			child.Profiles[name] = p
 		}
-		r, err := child.ResolveProfile("c")
+		r, err := viewOf(child).Resolve([]string{"c"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -530,7 +501,7 @@ func TestResolveUnsetsAncestorAttribution(t *testing.T) {
 		"mid":  {Extends: Extends{"root"}, Unset: Unsets{"A"}},
 		"leaf": {Extends: Extends{"mid"}},
 	}}
-	r, err := cfg.ResolveProfile("leaf")
+	r, err := viewOf(cfg).Resolve([]string{"leaf"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -539,35 +510,37 @@ func TestResolveUnsetsAncestorAttribution(t *testing.T) {
 	}
 }
 
-func TestResolveUnsetsCarriedFenceReportsAndSilences(t *testing.T) {
+func TestResolveUnsetsLowerCopyReports(t *testing.T) {
 	global := Config{Profiles: map[string]Profile{
 		"anth": {Env: map[string]string{"ANTHROPIC_API_KEY": "k", "MODEL": "m"}},
 		"bare": {Extends: Extends{"anth"}, Unset: Unsets{"ANTHROPIC_API_KEY"}},
 	}}
-	stripped, err := Merge(global, Config{Profiles: map[string]Profile{
+	stripped, err := stackOfConfigs(global, Config{Profiles: map[string]Profile{
 		"bare": {Env: map[string]string{"MODEL": "lm"}},
-	}}, LayerGlobal, LayerLocal).ResolveProfile("bare")
+	}}).Resolve([]string{"bare"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s := stripped.Unsets["ANTHROPIC_API_KEY"]; s != (Source{Profile: "bare", Layer: LayerGlobal}) {
 		t.Fatalf("carried strip source = %+v, want {bare global}", s)
 	}
-	silenced, err := Merge(global, Config{Profiles: map[string]Profile{
+	// A local value put into the ancestor does not outrank the global copy's
+	// unset: the unset is the first mention among bare's copies.
+	refilled, err := stackOfConfigs(global, Config{Profiles: map[string]Profile{
 		"anth": {Env: map[string]string{"ANTHROPIC_API_KEY": "l"}},
-	}}, LayerGlobal, LayerLocal).ResolveProfile("bare")
+	}}).Resolve([]string{"bare"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if envname.Has(silenced.Unsets, "ANTHROPIC_API_KEY") {
-		t.Fatalf("later-era refill reported unset: %v", silenced.Unsets)
+	if s := refilled.Unsets["ANTHROPIC_API_KEY"]; s != (Source{Profile: "bare", Layer: LayerGlobal}) || envname.Has(refilled.Env, "ANTHROPIC_API_KEY") {
+		t.Fatalf("refill through the ancestor: unsets %v env %v, want the key hidden by {bare global}", refilled.Unsets, refilled.Env)
 	}
 }
 
 func TestResolveUnsetsLayerAttribution(t *testing.T) {
 	global := Config{Profiles: map[string]Profile{"dev": {Unset: Unsets{"A"}}}}
 	local := Config{Profiles: map[string]Profile{"dev": {Unset: Unsets{"B"}}}}
-	r, err := Merge(global, local, LayerGlobal, LayerLocal).ResolveProfile("dev")
+	r, err := viewOf(stackOfConfigs(global, local)).Resolve([]string{"dev"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -579,11 +552,10 @@ func TestResolveUnsetsLayerAttribution(t *testing.T) {
 	}
 }
 
-// TestMergeChainedCarriedFenceAttribution pins fence layer stamping across
-// chained merges: a fence the middle layer declared moves to Carried with
-// that layer recorded, so resolution attributes the tombstone to local —
-// not to the single-merge global default.
-func TestMergeChainedCarriedFenceAttribution(t *testing.T) {
+// TestChainedUnsetAttribution pins tombstone attribution over three copies:
+// the topmost copy that mentions the key decides, so the middle copy's unset
+// is named, not the global copy's.
+func TestChainedUnsetAttribution(t *testing.T) {
 	global := Config{Profiles: map[string]Profile{
 		"anth": {Env: map[string]string{"KEY": "g", "MODEL": "m"}},
 		"bare": {Extends: Extends{"anth"}, Unset: Unsets{"KEY"}},
@@ -594,15 +566,19 @@ func TestMergeChainedCarriedFenceAttribution(t *testing.T) {
 	tail := Config{Profiles: map[string]Profile{
 		"bare": {Env: map[string]string{"OTHER": "l2"}},
 	}}
-	r, err := Merge(Merge(global, mid, LayerGlobal, LayerLocal), tail, LayerGlobal, LayerLocal).ResolveProfile("bare")
+	r, err := StackView{Stack: resolve.Stack{
+		{Kind: resolve.Global, Doc: global.Model()},
+		{Kind: resolve.Local, Doc: mid.Model()},
+		{Kind: resolve.Local, Doc: tail.Model()},
+	}}.Resolve([]string{"bare"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := r.Env["KEY"]; ok {
-		t.Fatalf("fenced key survived the chained merge: %v", r.Env)
+		t.Fatalf("hidden key survived the chained copies: %v", r.Env)
 	}
 	if s := r.Unsets["KEY"]; s != (Source{Profile: "bare", Layer: LayerLocal}) {
-		t.Fatalf("KEY unset source = %+v, want {bare local} — the middle layer declared the fence", s)
+		t.Fatalf("KEY unset source = %+v, want {bare local} — the middle copy declared the unset", s)
 	}
 }
 
@@ -621,7 +597,7 @@ func TestResolveSiblingOrdersKeepNoTombstoneWithLiveKey(t *testing.T) {
 		for name, p := range base.Profiles {
 			cfg.Profiles[name] = p
 		}
-		r, err := cfg.ResolveProfile("c")
+		r, err := viewOf(cfg).Resolve([]string{"c"})
 		if err != nil {
 			t.Fatal(err)
 		}

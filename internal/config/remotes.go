@@ -31,27 +31,6 @@ type RemoteRecord struct {
 	NoPrefix bool `yaml:"no_prefix,omitempty"`
 }
 
-// RemoteRecordVisible reports whether the write target declares the record the
-// merged view resolves a remote-projected name through. The comparison is on the
-// top-level segment of the record path: that segment is the declaration a user
-// file carries, while a nested path names a record inside the pulled content. A
-// name no remote provides raises no question here and reports true. The whole
-// record is compared, so a target pointing the same name at another source or ref
-// does not count as declaring it.
-func RemoteRecordVisible(merged, target Config, name string) bool {
-	record, ok := RemoteName(merged.ProfileLayer[name])
-	if !ok {
-		return true
-	}
-	top, _, _ := strings.Cut(record, "/")
-	effective, ok := merged.Remotes[top]
-	if !ok {
-		return false
-	}
-	declared, ok := target.Remotes[top]
-	return ok && declared == effective
-}
-
 // recordNameRe matches a single-level record name: the name becomes a profile
 // prefix and a file name under the remotes directory, so a slash would escape
 // the prefix namespace the pull writes into.
@@ -74,22 +53,6 @@ func ValidRecordPath(path string) bool {
 		}
 	}
 	return true
-}
-
-// mergeRemotes folds the override's records over the base's by name. The name
-// is the key, not the URL: an overriding record replaces the inherited one
-// whole — URL and ref both — while a record no higher layer redeclares
-// survives. The copy keeps Merge pure, so the result shares no state with
-// either input.
-func mergeRemotes(base, override map[string]RemoteRecord) map[string]RemoteRecord {
-	out := maps.Clone(base)
-	for name, rec := range override {
-		if out == nil {
-			out = map[string]RemoteRecord{}
-		}
-		out[name] = rec
-	}
-	return out
 }
 
 // RemoteState is the fetch provenance recorded for a remote's stored content:
@@ -214,7 +177,7 @@ func removeRemoteFile(name, path, kind string) error {
 }
 
 // RemoteLayer is the provenance label the content of remote name carries. It
-// appears in Config.ProfileLayer and in the sources a resolved value reports, so
+// appears in the sources a resolved value reports, so
 // callers that need to tell one remote's profiles from another read it here
 // rather than spelling the prefix themselves.
 func RemoteLayer(name string) string {
@@ -227,163 +190,6 @@ func RemoteLayer(name string) string {
 // hand-built tree from turning resolution unbounded. The pull side guards the
 // same cap when it walks a tree.
 const MaxRemoteDepth = 16
-
-// ComposeTree loads the stored subtree of one top-level record: the record's
-// own content first, then every child its content's remotes: section declares,
-// each recursively, so the layers fold parent-first with siblings in sorted
-// record order. contentOf supplies a record's stored bytes and reports absence,
-// which keeps composition independent of where the content lives. See
-// composeTree for the full composition contract.
-func ComposeTree(root string, rootNoPrefix bool, contentOf func(path string) ([]byte, bool)) ([]Layer, []string, error) {
-	return composeTree(root, recordPrefix(root, rootNoPrefix), contentOf, map[string]string{}, nil)
-}
-
-// composeTree is ComposeTree with the fold state threaded through the
-// recursion: prefix is the namespace this record's profiles land under, owner
-// maps each loaded profile name to the record that currently owns it, and chain
-// is the record path from the subtree root, for the depth cap and the re-pull
-// hint. A record with no content contributes nothing — silently for the root,
-// whose absence the divergence check already reports, and as an advisory for a
-// declared child, whose parent promised content that is not there. Content that
-// is present but unparseable or invalid is an error, exactly as it would be for
-// a user layer: resolving without the user's declared remote would hide the
-// breakage. A duplicate profile name warns, naming the record that wins it.
-func composeTree(path, prefix string, contentOf func(path string) ([]byte, bool), owner map[string]string, chain []string) ([]Layer, []string, error) {
-	chain = append(slices.Clone(chain), path)
-	if len(chain) > MaxRemoteDepth {
-		return nil, nil, fmt.Errorf("remote %q: nested remotes stack deeper than the %d record cap: %s", path, MaxRemoteDepth, strings.Join(chain, " -> "))
-	}
-	data, ok := contentOf(path)
-	if !ok {
-		if len(chain) == 1 {
-			return nil, nil, nil
-		}
-		return nil, []string{fmt.Sprintf("remote %q: declared by remote %q but no stored content could be loaded, so its profiles are not loaded; run `%s` to fetch the subtree", path, chain[len(chain)-2], PullCommand(chain[0]))}, nil
-	}
-	// The wrap names the record, so the parse step labels the content by its role
-	// rather than spelling the record path a second time back-to-back.
-	content, err := parseConfig("stored content", data)
-	if err != nil {
-		return nil, nil, fmt.Errorf("remote %q: %w", path, err)
-	}
-	projected, err := Project(content, prefix, prefix == "")
-	if err != nil {
-		return nil, nil, fmt.Errorf("remote %q: %w", path, err)
-	}
-	restampLayer(path, projected)
-	warnings := duplicateNameWarnings(path, projected, owner)
-	layers := []Layer{{Label: RemoteLayer(path), Config: projected}}
-	for _, name := range slices.Sorted(maps.Keys(content.Remotes)) {
-		childPrefix := prefix
-		if !content.Remotes[name].NoPrefix {
-			childPrefix = name
-			if prefix != "" {
-				childPrefix = prefix + "/" + name
-			}
-		}
-		sub, subWarnings, err := composeTree(path+"/"+name, childPrefix, contentOf, owner, chain)
-		if err != nil {
-			return nil, nil, err
-		}
-		layers = append(layers, sub...)
-		warnings = append(warnings, subWarnings...)
-	}
-	return layers, warnings, nil
-}
-
-// recordPrefix is the namespace a record's own profiles land under: its path,
-// or nothing under a no-prefix record.
-func recordPrefix(path string, noPrefix bool) string {
-	if noPrefix {
-		return ""
-	}
-	return path
-}
-
-// restampLayer relabels a projection after its record path. Project labels by
-// the name it was handed, and a composed prefix can be shorter than the record
-// — a no-prefix child under its parent, a no-prefix root — while provenance
-// must still name the record the content actually came from.
-func restampLayer(path string, projected Config) {
-	for pname := range projected.ProfileLayer {
-		projected.ProfileLayer[pname] = RemoteLayer(path)
-	}
-	for _, targets := range projected.ExtendsOrigins {
-		for target := range targets {
-			targets[target] = RemoteLayer(path)
-		}
-	}
-}
-
-// duplicateNameWarnings reports the profile names a record lands on top of in
-// the fold, recording each name's owner as the fold passes. The fold runs
-// parent-first then in sorted record order, so the later record wins; saying so
-// is the only way a user learns that the earlier record's version of that
-// profile is now unreachable.
-func duplicateNameWarnings(path string, projected Config, owner map[string]string) []string {
-	var out []string
-	for _, pname := range projected.ProfileNames() {
-		if prev, taken := owner[pname]; taken {
-			out = append(out, fmt.Sprintf("remote %q: its profile %q collides with the same profile name already loaded from remote %q; the fold runs parent-first then in sorted record order, so %q wins", path, pname, prev, path))
-		}
-		owner[pname] = path
-	}
-	return out
-}
-
-// RemoteLayers returns the stored content of every record that has some,
-// composed: each top-level record contributes its whole subtree via ComposeTree,
-// records in sorted order, so a later record wins a profile an earlier one also
-// declares. Every layer is labelled remote:<record path>, so every entry carries
-// the record that supplied it, and a record with no content contributes no
-// layer. The warnings cover content that is on disk but unreadable, which
-// resolution had to skip, children declared but never pulled, and duplicate
-// profile names, where the fold makes one record's version of a profile
-// unreachable.
-func RemoteLayers(rs store.Remotes, records map[string]RemoteRecord) ([]Layer, []string, error) {
-	var layers []Layer
-	var warnings []string
-	owner := map[string]string{}
-	read := func(path string) ([]byte, bool) {
-		data, err := os.ReadFile(rs.ContentPath(path))
-		if err != nil {
-			if _, statErr := os.Stat(rs.ContentPath(path)); statErr != nil {
-				return nil, false
-			}
-			warnings = append(warnings, fmt.Sprintf("remote %q: stored content cannot be read (%v), so none of its profiles are loaded; fix its permissions or run `%s` to re-fetch it", path, err, PullCommand(path)))
-			return nil, false
-		}
-		return data, true
-	}
-	for _, name := range slices.Sorted(maps.Keys(records)) {
-		sub, subWarnings, err := composeTree(name, recordPrefix(name, records[name].NoPrefix), read, owner, nil)
-		if err != nil {
-			return nil, nil, err
-		}
-		layers = append(layers, sub...)
-		warnings = append(warnings, subWarnings...)
-	}
-	return layers, warnings, nil
-}
-
-// remoteBase folds the stored content of every record that has some into the
-// bottom layer of the merged view, in RemoteLayers order. The returned label
-// names the topmost remote folded, the base label the next fold needs; it is
-// empty when no remote contributed, leaving that label for the caller to pick.
-func remoteBase(rs store.Remotes, records map[string]RemoteRecord) (Config, string, []string, error) {
-	layers, warnings, err := RemoteLayers(rs, records)
-	if err != nil {
-		return Config{}, "", nil, err
-	}
-	if len(layers) == 0 {
-		return Config{}, "", warnings, nil
-	}
-	base := layers[0].Config
-	for i := 1; i < len(layers); i++ {
-		base = Merge(base, layers[i].Config, layers[i-1].Label, layers[i].Label)
-	}
-	return base, layers[len(layers)-1].Label, warnings, nil
-}
 
 // walkRecords visits every record path the declarations reach: every declared
 // top-level record plus every child each reachable record's stored content
@@ -519,10 +325,8 @@ func InNamespace(target string, defined map[string]bool, children map[string]Rem
 // are structure the config and dotenv formats support, while a name carrying one
 // is a rendering hazard and never a legitimate name. Secret marks ride through
 // unchanged: a mark is not a secret, and a patch written over a marked remote
-// value must stay masked and remain an encrypt candidate. Every projected
-// profile is stamped with the remote:<name> layer. Only what the file declares is
-// projected — merge artifacts (Origins, UnsetOrigins, Carried) are not carried —
-// and the input is left untouched.
+// value must stay masked and remain an encrypt candidate. Only what the file
+// declares is projected, and the input is left untouched.
 func Project(c Config, name string, noPrefix bool) (Config, error) {
 	prefix := ""
 	if !noPrefix {
@@ -532,10 +336,7 @@ func Project(c Config, name string, noPrefix bool) (Config, error) {
 	for pname := range c.Profiles {
 		defined[stripControls(pname)] = true
 	}
-	out := Config{
-		Profiles:     make(map[string]Profile, len(c.Profiles)),
-		ProfileLayer: make(map[string]string, len(c.Profiles)),
-	}
+	out := Config{Profiles: make(map[string]Profile, len(c.Profiles))}
 	// Sorted so two upstream names that strip to one projected name resolve
 	// deterministically, the later spelling winning as a later entry does.
 	for _, pname := range slices.Sorted(maps.Keys(c.Profiles)) {
@@ -551,13 +352,6 @@ func Project(c Config, name string, noPrefix bool) (Config, error) {
 			Env:      projectEnv(p.Env),
 			Comments: projectComments(p.Comments),
 			Marked:   projectMarks(p.Marked),
-		}
-		out.ProfileLayer[projected] = RemoteLayer(name)
-		// The remote authored every reference its file declares, and a user
-		// patch that later takes over the profile name does not inherit that
-		// authorship for references it did not write itself.
-		for _, target := range out.Profiles[projected].Extends {
-			out.extendsOrigin(projected, target, RemoteLayer(name))
 		}
 	}
 	return out, nil

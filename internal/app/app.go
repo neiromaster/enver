@@ -91,29 +91,6 @@ const noKeyReason = "no key — run enver keygen"
 // ciphertext the configured key cannot read.
 const wrongKeyReason = "wrong key (remote)"
 
-// Load resolves the global config plus any local .enver.yaml layers, and reports
-// the advisories the merged view raises.
-func Load(opts Options) (config.Config, error) {
-	return loadMerged(opts, true)
-}
-
-// loadMerged is the one merged load, so a path that reads the config either
-// reports the advisories or deliberately stays silent — there is no third
-// behavior to keep in sync.
-func loadMerged(opts Options, report bool) (config.Config, error) {
-	var cfg config.Config
-	var err error
-	if opts.FilePath != "" {
-		cfg, err = config.LoadStandalone(opts.FilePath)
-	} else {
-		cfg, err = config.LoadMerged(opts.ConfigPath, !opts.NoLocal)
-	}
-	if report && opts.Warn != nil {
-		opts.Warn(cfg.Warnings)
-	}
-	return cfg, err
-}
-
 // NoProfilesError is the first-run refusal for a config that declares neither
 // profiles nor remotes: nothing can resolve and nothing has been fetched, so
 // the remedy names both ways to create the first profile. A config with
@@ -123,7 +100,7 @@ func NoProfilesError() error {
 	return fmt.Errorf("no profiles defined yet; create one with `%s` or `%s`", config.HintCommand("add"), config.HintCommand("import", "<file>", "<profile>"))
 }
 
-// ResolveProfiles is the read-side trio: load the merged config, apply the
+// ResolveProfiles is the read-side trio: load the layer stack, apply the
 // default to an empty profile list, resolve the composition. Every consuming
 // command shares this sequence. The returned label is the post-default list
 // joined with "+" ("a+b"; a lone profile stays a bare name), which JSON

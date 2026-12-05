@@ -493,28 +493,36 @@ func TestImportReplaceDeclinedUnsetConfirmPreservesFence(t *testing.T) {
 	}
 }
 
-// TestImportMergeReportsFencedKeys resolves against the real file the import
-// just wrote, so the fence comes from the profile's own unset list — the same
-// resolution show and export apply.
-func TestImportMergeReportsFencedKeys(t *testing.T) {
+// TestImportMergeLiftsTheOwnUnset resolves against the real file the import
+// just wrote. One copy may not both set and unset a key, so the import lifts
+// the profile's own unset of an imported key and says so; the file still
+// loads and the key reaches the resolved env.
+func TestImportMergeLiftsTheOwnUnset(t *testing.T) {
 	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
 	_ = config.UpsertProfile(cfgPath, "p", config.Profile{Unset: []string{"A"}}, false, false)
 	resolve := func(name string) (config.Resolved, error) {
-		cfg, err := config.LoadFile(cfgPath)
+		view, err := config.LoadStack("", false, cfgPath)
 		if err != nil {
 			return config.Resolved{}, err
 		}
-		return cfg.ResolveProfile(name)
+		return view.Resolve([]string{name})
 	}
 	summary, err := app.ImportEnv(bytes.NewReader([]byte("A=1\nB=2\n")), cfgPath, "p", "", app.ImportOptions{Resolve: resolve})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(summary, "! A = 1") || !strings.Contains(summary, "fenced") {
-		t.Errorf("a fenced key must be reported as dead on arrival, got:\n%s", summary)
+	if !strings.Contains(summary, "+ A = 1") || !strings.Contains(summary, "unset A lifted") || strings.Contains(summary, "fenced") {
+		t.Errorf("the lifted key must report as added with the lift noted, got:\n%s", summary)
 	}
 	if !strings.Contains(summary, "+ B = 2") {
-		t.Errorf("an unfenced key still reports as added, got:\n%s", summary)
+		t.Errorf("an untouched key still reports as added, got:\n%s", summary)
+	}
+	r, err := resolve("p")
+	if err != nil {
+		t.Fatalf("the written file must load: %v", err)
+	}
+	if r.Env["A"] != "1" {
+		t.Fatalf("A = %q, want the imported value", r.Env["A"])
 	}
 }
 

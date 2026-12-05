@@ -45,7 +45,7 @@ func TestRemoteStatuses(t *testing.T) {
 	}
 	cfg, err := config.LoadStack("", true, "")
 	if err != nil {
-		t.Fatalf("LoadMerged: %v", err)
+		t.Fatalf("LoadStack: %v", err)
 	}
 
 	rows := RemoteStatuses(cfg)
@@ -128,7 +128,7 @@ func TestRemoteStatusesReadOnly(t *testing.T) {
 
 	cfg, err := config.LoadStack("", true, "")
 	if err != nil {
-		t.Fatalf("LoadMerged: %v", err)
+		t.Fatalf("LoadStack: %v", err)
 	}
 	if rows := RemoteStatuses(cfg); len(rows) != 1 || !rows[0].Pulled {
 		t.Fatalf("rows = %+v, want the declared record with its pull state", rows)
@@ -169,7 +169,7 @@ func TestRemoteStatusesTree(t *testing.T) {
 	}
 	cfg, err := config.LoadStack("", true, "")
 	if err != nil {
-		t.Fatalf("LoadMerged: %v", err)
+		t.Fatalf("LoadStack: %v", err)
 	}
 
 	rows := RemoteStatuses(cfg)
@@ -205,7 +205,7 @@ func TestRemoteStatusesTree(t *testing.T) {
 		}
 		cfg, err := config.LoadStack("", true, "")
 		if err != nil {
-			t.Fatalf("LoadMerged: %v", err)
+			t.Fatalf("LoadStack: %v", err)
 		}
 		var names []string
 		for _, row := range RemoteStatuses(cfg) {

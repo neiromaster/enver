@@ -320,7 +320,6 @@ func TestValidateRemoteDanglingErrors(t *testing.T) {
 			Profiles: map[string]Profile{
 				"llm/qwen": {Extends: Extends{"base"}, Env: map[string]string{"MODEL": "qwen"}},
 			},
-			ProfileLayer: map[string]string{"llm/qwen": RemoteLayer("llm")},
 		}
 		issues := Validate(cfg)
 		if len(issues) != 1 {
@@ -343,8 +342,7 @@ func TestValidateRemoteDanglingErrors(t *testing.T) {
 			Profiles: map[string]Profile{
 				"llm/qwen": {Extends: Extends{"other/base"}},
 			},
-			ProfileLayer: map[string]string{"llm/qwen": RemoteLayer("llm")},
-			Remotes:      map[string]RemoteRecord{"other": {URL: "https://example.com/other.yaml"}},
+			Remotes: map[string]RemoteRecord{"other": {URL: "https://example.com/other.yaml"}},
 		}
 		issues := Validate(cfg)
 		if len(issues) != 1 {
@@ -370,8 +368,7 @@ func TestValidateRemoteDanglingErrors(t *testing.T) {
 			Profiles: map[string]Profile{
 				"llm/qwen": {Extends: Extends{"other/base"}},
 			},
-			ProfileLayer: map[string]string{"llm/qwen": RemoteLayer("llm")},
-			Remotes:      map[string]RemoteRecord{"other": {URL: "https://example.com/other.yaml"}},
+			Remotes: map[string]RemoteRecord{"other": {URL: "https://example.com/other.yaml"}},
 		}
 		issues := Validate(cfg)
 		if len(issues) != 1 {
@@ -471,7 +468,7 @@ func TestProfileNotFoundPullHint(t *testing.T) {
 		Profiles: map[string]Profile{"dev": {Env: map[string]string{"K": "v"}}},
 		Remotes:  map[string]RemoteRecord{"other": {URL: "https://example.com/other.yaml"}},
 	}
-	_, err := cfg.ResolveProfile("other/base")
+	_, err := viewOf(cfg).Resolve([]string{"other/base"})
 	if err == nil {
 		t.Fatal("resolving a profile no layer defines must fail")
 	}
@@ -482,11 +479,11 @@ func TestProfileNotFoundPullHint(t *testing.T) {
 	if err := WriteRemoteContent(rs, "other", []byte("profiles:\n  base:\n    env:\n      K: v\n")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cfg.ResolveProfile("other/base"); err == nil || strings.Contains(err.Error(), "enver pull") {
+	if _, err := viewOf(cfg).Resolve([]string{"other/base"}); err == nil || strings.Contains(err.Error(), "enver pull") {
 		t.Fatalf("err = %v, want no pull hint once the record has content", err)
 	}
 
-	if _, err := cfg.ResolveProfile("nosuch/base"); err == nil || strings.Contains(err.Error(), "enver pull") {
+	if _, err := viewOf(cfg).Resolve([]string{"nosuch/base"}); err == nil || strings.Contains(err.Error(), "enver pull") {
 		t.Fatalf("err = %v, want no pull hint for an undeclared prefix", err)
 	}
 }

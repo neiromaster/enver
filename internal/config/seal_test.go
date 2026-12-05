@@ -262,10 +262,11 @@ func TestSealResolvesIdentically(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			before, after, sealed := sealRoundTrip(t, c.source, map[string]string{"llm": c.llm, "llm/extra": sealExtra})
 			assertSealEquivalent(t, before, after)
-			source, err := LoadStandalone(before.Stack[len(before.Stack)-1].Path)
+			sourceView, err := LoadStack("", false, before.Stack[len(before.Stack)-1].Path)
 			if err != nil {
 				t.Fatal(err)
 			}
+			source := flat(sourceView)
 			if got, want := issueKeys(ValidateOwn(sealed)), issueKeys(ValidateOwn(source)); !slices.Equal(got, want) {
 				t.Fatalf("sealed findings %v differ from the source's %v", got, want)
 			}
