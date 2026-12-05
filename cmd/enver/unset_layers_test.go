@@ -24,24 +24,24 @@ func writeDoc(t *testing.T, path, doc string) {
 // runCommand drives the real cobra dispatch: persistent flags parsed,
 // PersistentPreRunE applies --chdir, stdout captured. State touched along
 // the way is restored through t.Cleanup.
-func runCommand(t *testing.T, args ...string) (string, error) {
+func (en *cli) runCommand(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	saveGlobalFlags(t)
+	en.saveGlobalFlags(t)
 	wd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(wd) })
 	var out bytes.Buffer
-	rootCmd.SetArgs(args)
-	rootCmd.SetOut(&out)
-	rootCmd.SetErr(&out)
+	en.rootCmd.SetArgs(args)
+	en.rootCmd.SetOut(&out)
+	en.rootCmd.SetErr(&out)
 	t.Cleanup(func() {
-		rootCmd.SetArgs(nil)
-		rootCmd.SetOut(nil)
-		rootCmd.SetErr(nil)
+		en.rootCmd.SetArgs(nil)
+		en.rootCmd.SetOut(nil)
+		en.rootCmd.SetErr(nil)
 	})
-	err = rootCmd.Execute()
+	err = en.rootCmd.Execute()
 	return strings.TrimSuffix(out.String(), "\n"), err
 }
 
@@ -49,6 +49,7 @@ func runCommand(t *testing.T, args ...string) (string, error) {
 // tests never traverse: both YAML files read off disk, layered by LoadMerged,
 // rendered exactly as show prints it.
 func TestUnsetLayersShowMatrix(t *testing.T) {
+	en := newCLI()
 	fencedGlobal := "profiles:\n" +
 		"  anth:\n" +
 		"    env:\n      EDITOR: vim\n      THEME: ocean\n" +
@@ -145,7 +146,7 @@ func TestUnsetLayersShowMatrix(t *testing.T) {
 			if tc.local != "" {
 				writeDoc(t, filepath.Join(dir, store.LocalFilename), tc.local)
 			}
-			out, err := runCommand(t, "--config", globalPath, "--chdir", dir, "show", tc.profile)
+			out, err := en.runCommand(t, "--config", globalPath, "--chdir", dir, "show", tc.profile)
 			if err != nil {
 				t.Fatalf("show %s: %v", tc.profile, err)
 			}
@@ -167,11 +168,12 @@ const xHelperDir = "ENVER_TEST_X_HELPER_DIR"
 // shell's live value reaches the process untouched, while the overlay
 // injects its own key beside it.
 func TestXRealChildPassesShellThroughFence(t *testing.T) {
+	en := newCLI()
 	if runtime.GOOS == "windows" {
 		t.Skip("spawns /bin/sh; Windows delivery is pinned at MergedEnv level")
 	}
 	if dir := os.Getenv(xHelperDir); dir != "" {
-		xHelperExec(t, dir)
+		en.xHelperExec(t, dir)
 		return
 	}
 
@@ -214,14 +216,14 @@ func TestXRealChildPassesShellThroughFence(t *testing.T) {
 // function means the child exited without replacing us; under a coverage
 // build (GOCOVERDIR set — the same signal execChild keys on) fork+wait is the
 // expected delivery, and surviving is the pass.
-func xHelperExec(t *testing.T, dir string) {
+func (en *cli) xHelperExec(t *testing.T, dir string) {
 	t.Setenv("EDITOR", "shell-live")
 	workDir := filepath.Join(dir, "wd")
 	globalPath := filepath.Join(dir, "global.yaml")
 	childEnv := filepath.Join(dir, "child-env.txt")
 	script := fmt.Sprintf("printf 'EDITOR=%%s\\nTHEME=%%s\\n' \"$EDITOR\" \"$THEME\" > %q", childEnv)
 
-	if _, err := runCommand(t, "--config", globalPath, "--chdir", workDir, "x", "bare", "--", "/bin/sh", "-c", script); err != nil {
+	if _, err := en.runCommand(t, "--config", globalPath, "--chdir", workDir, "x", "bare", "--", "/bin/sh", "-c", script); err != nil {
 		t.Fatalf("x bare: %v", err)
 	}
 	// Coverage builds lose syscall.Exec to the waitChild fallback, so only a

@@ -16,82 +16,82 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var showCmd = &cobra.Command{
-	Use:               "show [profiles...]",
-	Short:             "Preview a profile's resolved environment (masked)",
-	Args:              cobra.ArbitraryArgs,
-	ValidArgsFunction: completeProfile,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		ws := wsOf(cmd)
-		switch showFormat {
-		case "text", "json":
-		default:
-			return fmt.Errorf("unsupported show format %q (use text or json)", showFormat)
-		}
-		opts := ws.Opts
-		// Text can say what it cannot read; JSON hands values to machines, where
-		// ciphertext is a trap and a non-zero exit is the honest answer. Remote
-		// ciphertext is the one value a key holder may legitimately not read
-		// either way: both formats report it per key, and JSON keeps it out of
-		// env entirely.
-		opts.TolerateMissingKey = showFormat == "text"
-		opts.TolerateRemoteWrongKey = true
-		p, r, err := app.ResolveProfiles(opts, args)
-		if err != nil {
-			return err
-		}
-		if showFormat == "json" {
-			return printEnvJSON(ws, cmd.OutOrStdout(), p, r.Chain, r.Env, r.Sources, r.Unsets, r.Undecryptable)
-		}
-		out := cmd.OutOrStdout()
-		if err := printEnv(ws, out, r.Env, r.Chain, r.Sources, r.Unsets, envRender{
-			unmasked:      showNoMask,
-			color:         colorEnabled(out),
-			marked:        r.Marked,
-			encrypted:     r.Encrypted,
-			undecryptable: r.Undecryptable,
-		}); err != nil {
-			return err
-		}
-		if hint := encryptHint(ws, r.Marked, r.Encrypted, r.Sources, keyAvailable(ws)); hint != "" {
-			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), hint)
-		}
-		return nil
-	},
+func (en *cli) newShowCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               "show [profiles...]",
+		Short:             "Preview a profile's resolved environment (masked)",
+		Args:              cobra.ArbitraryArgs,
+		ValidArgsFunction: en.completeProfile,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ws := en.wsOf(cmd)
+			switch en.showFormat {
+			case "text", "json":
+			default:
+				return fmt.Errorf("unsupported show format %q (use text or json)", en.showFormat)
+			}
+			opts := ws.Opts
+			// Text can say what it cannot read; JSON hands values to machines, where
+			// ciphertext is a trap and a non-zero exit is the honest answer. Remote
+			// ciphertext is the one value a key holder may legitimately not read
+			// either way: both formats report it per key, and JSON keeps it out of
+			// env entirely.
+			opts.TolerateMissingKey = en.showFormat == "text"
+			opts.TolerateRemoteWrongKey = true
+			p, r, err := app.ResolveProfiles(opts, args)
+			if err != nil {
+				return err
+			}
+			if en.showFormat == "json" {
+				return printEnvJSON(ws, cmd.OutOrStdout(), p, r.Chain, r.Env, r.Sources, r.Unsets, r.Undecryptable)
+			}
+			out := cmd.OutOrStdout()
+			if err := printEnv(ws, out, r.Env, r.Chain, r.Sources, r.Unsets, envRender{
+				unmasked:      en.showNoMask,
+				color:         en.colorEnabled(out),
+				marked:        r.Marked,
+				encrypted:     r.Encrypted,
+				undecryptable: r.Undecryptable,
+			}); err != nil {
+				return err
+			}
+			if hint := encryptHint(ws, r.Marked, r.Encrypted, r.Sources, keyAvailable(ws)); hint != "" {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), hint)
+			}
+			return nil
+		},
+	}
 }
 
-var exportCmd = &cobra.Command{
-	Use:               "export [profiles...]",
-	Short:             "Print `export K=V` for a profile (unmasked, for eval)",
-	Args:              cobra.ArbitraryArgs,
-	ValidArgsFunction: completeProfile,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		ws := wsOf(cmd)
-		_, r, err := app.ResolveProfiles(ws.Opts, args)
-		if err != nil {
-			return err
-		}
-		switch exportFormat {
-		case "bash", "fish", "powershell":
-		default:
-			return fmt.Errorf("unsupported export format %q (use bash, fish, or powershell)", exportFormat)
-		}
-		return printExport(cmd.OutOrStdout(), r.Env, exportFormat)
-	},
+func (en *cli) newExportCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               "export [profiles...]",
+		Short:             "Print `export K=V` for a profile (unmasked, for eval)",
+		Args:              cobra.ArbitraryArgs,
+		ValidArgsFunction: en.completeProfile,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ws := en.wsOf(cmd)
+			_, r, err := app.ResolveProfiles(ws.Opts, args)
+			if err != nil {
+				return err
+			}
+			switch en.exportFormat {
+			case "bash", "fish", "powershell":
+			default:
+				return fmt.Errorf("unsupported export format %q (use bash, fish, or powershell)", en.exportFormat)
+			}
+			return printExport(cmd.OutOrStdout(), r.Env, en.exportFormat)
+		},
+	}
 }
 
-var showNoMask bool
-var showFormat string
-var exportFormat string
-
-func init() {
-	showCmd.Flags().BoolVar(&showNoMask, "no-mask", false, "show full secret values")
-	showCmd.Flags().StringVar(&showFormat, "format", "text", "output format: text or json")
-	exportCmd.Flags().StringVar(&exportFormat, "format", "bash", "output format: bash, fish, or powershell")
-	_ = showCmd.RegisterFlagCompletionFunc("format", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func (en *cli) initShow() {
+	en.showCmd.Flags().BoolVar(&en.showNoMask, "no-mask", false, "show full secret values")
+	en.showCmd.Flags().StringVar(&en.showFormat, "format", "text", "output format: text or json")
+	en.exportCmd.Flags().StringVar(&en.exportFormat, "format", "bash", "output format: bash, fish, or powershell")
+	_ = en.showCmd.RegisterFlagCompletionFunc("format", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		return []string{"text", "json"}, cobra.ShellCompDirectiveNoFileComp
 	})
-	_ = exportCmd.RegisterFlagCompletionFunc("format", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	_ = en.exportCmd.RegisterFlagCompletionFunc("format", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		return []string{"bash", "fish", "powershell"}, cobra.ShellCompDirectiveNoFileComp
 	})
 }

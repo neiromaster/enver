@@ -10,8 +10,9 @@ import (
 // sits in a root-help group and shows two to four example invocations, and
 // no help-table entry names a command that does not exist.
 func TestEveryCommandHasGroupAndExamples(t *testing.T) {
+	en := newCLI()
 	seen := map[string]bool{}
-	for _, c := range rootCmd.Commands() {
+	for _, c := range en.rootCmd.Commands() {
 		if c.Name() == "help" || c.Hidden {
 			continue
 		}
@@ -34,10 +35,11 @@ func TestEveryCommandHasGroupAndExamples(t *testing.T) {
 // TestSubcommandUsageFoldsGlobalFlags pins that a subcommand's usage lists
 // only its own flags and points at the root help for the global ones.
 func TestSubcommandUsageFoldsGlobalFlags(t *testing.T) {
+	en := newCLI()
 	var out bytes.Buffer
-	showCmd.SetOut(&out)
-	t.Cleanup(func() { showCmd.SetOut(nil) })
-	if err := showCmd.Usage(); err != nil {
+	en.showCmd.SetOut(&out)
+	t.Cleanup(func() { en.showCmd.SetOut(nil) })
+	if err := en.showCmd.Usage(); err != nil {
 		t.Fatal(err)
 	}
 	got := out.String()
@@ -52,10 +54,11 @@ func TestSubcommandUsageFoldsGlobalFlags(t *testing.T) {
 // TestRootHelpGroupsCommands pins the grouped root listing in place of the
 // hand-written command list the long description used to carry.
 func TestRootHelpGroupsCommands(t *testing.T) {
+	en := newCLI()
 	var out bytes.Buffer
-	rootCmd.SetOut(&out)
-	t.Cleanup(func() { rootCmd.SetOut(nil) })
-	if err := rootCmd.Help(); err != nil {
+	en.rootCmd.SetOut(&out)
+	t.Cleanup(func() { en.rootCmd.SetOut(nil) })
+	if err := en.rootCmd.Help(); err != nil {
 		t.Fatal(err)
 	}
 	got := out.String()
@@ -70,8 +73,9 @@ func TestRootHelpGroupsCommands(t *testing.T) {
 }
 
 func TestAliasesResolve(t *testing.T) {
+	en := newCLI()
 	for alias, want := range map[string]string{"run": "x", "ls": "list", "rm": "remove", "mv": "rename", "cp": "duplicate"} {
-		c, _, err := rootCmd.Find([]string{alias})
+		c, _, err := en.rootCmd.Find([]string{alias})
 		if err != nil || c.Name() != want {
 			t.Errorf("%s resolves to %v (%v), want %s", alias, c.Name(), err, want)
 		}

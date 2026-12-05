@@ -9,73 +9,75 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var renameCmd = &cobra.Command{
-	Use:               "rename [old] [new]",
-	Short:             "Rename a profile and rewrite extends/default references",
-	Args:              cobra.MaximumNArgs(2),
-	SilenceUsage:      true,
-	SilenceErrors:     true,
-	ValidArgsFunction: completeProfileInTarget,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		ws := wsOf(cmd)
-		oldName := ""
-		if len(args) > 0 {
-			oldName = args[0]
-		}
-		if oldName == "" {
-			if err := requireInteractive("profile name"); err != nil {
-				return err
+func (en *cli) newRenameCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               "rename [old] [new]",
+		Short:             "Rename a profile and rewrite extends/default references",
+		Args:              cobra.MaximumNArgs(2),
+		SilenceUsage:      true,
+		SilenceErrors:     true,
+		ValidArgsFunction: en.completeProfileInTarget,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ws := en.wsOf(cmd)
+			oldName := ""
+			if len(args) > 0 {
+				oldName = args[0]
 			}
-			offered, err := userProfiles(ws)
+			if oldName == "" {
+				if err := en.requireInteractive("profile name"); err != nil {
+					return err
+				}
+				offered, err := userProfiles(ws)
+				if err != nil {
+					return err
+				}
+				picked, err := pickProfile(offered, "Profile to rename", "")
+				if err != nil || picked == "" {
+					return nil
+				}
+				oldName = picked
+			}
+			newName := ""
+			if len(args) > 1 {
+				newName = args[1]
+				if err := validateProfileName(newName); err != nil {
+					return err
+				}
+			} else {
+				if err := en.requireInteractive("new name"); err != nil {
+					return err
+				}
+				n, ok := promptProfileName("New name", ui.Input)
+				if !ok {
+					return nil
+				}
+				newName = n
+			}
+			ws, path, targetCfg, err := en.loadTargetFor(ws, oldName)
 			if err != nil {
 				return err
 			}
-			picked, err := pickProfile(offered, "Profile to rename", "")
-			if err != nil || picked == "" {
-				return nil
-			}
-			oldName = picked
-		}
-		newName := ""
-		if len(args) > 1 {
-			newName = args[1]
-			if err := validateProfileName(newName); err != nil {
+			if err := requireTargetProfile(ws, targetCfg, path, oldName, "rename"); err != nil {
 				return err
 			}
-		} else {
-			if err := requireInteractive("new name"); err != nil {
-				return err
-			}
-			n, ok := promptProfileName("New name", ui.Input)
-			if !ok {
+			if newName == oldName {
+				fmt.Printf("%q is already named that; nothing to rename\n", newName)
 				return nil
 			}
-			newName = n
-		}
-		ws, path, targetCfg, err := loadTargetFor(ws, oldName)
-		if err != nil {
-			return err
-		}
-		if err := requireTargetProfile(ws, targetCfg, path, oldName, "rename"); err != nil {
-			return err
-		}
-		if newName == oldName {
-			fmt.Printf("%q is already named that; nothing to rename\n", newName)
+			// RenameProfile rewrites extends refs in the target file only, so a
+			// profile extended from the other layer would dangle its children.
+			merged, err := app.Load(ws.Opts)
+			if err != nil {
+				return err
+			}
+			if err := guardRemovable(merged, oldName, "rename"); err != nil {
+				return err
+			}
+			if err := config.RenameProfile(path, oldName, newName); err != nil {
+				return err
+			}
+			fmt.Printf("\n✓ renamed %q → %q in %s\n", oldName, newName, displayPath(path))
 			return nil
-		}
-		// RenameProfile rewrites extends refs in the target file only, so a
-		// profile extended from the other layer would dangle its children.
-		merged, err := app.Load(ws.Opts)
-		if err != nil {
-			return err
-		}
-		if err := guardRemovable(merged, oldName, "rename"); err != nil {
-			return err
-		}
-		if err := config.RenameProfile(path, oldName, newName); err != nil {
-			return err
-		}
-		fmt.Printf("\n✓ renamed %q → %q in %s\n", oldName, newName, displayPath(path))
-		return nil
-	},
+		},
+	}
 }

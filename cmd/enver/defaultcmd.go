@@ -2,96 +2,96 @@ package main
 
 import (
 	"fmt"
-	"github.com/neiromaster/enver/internal/workspace"
 
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
-var defaultClear bool
-
-var defaultCmd = &cobra.Command{
-	Use:               "default [profile]",
-	Short:             "Set or show the default profile",
-	Args:              cobra.MaximumNArgs(1),
-	SilenceUsage:      true,
-	SilenceErrors:     true,
-	ValidArgsFunction: completeProfileInTarget,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		ws := wsOf(cmd)
-		if defaultClear && len(args) > 0 {
-			return fmt.Errorf("--clear takes no profile, got %q", args[0])
-		}
-		if defaultClear {
-			ws, err := defaultTarget(ws)
-			if err != nil {
-				return err
+func (en *cli) newDefaultCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               "default [profile]",
+		Short:             "Set or show the default profile",
+		Args:              cobra.MaximumNArgs(1),
+		SilenceUsage:      true,
+		SilenceErrors:     true,
+		ValidArgsFunction: en.completeProfileInTarget,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ws := en.wsOf(cmd)
+			if en.defaultClear && len(args) > 0 {
+				return fmt.Errorf("--clear takes no profile, got %q", args[0])
 			}
-			path := ws.WriteTarget()
-			targetCfg, err := config.LoadFile(path)
-			if err != nil {
-				return err
-			}
-			if targetCfg.Default == "" {
-				// Reads print the merged default, so a default the other layer
-				// holds is the one the user saw; the clear cannot reach it from
-				// here, and the note names the command that can.
-				if merged, err := app.Load(ws.Opts); err == nil && merged.Default != "" {
-					if ws.Global {
-						fmt.Printf("(the default profile %q is set in the local .enver.yaml, not in the global config — run `%s` without --global)\n", merged.Default, hint(ws, "default", "--clear"))
+			if en.defaultClear {
+				ws, err := en.defaultTarget(ws)
+				if err != nil {
+					return err
+				}
+				path := ws.WriteTarget()
+				targetCfg, err := config.LoadFile(path)
+				if err != nil {
+					return err
+				}
+				if targetCfg.Default == "" {
+					// Reads print the merged default, so a default the other layer
+					// holds is the one the user saw; the clear cannot reach it from
+					// here, and the note names the command that can.
+					if merged, err := app.Load(ws.Opts); err == nil && merged.Default != "" {
+						if ws.Global {
+							fmt.Printf("(the default profile %q is set in the local .enver.yaml, not in the global config — run `%s` without --global)\n", merged.Default, hint(ws, "default", "--clear"))
+							return nil
+						}
+						fmt.Printf("(the default profile %q is set in the global config, not in this file — run `%s`)\n", merged.Default, hint(ws, "default", "--clear", "-g"))
 						return nil
 					}
-					fmt.Printf("(the default profile %q is set in the global config, not in this file — run `%s`)\n", merged.Default, hint(ws, "default", "--clear", "-g"))
+					fmt.Println("(no default set in this file)")
 					return nil
 				}
-				fmt.Println("(no default set in this file)")
+				if err := config.ClearDefault(path); err != nil {
+					return err
+				}
+				fmt.Printf("✓ cleared default profile in %s\n", displayPath(path))
 				return nil
 			}
-			if err := config.ClearDefault(path); err != nil {
+			cfg, err := app.Load(ws.Opts)
+			if err != nil {
 				return err
 			}
-			fmt.Printf("✓ cleared default profile in %s\n", displayPath(path))
-			return nil
-		}
-		cfg, err := app.Load(ws.Opts)
-		if err != nil {
-			return err
-		}
-		if len(args) == 0 {
-			if len(cfg.Profiles) == 0 && len(cfg.Remotes) == 0 {
-				return app.NoProfilesError()
+			if len(args) == 0 {
+				if len(cfg.Profiles) == 0 && len(cfg.Remotes) == 0 {
+					return app.NoProfilesError()
+				}
+				if cfg.Default == "" {
+					return fmt.Errorf("no default profile set; set one with `%s`", hint(ws, "default", "<profile>"))
+				}
+				fmt.Println(cfg.Default)
+				return nil
 			}
-			if cfg.Default == "" {
-				return fmt.Errorf("no default profile set; set one with `%s`", hint(ws, "default", "<profile>"))
+			name := args[0]
+			if err := validateProfileName(name); err != nil {
+				return err
 			}
-			fmt.Println(cfg.Default)
+			ws, path, targetCfg, err := en.loadTargetFor(ws, name)
+			if err != nil {
+				return err
+			}
+			if err := requireTargetProfile(ws, targetCfg, path, name, "default"); err != nil {
+				return err
+			}
+			if err := config.SetDefault(path, name); err != nil {
+				return err
+			}
+			fmt.Printf("✓ default profile set to %q in %s\n", name, displayPath(path))
 			return nil
-		}
-		name := args[0]
-		if err := validateProfileName(name); err != nil {
-			return err
-		}
-		ws, path, targetCfg, err := loadTargetFor(ws, name)
-		if err != nil {
-			return err
-		}
-		if err := requireTargetProfile(ws, targetCfg, path, name, "default"); err != nil {
-			return err
-		}
-		if err := config.SetDefault(path, name); err != nil {
-			return err
-		}
-		fmt.Printf("✓ default profile set to %q in %s\n", name, displayPath(path))
-		return nil
-	},
+		},
+	}
 }
 
 // defaultTarget is the file a --clear rewrites: the pinned layer, else the one
 // user layer that sets a default (asking, or refusing, when both do). With no
 // default anywhere the user config is the target and the clear reports
 // nothing to clear.
-func defaultTarget(ws *workspace.Workspace) (*workspace.Workspace, error) {
+func (en *cli) defaultTarget(ws *workspace.Workspace) (*workspace.Workspace, error) {
 	if ws.File != "" || ws.Global || ws.Local {
 		return ws, nil
 	}
@@ -108,10 +108,10 @@ func defaultTarget(ws *workspace.Workspace) (*workspace.Workspace, error) {
 	pinned := *ws
 	switch {
 	case global.Default != "" && local.Default != "":
-		if !interactive() {
+		if !en.interactive() {
 			return nil, fmt.Errorf("both %s and %s set a default; pass --local or --global", displayPath(ws.GlobalPath()), displayPath(ws.LocalPath()))
 		}
-		i, err := chooseLayer("default", []string{ws.GlobalPath(), ws.LocalPath()})
+		i, err := en.chooseLayer("default", []string{ws.GlobalPath(), ws.LocalPath()})
 		if err != nil {
 			return nil, err
 		}
@@ -124,6 +124,6 @@ func defaultTarget(ws *workspace.Workspace) (*workspace.Workspace, error) {
 	return &pinned, nil
 }
 
-func init() {
-	defaultCmd.Flags().BoolVar(&defaultClear, "clear", false, "clear the default profile")
+func (en *cli) initDefaultcmd() {
+	en.defaultCmd.Flags().BoolVar(&en.defaultClear, "clear", false, "clear the default profile")
 }

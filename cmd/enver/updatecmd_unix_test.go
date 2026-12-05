@@ -18,6 +18,7 @@ import (
 )
 
 func TestRunUpdateSelfReplacesDirectBinary(t *testing.T) {
+	en := newCLI()
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "enver")
 	if err := os.WriteFile(exe, []byte("old"), 0o755); err != nil {
@@ -33,15 +34,15 @@ func TestRunUpdateSelfReplacesDirectBinary(t *testing.T) {
 		"/neiromaster/enver/releases/download/v0.9.1/" + archive:    string(data),
 	}
 
-	oldPath, oldVersion := execPath, version.Version
-	execPath = func() (string, error) { return exe, nil }
+	oldPath, oldVersion := en.execPath, version.Version
+	en.execPath = func() (string, error) { return exe, nil }
 	version.Version = "0.0.1"
-	t.Cleanup(func() { execPath, version.Version = oldPath, oldVersion })
+	t.Cleanup(func() { en.execPath, version.Version = oldPath, oldVersion })
 
-	fakeUpdateSystem(t, update.System{})
+	en.fakeUpdateSystem(t, update.System{})
 
-	pointClientAt(t, mockGitHub(t, "v0.9.1", assets))
-	if err := runUpdate(false); err != nil {
+	en.pointClientAt(t, mockGitHub(t, "v0.9.1", assets))
+	if err := en.runUpdate(false); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(exe)

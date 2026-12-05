@@ -14,16 +14,16 @@ import (
 
 // runPublish invokes the command the way a caller would: --file in the global
 // flags, the mode flags as the caller set them, and stdout captured.
-func runPublish(t *testing.T, file string, set, clear bool) (string, error) {
+func (en *cli) runPublish(t *testing.T, file string, set, clear bool) (string, error) {
 	t.Helper()
-	resetFile(t, file)
-	prevSet, prevClear := publishSet, publishClear
-	publishSet, publishClear = set, clear
-	t.Cleanup(func() { publishSet, publishClear = prevSet, prevClear })
+	en.resetFile(t, file)
+	prevSet, prevClear := en.publishSet, en.publishClear
+	en.publishSet, en.publishClear = set, clear
+	t.Cleanup(func() { en.publishSet, en.publishClear = prevSet, prevClear })
 	var out bytes.Buffer
 	cmd := &cobra.Command{}
 	cmd.SetOut(&out)
-	err := publishCmd.RunE(cmd, nil)
+	err := en.publishCmd.RunE(cmd, nil)
 	return out.String(), err
 }
 
@@ -39,20 +39,22 @@ func writePublishFile(t *testing.T, content string) string {
 }
 
 func TestPublishShowsState(t *testing.T) {
+	en := newCLI()
 	marked := writePublishFile(t, "publish: true\nprofiles:\n  base:\n    env:\n      K: v\n")
-	if out, err := runPublish(t, marked, false, false); err != nil || out != "publish: true\n" {
+	if out, err := en.runPublish(t, marked, false, false); err != nil || out != "publish: true\n" {
 		t.Fatalf("show on a marked file = %q, %v", out, err)
 	}
 	unmarked := writePublishFile(t, "profiles:\n  base:\n    env:\n      K: v\n")
-	if out, err := runPublish(t, unmarked, false, false); err != nil || out != "publish: false\n" {
+	if out, err := en.runPublish(t, unmarked, false, false); err != nil || out != "publish: false\n" {
 		t.Fatalf("show on an unmarked file = %q, %v", out, err)
 	}
 }
 
 func TestPublishSetWritesMarkAndValidatesSoftly(t *testing.T) {
+	en := newCLI()
 	t.Run("clean", func(t *testing.T) {
 		path := writePublishFile(t, "profiles:\n  base:\n    env:\n      K: v\n")
-		out, err := runPublish(t, path, true, false)
+		out, err := en.runPublish(t, path, true, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -69,7 +71,7 @@ func TestPublishSetWritesMarkAndValidatesSoftly(t *testing.T) {
 
 	t.Run("warnings only", func(t *testing.T) {
 		path := writePublishFile(t, "profiles: {}\n")
-		out, err := runPublish(t, path, true, false)
+		out, err := en.runPublish(t, path, true, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -89,9 +91,10 @@ func TestPublishSetWritesMarkAndValidatesSoftly(t *testing.T) {
 }
 
 func TestPublishSetRefusesErrorsAndLeavesFileUnchanged(t *testing.T) {
+	en := newCLI()
 	content := "profiles:\n  \"a/b\":\n    env:\n      K: v\n"
 	path := writePublishFile(t, content)
-	out, err := runPublish(t, path, true, false)
+	out, err := en.runPublish(t, path, true, false)
 	if err == nil || !strings.Contains(err.Error(), "the file was left unchanged; make sure it is intact and is a valid enver config") {
 		t.Fatalf("--set on a file with errors = %v", err)
 	}
@@ -108,8 +111,9 @@ func TestPublishSetRefusesErrorsAndLeavesFileUnchanged(t *testing.T) {
 }
 
 func TestPublishClearRemovesMark(t *testing.T) {
+	en := newCLI()
 	path := writePublishFile(t, "publish: true\nprofiles:\n  base:\n    env:\n      K: v\n")
-	out, err := runPublish(t, path, false, true)
+	out, err := en.runPublish(t, path, false, true)
 	if err != nil || !strings.Contains(out, "✓ publish mark cleared") {
 		t.Fatalf("clear on a marked file = %q, %v", out, err)
 	}
@@ -118,7 +122,7 @@ func TestPublishClearRemovesMark(t *testing.T) {
 	}
 
 	unmarked := writePublishFile(t, "profiles:\n  base:\n    env:\n      K: v\n")
-	out, err = runPublish(t, unmarked, false, true)
+	out, err = en.runPublish(t, unmarked, false, true)
 	if err != nil || !strings.Contains(out, "✓ publish mark cleared") {
 		t.Fatalf("clear on an unmarked file = %q, %v", out, err)
 	}
@@ -128,6 +132,7 @@ func TestPublishClearRemovesMark(t *testing.T) {
 }
 
 func TestPublishClearLeavesAnUnmarkedFileUntouched(t *testing.T) {
+	en := newCLI()
 	// The content is already in the renderer's own shape, so clearing an absent
 	// mark renders identical bytes and must not rewrite the file: the bytes and
 	// the modtime both prove no write happened.
@@ -137,7 +142,7 @@ func TestPublishClearLeavesAnUnmarkedFileUntouched(t *testing.T) {
 	if err := os.Chtimes(path, past, past); err != nil {
 		t.Fatal(err)
 	}
-	out, err := runPublish(t, path, false, true)
+	out, err := en.runPublish(t, path, false, true)
 	if err != nil || !strings.Contains(out, "✓ publish mark cleared") {
 		t.Fatalf("clear on an unmarked file = %q, %v", out, err)
 	}
@@ -158,6 +163,7 @@ func TestPublishClearLeavesAnUnmarkedFileUntouched(t *testing.T) {
 }
 
 func TestPublishRefusesMergeKeyMark(t *testing.T) {
+	en := newCLI()
 	const content = "shared: &s\n  publish: true\n<<: *s\n"
 	path := writePublishFile(t, content)
 	for _, mode := range []struct {
@@ -169,7 +175,7 @@ func TestPublishRefusesMergeKeyMark(t *testing.T) {
 		{"clear", false, true},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
-			_, err := runPublish(t, path, mode.set, mode.clear)
+			_, err := en.runPublish(t, path, mode.set, mode.clear)
 			if err == nil || !strings.Contains(err.Error(), "merge key") {
 				t.Fatalf("--%s on a merge-supplied mark = %v, want an error naming the merge key", mode.name, err)
 			}
@@ -185,6 +191,7 @@ func TestPublishRefusesMergeKeyMark(t *testing.T) {
 }
 
 func TestPublishRefusesEditsItCannotRenderSafely(t *testing.T) {
+	en := newCLI()
 	for _, c := range []struct {
 		name    string
 		content string
@@ -213,7 +220,7 @@ func TestPublishRefusesEditsItCannotRenderSafely(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			path := writePublishFile(t, c.content)
-			_, err := runPublish(t, path, c.set, c.clear)
+			_, err := en.runPublish(t, path, c.set, c.clear)
 			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
 				t.Fatalf("publish = %v, want an error naming %s", err, c.wantErr)
 			}
@@ -229,22 +236,23 @@ func TestPublishRefusesEditsItCannotRenderSafely(t *testing.T) {
 }
 
 func TestPublishRefusesBadInvocations(t *testing.T) {
+	en := newCLI()
 	t.Run("no file", func(t *testing.T) {
-		if _, err := runPublish(t, "", false, false); err == nil || err.Error() != "publish requires --file <path>" {
+		if _, err := en.runPublish(t, "", false, false); err == nil || err.Error() != "publish requires --file <path>" {
 			t.Fatalf("without --file: %v", err)
 		}
 	})
 
 	t.Run("both modes", func(t *testing.T) {
 		path := writePublishFile(t, "profiles:\n  base:\n    env:\n      K: v\n")
-		if _, err := runPublish(t, path, true, true); err == nil || err.Error() != "--set and --clear are mutually exclusive" {
+		if _, err := en.runPublish(t, path, true, true); err == nil || err.Error() != "--set and --clear are mutually exclusive" {
 			t.Fatalf("with --set and --clear: %v", err)
 		}
 	})
 
 	t.Run("missing file", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "absent.yaml")
-		if _, err := runPublish(t, path, false, false); err == nil {
+		if _, err := en.runPublish(t, path, false, false); err == nil {
 			t.Fatal("a missing file must fail")
 		}
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -264,7 +272,7 @@ func TestPublishRefusesBadInvocations(t *testing.T) {
 			{"clear", false, true},
 		} {
 			t.Run(mode.name, func(t *testing.T) {
-				_, err := runPublish(t, path, mode.set, mode.clear)
+				_, err := en.runPublish(t, path, mode.set, mode.clear)
 				if err == nil || !strings.Contains(err.Error(), "not an enver config") {
 					t.Fatalf("%s on a foreign file = %v", mode.name, err)
 				}

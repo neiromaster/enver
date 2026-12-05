@@ -9,69 +9,69 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var removeYes bool
-
-var removeCmd = &cobra.Command{
-	Use:               "remove [profile]",
-	Short:             "Delete a profile",
-	Args:              cobra.MaximumNArgs(1),
-	SilenceUsage:      true,
-	SilenceErrors:     true,
-	ValidArgsFunction: completeProfileInTarget,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		ws := wsOf(cmd)
-		name := ""
-		if len(args) > 0 {
-			name = args[0]
-		}
-		if name == "" {
-			if err := requireInteractive("profile name"); err != nil {
-				return err
+func (en *cli) newRemoveCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               "remove [profile]",
+		Short:             "Delete a profile",
+		Args:              cobra.MaximumNArgs(1),
+		SilenceUsage:      true,
+		SilenceErrors:     true,
+		ValidArgsFunction: en.completeProfileInTarget,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ws := en.wsOf(cmd)
+			name := ""
+			if len(args) > 0 {
+				name = args[0]
 			}
-			offered, err := userProfiles(ws)
+			if name == "" {
+				if err := en.requireInteractive("profile name"); err != nil {
+					return err
+				}
+				offered, err := userProfiles(ws)
+				if err != nil {
+					return err
+				}
+				picked, err := pickProfile(offered, "Profile to remove", "")
+				if err != nil || picked == "" {
+					return nil
+				}
+				name = picked
+			}
+			ws, path, targetCfg, err := en.loadTargetFor(ws, name)
 			if err != nil {
 				return err
 			}
-			picked, err := pickProfile(offered, "Profile to remove", "")
-			if err != nil || picked == "" {
-				return nil
+			if err := requireTargetProfile(ws, targetCfg, path, name, "remove"); err != nil {
+				return err
 			}
-			name = picked
-		}
-		ws, path, targetCfg, err := loadTargetFor(ws, name)
-		if err != nil {
-			return err
-		}
-		if err := requireTargetProfile(ws, targetCfg, path, name, "remove"); err != nil {
-			return err
-		}
-		merged, err := app.Load(ws.Opts)
-		if err != nil {
-			return err
-		}
-		if err := guardRemovable(merged, name, "remove"); err != nil {
-			return err
-		}
-		if !removeYes {
-			if !interactive() {
-				return fmt.Errorf("non-interactive; pass --yes to confirm removal")
+			merged, err := app.Load(ws.Opts)
+			if err != nil {
+				return err
 			}
-			ans, err := ui.Confirm(fmt.Sprintf("Delete profile %q?", name), false)
-			if err != nil || !ans {
-				return aborted(cmd.OutOrStdout())
+			if err := guardRemovable(merged, name, "remove"); err != nil {
+				return err
 			}
-		}
-		clearedDefault := targetCfg.Default == name
-		if err := config.DeleteProfile(path, name); err != nil {
-			return err
-		}
-		if clearedDefault {
-			fmt.Printf("\n✓ removed profile %q from %s (default cleared)\n", name, displayPath(path))
-		} else {
-			fmt.Printf("\n✓ removed profile %q from %s\n", name, displayPath(path))
-		}
-		return nil
-	},
+			if !en.removeYes {
+				if !en.interactive() {
+					return fmt.Errorf("non-interactive; pass --yes to confirm removal")
+				}
+				ans, err := ui.Confirm(fmt.Sprintf("Delete profile %q?", name), false)
+				if err != nil || !ans {
+					return aborted(cmd.OutOrStdout())
+				}
+			}
+			clearedDefault := targetCfg.Default == name
+			if err := config.DeleteProfile(path, name); err != nil {
+				return err
+			}
+			if clearedDefault {
+				fmt.Printf("\n✓ removed profile %q from %s (default cleared)\n", name, displayPath(path))
+			} else {
+				fmt.Printf("\n✓ removed profile %q from %s\n", name, displayPath(path))
+			}
+			return nil
+		},
+	}
 }
 
 // guardRemovable blocks deletion when other profiles extend name (merged view —
@@ -86,6 +86,6 @@ func guardRemovable(merged config.Config, name, verb string) error {
 	return nil
 }
 
-func init() {
-	removeCmd.Flags().BoolVarP(&removeYes, "yes", "y", false, "skip confirmation")
+func (en *cli) initRemovecmd() {
+	en.removeCmd.Flags().BoolVarP(&en.removeYes, "yes", "y", false, "skip confirmation")
 }

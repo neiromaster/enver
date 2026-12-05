@@ -20,13 +20,14 @@ func sandboxHome(t *testing.T) string {
 }
 
 func TestInstallCompletionBashAndFishAreIdempotent(t *testing.T) {
+	en := newCLI()
 	home := sandboxHome(t)
 	for shell, want := range map[string]string{
 		"bash": filepath.Join(home, "data", "bash-completion", "completions", "enver"),
 		"fish": filepath.Join(home, "cfg", "fish", "completions", "enver.fish"),
 	} {
 		var out bytes.Buffer
-		if err := installCompletion(&out, rootCmd, shell, true); err != nil || strings.TrimSpace(out.String()) != want {
+		if err := en.installCompletion(&out, en.rootCmd, shell, true); err != nil || strings.TrimSpace(out.String()) != want {
 			t.Fatalf("%s --print-path = %q, %v; want %s", shell, out.String(), err, want)
 		}
 		if _, err := os.Stat(want); err == nil {
@@ -34,7 +35,7 @@ func TestInstallCompletionBashAndFishAreIdempotent(t *testing.T) {
 		}
 		for range 2 {
 			out.Reset()
-			if err := installCompletion(&out, rootCmd, shell, false); err != nil {
+			if err := en.installCompletion(&out, en.rootCmd, shell, false); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -46,22 +47,23 @@ func TestInstallCompletionBashAndFishAreIdempotent(t *testing.T) {
 }
 
 func TestInstallCompletionZshPicksWritableFpath(t *testing.T) {
+	en := newCLI()
 	home := sandboxHome(t)
 	readOnly := filepath.Join(home, "ro")
 	writable := filepath.Join(home, "site-functions")
-	oldFpath, oldWritable := zshFpath, dirWritable
-	t.Cleanup(func() { zshFpath, dirWritable = oldFpath, oldWritable })
-	dirWritable = func(d string) bool { return d == writable }
-	zshFpath = func() ([]string, error) { return []string{readOnly, writable}, nil }
+	oldFpath, oldWritable := en.zshFpath, en.dirWritable
+	t.Cleanup(func() { en.zshFpath, en.dirWritable = oldFpath, oldWritable })
+	en.dirWritable = func(d string) bool { return d == writable }
+	en.zshFpath = func() ([]string, error) { return []string{readOnly, writable}, nil }
 
 	var out bytes.Buffer
-	if err := installCompletion(&out, rootCmd, "zsh", true); err != nil || strings.TrimSpace(out.String()) != filepath.Join(writable, "_enver") {
+	if err := en.installCompletion(&out, en.rootCmd, "zsh", true); err != nil || strings.TrimSpace(out.String()) != filepath.Join(writable, "_enver") {
 		t.Fatalf("zsh path = %q, %v", out.String(), err)
 	}
 
-	zshFpath = func() ([]string, error) { return []string{readOnly}, nil }
+	en.zshFpath = func() ([]string, error) { return []string{readOnly}, nil }
 	out.Reset()
-	if err := installCompletion(&out, rootCmd, "zsh", false); err != nil {
+	if err := en.installCompletion(&out, en.rootCmd, "zsh", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".zfunc", "_enver")); err != nil {
@@ -73,11 +75,12 @@ func TestInstallCompletionZshPicksWritableFpath(t *testing.T) {
 }
 
 func TestInstallCompletionPowerShellWiresProfileOnce(t *testing.T) {
+	en := newCLI()
 	home := sandboxHome(t)
 	profile := filepath.Join(home, "Documents", "PowerShell", "Microsoft.PowerShell_profile.ps1")
-	old := powerShellProfile
-	t.Cleanup(func() { powerShellProfile = old })
-	powerShellProfile = func() (string, error) { return profile, nil }
+	old := en.powerShellProfile
+	t.Cleanup(func() { en.powerShellProfile = old })
+	en.powerShellProfile = func() (string, error) { return profile, nil }
 	if err := os.MkdirAll(filepath.Dir(profile), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +89,7 @@ func TestInstallCompletionPowerShellWiresProfileOnce(t *testing.T) {
 	}
 	for range 2 {
 		var out bytes.Buffer
-		if err := installCompletion(&out, rootCmd, "powershell", false); err != nil {
+		if err := en.installCompletion(&out, en.rootCmd, "powershell", false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -116,6 +119,7 @@ func TestInstallCompletionPowerShellWiresProfileOnce(t *testing.T) {
 }
 
 func TestDetectShell(t *testing.T) {
+	en := newCLI()
 	if _, err := detectShell(); err != nil && !strings.Contains(err.Error(), "--shell") {
 		t.Fatal(err)
 	}
@@ -127,7 +131,7 @@ func TestDetectShell(t *testing.T) {
 	if got, err := detectShell(); got != "powershell" && err == nil {
 		t.Fatalf("tcsh must be refused, got %q", got)
 	}
-	if err := installCompletion(&bytes.Buffer{}, rootCmd, "tcsh", true); err == nil {
+	if err := en.installCompletion(&bytes.Buffer{}, en.rootCmd, "tcsh", true); err == nil {
 		t.Fatal("an unsupported --shell must be refused")
 	}
 }

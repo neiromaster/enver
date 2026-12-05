@@ -18,130 +18,126 @@ import (
 // argument is a .env file path (default file completion), the second is a profile
 // name (profile completion). This inverts completeProfile, which assumes arg 0 is
 // a profile and is wrong for import.
-func completeImport(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func (en *cli) completeImport(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	if len(args) == 0 {
 		return nil, cobra.ShellCompDirectiveDefault
 	}
-	return targetProfiles(cmd, toComplete), cobra.ShellCompDirectiveNoFileComp
+	return en.targetProfiles(cmd, toComplete), cobra.ShellCompDirectiveNoFileComp
 }
 
-var (
-	importReplace bool
-	importForce   bool
-	importExtends string
-)
-
-var importCmd = &cobra.Command{
-	Use:               "import <file> [profile]",
-	Short:             "Import a .env file into a profile",
-	Args:              cobra.RangeArgs(1, 2),
-	SilenceUsage:      true,
-	SilenceErrors:     true,
-	ValidArgsFunction: completeImport,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		ws := wsOf(cmd)
-		file := args[0]
-		name := ""
-		if len(args) > 1 {
-			name = args[1]
-		}
-		var r io.Reader
-		if file == "-" {
-			r = os.Stdin
-		} else {
-			f, err := os.Open(file)
+func (en *cli) newImportCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               "import <file> [profile]",
+		Short:             "Import a .env file into a profile",
+		Args:              cobra.RangeArgs(1, 2),
+		SilenceUsage:      true,
+		SilenceErrors:     true,
+		ValidArgsFunction: en.completeImport,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ws := en.wsOf(cmd)
+			file := args[0]
+			name := ""
+			if len(args) > 1 {
+				name = args[1]
+			}
+			var r io.Reader
+			if file == "-" {
+				r = os.Stdin
+			} else {
+				f, err := os.Open(file)
+				if err != nil {
+					return err
+				}
+				defer func() { _ = f.Close() }()
+				r = f
+			}
+			if name == "" {
+				if err := en.requireInteractive("profile name"); err != nil {
+					return err
+				}
+				n, ok := promptProfileName("Profile name", ui.Input)
+				if !ok {
+					return nil
+				}
+				name = n
+			} else if err := validateProfileName(name); err != nil {
+				return err
+			}
+			// Resolution spans every layer, so the merged view answers the extends
+			// judgments and supplies the stack the write's marks come from.
+			merged, err := app.Load(ws.Opts)
 			if err != nil {
 				return err
 			}
-			defer func() { _ = f.Close() }()
-			r = f
-		}
-		if name == "" {
-			if err := requireInteractive("profile name"); err != nil {
-				return err
-			}
-			n, ok := promptProfileName("Profile name", ui.Input)
-			if !ok {
-				return nil
-			}
-			name = n
-		} else if err := validateProfileName(name); err != nil {
-			return err
-		}
-		// Resolution spans every layer, so the merged view answers the extends
-		// judgments and supplies the stack the write's marks come from.
-		merged, err := app.Load(ws.Opts)
-		if err != nil {
-			return err
-		}
-		if importExtends != "" {
-			parents := app.SplitExtends(importExtends)
-			for _, p := range parents {
-				if _, ok := merged.Profiles[p]; !ok {
-					return fmt.Errorf("extends profile %q does not exist", p)
+			if en.importExtends != "" {
+				parents := app.SplitExtends(en.importExtends)
+				for _, p := range parents {
+					if _, ok := merged.Profiles[p]; !ok {
+						return fmt.Errorf("extends profile %q does not exist", p)
+					}
+				}
+				if err := extendsCycleError(merged, name, parents); err != nil {
+					return err
 				}
 			}
-			if err := extendsCycleError(merged, name, parents); err != nil {
+			// The remote under the name — the merged view on a bootstrap, the
+			// under-view once the target holds a copy — names the base the patch
+			// overrides; a global patch needs the global file to see the record, on
+			// a bootstrap.
+			ws, path, targetCfg, err := en.loadTargetFor(ws, name)
+			if err != nil {
 				return err
 			}
-		}
-		// The remote under the name — the merged view on a bootstrap, the
-		// under-view once the target holds a copy — names the base the patch
-		// overrides; a global patch needs the global file to see the record, on
-		// a bootstrap.
-		ws, path, targetCfg, err := loadTargetFor(ws, name)
-		if err != nil {
-			return err
-		}
-		_, declared := targetCfg.Profiles[name]
-		bootstrap := !declared
-		view, err := underViewFor(ws, merged, name, bootstrap)
-		if err != nil {
-			return err
-		}
-		patchRemote, err := patchRemoteFor(ws, view, targetCfg, name, bootstrap)
-		if err != nil {
-			return err
-		}
-		// The marks come from the layers this write leaves untouched: the profile
-		// being rewritten cannot see an ancestor that lives below it.
-		under, err := underLayers(ws, merged)
-		if err != nil {
-			return err
-		}
-		summary, err := app.ImportEnv(r, path, name, importExtends, app.ImportOptions{
-			FileLabel:      displayPath(path),
-			Replace:        importReplace,
-			Force:          importForce,
-			Confirm:        ui.Confirm,
-			Resolve:        func(profile string) (config.Resolved, error) { return effectiveResolve(ws, profile) },
-			Under:          under,
-			TargetIsGlobal: ws.Global,
-			RemoteBase:     patchRemote,
-		})
-		if err != nil {
-			return err
-		}
-		if summary != "" {
-			_, err := fmt.Fprint(cmd.OutOrStdout(), withHintFlags(summary, hintFlagsFor(ws)))
-			return err
-		}
-		return aborted(cmd.OutOrStdout())
-	},
+			_, declared := targetCfg.Profiles[name]
+			bootstrap := !declared
+			view, err := underViewFor(ws, merged, name, bootstrap)
+			if err != nil {
+				return err
+			}
+			patchRemote, err := patchRemoteFor(ws, view, targetCfg, name, bootstrap)
+			if err != nil {
+				return err
+			}
+			// The marks come from the layers this write leaves untouched: the profile
+			// being rewritten cannot see an ancestor that lives below it.
+			under, err := underLayers(ws, merged)
+			if err != nil {
+				return err
+			}
+			summary, err := app.ImportEnv(r, path, name, en.importExtends, app.ImportOptions{
+				FileLabel:      displayPath(path),
+				Replace:        en.importReplace,
+				Force:          en.importForce,
+				Confirm:        ui.Confirm,
+				Resolve:        func(profile string) (config.Resolved, error) { return effectiveResolve(ws, profile) },
+				Under:          under,
+				TargetIsGlobal: ws.Global,
+				RemoteBase:     patchRemote,
+			})
+			if err != nil {
+				return err
+			}
+			if summary != "" {
+				_, err := fmt.Fprint(cmd.OutOrStdout(), withHintFlags(summary, hintFlagsFor(ws)))
+				return err
+			}
+			return aborted(cmd.OutOrStdout())
+		},
+	}
 }
 
-func init() {
-	importCmd.Flags().BoolVar(&importReplace, "replace", false, "wipe the profile's own env and unset list before importing")
-	importCmd.Flags().BoolVar(&importForce, "force", false, "skip the --replace removal confirmation")
-	importCmd.Flags().StringVar(&importExtends, "extends", "", "set or override the profile's extends (comma-separated for multiple)")
-	_ = importCmd.RegisterFlagCompletionFunc("extends", completeImportExtends)
+func (en *cli) initImportcmd() {
+	en.importCmd.Flags().BoolVar(&en.importReplace, "replace", false, "wipe the profile's own env and unset list before importing")
+	en.importCmd.Flags().BoolVar(&en.importForce, "force", false, "skip the --replace removal confirmation")
+	en.importCmd.Flags().StringVar(&en.importExtends, "extends", "", "set or override the profile's extends (comma-separated for multiple)")
+	_ = en.importCmd.RegisterFlagCompletionFunc("extends", en.completeImportExtends)
 }
 
 // completeImportExtends completes the --extends flag: the trailing
 // comma-segment against the merged view the flag is itself validated on,
 // keeping typed parents as the prefix and not re-offering them.
-func completeImportExtends(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	if err := attachWorkspace(cmd); err != nil {
+func (en *cli) completeImportExtends(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	if err := en.attachWorkspace(cmd); err != nil {
 		return nil, cobra.ShellCompDirectiveError
 	}
 	prefix := ""

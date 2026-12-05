@@ -374,17 +374,19 @@ func upsertEntry(entries []ui.EnvEntry, e ui.EnvEntry) []ui.EnvEntry {
 	return append(entries, e)
 }
 
-var addCmd = &cobra.Command{
-	Use:               "add [name]",
-	Short:             "Interactively add a profile",
-	Args:              cobra.MaximumNArgs(1),
-	ValidArgsFunction: completeProfileInTargetOrRemote,
-	RunE:              doAdd,
+func (en *cli) newAddCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               "add [name]",
+		Short:             "Interactively add a profile",
+		Args:              cobra.MaximumNArgs(1),
+		ValidArgsFunction: en.completeProfileInTargetOrRemote,
+		RunE:              en.doAdd,
+	}
 }
 
-func doAdd(cmd *cobra.Command, args []string) error {
-	ws := wsOf(cmd)
-	if err := interactiveOnly("add"); err != nil {
+func (en *cli) doAdd(cmd *cobra.Command, args []string) error {
+	ws := en.wsOf(cmd)
+	if err := en.interactiveOnly("add"); err != nil {
 		return err
 	}
 	name := ""
@@ -400,7 +402,7 @@ func doAdd(cmd *cobra.Command, args []string) error {
 	} else if err := validateProfileName(name); err != nil {
 		return err
 	}
-	ws, cfgPath, targetCfg, err := loadTargetFor(ws, name)
+	ws, cfgPath, targetCfg, err := en.loadTargetFor(ws, name)
 	if err != nil {
 		return err
 	}

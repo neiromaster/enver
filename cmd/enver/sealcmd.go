@@ -7,15 +7,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var (
-	sealOut   string
-	sealForce bool
-)
-
-var sealCmd = &cobra.Command{
-	Use:   "seal",
-	Short: "Write a self-contained config for CI to read offline",
-	Long: `Write one config file and the content pulled for it as a single
+func (en *cli) newSealCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "seal",
+		Short: "Write a self-contained config for CI to read offline",
+		Long: `Write one config file and the content pulled for it as a single
 self-contained config, so CI reads it offline with no store beside it.
 
   enver seal --file team.yaml -o sealed.yaml
@@ -31,21 +27,22 @@ A record with no pulled content is refused — run enver pull --file first.
 on the sealed file is the gate before committing it; it never decrypts, so
 prove the ciphertext with one read command: enver show --file sealed.yaml
 <profile>.`,
-	Args:          cobra.NoArgs,
-	SilenceUsage:  true,
-	SilenceErrors: true,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		ws := wsOf(cmd)
-		line, err := app.Seal(ws.Opts, sealOut, sealForce)
-		if err != nil {
+		Args:          cobra.NoArgs,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ws := en.wsOf(cmd)
+			line, err := app.Seal(ws.Opts, en.sealOut, en.sealForce)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprint(cmd.OutOrStdout(), line)
 			return err
-		}
-		_, err = fmt.Fprint(cmd.OutOrStdout(), line)
-		return err
-	},
+		},
+	}
 }
 
-func init() {
-	sealCmd.Flags().StringVarP(&sealOut, "out", "o", "", "file to write the sealed config to")
-	sealCmd.Flags().BoolVar(&sealForce, "force", false, "overwrite the target, discarding its hand edits")
+func (en *cli) initSealcmd() {
+	en.sealCmd.Flags().StringVarP(&en.sealOut, "out", "o", "", "file to write the sealed config to")
+	en.sealCmd.Flags().BoolVar(&en.sealForce, "force", false, "overwrite the target, discarding its hand edits")
 }

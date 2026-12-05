@@ -19,6 +19,7 @@ import (
 )
 
 func TestCompleteProfileForCryptAndDefault(t *testing.T) {
+	en := newCLI()
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	want := []string{"dev", "prod", "stage"}
 	for _, p := range want {
@@ -29,12 +30,12 @@ func TestCompleteProfileForCryptAndDefault(t *testing.T) {
 
 	// Completion reads the parsed root flags through the workspace, as a real
 	// __complete run does.
-	saveGlobalFlags(t)
-	globalFlags.configPath = path
-	globalFlags.global = true
+	en.saveGlobalFlags(t)
+	en.globalFlags.configPath = path
+	en.globalFlags.global = true
 	cmd := &cobra.Command{}
 
-	for _, c := range []*cobra.Command{encryptCmd, decryptCmd, defaultCmd} {
+	for _, c := range []*cobra.Command{en.encryptCmd, en.decryptCmd, en.defaultCmd} {
 		got, dir := c.ValidArgsFunction(cmd, nil, "")
 		if dir != cobra.ShellCompDirectiveNoFileComp {
 			t.Errorf("%s: directive=%v, want NoFileComp", c.Use, dir)
@@ -50,7 +51,8 @@ func TestCompleteProfileForCryptAndDefault(t *testing.T) {
 // credentials joined the candidate set in v0.14, so the one-line help must not
 // claim the mark is the only selector.
 func TestEncryptShortNamesSecretCandidates(t *testing.T) {
-	if got, want := encryptCmd.Short, "Encrypt secret candidates in the config"; got != want {
+	en := newCLI()
+	if got, want := en.encryptCmd.Short, "Encrypt secret candidates in the config"; got != want {
 		t.Fatalf("encryptCmd.Short = %q, want %q", got, want)
 	}
 }
@@ -59,15 +61,15 @@ func TestEncryptShortNamesSecretCandidates(t *testing.T) {
 // commands: they reach app.ResolveKeyOrPrompt without resolve, so requireKey has
 // to name the blocked keys itself, scoped to the profile the run rewrites.
 func TestEncryptWithoutKeyNamesWhatItBlocked(t *testing.T) {
-	dir := chdirTemp(t)
-	saveGlobalFlags(t)
-	prevKeyFile := store.KeyPath
-	store.KeyPath = func() string { return filepath.Join(dir, "missing-key") }
-	t.Cleanup(func() { store.KeyPath = prevKeyFile })
+	en := newCLI()
+	chdirTemp(t)
+	en.saveGlobalFlags(t)
+	// A fresh user config directory holds no key cache.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("ENVER_KEY", "")
-	prevInteractive := interactive
-	interactive = func() bool { return false }
-	t.Cleanup(func() { interactive = prevInteractive })
+	prevInteractive := en.interactive
+	en.interactive = func() bool { return false }
+	t.Cleanup(func() { en.interactive = prevInteractive })
 
 	writeDoc(t, store.LocalPath(), fmt.Sprintf(
 		"profiles:\n  work:\n    env:\n      TOKEN: %s\n      OTHER: %s\n  extra:\n    env:\n      HIDDEN: %s\n",
@@ -75,7 +77,7 @@ func TestEncryptWithoutKeyNamesWhatItBlocked(t *testing.T) {
 
 	cmd := &cobra.Command{}
 	cmd.Flags().Bool("all", false, "")
-	err := encryptCmd.RunE(cmd, []string{"work"})
+	err := en.encryptCmd.RunE(cmd, []string{"work"})
 	if !errors.Is(err, app.ErrNoKey) {
 		t.Fatalf("want app.ErrNoKey, got %v", err)
 	}
@@ -85,24 +87,25 @@ func TestEncryptWithoutKeyNamesWhatItBlocked(t *testing.T) {
 
 	// A run naming no profile writes the user config unless pinned; the
 	// fixture lives in ./.enver.yaml.
-	globalFlags.local = true
-	if err := encryptCmd.RunE(cmd, nil); !strings.Contains(err.Error(), "HIDDEN, OTHER, TOKEN") {
+	en.globalFlags.local = true
+	if err := en.encryptCmd.RunE(cmd, nil); !strings.Contains(err.Error(), "HIDDEN, OTHER, TOKEN") {
 		t.Fatalf("an all-profile run must name every blocked key, got: %v", err)
 	}
 }
 
 func TestKeygenRandomIgnoresBrokenConfigs(t *testing.T) {
+	en := newCLI()
 	// --random is the non-interactive bootstrap path: with no key to overwrite
 	// there is nothing to strand, so unreadable configs must not block it.
 	dir := chdirTemp(t)
-	saveGlobalFlags(t)
-	globalFlags.configPath = filepath.Join(dir, "global.yaml")
-	globalFlags.keyPath = filepath.Join(dir, "key")
-	prev := keygenRandom
-	keygenRandom = true
-	t.Cleanup(func() { keygenRandom = prev })
+	en.saveGlobalFlags(t)
+	en.globalFlags.configPath = filepath.Join(dir, "global.yaml")
+	en.globalFlags.keyPath = filepath.Join(dir, "key")
+	prev := en.keygenRandom
+	en.keygenRandom = true
+	t.Cleanup(func() { en.keygenRandom = prev })
 
-	global := store.GlobalPath(globalFlags.configPath)
+	global := store.GlobalPath(en.globalFlags.configPath)
 	if err := os.WriteFile(global, []byte("profiles:\n  p:\n    env:\n      TOKEN: enc:v2:YWJj\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -110,70 +113,72 @@ func TestKeygenRandomIgnoresBrokenConfigs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := keygenCmd.RunE(keygenCmd, nil); err != nil {
+	if err := en.keygenCmd.RunE(en.keygenCmd, nil); err != nil {
 		t.Fatalf("keygen --random must not read configs when nothing can be stranded: %v", err)
 	}
-	if _, err := os.Stat(globalFlags.keyPath); err != nil {
+	if _, err := os.Stat(en.globalFlags.keyPath); err != nil {
 		t.Fatalf("key not written: %v", err)
 	}
 }
 
 func TestKeygenForceRejectsForeignEnc(t *testing.T) {
+	en := newCLI()
 	// A forced overwrite cannot judge what it would strand while configs hold
 	// values this build cannot read, so the risk-gating scan rejects them.
 	dir := chdirTemp(t)
-	saveGlobalFlags(t)
-	globalFlags.configPath = filepath.Join(dir, "global.yaml")
-	globalFlags.keyPath = filepath.Join(dir, "key")
-	prev := keygenRandom
-	keygenRandom = true
-	t.Cleanup(func() { keygenRandom = prev })
+	en.saveGlobalFlags(t)
+	en.globalFlags.configPath = filepath.Join(dir, "global.yaml")
+	en.globalFlags.keyPath = filepath.Join(dir, "key")
+	prev := en.keygenRandom
+	en.keygenRandom = true
+	t.Cleanup(func() { en.keygenRandom = prev })
 
-	if err := store.GenerateKey(globalFlags.keyPath, true); err != nil {
+	if err := store.GenerateKey(en.globalFlags.keyPath, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := keygenCmd.Flags().Set("force", "true"); err != nil {
+	if err := en.keygenCmd.Flags().Set("force", "true"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = keygenCmd.Flags().Set("force", "false") })
+	t.Cleanup(func() { _ = en.keygenCmd.Flags().Set("force", "false") })
 
-	global := store.GlobalPath(globalFlags.configPath)
+	global := store.GlobalPath(en.globalFlags.configPath)
 	cfgContent := "profiles:\n  p:\n    env:\n      TOKEN: enc:v2:YWJj\n"
 	if err := os.WriteFile(global, []byte(cfgContent), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := keygenCmd.RunE(keygenCmd, nil); err == nil || !strings.Contains(err.Error(), "unsupported encrypted value") {
+	if err := en.keygenCmd.RunE(en.keygenCmd, nil); err == nil || !strings.Contains(err.Error(), "unsupported encrypted value") {
 		t.Fatalf("forced keygen must reject config with foreign enc: values, got: %v", err)
 	}
 }
 
 func TestKeygenForceRejectsCorruptConfig(t *testing.T) {
+	en := newCLI()
 	// An unreadable config is as bad as a foreign one for the stranding
 	// judgment: the forced overwrite cannot know what it would strand, so the
 	// risk-gating scan fails loudly instead of clearing the way.
 	dir := chdirTemp(t)
-	saveGlobalFlags(t)
-	globalFlags.configPath = filepath.Join(dir, "global.yaml")
-	globalFlags.keyPath = filepath.Join(dir, "key")
-	prev := keygenRandom
-	keygenRandom = true
-	t.Cleanup(func() { keygenRandom = prev })
+	en.saveGlobalFlags(t)
+	en.globalFlags.configPath = filepath.Join(dir, "global.yaml")
+	en.globalFlags.keyPath = filepath.Join(dir, "key")
+	prev := en.keygenRandom
+	en.keygenRandom = true
+	t.Cleanup(func() { en.keygenRandom = prev })
 
-	if err := store.GenerateKey(globalFlags.keyPath, true); err != nil {
+	if err := store.GenerateKey(en.globalFlags.keyPath, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := keygenCmd.Flags().Set("force", "true"); err != nil {
+	if err := en.keygenCmd.Flags().Set("force", "true"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = keygenCmd.Flags().Set("force", "false") })
+	t.Cleanup(func() { _ = en.keygenCmd.Flags().Set("force", "false") })
 
-	global := store.GlobalPath(globalFlags.configPath)
+	global := store.GlobalPath(en.globalFlags.configPath)
 	if err := os.WriteFile(global, []byte("profiles: [\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	err := keygenCmd.RunE(keygenCmd, nil)
+	err := en.keygenCmd.RunE(en.keygenCmd, nil)
 	if err == nil || !strings.Contains(err.Error(), "cannot scan configs for encrypted values") {
 		t.Fatalf("forced keygen must fail loudly on a corrupt config, got: %v", err)
 	}
@@ -183,9 +188,10 @@ func TestKeygenForceRejectsCorruptConfig(t *testing.T) {
 }
 
 func TestKeygenReusesParamsFromConfig(t *testing.T) {
+	en := newCLI()
 	dir := chdirTemp(t)
-	saveGlobalFlags(t)
-	globalFlags.configPath = filepath.Join(dir, "global.yaml")
+	en.saveGlobalFlags(t)
+	en.globalFlags.configPath = filepath.Join(dir, "global.yaml")
 
 	salt := make([]byte, crypto.SaltSize)
 	custom := crypto.Argon2Params{Time: 2, Memory: 16 * 1024, Threads: 1}
@@ -198,13 +204,13 @@ func TestKeygenReusesParamsFromConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	global := store.GlobalPath(globalFlags.configPath)
+	global := store.GlobalPath(en.globalFlags.configPath)
 	cfgContent := "profiles:\n  p:\n    env:\n      TOKEN: " + enc + "\n"
 	if err := os.WriteFile(global, []byte(cfgContent), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	scan, err := scanCryptForApp(wsOf(nil))
+	scan, err := scanCryptForApp(en.wsOf(nil))
 	if err != nil {
 		t.Fatalf("scanCryptForApp: %v", err)
 	}
@@ -215,17 +221,17 @@ func TestKeygenReusesParamsFromConfig(t *testing.T) {
 		t.Fatalf("params = %+v, want %+v", scan.Params, custom)
 	}
 
-	globalFlags.keyPath = filepath.Join(dir, "key")
-	oldPassword := promptPassword
-	oldInteractive := interactive
-	promptPassword = func(prompt string) (string, error) { return "test-pass", nil }
-	interactive = func() bool { return true }
+	en.globalFlags.keyPath = filepath.Join(dir, "key")
+	oldPassword := en.promptPassword
+	oldInteractive := en.interactive
+	en.promptPassword = func(prompt string) (string, error) { return "test-pass", nil }
+	en.interactive = func() bool { return true }
 	t.Cleanup(func() {
-		promptPassword = oldPassword
-		interactive = oldInteractive
+		en.promptPassword = oldPassword
+		en.interactive = oldInteractive
 	})
 
-	if err := keygenCmd.RunE(keygenCmd, nil); err != nil {
+	if err := en.keygenCmd.RunE(en.keygenCmd, nil); err != nil {
 		t.Fatalf("keygen passphrase failed: %v", err)
 	}
 
@@ -243,10 +249,11 @@ func TestKeygenReusesParamsFromConfig(t *testing.T) {
 }
 
 func TestKeygenVerifiesPassphraseAgainstConfig(t *testing.T) {
+	en := newCLI()
 	dir := chdirTemp(t)
-	saveGlobalFlags(t)
-	globalFlags.configPath = filepath.Join(dir, "global.yaml")
-	globalFlags.keyPath = filepath.Join(dir, "key")
+	en.saveGlobalFlags(t)
+	en.globalFlags.configPath = filepath.Join(dir, "global.yaml")
+	en.globalFlags.keyPath = filepath.Join(dir, "key")
 
 	// Cheap params keep the derivation fast; the format is what matters.
 	params := crypto.Argon2Params{Time: 2, Memory: 16 * 1024, Threads: 1}
@@ -259,34 +266,34 @@ func TestKeygenVerifiesPassphraseAgainstConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	global := store.GlobalPath(globalFlags.configPath)
+	global := store.GlobalPath(en.globalFlags.configPath)
 	if err := os.WriteFile(global, []byte("profiles:\n  p:\n    env:\n      TOKEN: "+enc+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	oldPassword := promptPassword
-	oldInteractive := interactive
-	interactive = func() bool { return true }
+	oldPassword := en.promptPassword
+	oldInteractive := en.interactive
+	en.interactive = func() bool { return true }
 	t.Cleanup(func() {
-		promptPassword = oldPassword
-		interactive = oldInteractive
+		en.promptPassword = oldPassword
+		en.interactive = oldInteractive
 	})
 
 	// A mistyped passphrase derives the wrong key for the reused salt: keygen
 	// must refuse instead of caching a key the values never open with.
-	promptPassword = func(prompt string) (string, error) { return "wrong-pass", nil }
-	if err := keygenCmd.RunE(keygenCmd, nil); err == nil || !strings.Contains(err.Error(), "does not match") {
+	en.promptPassword = func(prompt string) (string, error) { return "wrong-pass", nil }
+	if err := en.keygenCmd.RunE(en.keygenCmd, nil); err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("keygen with wrong passphrase: err=%v, want a mismatch error", err)
 	}
-	if _, err := os.Stat(globalFlags.keyPath); !os.IsNotExist(err) {
+	if _, err := os.Stat(en.globalFlags.keyPath); !os.IsNotExist(err) {
 		t.Fatal("mismatched passphrase must not write a key file")
 	}
 
-	promptPassword = func(prompt string) (string, error) { return "right-pass", nil }
-	if err := keygenCmd.RunE(keygenCmd, nil); err != nil {
+	en.promptPassword = func(prompt string) (string, error) { return "right-pass", nil }
+	if err := en.keygenCmd.RunE(en.keygenCmd, nil); err != nil {
 		t.Fatalf("keygen with right passphrase: %v", err)
 	}
-	key, _, err := store.LoadKey(globalFlags.keyPath)
+	key, _, err := store.LoadKey(en.globalFlags.keyPath)
 	if err != nil {
 		t.Fatalf("load written key: %v", err)
 	}
@@ -300,10 +307,11 @@ func TestKeygenVerifiesPassphraseAgainstConfig(t *testing.T) {
 // stranding confirm is a choice, not a failure — keygen exits 0 with the shared
 // abort notice and leaves the old key in place.
 func TestKeygenDeclinedConfirmAbortsCleanly(t *testing.T) {
+	en := newCLI()
 	dir := chdirTemp(t)
-	saveGlobalFlags(t)
-	globalFlags.configPath = filepath.Join(dir, "global.yaml")
-	globalFlags.keyPath = filepath.Join(dir, "key")
+	en.saveGlobalFlags(t)
+	en.globalFlags.configPath = filepath.Join(dir, "global.yaml")
+	en.globalFlags.keyPath = filepath.Join(dir, "key")
 
 	params := crypto.Argon2Params{Time: 2, Memory: 16 * 1024, Threads: 1}
 	salt := []byte("0123456789abcdef")
@@ -315,62 +323,64 @@ func TestKeygenDeclinedConfirmAbortsCleanly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(store.GlobalPath(globalFlags.configPath), []byte("profiles:\n  p:\n    env:\n      TOKEN: "+enc+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(store.GlobalPath(en.globalFlags.configPath), []byte("profiles:\n  p:\n    env:\n      TOKEN: "+enc+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.GenerateKey(globalFlags.keyPath, true); err != nil {
+	if err := store.GenerateKey(en.globalFlags.keyPath, true); err != nil {
 		t.Fatal(err)
 	}
-	staleKey, _, err := store.LoadKey(globalFlags.keyPath)
+	staleKey, _, err := store.LoadKey(en.globalFlags.keyPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	oldPassword, oldInteractive, oldConfirm := promptPassword, interactive, uiConfirm
-	interactive = func() bool { return true }
-	promptPassword = func(prompt string) (string, error) { return "wrong-pass", nil }
-	uiConfirm = func(string, bool) (bool, error) { return false, nil }
+	oldPassword, oldInteractive, oldConfirm := en.promptPassword, en.interactive, en.uiConfirm
+	en.interactive = func() bool { return true }
+	en.promptPassword = func(prompt string) (string, error) { return "wrong-pass", nil }
+	en.uiConfirm = func(string, bool) (bool, error) { return false, nil }
 	t.Cleanup(func() {
-		promptPassword, interactive, uiConfirm = oldPassword, oldInteractive, oldConfirm
+		en.promptPassword, en.interactive, en.uiConfirm = oldPassword, oldInteractive, oldConfirm
 	})
-	if err := keygenCmd.Flags().Set("force", "true"); err != nil {
+	if err := en.keygenCmd.Flags().Set("force", "true"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = keygenCmd.Flags().Set("force", "false") })
+	t.Cleanup(func() { _ = en.keygenCmd.Flags().Set("force", "false") })
 
 	var out bytes.Buffer
-	keygenCmd.SetOut(&out)
-	t.Cleanup(func() { keygenCmd.SetOut(nil) })
+	en.keygenCmd.SetOut(&out)
+	t.Cleanup(func() { en.keygenCmd.SetOut(nil) })
 
-	if err := keygenCmd.RunE(keygenCmd, nil); err != nil {
+	if err := en.keygenCmd.RunE(en.keygenCmd, nil); err != nil {
 		t.Fatalf("declined confirm must exit 0, got: %v", err)
 	}
 	if !strings.Contains(out.String(), "aborted") {
 		t.Fatalf("output = %q, want the abort notice", out.String())
 	}
-	keptKey, _, err := store.LoadKey(globalFlags.keyPath)
+	keptKey, _, err := store.LoadKey(en.globalFlags.keyPath)
 	if err != nil || !bytes.Equal(staleKey, keptKey) {
 		t.Fatal("declined confirm must leave the old key in place")
 	}
 }
 
 func TestKeygenPath(t *testing.T) {
-	saveGlobalFlags(t)
-	globalFlags.keyPath = ""
-	if got, want := keygenPath(wsOf(nil)), store.KeyPath(); got != want {
+	en := newCLI()
+	en.saveGlobalFlags(t)
+	en.globalFlags.keyPath = ""
+	if got, want := keygenPath(en.wsOf(nil)), store.KeyPath(); got != want {
 		t.Fatalf("default keygen path = %q, want %q", got, want)
 	}
-	globalFlags.keyPath = "/custom/key"
-	if got := keygenPath(wsOf(nil)); got != "/custom/key" {
+	en.globalFlags.keyPath = "/custom/key"
+	if got := keygenPath(en.wsOf(nil)); got != "/custom/key" {
 		t.Fatalf("keygen path with --key = %q, want /custom/key", got)
 	}
 }
 
 func TestKeygenForceMatchingPassphraseSkipsStrandingConfirm(t *testing.T) {
+	en := newCLI()
 	dir := chdirTemp(t)
-	saveGlobalFlags(t)
-	globalFlags.configPath = filepath.Join(dir, "global.yaml")
-	globalFlags.keyPath = filepath.Join(dir, "key")
+	en.saveGlobalFlags(t)
+	en.globalFlags.configPath = filepath.Join(dir, "global.yaml")
+	en.globalFlags.keyPath = filepath.Join(dir, "key")
 
 	params := crypto.Argon2Params{Time: 2, Memory: 16 * 1024, Threads: 1}
 	salt := []byte("0123456789abcdef")
@@ -382,35 +392,35 @@ func TestKeygenForceMatchingPassphraseSkipsStrandingConfirm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	global := store.GlobalPath(globalFlags.configPath)
+	global := store.GlobalPath(en.globalFlags.configPath)
 	if err := os.WriteFile(global, []byte("profiles:\n  p:\n    env:\n      TOKEN: "+enc+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// A stale random key cache: force-overwriting it with the matching
 	// passphrase key is recovery, not stranding.
-	if err := store.GenerateKey(globalFlags.keyPath, true); err != nil {
+	if err := store.GenerateKey(en.globalFlags.keyPath, true); err != nil {
 		t.Fatal(err)
 	}
 
-	oldPassword, oldInteractive, oldConfirm := promptPassword, interactive, uiConfirm
-	interactive = func() bool { return true }
-	promptPassword = func(prompt string) (string, error) { return "right-pass", nil }
-	uiConfirm = func(msg string, _ bool) (bool, error) {
+	oldPassword, oldInteractive, oldConfirm := en.promptPassword, en.interactive, en.uiConfirm
+	en.interactive = func() bool { return true }
+	en.promptPassword = func(prompt string) (string, error) { return "right-pass", nil }
+	en.uiConfirm = func(msg string, _ bool) (bool, error) {
 		t.Errorf("matching passphrase must not be confirmed as stranding: %q", msg)
 		return false, nil
 	}
 	t.Cleanup(func() {
-		promptPassword, interactive, uiConfirm = oldPassword, oldInteractive, oldConfirm
+		en.promptPassword, en.interactive, en.uiConfirm = oldPassword, oldInteractive, oldConfirm
 	})
-	if err := keygenCmd.Flags().Set("force", "true"); err != nil {
+	if err := en.keygenCmd.Flags().Set("force", "true"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = keygenCmd.Flags().Set("force", "false") })
+	t.Cleanup(func() { _ = en.keygenCmd.Flags().Set("force", "false") })
 
-	if err := keygenCmd.RunE(keygenCmd, nil); err != nil {
+	if err := en.keygenCmd.RunE(en.keygenCmd, nil); err != nil {
 		t.Fatalf("keygen --force with matching passphrase: %v", err)
 	}
-	key, _, err := store.LoadKey(globalFlags.keyPath)
+	key, _, err := store.LoadKey(en.globalFlags.keyPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,10 +430,11 @@ func TestKeygenForceMatchingPassphraseSkipsStrandingConfirm(t *testing.T) {
 }
 
 func TestKeygenForceWrongPassphraseConfirmsStranding(t *testing.T) {
+	en := newCLI()
 	dir := chdirTemp(t)
-	saveGlobalFlags(t)
-	globalFlags.configPath = filepath.Join(dir, "global.yaml")
-	globalFlags.keyPath = filepath.Join(dir, "key")
+	en.saveGlobalFlags(t)
+	en.globalFlags.configPath = filepath.Join(dir, "global.yaml")
+	en.globalFlags.keyPath = filepath.Join(dir, "key")
 
 	params := crypto.Argon2Params{Time: 2, Memory: 16 * 1024, Threads: 1}
 	salt := []byte("0123456789abcdef")
@@ -435,18 +446,18 @@ func TestKeygenForceWrongPassphraseConfirmsStranding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(store.GlobalPath(globalFlags.configPath), []byte("profiles:\n  p:\n    env:\n      TOKEN: "+enc+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(store.GlobalPath(en.globalFlags.configPath), []byte("profiles:\n  p:\n    env:\n      TOKEN: "+enc+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.GenerateKey(globalFlags.keyPath, true); err != nil {
+	if err := store.GenerateKey(en.globalFlags.keyPath, true); err != nil {
 		t.Fatal(err)
 	}
 
 	confirmed := false
-	oldPassword, oldInteractive, oldConfirm := promptPassword, interactive, uiConfirm
-	interactive = func() bool { return true }
-	promptPassword = func(prompt string) (string, error) { return "wrong-pass", nil }
-	uiConfirm = func(msg string, _ bool) (bool, error) {
+	oldPassword, oldInteractive, oldConfirm := en.promptPassword, en.interactive, en.uiConfirm
+	en.interactive = func() bool { return true }
+	en.promptPassword = func(prompt string) (string, error) { return "wrong-pass", nil }
+	en.uiConfirm = func(msg string, _ bool) (bool, error) {
 		confirmed = true
 		if !strings.Contains(msg, "strands") {
 			t.Errorf("confirm prompt should say what overwriting does: %q", msg)
@@ -454,14 +465,14 @@ func TestKeygenForceWrongPassphraseConfirmsStranding(t *testing.T) {
 		return true, nil
 	}
 	t.Cleanup(func() {
-		promptPassword, interactive, uiConfirm = oldPassword, oldInteractive, oldConfirm
+		en.promptPassword, en.interactive, en.uiConfirm = oldPassword, oldInteractive, oldConfirm
 	})
-	if err := keygenCmd.Flags().Set("force", "true"); err != nil {
+	if err := en.keygenCmd.Flags().Set("force", "true"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = keygenCmd.Flags().Set("force", "false") })
+	t.Cleanup(func() { _ = en.keygenCmd.Flags().Set("force", "false") })
 
-	if err := keygenCmd.RunE(keygenCmd, nil); err != nil {
+	if err := en.keygenCmd.RunE(en.keygenCmd, nil); err != nil {
 		t.Fatalf("accepted confirm must install the key: %v", err)
 	}
 	if !confirmed {
@@ -473,21 +484,22 @@ func TestKeygenForceWrongPassphraseConfirmsStranding(t *testing.T) {
 // content provides: there is no user-layer copy to seal or open, so the commands
 // point at the patch copy `add` creates instead of a bare not-found.
 func TestCryptRefusesRemoteOnly(t *testing.T) {
-	remoteWriteFixture(t, "profiles:\n  ollama:\n    env:\n      MODEL: llama\n")
+	en := newCLI()
+	en.remoteWriteFixture(t, "profiles:\n  ollama:\n    env:\n      MODEL: llama\n")
 	const name = "llm/ollama"
 	for _, tt := range []struct {
 		verb string
 		run  func(*cobra.Command, []string) error
 	}{
-		{"encrypt", encryptCmd.RunE},
-		{"decrypt", decryptCmd.RunE},
+		{"encrypt", en.encryptCmd.RunE},
+		{"decrypt", en.decryptCmd.RunE},
 	} {
 		t.Run(tt.verb, func(t *testing.T) {
 			err := tt.run(&cobra.Command{}, []string{name})
 			if err == nil {
 				t.Fatalf("%s on a remote-only name must refuse", tt.verb)
 			}
-			for _, want := range []string{`remote "llm"`, "add a patch copy first", hint(wsOf(nil), "add", name)} {
+			for _, want := range []string{`remote "llm"`, "add a patch copy first", hint(en.wsOf(nil), "add", name)} {
 				if !strings.Contains(err.Error(), want) {
 					t.Fatalf("error = %q, want it to carry %q", err, want)
 				}

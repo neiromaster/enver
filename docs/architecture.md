@@ -37,6 +37,7 @@ layers.
 | `internal/envname` | core | |
 | `internal/remote/source` | core | |
 | `internal/dotenv` | core | `.env` codec, no I/O; not yet covered by the lint rules |
+| `internal/keys` | adapter | Which key a run uses: `--key`, `ENVER_KEY`, or the key cache |
 | `internal/runner` | adapter | |
 | `internal/store` | adapter | Config, remote and key paths; the one atomic file writer; key file I/O |
 | `internal/update` | adapter | |
@@ -46,7 +47,7 @@ layers.
 | `internal/remote` | mixed | Fetching plus remote rules |
 | `internal/app` | use cases | |
 | `internal/workspace` | use cases | The session one invocation runs in: root flags resolved into the files to read and write |
-| `cmd/enver` | shell | Still carries some domain logic |
+| `cmd/enver` | shell | Commands are built by a `cli` value that holds the parsed flags and test seams; still carries some domain logic |
 | `internal/ui` | shell | |
 | `internal/version` | — | Build metadata |
 
@@ -71,6 +72,7 @@ Existing violations, when there are any, are listed as exclusions marked
 
 - An interface is declared by its consumer, and only at an I/O boundary.
 - No package-level mutable state outside `internal/version`; test seams are
-  struct fields.
+  struct fields (in `cmd/enver`, fields of the `cli` value a test builds with
+  `newCLI()`).
 - Use cases do not print; only the shell renders output.
 - A package is created when real code moves into it, not in advance.

@@ -10,9 +10,9 @@ import (
 	"github.com/neiromaster/enver/internal/xdg"
 )
 
-// KeyPath is the default location of the key file. A var so tests can
-// redirect it.
-var KeyPath = func() string {
+// KeyPath is the default location of the key cache, under the user config
+// directory.
+func KeyPath() string {
 	return filepath.Join(xdg.ConfigHome(), "enver", "key")
 }
 

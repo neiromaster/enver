@@ -178,47 +178,49 @@ func TestRunFileValidateSummary(t *testing.T) {
 }
 
 func TestValidateMergedStrictFailsOnWarning(t *testing.T) {
+	en := newCLI()
 	chdirTemp(t)
-	saveGlobalFlags(t)
+	en.saveGlobalFlags(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	if err := os.WriteFile(store.LocalPath(), []byte("profiles:\n  e:\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	validateStrict = true
-	t.Cleanup(func() { validateStrict = false })
+	en.validateStrict = true
+	t.Cleanup(func() { en.validateStrict = false })
 
 	var out bytes.Buffer
 	cmd := &cobra.Command{}
 	cmd.SetOut(&out)
-	if err := validateCmd.RunE(cmd, nil); err == nil || err.Error() != "config has warnings treated as errors (--strict)" {
+	if err := en.validateCmd.RunE(cmd, nil); err == nil || err.Error() != "config has warnings treated as errors (--strict)" {
 		t.Fatalf("strict over a warning = %v", err)
 	}
 	if !strings.Contains(out.String(), "warning: e: no env vars, no extends, and no unset") {
 		t.Fatalf("stdout lacks the warning line:\n%s", out.String())
 	}
 
-	validateStrict = false
+	en.validateStrict = false
 	out.Reset()
-	if err := validateCmd.RunE(cmd, nil); err != nil {
+	if err := en.validateCmd.RunE(cmd, nil); err != nil {
 		t.Fatalf("a warning alone must not fail without --strict: %v", err)
 	}
 }
 
 func TestValidateFilesUnderFileFlag(t *testing.T) {
+	en := newCLI()
 	dir := chdirTemp(t)
-	saveGlobalFlags(t)
+	en.saveGlobalFlags(t)
 	for _, name := range []string{"a.yaml", "b.yaml"} {
 		body := "publish: true\nprofiles:\n  \"x/y\":\n    env:\n      K: v\n"
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	globalFlags.file = "a.yaml"
+	en.globalFlags.file = "a.yaml"
 
 	var out bytes.Buffer
 	cmd := &cobra.Command{}
 	cmd.SetOut(&out)
-	if err := validateCmd.RunE(cmd, []string{"b.yaml"}); err == nil || err.Error() != "2 of 2 files failed" {
+	if err := en.validateCmd.RunE(cmd, []string{"b.yaml"}); err == nil || err.Error() != "2 of 2 files failed" {
 		t.Fatalf("RunE = %v", err)
 	}
 	if i, j := strings.Index(out.String(), "a.yaml:"), strings.Index(out.String(), "b.yaml:"); i > j {
@@ -230,8 +232,9 @@ func TestValidateFilesUnderFileFlag(t *testing.T) {
 // default check and the checked-once rule owe a reader: the Long text names
 // both, and the gate comment no longer explains the exemption by a consumer.
 func TestValidateHelpNamesDanglingDefault(t *testing.T) {
+	en := newCLI()
 	for _, want := range []string{"default naming no profile", "checked once"} {
-		if !strings.Contains(validateCmd.Long, want) {
+		if !strings.Contains(en.validateCmd.Long, want) {
 			t.Errorf("validateCmd.Long lacks %q", want)
 		}
 	}

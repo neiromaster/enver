@@ -21,13 +21,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// validateStrict is the --strict flag: a warning is graded as a failure.
-var validateStrict bool
-
-var validateCmd = &cobra.Command{
-	Use:   "validate [files...]",
-	Short: "Check config health, or named files by their own rules",
-	Long: `Check the health of the merged config, or named files by the rules their
+func (en *cli) newValidateCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "validate [files...]",
+		Short: "Check config health, or named files by their own rules",
+		Long: `Check the health of the merged config, or named files by the rules their
 own content declares.
 
 With no files, the merged config of the current directory is checked: dangling
@@ -59,31 +57,32 @@ warning, so --strict stops a commit on a forgotten encrypt. A file named by
 Whether a declared source is reachable is not validate's job: the full
 rehearsal is enver pull --file <file>, which fetches the tree and gates every
 file the way a consumer's pull will.`,
-	Args:          cobra.ArbitraryArgs,
-	SilenceUsage:  true,
-	SilenceErrors: true,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		ws := wsOf(cmd)
-		var paths []string
-		if ws.File != "" {
-			paths = append(paths, ws.File)
-		}
-		paths = append(paths, args...)
-		if len(paths) == 0 {
-			return validateMerged(ws, hintWriter{cmd.OutOrStdout(), hintFlagsFor(ws)}, hintWriter{cmd.ErrOrStderr(), hintFlagsFor(ws)})
-		}
-		return runFileValidate(hintWriter{cmd.OutOrStdout(), hintFlagsFor(ws)}, paths, validateStrict)
-	},
+		Args:          cobra.ArbitraryArgs,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ws := en.wsOf(cmd)
+			var paths []string
+			if ws.File != "" {
+				paths = append(paths, ws.File)
+			}
+			paths = append(paths, args...)
+			if len(paths) == 0 {
+				return en.validateMerged(ws, hintWriter{cmd.OutOrStdout(), hintFlagsFor(ws)}, hintWriter{cmd.ErrOrStderr(), hintFlagsFor(ws)})
+			}
+			return runFileValidate(hintWriter{cmd.OutOrStdout(), hintFlagsFor(ws)}, paths, en.validateStrict)
+		},
+	}
 }
 
-func init() {
-	validateCmd.Flags().BoolVar(&validateStrict, "strict", false, "warnings fail the check")
+func (en *cli) initValidatecmd() {
+	en.validateCmd.Flags().BoolVar(&en.validateStrict, "strict", false, "warnings fail the check")
 }
 
 // validateMerged is the no-files mode: the health of the merged config of the
 // current directory. The checks are the merged view's own, so an extends edge
 // that crosses layers is judged where it resolves.
-func validateMerged(ws *workspace.Workspace, w, errW io.Writer) error {
+func (en *cli) validateMerged(ws *workspace.Workspace, w, errW io.Writer) error {
 	cfg, err := app.Load(ws.Opts)
 	if err != nil {
 		return err
@@ -131,7 +130,7 @@ func validateMerged(ws *workspace.Workspace, w, errW io.Writer) error {
 	if hasErr {
 		return errors.New("config has errors")
 	}
-	if validateStrict && hasWarn {
+	if en.validateStrict && hasWarn {
 		return errors.New("config has warnings treated as errors (--strict)")
 	}
 	return nil

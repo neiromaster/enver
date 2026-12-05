@@ -1109,14 +1109,15 @@ func TestEditOverrideInheritsMark(t *testing.T) {
 // archetype and refuses the save with "no key is available" while a key sits
 // right there.
 func TestEditOverrideResealsInheritedCiphertext(t *testing.T) {
+	en := newCLI()
 	dir := t.TempDir()
-	saveGlobalFlags(t)
+	en.saveGlobalFlags(t)
 	t.Setenv("ENVER_KEY", "")
 	keyPath := filepath.Join(dir, "key")
 	if err := store.GenerateKey(keyPath, true); err != nil {
 		t.Fatal(err)
 	}
-	globalFlags.keyPath = keyPath
+	en.globalFlags.keyPath = keyPath
 	key, _, err := store.LoadKey(keyPath)
 	if err != nil {
 		t.Fatal(err)
@@ -1149,7 +1150,7 @@ func TestEditOverrideResealsInheritedCiphertext(t *testing.T) {
 	}
 
 	s := plainState(t, "llm/local", prof, prof.Comments, isDefault)
-	onDemand := newEditCrypter(wsOf(nil), path)
+	onDemand := newEditCrypter(en.wsOf(nil), path)
 	if c, cerr := onDemand.own(prof); c != nil || cerr != nil {
 		t.Fatalf("fixture premise broken: the profile's own env holds no sealed value, got (%v, %v)", c, cerr)
 	}
@@ -1552,14 +1553,15 @@ func TestApplySecretsPickSkipsDegradedRow(t *testing.T) {
 // commit lands the mark in the file, and the encrypt step that follows finds the
 // marked plaintext there and seals it under the file's own key.
 func TestSecretsEncryptRunsAfterCommit(t *testing.T) {
+	en := newCLI()
 	dir := t.TempDir()
-	saveGlobalFlags(t)
+	en.saveGlobalFlags(t)
 	t.Setenv("ENVER_KEY", "")
 	keyPath := filepath.Join(dir, "key")
 	if err := store.GenerateKey(keyPath, true); err != nil {
 		t.Fatal(err)
 	}
-	globalFlags.keyPath = keyPath
+	en.globalFlags.keyPath = keyPath
 
 	path := filepath.Join(dir, "config.yaml")
 	if err := config.UpsertProfile(path, "p", config.Profile{
@@ -1584,7 +1586,7 @@ func TestSecretsEncryptRunsAfterCommit(t *testing.T) {
 		t.Fatalf("the staged mark did not reach the file:\n%s", raw)
 	}
 
-	if err := encryptMarked(wsOf(nil), path, "p"); err != nil {
+	if err := encryptMarked(en.wsOf(nil), path, "p"); err != nil {
 		t.Fatalf("encrypt step: %v", err)
 	}
 	got, _, _, err := config.ReadProfile(path, "p")
@@ -1614,15 +1616,15 @@ func TestSecretsEncryptRunsAfterCommit(t *testing.T) {
 // key at all the marks stay saved, the file stays plaintext, and the command
 // still succeeds — the mark is a hint, so a missing key is not a failure.
 func TestSecretsEncryptWithoutKeyKeepsMarks(t *testing.T) {
+	en := newCLI()
 	dir := t.TempDir()
-	saveGlobalFlags(t)
+	en.saveGlobalFlags(t)
 	t.Setenv("ENVER_KEY", "")
-	prevKeyFile := store.KeyPath
-	store.KeyPath = func() string { return filepath.Join(dir, "missing-key") }
-	t.Cleanup(func() { store.KeyPath = prevKeyFile })
-	prevInteractive := interactive
-	interactive = func() bool { return false }
-	t.Cleanup(func() { interactive = prevInteractive })
+	// A fresh user config directory holds no key cache.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	prevInteractive := en.interactive
+	en.interactive = func() bool { return false }
+	t.Cleanup(func() { en.interactive = prevInteractive })
 
 	path := filepath.Join(dir, "config.yaml")
 	if err := config.UpsertProfile(path, "p", config.Profile{
@@ -1632,7 +1634,7 @@ func TestSecretsEncryptWithoutKeyKeepsMarks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := encryptMarked(wsOf(nil), path, "p"); err != nil {
+	if err := encryptMarked(en.wsOf(nil), path, "p"); err != nil {
 		t.Fatalf("a missing key must not fail the encrypt step: %v", err)
 	}
 	got, _, _, err := config.ReadProfile(path, "p")
@@ -1649,18 +1651,18 @@ func TestSecretsEncryptWithoutKeyKeepsMarks(t *testing.T) {
 // needs a salt, so the fixture keeps an encrypted value, and the marked
 // plaintext plus its mark must come through untouched with no error.
 func TestSecretsEncryptCancelledPassphraseKeepsMarks(t *testing.T) {
+	en := newCLI()
 	dir := t.TempDir()
-	saveGlobalFlags(t)
+	en.saveGlobalFlags(t)
 	t.Setenv("ENVER_KEY", "")
-	prevKeyFile := store.KeyPath
-	store.KeyPath = func() string { return filepath.Join(dir, "missing-key") }
-	t.Cleanup(func() { store.KeyPath = prevKeyFile })
-	prevInteractive := interactive
-	interactive = func() bool { return true }
-	t.Cleanup(func() { interactive = prevInteractive })
-	prevPrompt := promptPassword
-	promptPassword = func(string) (string, error) { return "", ui.ErrCanceled }
-	t.Cleanup(func() { promptPassword = prevPrompt })
+	// A fresh user config directory holds no key cache.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	prevInteractive := en.interactive
+	en.interactive = func() bool { return true }
+	t.Cleanup(func() { en.interactive = prevInteractive })
+	prevPrompt := en.promptPassword
+	en.promptPassword = func(string) (string, error) { return "", ui.ErrCanceled }
+	t.Cleanup(func() { en.promptPassword = prevPrompt })
 
 	path := filepath.Join(dir, "config.yaml")
 	sealed := ciphertextV3(t, "old")
@@ -1671,7 +1673,7 @@ func TestSecretsEncryptCancelledPassphraseKeepsMarks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := encryptMarked(wsOf(nil), path, "p"); err != nil {
+	if err := encryptMarked(en.wsOf(nil), path, "p"); err != nil {
 		t.Fatalf("a declined passphrase must not fail the encrypt step: %v", err)
 	}
 	got, _, _, err := config.ReadProfile(path, "p")
@@ -1690,8 +1692,9 @@ func TestSecretsEncryptCancelledPassphraseKeepsMarks(t *testing.T) {
 // ENVER_KEY key can decrypt but not encrypt, so the encrypt step notes the
 // plaintext rather than calling EncryptFile with a nil salt.
 func TestSecretsEncryptWithEnvKeyKeepsMarks(t *testing.T) {
+	en := newCLI()
 	dir := t.TempDir()
-	saveGlobalFlags(t)
+	en.saveGlobalFlags(t)
 	t.Setenv("ENVER_KEY", crypto.EncodeKey(make([]byte, 32)))
 
 	path := filepath.Join(dir, "config.yaml")
@@ -1702,7 +1705,7 @@ func TestSecretsEncryptWithEnvKeyKeepsMarks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := encryptMarked(wsOf(nil), path, "p"); err != nil {
+	if err := encryptMarked(en.wsOf(nil), path, "p"); err != nil {
 		t.Fatalf("an ENVER_KEY run must not fail the encrypt step: %v", err)
 	}
 	got, _, _, err := config.ReadProfile(path, "p")
@@ -1872,8 +1875,9 @@ func TestEditSaveWithoutKeyKeepsCiphertext(t *testing.T) {
 // decrypts but cannot seal, so a save that would have to write a decrypted value
 // back fails loudly and leaves the file exactly as it was.
 func TestEditCannotReencryptWithEnvKey(t *testing.T) {
+	en := newCLI()
 	dir := t.TempDir()
-	saveGlobalFlags(t)
+	en.saveGlobalFlags(t)
 	t.Setenv("ENVER_KEY", crypto.EncodeKey(testKey))
 	path := filepath.Join(dir, "config.yaml")
 	sealed := sealedValue(t, "old-value")
@@ -1884,7 +1888,7 @@ func TestEditCannotReencryptWithEnvKey(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("ReadProfile: ok=%v err=%v", ok, err)
 	}
-	c, err := crypterFor(wsOf(nil), path)
+	c, err := crypterFor(en.wsOf(nil), path)
 	if err != nil {
 		t.Fatalf("crypterFor: %v", err)
 	}
@@ -1917,15 +1921,15 @@ func TestEditCannotReencryptWithEnvKey(t *testing.T) {
 // session that does need one degrades to a nil crypter when the key is absent
 // instead of failing.
 func TestEditCrypterNeedsNoKey(t *testing.T) {
+	en := newCLI()
 	dir := t.TempDir()
-	saveGlobalFlags(t)
+	en.saveGlobalFlags(t)
 	t.Setenv("ENVER_KEY", "")
-	prevKeyFile := store.KeyPath
-	store.KeyPath = func() string { return filepath.Join(dir, "missing-key") }
-	t.Cleanup(func() { store.KeyPath = prevKeyFile })
-	prevInteractive := interactive
-	interactive = func() bool { return false }
-	t.Cleanup(func() { interactive = prevInteractive })
+	// A fresh user config directory holds no key cache.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	prevInteractive := en.interactive
+	en.interactive = func() bool { return false }
+	t.Cleanup(func() { en.interactive = prevInteractive })
 
 	path := filepath.Join(dir, "config.yaml")
 	if err := config.UpsertProfile(path, "p", config.Profile{
@@ -1938,7 +1942,7 @@ func TestEditCrypterNeedsNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	onDemand := newEditCrypter(wsOf(nil), path)
+	onDemand := newEditCrypter(en.wsOf(nil), path)
 	c, err := onDemand.own(config.Profile{Env: map[string]string{"PLAIN": "1"}})
 	if c != nil || err != nil {
 		t.Fatalf("a profile with no encrypted value = (%v, %v), want no key and no error", c, err)

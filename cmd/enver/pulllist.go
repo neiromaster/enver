@@ -2,36 +2,31 @@ package main
 
 import (
 	"fmt"
-	"github.com/neiromaster/enver/internal/workspace"
 	"io"
 	"strings"
 	"time"
 
 	"charm.land/lipgloss/v2"
-
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
-
-// pullListNow is the clock the freshness listing ages a pull against; tests pin
-// it so the rendered age is stable.
-var pullListNow = time.Now
 
 // runPullList is the read-only listing mode: it refuses every flag that changes
 // something, then prints the records the merged view declares with the
 // freshness of their stored content.
-func runPullList(cmd *cobra.Command, args []string) error {
-	ws := wsOf(cmd)
+func (en *cli) runPullList(cmd *cobra.Command, args []string) error {
+	ws := en.wsOf(cmd)
 	switch {
-	case pullAs != "":
+	case en.pullAs != "":
 		return fmt.Errorf("--list only reads the registry; --as names a record being registered")
-	case pullNoPrefix:
+	case en.pullNoPrefix:
 		return fmt.Errorf("--list only reads the registry; --no-prefix sets how a registration stores its profiles")
-	case pullRm:
+	case en.pullRm:
 		return fmt.Errorf("--list only reads the registry; --rm removes a record instead")
-	case pullForce:
+	case en.pullForce:
 		return fmt.Errorf("--list only reads the registry; --force accepts a takeover instead")
-	case pullLocal || ws.Global:
+	case en.pullLocal || ws.Global:
 		return fmt.Errorf("--list reads the merged view; -g/--local select the layer a registration writes")
 	case len(args) > 0:
 		return fmt.Errorf("--list takes no source or remote name")
@@ -40,7 +35,7 @@ func runPullList(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	return printRemoteStatuses(ws, cmd.OutOrStdout(), app.RemoteStatuses(cfg))
+	return en.printRemoteStatuses(ws, cmd.OutOrStdout(), app.RemoteStatuses(cfg))
 }
 
 // printRemoteStatuses renders one line per record: the name as the key, its
@@ -49,9 +44,9 @@ func runPullList(cmd *cobra.Command, args []string) error {
 // two spaces per level under its declarer, so the listing reads as the tree a
 // pull stores. The color gate follows the writer, exactly as enver show does,
 // so a redirect or NO_COLOR keeps the listing escape-free.
-func printRemoteStatuses(ws *workspace.Workspace, w io.Writer, rows []app.RemoteStatus) error {
+func (en *cli) printRemoteStatuses(ws *workspace.Workspace, w io.Writer, rows []app.RemoteStatus) error {
 	var dim, bold lipgloss.Style
-	if colorEnabled(w) {
+	if en.colorEnabled(w) {
 		dim, bold = dimStyle, boldStyle
 	}
 	if len(rows) == 0 {
@@ -61,7 +56,7 @@ func printRemoteStatuses(ws *workspace.Workspace, w io.Writer, rows []app.Remote
 	if _, err := fmt.Fprintln(w, dim.Render(fmt.Sprintf("# remotes: %d", len(rows)))); err != nil {
 		return err
 	}
-	now := pullListNow()
+	now := en.pullListNow()
 	for _, row := range rows {
 		indent := strings.Repeat("  ", max(row.Depth-1, 0))
 		line := indent + bold.Render(row.Name) + "  " + row.Source + "  " + dim.Render("# "+freshnessNote(ws, row, now))

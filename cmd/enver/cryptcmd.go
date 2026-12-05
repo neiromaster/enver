@@ -8,47 +8,43 @@ import (
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/store"
-	"github.com/neiromaster/enver/internal/ui"
 	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
-var keygenRandom bool
-var keygenForce bool
-
-var uiConfirm = ui.Confirm
-
-var keygenCmd = &cobra.Command{
-	Use:   "keygen",
-	Short: "Generate the encryption key from a passphrase",
-	Args:  cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		ws := wsOf(cmd)
-		force := keygenForce
-		err := app.Keygen(app.KeygenOptions{
-			Path:        keygenPath(ws),
-			Random:      keygenRandom,
-			Force:       force,
-			Scan:        func() (app.CryptScan, error) { return scanCryptForApp(ws) },
-			Confirm:     uiConfirm,
-			Stderr:      hintWriter{cmd.ErrOrStderr(), hintFlagsFor(ws)},
-			Interactive: ws.Opts.Interactive,
-			Prompt:      ws.Opts.Prompt,
-		})
-		if errors.Is(err, app.ErrAborted) {
-			return aborted(cmd.OutOrStdout())
-		}
-		if err != nil {
-			return err
-		}
-		fmt.Printf("✓ key cache written to %s (mode 0600)\n", keygenPath(ws))
-		if keygenRandom {
-			fmt.Println("Keep this file private. Commit encrypted configs, never the key.")
-		} else {
-			fmt.Printf("Recovery: on a new machine, run `%s` and enter your passphrase when prompted.\n", hint(ws, "x", "<profile>", "--", "<command>"))
-		}
-		return nil
-	},
+func (en *cli) newKeygenCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "keygen",
+		Short: "Generate the encryption key from a passphrase",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ws := en.wsOf(cmd)
+			force := en.keygenForce
+			err := app.Keygen(app.KeygenOptions{
+				Path:        keygenPath(ws),
+				Random:      en.keygenRandom,
+				Force:       force,
+				Scan:        func() (app.CryptScan, error) { return scanCryptForApp(ws) },
+				Confirm:     en.uiConfirm,
+				Stderr:      hintWriter{cmd.ErrOrStderr(), hintFlagsFor(ws)},
+				Interactive: ws.Opts.Interactive,
+				Prompt:      ws.Opts.Prompt,
+			})
+			if errors.Is(err, app.ErrAborted) {
+				return aborted(cmd.OutOrStdout())
+			}
+			if err != nil {
+				return err
+			}
+			fmt.Printf("✓ key cache written to %s (mode 0600)\n", keygenPath(ws))
+			if en.keygenRandom {
+				fmt.Println("Keep this file private. Commit encrypted configs, never the key.")
+			} else {
+				fmt.Printf("Recovery: on a new machine, run `%s` and enter your passphrase when prompted.\n", hint(ws, "x", "<profile>", "--", "<command>"))
+			}
+			return nil
+		},
+	}
 }
 
 // keygenPath is the file keygen writes: --key when given, else the default.
@@ -81,76 +77,80 @@ func scanCryptForApp(ws *workspace.Workspace) (app.CryptScan, error) {
 	return app.CryptScan{Salt: salt, Params: params, Sample: sample}, nil
 }
 
-var encryptCmd = &cobra.Command{
-	Use:               "encrypt [profile]",
-	Short:             "Encrypt secret candidates in the config",
-	Args:              cobra.MaximumNArgs(1),
-	SilenceUsage:      true,
-	SilenceErrors:     true,
-	ValidArgsFunction: completeProfileInTarget,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		ws := wsOf(cmd)
-		all, _ := cmd.Flags().GetBool("all")
-		profile := ""
-		if len(args) > 0 {
-			profile = args[0]
-		}
-		ws, err := target(ws, profile)
-		if err != nil {
-			return err
-		}
-		path, err := requireWriteTargetProfile(ws, profile, "encrypt")
-		if err != nil {
-			return err
-		}
-		key, salt, err := requireKey(ws, profile)
-		if err != nil {
-			return err
-		}
-		if salt == nil {
-			return fmt.Errorf("ENVER_KEY carries no salt, so it cannot encrypt; run `enver keygen` or pass --key <key cache>")
-		}
-		n, err := config.EncryptFile(path, key, salt, profile, all)
-		if err != nil {
-			return err
-		}
-		fmt.Printf("✓ encrypted %d value(s) in %s\n", n, displayPath(path))
-		return nil
-	},
+func (en *cli) newEncryptCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               "encrypt [profile]",
+		Short:             "Encrypt secret candidates in the config",
+		Args:              cobra.MaximumNArgs(1),
+		SilenceUsage:      true,
+		SilenceErrors:     true,
+		ValidArgsFunction: en.completeProfileInTarget,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ws := en.wsOf(cmd)
+			all, _ := cmd.Flags().GetBool("all")
+			profile := ""
+			if len(args) > 0 {
+				profile = args[0]
+			}
+			ws, err := en.target(ws, profile)
+			if err != nil {
+				return err
+			}
+			path, err := requireWriteTargetProfile(ws, profile, "encrypt")
+			if err != nil {
+				return err
+			}
+			key, salt, err := requireKey(ws, profile)
+			if err != nil {
+				return err
+			}
+			if salt == nil {
+				return fmt.Errorf("ENVER_KEY carries no salt, so it cannot encrypt; run `enver keygen` or pass --key <key cache>")
+			}
+			n, err := config.EncryptFile(path, key, salt, profile, all)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("✓ encrypted %d value(s) in %s\n", n, displayPath(path))
+			return nil
+		},
+	}
 }
 
-var decryptCmd = &cobra.Command{
-	Use:               "decrypt [profile]",
-	Short:             "Decrypt values back to plaintext",
-	Args:              cobra.MaximumNArgs(1),
-	SilenceUsage:      true,
-	SilenceErrors:     true,
-	ValidArgsFunction: completeProfileInTarget,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		ws := wsOf(cmd)
-		profile := ""
-		if len(args) > 0 {
-			profile = args[0]
-		}
-		ws, err := target(ws, profile)
-		if err != nil {
-			return err
-		}
-		path, err := requireWriteTargetProfile(ws, profile, "decrypt")
-		if err != nil {
-			return err
-		}
-		key, _, err := requireKey(ws, profile)
-		if err != nil {
-			return err
-		}
-		n, err := config.DecryptFile(path, key, profile)
-		if err != nil {
-			return err
-		}
-		fmt.Printf("✓ decrypted %d value(s) in %s\n", n, displayPath(path))
-		return nil
-	},
+func (en *cli) newDecryptCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               "decrypt [profile]",
+		Short:             "Decrypt values back to plaintext",
+		Args:              cobra.MaximumNArgs(1),
+		SilenceUsage:      true,
+		SilenceErrors:     true,
+		ValidArgsFunction: en.completeProfileInTarget,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ws := en.wsOf(cmd)
+			profile := ""
+			if len(args) > 0 {
+				profile = args[0]
+			}
+			ws, err := en.target(ws, profile)
+			if err != nil {
+				return err
+			}
+			path, err := requireWriteTargetProfile(ws, profile, "decrypt")
+			if err != nil {
+				return err
+			}
+			key, _, err := requireKey(ws, profile)
+			if err != nil {
+				return err
+			}
+			n, err := config.DecryptFile(path, key, profile)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("✓ decrypted %d value(s) in %s\n", n, displayPath(path))
+			return nil
+		},
+	}
 }
 
 // requireKey resolves the key for encrypt/decrypt, recovering it from a
@@ -194,8 +194,8 @@ func encryptedKeys(path, profile string) []string {
 	return keys
 }
 
-func init() {
-	keygenCmd.Flags().BoolVar(&keygenForce, "force", false, "overwrite an existing key")
-	keygenCmd.Flags().BoolVar(&keygenRandom, "random", false, "generate a random key instead of deriving from a passphrase")
-	encryptCmd.Flags().Bool("all", false, "encrypt every value, not just secret candidates")
+func (en *cli) initCryptcmd() {
+	en.keygenCmd.Flags().BoolVar(&en.keygenForce, "force", false, "overwrite an existing key")
+	en.keygenCmd.Flags().BoolVar(&en.keygenRandom, "random", false, "generate a random key instead of deriving from a passphrase")
+	en.encryptCmd.Flags().Bool("all", false, "encrypt every value, not just secret candidates")
 }

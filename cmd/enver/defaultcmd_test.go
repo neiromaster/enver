@@ -16,11 +16,12 @@ import (
 // Reachable only when reading skips the target: under --no-local app.Load
 // never opens the local file, so the target reload is the first to trip.
 func TestDefaultShowWithoutDefaultHintsTheFix(t *testing.T) {
+	en := newCLI()
 	global := writeTempConfig(t, "prod", map[string]string{"A": "1"}, nil, false)
-	withGlobalConfig(t, global)
-	globalFlags.noLocal = true
+	en.withGlobalConfig(t, global)
+	en.globalFlags.noLocal = true
 
-	err := defaultCmd.RunE(&cobra.Command{}, nil)
+	err := en.defaultCmd.RunE(&cobra.Command{}, nil)
 	if err == nil {
 		t.Fatal("showing with no default set must error")
 	}
@@ -33,13 +34,14 @@ func TestDefaultShowWithoutDefaultHintsTheFix(t *testing.T) {
 // `enver default`: a config with no profiles cannot answer the default
 // question, so the error names both ways to create the first profile.
 func TestDefaultNoProfilesHintsCreation(t *testing.T) {
+	en := newCLI()
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte("profiles: {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	withGlobalConfig(t, path)
+	en.withGlobalConfig(t, path)
 
-	err := defaultCmd.RunE(&cobra.Command{}, nil)
+	err := en.defaultCmd.RunE(&cobra.Command{}, nil)
 	if err == nil {
 		t.Fatal("default on an empty config must error")
 	}
@@ -56,13 +58,14 @@ func TestDefaultNoProfilesHintsCreation(t *testing.T) {
 // `enver default` hands back the same remedy as an empty config rather than a
 // miss for a profile nothing can supply.
 func TestDefaultDanglingDefaultOnEmptyConfigHintsCreation(t *testing.T) {
+	en := newCLI()
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte("default: dev\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	withGlobalConfig(t, path)
+	en.withGlobalConfig(t, path)
 
-	err := defaultCmd.RunE(&cobra.Command{}, nil)
+	err := en.defaultCmd.RunE(&cobra.Command{}, nil)
 	if err == nil {
 		t.Fatal("default on a dangling-default config must error")
 	}
@@ -74,6 +77,7 @@ func TestDefaultDanglingDefaultOnEmptyConfigHintsCreation(t *testing.T) {
 }
 
 func TestDefaultCorruptTargetFileErrorsLoudly(t *testing.T) {
+	en := newCLI()
 	global := writeTempConfig(t, "prod", map[string]string{"A": "1"}, nil, true)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, ".enver.yaml"), []byte("profiles: [broken"), 0o644); err != nil {
@@ -81,13 +85,13 @@ func TestDefaultCorruptTargetFileErrorsLoudly(t *testing.T) {
 	}
 	t.Chdir(dir)
 
-	saveGlobalFlags(t)
-	globalFlags.configPath = global
-	globalFlags.noLocal = true
+	en.saveGlobalFlags(t)
+	en.globalFlags.configPath = global
+	en.globalFlags.noLocal = true
 	// Pinned to the local file, which is the corrupt one.
-	globalFlags.local = true
+	en.globalFlags.local = true
 
-	err := defaultCmd.RunE(&cobra.Command{}, []string{"prod"})
+	err := en.defaultCmd.RunE(&cobra.Command{}, []string{"prod"})
 	if err == nil {
 		t.Fatal("expected a parse error for the corrupt target file, got nil")
 	}
@@ -100,15 +104,16 @@ func TestDefaultCorruptTargetFileErrorsLoudly(t *testing.T) {
 // with a profile name: the clear branch ignores the positional entirely, so
 // accepting both would silently clear a default the user meant to change.
 func TestDefaultClearWithPositionalArgErrors(t *testing.T) {
+	en := newCLI()
 	path := writeTempConfig(t, "prod", map[string]string{"A": "1"}, nil, true)
-	withGlobalConfig(t, path)
+	en.withGlobalConfig(t, path)
 
-	if err := defaultCmd.Flags().Set("clear", "true"); err != nil {
+	if err := en.defaultCmd.Flags().Set("clear", "true"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = defaultCmd.Flags().Set("clear", "false") })
+	t.Cleanup(func() { _ = en.defaultCmd.Flags().Set("clear", "false") })
 
-	err := defaultCmd.RunE(&cobra.Command{}, []string{"staging"})
+	err := en.defaultCmd.RunE(&cobra.Command{}, []string{"staging"})
 	if err == nil || !strings.Contains(err.Error(), "--clear takes no profile") {
 		t.Fatalf("err=%v, want clear-arg conflict", err)
 	}
@@ -127,35 +132,36 @@ func TestDefaultClearWithPositionalArgErrors(t *testing.T) {
 // that reaches it, and nothing is cleared. Unpinned, --clear goes to the layer
 // that holds the default.
 func TestDefaultClearNamesTheLayerThatHoldsTheDefault(t *testing.T) {
+	en := newCLI()
 	global := writeTempConfig(t, "prod", map[string]string{"A": "1"}, nil, true)
 	chdirTemp(t)
 	if err := os.WriteFile(store.LocalPath(), []byte("profiles: {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	withGlobalConfig(t, global)
-	globalFlags.global = false
-	globalFlags.local = true
-	globalFlags.noLocal = false
-	if err := defaultCmd.Flags().Set("clear", "true"); err != nil {
+	en.withGlobalConfig(t, global)
+	en.globalFlags.global = false
+	en.globalFlags.local = true
+	en.globalFlags.noLocal = false
+	if err := en.defaultCmd.Flags().Set("clear", "true"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = defaultCmd.Flags().Set("clear", "false") })
+	t.Cleanup(func() { _ = en.defaultCmd.Flags().Set("clear", "false") })
 
 	out := captureStdout(t, func() {
-		if err := defaultCmd.RunE(&cobra.Command{}, nil); err != nil {
+		if err := en.defaultCmd.RunE(&cobra.Command{}, nil); err != nil {
 			t.Fatal(err)
 		}
 	})
-	if want := `(the default profile "prod" is set in the global config, not in this file — run ` + "`" + hint(wsOf(nil), "default", "--clear", "-g") + "`" + `)`; !strings.Contains(out, want) {
+	if want := `(the default profile "prod" is set in the global config, not in this file — run ` + "`" + hint(en.wsOf(nil), "default", "--clear", "-g") + "`" + `)`; !strings.Contains(out, want) {
 		t.Errorf("a local clear over a global default:\n%s\nwant %s", out, want)
 	}
 	if cfg, err := config.LoadFile(global); err != nil || cfg.Default != "prod" {
 		t.Errorf("the note must clear nothing in the global file: %v, default %q", err, cfg.Default)
 	}
 
-	globalFlags.global, globalFlags.local = true, false
+	en.globalFlags.global, en.globalFlags.local = true, false
 	out = captureStdout(t, func() {
-		if err := defaultCmd.RunE(&cobra.Command{}, nil); err != nil {
+		if err := en.defaultCmd.RunE(&cobra.Command{}, nil); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -172,11 +178,11 @@ func TestDefaultClearNamesTheLayerThatHoldsTheDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	out = captureStdout(t, func() {
-		if err := defaultCmd.RunE(&cobra.Command{}, nil); err != nil {
+		if err := en.defaultCmd.RunE(&cobra.Command{}, nil); err != nil {
 			t.Fatal(err)
 		}
 	})
-	if want := `(the default profile "dev" is set in the local .enver.yaml, not in the global config — run ` + "`" + hint(wsOf(nil), "default", "--clear") + "`" + ` without --global)`; !strings.Contains(out, want) {
+	if want := `(the default profile "dev" is set in the local .enver.yaml, not in the global config — run ` + "`" + hint(en.wsOf(nil), "default", "--clear") + "`" + ` without --global)`; !strings.Contains(out, want) {
 		t.Errorf("a global clear over a local default:\n%s\nwant %s", out, want)
 	}
 	if data, err := os.ReadFile(store.LocalPath()); err != nil || string(data) != local {
@@ -184,9 +190,9 @@ func TestDefaultClearNamesTheLayerThatHoldsTheDefault(t *testing.T) {
 	}
 
 	// Unpinned, the clear reaches the one layer that sets a default.
-	globalFlags.global = false
+	en.globalFlags.global = false
 	out = captureStdout(t, func() {
-		if err := defaultCmd.RunE(&cobra.Command{}, nil); err != nil {
+		if err := en.defaultCmd.RunE(&cobra.Command{}, nil); err != nil {
 			t.Fatal(err)
 		}
 	})

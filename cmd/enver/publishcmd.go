@@ -3,25 +3,21 @@ package main
 import (
 	"errors"
 	"fmt"
-	"github.com/neiromaster/enver/internal/workspace"
 	"io"
 	"os"
 	"strings"
 
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/store"
+	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
-var (
-	publishSet   bool
-	publishClear bool
-)
-
-var publishCmd = &cobra.Command{
-	Use:   "publish",
-	Short: "Set, clear, or show the publish mark of a named config file",
-	Long: `Manage the top-level publish: true mark of one named file.
+func (en *cli) newPublishCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "publish",
+		Short: "Set, clear, or show the publish mark of a named config file",
+		Long: `Manage the top-level publish: true mark of one named file.
 
   enver publish --file team.yaml             show whether the file is marked
   enver publish --file team.yaml --set       add or correct the mark
@@ -40,34 +36,35 @@ fixed. --clear does not validate. Comments, key order, and unrelated sections
 stay as they are; only the top-level publish key is added, corrected, or
 removed. A mark supplied through a top-level merge key, or by an anchor other
 keys alias, cannot be rewritten in place and is refused.`,
-	Args:          cobra.NoArgs,
-	SilenceUsage:  true,
-	SilenceErrors: true,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		ws := wsOf(cmd)
-		if publishSet && publishClear {
-			return fmt.Errorf("--set and --clear are mutually exclusive")
-		}
-		if ws.File == "" {
-			return fmt.Errorf("publish requires --file <path>")
-		}
-		path := ws.File
-		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-			return runPublishMissing(cmd.OutOrStdout(), path)
-		}
-		switch {
-		case publishClear:
-			return runPublishClear(cmd.OutOrStdout(), path)
-		case publishSet:
-			return runPublishSet(ws, hintWriter{cmd.OutOrStdout(), hintFlagsFor(ws)}, path)
-		}
-		return runPublishShow(cmd.OutOrStdout(), path)
-	},
+		Args:          cobra.NoArgs,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ws := en.wsOf(cmd)
+			if en.publishSet && en.publishClear {
+				return fmt.Errorf("--set and --clear are mutually exclusive")
+			}
+			if ws.File == "" {
+				return fmt.Errorf("publish requires --file <path>")
+			}
+			path := ws.File
+			if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+				return en.runPublishMissing(cmd.OutOrStdout(), path)
+			}
+			switch {
+			case en.publishClear:
+				return runPublishClear(cmd.OutOrStdout(), path)
+			case en.publishSet:
+				return runPublishSet(ws, hintWriter{cmd.OutOrStdout(), hintFlagsFor(ws)}, path)
+			}
+			return runPublishShow(cmd.OutOrStdout(), path)
+		},
+	}
 }
 
-func init() {
-	publishCmd.Flags().BoolVar(&publishSet, "set", false, "add or correct the publish: true mark")
-	publishCmd.Flags().BoolVar(&publishClear, "clear", false, "remove the publish mark")
+func (en *cli) initPublishcmd() {
+	en.publishCmd.Flags().BoolVar(&en.publishSet, "set", false, "add or correct the publish: true mark")
+	en.publishCmd.Flags().BoolVar(&en.publishClear, "clear", false, "remove the publish mark")
 }
 
 // newPublishFile is what --set writes when the file does not exist yet: the
@@ -76,12 +73,12 @@ const newPublishFile = "publish: true\nprofiles: {}\n"
 
 // runPublishMissing handles a file that does not exist: --set creates it
 // marked, --clear has nothing to do, and showing the mark is an error.
-func runPublishMissing(w io.Writer, path string) error {
+func (en *cli) runPublishMissing(w io.Writer, path string) error {
 	switch {
-	case publishClear:
+	case en.publishClear:
 		_, err := fmt.Fprintf(w, "%s does not exist; nothing to clear\n", path)
 		return err
-	case publishSet:
+	case en.publishSet:
 		if err := store.Write(path, []byte(newPublishFile), store.Config); err != nil {
 			return err
 		}

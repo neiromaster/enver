@@ -38,19 +38,19 @@ func chdirTemp(t *testing.T) string {
 // derived from it on cleanup: a test that applies flags would otherwise leave
 // the next one a hint naming its temp directory. Clearing rather than restoring
 // keeps a taint from one test out of every test that follows it.
-func saveGlobalFlags(t *testing.T) {
+func (en *cli) saveGlobalFlags(t *testing.T) {
 	t.Helper()
-	saved := globalFlags
-	t.Cleanup(func() { globalFlags = saved })
+	saved := en.globalFlags
+	t.Cleanup(func() { en.globalFlags = saved })
 }
 
 // twoLayers builds distinct global and local files, each with profile "p" (A=g
 // in global, A=l in local). noLocal makes the merged read deterministic; the
 // caller picks the write target via globalFlags.global.
-func twoLayers(t *testing.T) (globalPath, localPath string) {
+func (en *cli) twoLayers(t *testing.T) (globalPath, localPath string) {
 	t.Helper()
 	dir := chdirTemp(t)
-	saveGlobalFlags(t)
+	en.saveGlobalFlags(t)
 	globalPath = filepath.Join(dir, "global.yaml")
 	localPath = store.LocalPath()
 	if err := config.UpsertProfile(globalPath, "p", config.Profile{Env: map[string]string{"A": "g"}}, false, false); err != nil {
@@ -59,8 +59,8 @@ func twoLayers(t *testing.T) (globalPath, localPath string) {
 	if err := config.UpsertProfile(localPath, "p", config.Profile{Env: map[string]string{"A": "l"}}, false, false); err != nil {
 		t.Fatalf("local upsert: %v", err)
 	}
-	globalFlags.configPath = globalPath
-	globalFlags.noLocal = true
+	en.globalFlags.configPath = globalPath
+	en.globalFlags.noLocal = true
 	return globalPath, localPath
 }
 
@@ -89,16 +89,17 @@ func targetAndOther(global bool, globalPath, localPath string) (target, other st
 }
 
 func TestDuplicateWriteTarget(t *testing.T) {
-	setNonInteractive(t)
+	en := newCLI()
+	en.setNonInteractive(t)
 	for _, global := range []bool{false, true} {
 		name := "local"
 		if global {
 			name = "global"
 		}
 		t.Run(name, func(t *testing.T) {
-			gPath, lPath := twoLayers(t)
-			globalFlags.global, globalFlags.local = global, !global
-			if err := duplicateCmd.RunE(&cobra.Command{}, []string{"p", "q"}); err != nil {
+			gPath, lPath := en.twoLayers(t)
+			en.globalFlags.global, en.globalFlags.local = global, !global
+			if err := en.duplicateCmd.RunE(&cobra.Command{}, []string{"p", "q"}); err != nil {
 				t.Fatalf("duplicate: %v", err)
 			}
 			target, other := targetAndOther(global, gPath, lPath)
@@ -113,16 +114,17 @@ func TestDuplicateWriteTarget(t *testing.T) {
 }
 
 func TestRenameWriteTarget(t *testing.T) {
-	setNonInteractive(t)
+	en := newCLI()
+	en.setNonInteractive(t)
 	for _, global := range []bool{false, true} {
 		name := "local"
 		if global {
 			name = "global"
 		}
 		t.Run(name, func(t *testing.T) {
-			gPath, lPath := twoLayers(t)
-			globalFlags.global, globalFlags.local = global, !global
-			if err := renameCmd.RunE(&cobra.Command{}, []string{"p", "q"}); err != nil {
+			gPath, lPath := en.twoLayers(t)
+			en.globalFlags.global, en.globalFlags.local = global, !global
+			if err := en.renameCmd.RunE(&cobra.Command{}, []string{"p", "q"}); err != nil {
 				t.Fatalf("rename: %v", err)
 			}
 			target, other := targetAndOther(global, gPath, lPath)
@@ -137,19 +139,20 @@ func TestRenameWriteTarget(t *testing.T) {
 }
 
 func TestRemoveWriteTarget(t *testing.T) {
-	setNonInteractive(t)
-	prev := removeYes
-	removeYes = true
-	t.Cleanup(func() { removeYes = prev })
+	en := newCLI()
+	en.setNonInteractive(t)
+	prev := en.removeYes
+	en.removeYes = true
+	t.Cleanup(func() { en.removeYes = prev })
 	for _, global := range []bool{false, true} {
 		name := "local"
 		if global {
 			name = "global"
 		}
 		t.Run(name, func(t *testing.T) {
-			gPath, lPath := twoLayers(t)
-			globalFlags.global, globalFlags.local = global, !global
-			if err := removeCmd.RunE(&cobra.Command{}, []string{"p"}); err != nil {
+			gPath, lPath := en.twoLayers(t)
+			en.globalFlags.global, en.globalFlags.local = global, !global
+			if err := en.removeCmd.RunE(&cobra.Command{}, []string{"p"}); err != nil {
 				t.Fatalf("remove: %v", err)
 			}
 			target, other := targetAndOther(global, gPath, lPath)
@@ -164,16 +167,17 @@ func TestRemoveWriteTarget(t *testing.T) {
 }
 
 func TestDefaultWriteTarget(t *testing.T) {
-	setNonInteractive(t)
+	en := newCLI()
+	en.setNonInteractive(t)
 	for _, global := range []bool{false, true} {
 		name := "local"
 		if global {
 			name = "global"
 		}
 		t.Run(name, func(t *testing.T) {
-			gPath, lPath := twoLayers(t)
-			globalFlags.global, globalFlags.local = global, !global
-			if err := defaultCmd.RunE(&cobra.Command{}, []string{"p"}); err != nil {
+			gPath, lPath := en.twoLayers(t)
+			en.globalFlags.global, en.globalFlags.local = global, !global
+			if err := en.defaultCmd.RunE(&cobra.Command{}, []string{"p"}); err != nil {
 				t.Fatalf("default: %v", err)
 			}
 			target, other := targetAndOther(global, gPath, lPath)
@@ -188,16 +192,17 @@ func TestDefaultWriteTarget(t *testing.T) {
 }
 
 func TestImportWriteTarget(t *testing.T) {
-	setNonInteractive(t)
+	en := newCLI()
+	en.setNonInteractive(t)
 	for _, global := range []bool{false, true} {
 		name := "local"
 		if global {
 			name = "global"
 		}
 		t.Run(name, func(t *testing.T) {
-			gPath, lPath := twoLayers(t)
-			globalFlags.global, globalFlags.local = global, !global
-			if err := importCmd.RunE(&cobra.Command{}, []string{writeEnvFile(t), "newprof"}); err != nil {
+			gPath, lPath := en.twoLayers(t)
+			en.globalFlags.global, en.globalFlags.local = global, !global
+			if err := en.importCmd.RunE(&cobra.Command{}, []string{writeEnvFile(t), "newprof"}); err != nil {
 				t.Fatalf("import: %v", err)
 			}
 			target, other := targetAndOther(global, gPath, lPath)
@@ -212,13 +217,14 @@ func TestImportWriteTarget(t *testing.T) {
 }
 
 func TestEncryptWriteTarget(t *testing.T) {
+	en := newCLI()
 	dir := chdirTemp(t)
-	saveGlobalFlags(t)
+	en.saveGlobalFlags(t)
 	keyPath := filepath.Join(dir, "key")
 	if err := store.GenerateKey(keyPath, true); err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
-	globalFlags.keyPath = keyPath
+	en.globalFlags.keyPath = keyPath
 
 	gPath := filepath.Join(dir, "global.yaml")
 	lPath := store.LocalPath()
@@ -228,8 +234,8 @@ func TestEncryptWriteTarget(t *testing.T) {
 	if err := config.UpsertProfile(lPath, "p", config.Profile{Env: map[string]string{"A": "l"}}, false, false); err != nil {
 		t.Fatal(err)
 	}
-	globalFlags.configPath = gPath
-	globalFlags.noLocal = true
+	en.globalFlags.configPath = gPath
+	en.globalFlags.noLocal = true
 
 	for _, global := range []bool{false, true} {
 		name := "local"
@@ -240,11 +246,11 @@ func TestEncryptWriteTarget(t *testing.T) {
 			// Re-create both layers so each subtest starts from plaintext.
 			_ = config.UpsertProfile(gPath, "p", config.Profile{Env: map[string]string{"A": "g"}}, false, true)
 			_ = config.UpsertProfile(lPath, "p", config.Profile{Env: map[string]string{"A": "l"}}, false, true)
-			globalFlags.global, globalFlags.local = global, !global
+			en.globalFlags.global, en.globalFlags.local = global, !global
 			cmd := &cobra.Command{}
 			cmd.Flags().Bool("all", false, "")
 			_ = cmd.Flags().Set("all", "true")
-			if err := encryptCmd.RunE(cmd, nil); err != nil {
+			if err := en.encryptCmd.RunE(cmd, nil); err != nil {
 				t.Fatalf("encrypt: %v", err)
 			}
 			target, other := targetAndOther(global, gPath, lPath)
@@ -261,8 +267,9 @@ func TestEncryptWriteTarget(t *testing.T) {
 // TestCompleteProfileMergedForReads pins #3: read commands get merged completion,
 // so global-only profiles are suggested even with no local .enver.yaml.
 func TestCompleteProfileMergedForReads(t *testing.T) {
+	en := newCLI()
 	dir := chdirTemp(t)
-	saveGlobalFlags(t)
+	en.saveGlobalFlags(t)
 	gPath := filepath.Join(dir, "global.yaml")
 	if err := config.UpsertProfile(gPath, "dev", config.Profile{Env: map[string]string{"A": "1"}}, false, false); err != nil {
 		t.Fatal(err)
@@ -273,7 +280,7 @@ func TestCompleteProfileMergedForReads(t *testing.T) {
 	cmd.Flags().Bool("no-local", false, "")
 	_ = cmd.Flags().Set("config", gPath)
 
-	got, directive := completeProfile(cmd, nil, "")
+	got, directive := en.completeProfile(cmd, nil, "")
 	if directive != cobra.ShellCompDirectiveNoFileComp {
 		t.Fatalf("directive=%v, want NoFileComp", directive)
 	}

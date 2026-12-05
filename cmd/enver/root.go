@@ -75,75 +75,70 @@ type globalOptions struct {
 	file string
 }
 
-var globalFlags globalOptions
-
-var rootCmd = &cobra.Command{
-	Use:   "enver",
-	Short: "Inject environment variables from layered YAML profiles into a command",
-	Long: `enver — environment profile injector.
+func (en *cli) newRootCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "enver",
+		Short: "Inject environment variables from layered YAML profiles into a command",
+		Long: `enver — environment profile injector.
 
 Runs commands with environment variables from named, layered YAML profiles —
 the user config ($XDG_CONFIG_HOME/enver/config.yaml) plus ./.enver.yaml in the
 current directory — without touching any tool's own config.`,
-	SilenceUsage:  true,
-	SilenceErrors: true,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
 }
 
-func init() {
-	rootCmd.Version = version.String()
+func (en *cli) initRoot() {
+	en.rootCmd.Version = version.String()
 
-	pf := rootCmd.PersistentFlags()
-	pf.StringVar(&globalFlags.configPath, "config", "", "override the global config file")
-	pf.StringVar(&globalFlags.keyPath, "key", "", "key file (or ENVER_KEY env)")
-	pf.BoolVar(&globalFlags.noLocal, "no-local", false, "ignore the ./.enver.yaml layer when reading")
-	pf.BoolVar(&globalFlags.noExpand, "no-expand", false, "do not expand $VAR references")
-	pf.BoolVarP(&globalFlags.global, "global", "g", false, "write to the global config (mutating commands; a profile only it holds, and every new profile, goes there anyway)")
-	pf.BoolVar(&globalFlags.local, "local", false, "write to ./.enver.yaml (mutating commands; a profile only it holds goes there anyway)")
-	pf.StringVar(&globalFlags.chdir, "chdir", "", "run as if started from this directory (.enver.yaml, relative --config and relative --file resolve against it)")
-	pf.StringVarP(&globalFlags.file, "file", "f", "", "work on this config file as the whole config (no global or ./.enver.yaml layer); content pulled for it is stored in .enver/<file> beside it")
+	pf := en.rootCmd.PersistentFlags()
+	pf.StringVar(&en.globalFlags.configPath, "config", "", "override the global config file")
+	pf.StringVar(&en.globalFlags.keyPath, "key", "", "key file (or ENVER_KEY env)")
+	pf.BoolVar(&en.globalFlags.noLocal, "no-local", false, "ignore the ./.enver.yaml layer when reading")
+	pf.BoolVar(&en.globalFlags.noExpand, "no-expand", false, "do not expand $VAR references")
+	pf.BoolVarP(&en.globalFlags.global, "global", "g", false, "write to the global config (mutating commands; a profile only it holds, and every new profile, goes there anyway)")
+	pf.BoolVar(&en.globalFlags.local, "local", false, "write to ./.enver.yaml (mutating commands; a profile only it holds goes there anyway)")
+	pf.StringVar(&en.globalFlags.chdir, "chdir", "", "run as if started from this directory (.enver.yaml, relative --config and relative --file resolve against it)")
+	pf.StringVarP(&en.globalFlags.file, "file", "f", "", "work on this config file as the whole config (no global or ./.enver.yaml layer); content pulled for it is stored in .enver/<file> beside it")
 
-	rootCmd.AddCommand(xCmd, showCmd, exportCmd, dotenvCmd, importCmd, listCmd, keygenCmd, encryptCmd, decryptCmd, addCmd, defaultCmd, validateCmd, publishCmd, removeCmd, renameCmd, duplicateCmd, editCmd, updateCmd, pullCmd, sealCmd)
+	en.rootCmd.AddCommand(en.xCmd, en.showCmd, en.exportCmd, en.dotenvCmd, en.importCmd, en.listCmd, en.keygenCmd, en.encryptCmd, en.decryptCmd, en.addCmd, en.defaultCmd, en.validateCmd, en.publishCmd, en.removeCmd, en.renameCmd, en.duplicateCmd, en.editCmd, en.updateCmd, en.pullCmd, en.sealCmd)
 
-	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
-		if err := attachWorkspace(cmd); err != nil {
+	en.rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
+		if err := en.attachWorkspace(cmd); err != nil {
 			return err
 		}
-		return requireReadableFile(cmd, wsOf(cmd))
+		return requireReadableFile(cmd, en.wsOf(cmd))
 	}
 
-	applyHelpLayout(rootCmd)
+	en.applyHelpLayout(en.rootCmd)
 }
-
-// loadWarningsOut is where the advisories a merged load collects are printed:
-// stderr, so a command's stdout stays the machine-readable output it promises.
-// A var so tests can capture the stream.
-var loadWarningsOut io.Writer = os.Stderr
 
 // renderLoadWarnings is the one sink for load-time advisories, wired to
 // the workspace's Warn sink: every read command, TUI entry, and the x path before it hands
 // the process to the child reports them the same way, and none of them needs its
 // own copy of the wiring.
-func renderLoadWarnings(warnings []string) {
-	flags := hintFlags()
+func (en *cli) renderLoadWarnings(warnings []string) {
+	flags := en.hintFlags()
 	for _, warning := range warnings {
-		_, _ = fmt.Fprintf(loadWarningsOut, "warning: %s\n", withHintFlags(warning, flags))
+		_, _ = fmt.Fprintf(en.loadWarningsOut, "warning: %s\n", withHintFlags(warning, flags))
 	}
 }
 
 // renderNotice prints a one-line note from app on stderr (loadWarningsOut),
 // prefixed like the CLI's own errors.
-func renderNotice(msg string) {
-	_, _ = fmt.Fprintf(loadWarningsOut, "enver: %s\n", withHintFlags(msg, hintFlags()))
+func (en *cli) renderNotice(msg string) {
+	_, _ = fmt.Fprintf(en.loadWarningsOut, "enver: %s\n", withHintFlags(msg, en.hintFlags()))
 }
 
-func main() {
-	c, err := rootCmd.ExecuteC()
+func (en *cli) main() {
+	c, err := en.rootCmd.ExecuteC()
 	if err == nil {
 		return
 	}
 	flags := ""
 	if c != nil {
-		flags = hintFlagsFor(wsOf(c))
+		flags = hintFlagsFor(en.wsOf(c))
 	}
 	var ce *codedError
 	if errors.As(err, &ce) {
@@ -158,64 +153,57 @@ func main() {
 
 // flagsFromGlobals copies the parsed root flags. It is the one reader of
 // globalFlags: everything else takes the Workspace built from it.
-func flagsFromGlobals() workspace.Flags {
+func (en *cli) flagsFromGlobals() workspace.Flags {
 	return workspace.Flags{
-		Chdir:      globalFlags.chdir,
-		ConfigPath: globalFlags.configPath,
-		KeyPath:    globalFlags.keyPath,
-		File:       globalFlags.file,
-		NoLocal:    globalFlags.noLocal,
-		NoExpand:   globalFlags.noExpand,
-		Global:     globalFlags.global,
-		Local:      globalFlags.local,
+		Chdir:      en.globalFlags.chdir,
+		ConfigPath: en.globalFlags.configPath,
+		KeyPath:    en.globalFlags.keyPath,
+		File:       en.globalFlags.file,
+		NoLocal:    en.globalFlags.noLocal,
+		NoExpand:   en.globalFlags.noExpand,
+		Global:     en.globalFlags.global,
+		Local:      en.globalFlags.local,
 	}
 }
 
 // buildWorkspace applies the root flags once — --chdir, then --file — and
 // returns the session the command runs in. PersistentPreRunE and the
 // completion functions, which bypass it, both come through here.
-func buildWorkspace() (*workspace.Workspace, error) {
-	ws, err := workspace.New(flagsFromGlobals())
+func (en *cli) buildWorkspace() (*workspace.Workspace, error) {
+	ws, err := workspace.New(en.flagsFromGlobals())
 	if err != nil {
 		return nil, err
 	}
-	return withTerminal(ws), nil
+	return en.withTerminal(ws), nil
 }
-
-// promptPassword reads a hidden passphrase from the terminal, and interactive
-// reports whether one is attached; tests replace both.
-var (
-	promptPassword = ui.Password
-	interactive    = ui.Interactive
-)
 
 // withTerminal gives the session the terminal and the output sinks the use
 // cases report through: whether a prompt can be shown, the passphrase
 // prompt, and where load advisories and notices are printed.
-func withTerminal(ws *workspace.Workspace) *workspace.Workspace {
-	ws.Opts.Interactive = func() bool { return interactive() }
-	ws.Opts.Prompt = func(prompt string) (string, error) { return promptPassword(prompt) }
-	ws.Opts.Warn = renderLoadWarnings
-	ws.Opts.Notice = renderNotice
+func (en *cli) withTerminal(ws *workspace.Workspace) *workspace.Workspace {
+	ws.Opts.Interactive = func() bool { return en.interactive() }
+	ws.Opts.Prompt = func(prompt string) (string, error) { return en.promptPassword(prompt) }
+	ws.Opts.Warn = en.renderLoadWarnings
+	ws.Opts.Notice = en.renderNotice
 	return ws
 }
 
 // wsOf returns the workspace PersistentPreRunE put on cmd's context. A
 // command run without it (a test calling RunE) gets the workspace the flags
 // describe, without applying --chdir or --file a second time.
-func wsOf(cmd *cobra.Command) *workspace.Workspace {
+func (en *cli) wsOf(cmd *cobra.Command) *workspace.Workspace {
 	if cmd != nil {
 		if ws := workspace.FromContext(cmd.Context()); ws != nil {
 			return ws
 		}
 	}
-	return withTerminal(workspace.Describe(flagsFromGlobals()))
+	return en.withTerminal(workspace.Describe(en.flagsFromGlobals()))
 }
 
 // attachWorkspace builds the workspace for a completion function, which runs
 // without PersistentPreRunE, and puts it on cmd's context for wsOf.
-func attachWorkspace(cmd *cobra.Command) error {
-	ws, err := buildWorkspace()
+func (en *cli) attachWorkspace(cmd *cobra.Command) error {
+	ws, err := en.buildWorkspace()
 	if err != nil {
 		return err
 	}
@@ -229,19 +217,19 @@ func attachWorkspace(cmd *cobra.Command) error {
 
 // applyGlobalFlags builds the workspace for callers that only need its side
 // effects applied (tests).
-func applyGlobalFlags() error {
-	_, err := buildWorkspace()
+func (en *cli) applyGlobalFlags() error {
+	_, err := en.buildWorkspace()
 	return err
 }
 
 // applyChdir applies --chdir alone (tests).
-func applyChdir() error {
-	return app.Chdir(globalFlags.chdir)
+func (en *cli) applyChdir() error {
+	return app.Chdir(en.globalFlags.chdir)
 }
 
 // applyFile applies --file alone, without --chdir (tests).
-func applyFile() error {
-	f := flagsFromGlobals()
+func (en *cli) applyFile() error {
+	f := en.flagsFromGlobals()
 	f.Chdir = ""
 	_, err := workspace.New(f)
 	return err
@@ -249,10 +237,10 @@ func applyFile() error {
 
 // target scopes ws to the file a write to profile name goes to, asking on a
 // terminal when both user layers hold it.
-func target(ws *workspace.Workspace, name string) (*workspace.Workspace, error) {
+func (en *cli) target(ws *workspace.Workspace, name string) (*workspace.Workspace, error) {
 	var choose workspace.Chooser
-	if interactive() {
-		choose = chooseLayer
+	if en.interactive() {
+		choose = en.chooseLayer
 	}
 	t, err := ws.TargetFor(name, choose)
 	var both *workspace.BothLayersError
@@ -282,20 +270,17 @@ func target(ws *workspace.Workspace, name string) (*workspace.Workspace, error) 
 }
 
 // chooseLayer asks which of the files holding name a write goes to.
-func chooseLayer(name string, paths []string) (int, error) {
+func (en *cli) chooseLayer(name string, paths []string) (int, error) {
 	opts := make([]ui.Option, len(paths))
 	for i, p := range paths {
 		opts[i] = ui.Option{Value: strconv.Itoa(i), Label: displayPath(p)}
 	}
-	picked, err := uiSelect(fmt.Sprintf("Profile %q is in both files; which one?", name), opts)
+	picked, err := en.uiSelect(fmt.Sprintf("Profile %q is in both files; which one?", name), opts)
 	if err != nil {
 		return 0, err
 	}
 	return strconv.Atoi(picked)
 }
-
-// uiSelect is the single-choice prompt; tests replace it.
-var uiSelect = ui.Select
 
 // displayPath spells a file for a message: the home directory as ~/, with
 // forward slashes after it on every OS.
@@ -309,8 +294,8 @@ func displayPath(p string) string {
 }
 
 // loadTargetFor scopes ws to the file a write to name goes to and reads it.
-func loadTargetFor(ws *workspace.Workspace, name string) (*workspace.Workspace, string, config.Config, error) {
-	ws, err := target(ws, name)
+func (en *cli) loadTargetFor(ws *workspace.Workspace, name string) (*workspace.Workspace, string, config.Config, error) {
+	ws, err := en.target(ws, name)
 	if err != nil {
 		return nil, "", config.Config{}, err
 	}
@@ -371,7 +356,7 @@ func requireReadableFile(cmd *cobra.Command, ws *workspace.Workspace) error {
 // order applyGlobalFlags applies them, so a hint copied back into the original
 // shell addresses the same config file. Layer-selecting flags stay out: -g and
 // --no-local pick the command's own layer rather than replaying the view.
-func hintFlags() string { return hintFlagsFor(wsOf(nil)) }
+func (en *cli) hintFlags() string { return hintFlagsFor(en.wsOf(nil)) }
 
 func hintFlagsFor(ws *workspace.Workspace) string {
 	var parts []string
@@ -408,15 +393,15 @@ func hintPath(p string) string {
 	return strconv.Quote(p)
 }
 
-func requireInteractive(what string) error {
-	if interactive() {
+func (en *cli) requireInteractive(what string) error {
+	if en.interactive() {
 		return nil
 	}
 	return fmt.Errorf("%s required; pass it as an argument (stdin is not a terminal)", what)
 }
 
-func interactiveOnly(name string) error {
-	if interactive() {
+func (en *cli) interactiveOnly(name string) error {
+	if en.interactive() {
 		return nil
 	}
 	return fmt.Errorf("%s is interactive; run it in a terminal", name)
@@ -596,11 +581,11 @@ func addCommandLine(ws *workspace.Workspace, name string) string {
 	return hint(ws, "add", name)
 }
 
-func targetProfiles(cmd *cobra.Command, toComplete string) []string {
-	if err := attachWorkspace(cmd); err != nil {
+func (en *cli) targetProfiles(cmd *cobra.Command, toComplete string) []string {
+	if err := en.attachWorkspace(cmd); err != nil {
 		return nil
 	}
-	cfg, err := completionTarget(cmd)
+	cfg, err := en.completionTarget(cmd)
 	if err != nil {
 		return nil
 	}
@@ -618,12 +603,9 @@ func targetProfiles(cmd *cobra.Command, toComplete string) []string {
 // under --global or --local, else both user layers (remove, rename,
 // duplicate, default, encrypt and decrypt refuse a name only remote content
 // projects).
-func completionTarget(cmd *cobra.Command) (config.Config, error) {
-	return userProfiles(wsOf(cmd))
+func (en *cli) completionTarget(cmd *cobra.Command) (config.Config, error) {
+	return userProfiles(en.wsOf(cmd))
 }
-
-// osArgs is the seam completion tests use to fake the raw __complete line.
-var osArgs = os.Args
 
 // rawCompleteWords returns the raw words the shell passed to the __complete
 // invocation (everything after the __complete/__completeNoDesc token,
@@ -633,10 +615,10 @@ var osArgs = os.Args
 // the real one leaves ArgsLenAtDash pointing past the typed line either way.
 // The raw line is the only honest source for whether the cursor sits after
 // the dash.
-func rawCompleteWords() []string {
-	for i, arg := range osArgs {
+func (en *cli) rawCompleteWords() []string {
+	for i, arg := range en.osArgs {
 		if arg == "__complete" || arg == "__completeNoDesc" {
-			return osArgs[i+1:]
+			return en.osArgs[i+1:]
 		}
 	}
 	return nil
@@ -648,11 +630,11 @@ func rawCompleteWords() []string {
 // tokens after `--` belong to the child command (enver x) and fall back to
 // file completion. Completion is a silent read: the candidates are the whole
 // output, so a load warning would be injected into the shell's own stream.
-func completeProfile(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	if err := attachWorkspace(cmd); err != nil {
+func (en *cli) completeProfile(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	if err := en.attachWorkspace(cmd); err != nil {
 		return nil, cobra.ShellCompDirectiveError
 	}
-	raw := rawCompleteWords()
+	raw := en.rawCompleteWords()
 	if raw != nil {
 		for _, w := range raw[:len(raw)-1] {
 			if w == "--" {
@@ -680,11 +662,11 @@ func completionOptions(cmd *cobra.Command) app.Options {
 }
 
 // completeProfileInTarget backs mutators: write-target-scoped completion.
-func completeProfileInTarget(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func (en *cli) completeProfileInTarget(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	if len(args) > 0 {
 		return nil, cobra.ShellCompDirectiveDefault
 	}
-	return targetProfiles(cmd, toComplete), cobra.ShellCompDirectiveNoFileComp
+	return en.targetProfiles(cmd, toComplete), cobra.ShellCompDirectiveNoFileComp
 }
 
 // completeProfileInTargetOrRemote backs the two commands that bootstrap a patch
@@ -696,14 +678,14 @@ func completeProfileInTarget(cmd *cobra.Command, args []string, toComplete strin
 // then keeps its own refusals out of the offers: add drops a name its name rule
 // rejects, and the global bootstrap drops a name whose record only another
 // layer declares.
-func completeProfileInTargetOrRemote(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func (en *cli) completeProfileInTargetOrRemote(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	if len(args) > 0 {
 		return nil, cobra.ShellCompDirectiveDefault
 	}
-	out := targetProfiles(cmd, toComplete)
+	out := en.targetProfiles(cmd, toComplete)
 	g, _ := cmd.Flags().GetBool("global")
 	var projected []string
-	if target, err := completionTarget(cmd); err == nil {
+	if target, err := en.completionTarget(cmd); err == nil {
 		if g {
 			projected = app.MatchingRemoteProfilesForTarget(completionOptions(cmd), toComplete, target)
 		} else {

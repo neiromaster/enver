@@ -34,14 +34,15 @@ func captureStdout(t *testing.T, fn func()) string {
 }
 
 func TestRenameSameNameNoOp(t *testing.T) {
+	en := newCLI()
 	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
 	if err := config.UpsertProfile(cfgPath, "p", config.Profile{Env: map[string]string{"A": "1"}}, false, false); err != nil {
 		t.Fatal(err)
 	}
-	withGlobalConfig(t, cfgPath)
+	en.withGlobalConfig(t, cfgPath)
 
 	out := captureStdout(t, func() {
-		if err := renameCmd.RunE(renameCmd, []string{"p", "p"}); err != nil {
+		if err := en.renameCmd.RunE(en.renameCmd, []string{"p", "p"}); err != nil {
 			t.Fatalf("RunE: %v", err)
 		}
 	})

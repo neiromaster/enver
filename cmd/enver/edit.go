@@ -782,19 +782,21 @@ func parseMenuChoice(choice string, s editState) (kind, key string) {
 	return "action", choice
 }
 
-var editCmd = &cobra.Command{
-	Use:               "edit [profile]",
-	Short:             "Interactively edit a profile",
-	Args:              cobra.MaximumNArgs(1),
-	SilenceUsage:      true,
-	SilenceErrors:     true,
-	ValidArgsFunction: completeProfileInTargetOrRemote,
-	RunE:              doEdit,
+func (en *cli) newEditCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               "edit [profile]",
+		Short:             "Interactively edit a profile",
+		Args:              cobra.MaximumNArgs(1),
+		SilenceUsage:      true,
+		SilenceErrors:     true,
+		ValidArgsFunction: en.completeProfileInTargetOrRemote,
+		RunE:              en.doEdit,
+	}
 }
 
-func doEdit(cmd *cobra.Command, args []string) error {
-	ws := wsOf(cmd)
-	if err := interactiveOnly("edit"); err != nil {
+func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
+	ws := en.wsOf(cmd)
+	if err := en.interactiveOnly("edit"); err != nil {
 		return err
 	}
 	cfg, err := app.Load(ws.Opts)
@@ -816,7 +818,7 @@ func doEdit(cmd *cobra.Command, args []string) error {
 		}
 		name = picked
 	}
-	ws, path, targetCfg, err := loadTargetFor(ws, name)
+	ws, path, targetCfg, err := en.loadTargetFor(ws, name)
 	if err != nil {
 		return err
 	}
