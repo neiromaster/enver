@@ -26,12 +26,14 @@ var keygenCmd = &cobra.Command{
 		ws := wsOf(cmd)
 		force := keygenForce
 		err := app.Keygen(app.KeygenOptions{
-			Path:    keygenPath(ws),
-			Random:  keygenRandom,
-			Force:   force,
-			Scan:    func() (app.CryptScan, error) { return scanCryptForApp(ws) },
-			Confirm: uiConfirm,
-			Stderr:  hintWriter{cmd.ErrOrStderr(), hintFlagsFor(ws)},
+			Path:        keygenPath(ws),
+			Random:      keygenRandom,
+			Force:       force,
+			Scan:        func() (app.CryptScan, error) { return scanCryptForApp(ws) },
+			Confirm:     uiConfirm,
+			Stderr:      hintWriter{cmd.ErrOrStderr(), hintFlagsFor(ws)},
+			Interactive: ws.Opts.Interactive,
+			Prompt:      ws.Opts.Prompt,
 		})
 		if errors.Is(err, app.ErrAborted) {
 			return aborted(cmd.OutOrStdout())

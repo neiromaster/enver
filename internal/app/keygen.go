@@ -39,11 +39,14 @@ type KeygenOptions struct {
 	// Stderr receives the overwrite warning; nil means os.Stderr. The CLI
 	// passes its own stream so the warning's hint carries its flags.
 	Stderr io.Writer
+	// Interactive and Prompt are the terminal, as in Options.
+	Interactive func() bool
+	Prompt      func(prompt string) (string, error)
 }
 
 // Keygen writes the key cache to opts.Path: a random key under Random, else
 // one derived from an interactive passphrase and verified against the
-// configs' encrypted values. Prompts go through PromptPassphrase; declining
+// configs' encrypted values. Prompts go through opts.Prompt; declining
 // the stranding confirm returns ErrAborted.
 func Keygen(opts KeygenOptions) error {
 	// scanConfigs is opts.Scan wrapped with the context the CLI scan helper
@@ -75,7 +78,7 @@ func Keygen(opts KeygenOptions) error {
 		}
 		return store.GenerateKey(opts.Path, opts.Force)
 	}
-	if !Interactive() {
+	if opts.Interactive == nil || !opts.Interactive() || opts.Prompt == nil {
 		return fmt.Errorf("keygen requires a terminal; use --random for a non-interactive key")
 	}
 	if !opts.Force {
@@ -87,11 +90,11 @@ func Keygen(opts KeygenOptions) error {
 	if err != nil {
 		return err
 	}
-	pass, err := PromptPassphrase("Enter passphrase:")
+	pass, err := opts.Prompt("Enter passphrase:")
 	if err != nil {
 		return err
 	}
-	confirm, err := PromptPassphrase("Confirm passphrase:")
+	confirm, err := opts.Prompt("Confirm passphrase:")
 	if err != nil {
 		return err
 	}

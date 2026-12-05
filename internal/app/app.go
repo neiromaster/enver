@@ -39,6 +39,30 @@ type Options struct {
 	// patch rather than a key mismatch about the user's own file. Only a display
 	// path may set it; the exec and export paths refuse instead.
 	TolerateRemoteWrongKey bool
+
+	// The terminal and the output sinks the CLI supplies; use cases never
+	// touch the terminal or print advisories themselves.
+	//
+	// Interactive reports whether a prompt can be shown; nil means it cannot.
+	Interactive func() bool
+	// Prompt reads a hidden passphrase.
+	Prompt func(prompt string) (string, error)
+	// Warn receives the advisories a merged load collects: content pulled
+	// from a source its record no longer points at, content no record
+	// declares, and bare-name fold collisions. nil drops them, which is what
+	// a shell completion wants.
+	Warn func(warnings []string)
+	// Notice receives one-line notes about side effects the user did not ask
+	// for by name, such as a key cached after passphrase recovery.
+	Notice func(msg string)
+}
+
+func (o Options) interactive() bool { return o.Interactive != nil && o.Interactive() }
+
+func (o Options) notice(msg string) {
+	if o.Notice != nil {
+		o.Notice(msg)
+	}
 }
 
 // ErrNoKey reports that a key is needed and none was found: encrypted values
@@ -66,31 +90,6 @@ const noKeyReason = "no key — run enver keygen"
 // ciphertext the configured key cannot read.
 const wrongKeyReason = "wrong key (remote)"
 
-// Interactive reports whether stdin is a terminal. Injected by the CLI layer
-// (cmd/enver sets it to ui.Interactive) so this package stays free of ui.
-var Interactive = func() bool { return false }
-
-// PromptPassphrase reads a hidden passphrase. Injected by the CLI layer
-// (cmd/enver sets it to ui.Password).
-var PromptPassphrase func(prompt string) (string, error)
-
-// LoadWarnings receives the advisories a merged load collects: content pulled
-// from a source its record no longer points at, content no record declares, and
-// bare-name fold collisions. The CLI wires it to stderr; a nil sink drops them,
-// which is what a shell completion wants.
-var LoadWarnings func(warnings []string)
-
-// Notices receives one-line notes about side effects the user did not ask
-// for by name, such as a key cached after passphrase recovery. The CLI wires
-// it to stderr; nil drops them.
-var Notices func(msg string)
-
-func notify(msg string) {
-	if Notices != nil {
-		Notices(msg)
-	}
-}
-
 // Load resolves the global config plus any local .enver.yaml layers, and reports
 // the advisories the merged view raises.
 func Load(opts Options) (config.Config, error) {
@@ -108,8 +107,8 @@ func loadMerged(opts Options, report bool) (config.Config, error) {
 	} else {
 		cfg, err = config.LoadMerged(opts.ConfigPath, !opts.NoLocal)
 	}
-	if report && LoadWarnings != nil {
-		LoadWarnings(cfg.Warnings)
+	if report && opts.Warn != nil {
+		opts.Warn(cfg.Warnings)
 	}
 	return cfg, err
 }
@@ -388,7 +387,7 @@ func ResolveKeyOrPrompt(opts Options, saltSource SaltSource) (key, salt []byte, 
 	if salt == nil {
 		return nil, nil, ErrNoKey
 	}
-	key, err = recoverKey(salt, params, sample)
+	key, err = recoverKey(opts, salt, params, sample)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -424,14 +423,14 @@ func resolveKey(opts Options) (key, salt []byte, err error) {
 // recoverKey prompts for a passphrase, derives the key from salt with the
 // value-embedded KDF parameters, verifies it by decrypting sample, and writes
 // the key cache. Returns the derived key.
-func recoverKey(salt []byte, p crypto.Argon2Params, sample string) ([]byte, error) {
-	if !Interactive() {
+func recoverKey(opts Options, salt []byte, p crypto.Argon2Params, sample string) ([]byte, error) {
+	if !opts.interactive() {
 		return nil, ErrNoKey
 	}
-	if PromptPassphrase == nil {
+	if opts.Prompt == nil {
 		return nil, fmt.Errorf("passphrase recovery is not configured")
 	}
-	pass, err := PromptPassphrase("Enter passphrase:")
+	pass, err := opts.Prompt("Enter passphrase:")
 	if err != nil {
 		return nil, err
 	}
@@ -448,7 +447,7 @@ func recoverKey(salt []byte, p crypto.Argon2Params, sample string) ([]byte, erro
 	}
 	// The cache is a new file holding key material the user only typed a
 	// passphrase for: say where it went so they can remove it.
-	notify(fmt.Sprintf("key cached at %s (mode 0600); delete it to forget the key", path))
+	opts.notice(fmt.Sprintf("key cached at %s (mode 0600); delete it to forget the key", path))
 	return key, nil
 }
 

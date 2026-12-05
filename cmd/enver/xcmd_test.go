@@ -3,19 +3,19 @@ package main
 import (
 	"errors"
 	"fmt"
+	"github.com/neiromaster/enver/internal/ui"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/crypto"
 )
 
 // TestXNonInteractiveNoKeyFailsLoudly pins the runner recovery behavior: with
 // an encrypted (enc:v3) config and no key source, `enver x` must fail loudly
 // instead of prompting or hanging. The recovery inside app.ResolveKeyOrPrompt
-// gates on app.Interactive (bound at init), so pin the func vars directly.
+// gates on ui.Interactive (bound at init), so pin the func vars directly.
 func TestXNonInteractiveNoKeyFailsLoudly(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
@@ -40,14 +40,14 @@ func TestXNonInteractiveNoKeyFailsLoudly(t *testing.T) {
 	}
 	withGlobalConfig(t, cfgPath)
 
-	prevInteractive := app.Interactive
-	app.Interactive = func() bool { return false }
-	t.Cleanup(func() { app.Interactive = prevInteractive })
+	prevInteractive := ui.Interactive
+	ui.Interactive = func() bool { return false }
+	t.Cleanup(func() { ui.Interactive = prevInteractive })
 	// Safety net: if interactive were ever (incorrectly) true, fail before the
 	// runner can exec a child in the test process.
-	prevPrompt := app.PromptPassphrase
-	app.PromptPassphrase = func(string) (string, error) { return "", errors.New("should not prompt in non-interactive mode") }
-	t.Cleanup(func() { app.PromptPassphrase = prevPrompt })
+	prevPrompt := promptPassword
+	promptPassword = func(string) (string, error) { return "", errors.New("should not prompt in non-interactive mode") }
+	t.Cleanup(func() { promptPassword = prevPrompt })
 
 	rootCmd.SetArgs([]string{"x", "anth", "--", "sh", "-c", "exit 9"})
 	if err := rootCmd.Execute(); err == nil || !strings.Contains(err.Error(), "no key found") {

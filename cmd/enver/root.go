@@ -108,10 +108,6 @@ func init() {
 		return requireReadableFile(cmd, wsOf(cmd))
 	}
 
-	app.Interactive = ui.Interactive
-	app.PromptPassphrase = ui.Password
-	app.LoadWarnings = renderLoadWarnings
-	app.Notices = renderNotice
 	applyHelpLayout(rootCmd)
 }
 
@@ -121,7 +117,7 @@ func init() {
 var loadWarningsOut io.Writer = os.Stderr
 
 // renderLoadWarnings is the one sink for load-time advisories, wired to
-// app.LoadWarnings: every read command, TUI entry, and the x path before it hands
+// the workspace's Warn sink: every read command, TUI entry, and the x path before it hands
 // the process to the child reports them the same way, and none of them needs its
 // own copy of the wiring.
 func renderLoadWarnings(warnings []string) {
@@ -175,7 +171,25 @@ func flagsFromGlobals() workspace.Flags {
 // returns the session the command runs in. PersistentPreRunE and the
 // completion functions, which bypass it, both come through here.
 func buildWorkspace() (*workspace.Workspace, error) {
-	return workspace.New(flagsFromGlobals())
+	ws, err := workspace.New(flagsFromGlobals())
+	if err != nil {
+		return nil, err
+	}
+	return withTerminal(ws), nil
+}
+
+// promptPassword reads a hidden passphrase from the terminal; tests replace it.
+var promptPassword = ui.Password
+
+// withTerminal gives the session the terminal and the output sinks the use
+// cases report through: whether a prompt can be shown, the passphrase
+// prompt, and where load advisories and notices are printed.
+func withTerminal(ws *workspace.Workspace) *workspace.Workspace {
+	ws.Opts.Interactive = func() bool { return ui.Interactive() }
+	ws.Opts.Prompt = func(prompt string) (string, error) { return promptPassword(prompt) }
+	ws.Opts.Warn = renderLoadWarnings
+	ws.Opts.Notice = renderNotice
+	return ws
 }
 
 // wsOf returns the workspace PersistentPreRunE put on cmd's context. A
@@ -187,7 +201,7 @@ func wsOf(cmd *cobra.Command) *workspace.Workspace {
 			return ws
 		}
 	}
-	return workspace.Describe(flagsFromGlobals())
+	return withTerminal(workspace.Describe(flagsFromGlobals()))
 }
 
 // attachWorkspace builds the workspace for a completion function, which runs

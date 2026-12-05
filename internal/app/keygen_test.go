@@ -89,6 +89,7 @@ func TestKeygenRiskCorruptKey(t *testing.T) {
 // declined stranding confirm is reported as ErrAborted and the key file is
 // left untouched.
 func TestKeygenDeclinedConfirmReturnsErrAborted(t *testing.T) {
+	h := &testHooks{}
 	dir := t.TempDir()
 	// Cheap params keep the derivation fast; the format is what matters.
 	params := crypto.Argon2Params{Time: 2, Memory: 16 * 1024, Threads: 1}
@@ -116,10 +117,8 @@ func TestKeygenDeclinedConfirmReturnsErrAborted(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	oldPrompt, oldInteractive := PromptPassphrase, Interactive
-	PromptPassphrase = func(string) (string, error) { return "right-pass", nil }
-	Interactive = func() bool { return true }
-	t.Cleanup(func() { PromptPassphrase, Interactive = oldPrompt, oldInteractive })
+	h.prompt = func(string) (string, error) { return "right-pass", nil }
+	h.interactive = true
 
 	var scan crypto.SaltScan
 	if err := config.ScanCrypt(fixture, &scan); err != nil {
@@ -127,14 +126,14 @@ func TestKeygenDeclinedConfirmReturnsErrAborted(t *testing.T) {
 	}
 	salt, params, sample := scan.Result()
 
-	err = Keygen(KeygenOptions{
+	err = Keygen(h.keygen(KeygenOptions{
 		Path:  keyPath,
 		Force: true,
 		Scan: func() (CryptScan, error) {
 			return CryptScan{Salt: salt, Params: params, Sample: sample}, nil
 		},
 		Confirm: func(string, bool) (bool, error) { return false, nil },
-	})
+	}))
 	if !errors.Is(err, ErrAborted) {
 		t.Fatalf("Keygen decline = %v, want ErrAborted", err)
 	}
@@ -148,6 +147,7 @@ func TestKeygenDeclinedConfirmReturnsErrAborted(t *testing.T) {
 // scan aborts keygen with the scan context wrapping the source error, and the
 // existing key file stays byte-identical.
 func TestKeygenScanErrorPropagatesWrapped(t *testing.T) {
+	h := &testHooks{}
 	dir := t.TempDir()
 	keyPath := filepath.Join(dir, "key")
 	sentinel := []byte("sentinel key bytes")
@@ -155,16 +155,14 @@ func TestKeygenScanErrorPropagatesWrapped(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	oldInteractive := Interactive
-	Interactive = func() bool { return true }
-	t.Cleanup(func() { Interactive = oldInteractive })
+	h.interactive = true
 
 	stubErr := errors.New("boom")
-	err := Keygen(KeygenOptions{
+	err := Keygen(h.keygen(KeygenOptions{
 		Path:  keyPath,
 		Force: true,
 		Scan:  func() (CryptScan, error) { return CryptScan{}, stubErr },
-	})
+	}))
 	if err == nil || !strings.Contains(err.Error(), "cannot scan configs for encrypted values") {
 		t.Fatalf("Keygen scan failure = %v, want the scan-context error", err)
 	}
