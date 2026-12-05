@@ -178,14 +178,18 @@ func buildWorkspace() (*workspace.Workspace, error) {
 	return withTerminal(ws), nil
 }
 
-// promptPassword reads a hidden passphrase from the terminal; tests replace it.
-var promptPassword = ui.Password
+// promptPassword reads a hidden passphrase from the terminal, and interactive
+// reports whether one is attached; tests replace both.
+var (
+	promptPassword = ui.Password
+	interactive    = ui.Interactive
+)
 
 // withTerminal gives the session the terminal and the output sinks the use
 // cases report through: whether a prompt can be shown, the passphrase
 // prompt, and where load advisories and notices are printed.
 func withTerminal(ws *workspace.Workspace) *workspace.Workspace {
-	ws.Opts.Interactive = func() bool { return ui.Interactive() }
+	ws.Opts.Interactive = func() bool { return interactive() }
 	ws.Opts.Prompt = func(prompt string) (string, error) { return promptPassword(prompt) }
 	ws.Opts.Warn = renderLoadWarnings
 	ws.Opts.Notice = renderNotice
@@ -297,14 +301,14 @@ func hintPath(p string) string {
 }
 
 func requireInteractive(what string) error {
-	if ui.Interactive() {
+	if interactive() {
 		return nil
 	}
 	return fmt.Errorf("%s required; pass it as an argument (stdin is not a terminal)", what)
 }
 
 func interactiveOnly(name string) error {
-	if ui.Interactive() {
+	if interactive() {
 		return nil
 	}
 	return fmt.Errorf("%s is interactive; run it in a terminal", name)

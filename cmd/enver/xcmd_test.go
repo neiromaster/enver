@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"github.com/neiromaster/enver/internal/ui"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +14,7 @@ import (
 // TestXNonInteractiveNoKeyFailsLoudly pins the runner recovery behavior: with
 // an encrypted (enc:v3) config and no key source, `enver x` must fail loudly
 // instead of prompting or hanging. The recovery inside app.ResolveKeyOrPrompt
-// gates on ui.Interactive (bound at init), so pin the func vars directly.
+// gates on interactive (bound at init), so pin the func vars directly.
 func TestXNonInteractiveNoKeyFailsLoudly(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
@@ -40,9 +39,9 @@ func TestXNonInteractiveNoKeyFailsLoudly(t *testing.T) {
 	}
 	withGlobalConfig(t, cfgPath)
 
-	prevInteractive := ui.Interactive
-	ui.Interactive = func() bool { return false }
-	t.Cleanup(func() { ui.Interactive = prevInteractive })
+	prevInteractive := interactive
+	interactive = func() bool { return false }
+	t.Cleanup(func() { interactive = prevInteractive })
 	// Safety net: if interactive were ever (incorrectly) true, fail before the
 	// runner can exec a child in the test process.
 	prevPrompt := promptPassword

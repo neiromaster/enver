@@ -11,18 +11,15 @@ import (
 	"time"
 )
 
-var (
-	// DefaultAPIBase is the GitHub REST API root used by enver update.
-	// Tests override it with a mock server.
-	DefaultAPIBase = "https://api.github.com"
-	// DefaultDownloadBase is the root of goreleaser release assets.
-	DefaultDownloadBase = "https://github.com"
-	// retryBackoff is the sleep before retry N (1-based). Overridable so a
-	// failing-server test stays fast.
-	retryBackoff = 400 * time.Millisecond
-	// maxArchiveBytes caps a downloaded release archive. A variable so a
-	// test can exercise the cap without serving 64 MiB.
-	maxArchiveBytes int64 = 64 << 20
+const (
+	// APIBase is the GitHub REST API root used by enver update.
+	APIBase = "https://api.github.com"
+	// DownloadBase is the root of goreleaser release assets.
+	DownloadBase = "https://github.com"
+	// defaultBackoff is the sleep before the first retry, doubled after.
+	defaultBackoff = 400 * time.Millisecond
+	// defaultMaxArchive caps a downloaded release archive.
+	defaultMaxArchive int64 = 64 << 20
 )
 
 // maxMetaBytes caps release metadata and checksums.txt, both a few KiB.
@@ -41,6 +38,10 @@ type Client struct {
 	downloadBase string
 	http         *http.Client
 	token        string
+	// Backoff is the sleep before the first retry, doubled for each one
+	// after; MaxArchive caps a downloaded archive. NewClient sets both.
+	Backoff    time.Duration
+	MaxArchive int64
 }
 
 // NewClient returns a Client for the given API and download bases.
@@ -50,6 +51,8 @@ func NewClient(apiBase, downloadBase string) *Client {
 		downloadBase: downloadBase,
 		http:         &http.Client{Timeout: 10 * time.Second},
 		token:        os.Getenv("GITHUB_TOKEN"),
+		Backoff:      defaultBackoff,
+		MaxArchive:   defaultMaxArchive,
 	}
 }
 
@@ -94,7 +97,7 @@ func (c *Client) Checksums(tag string) (map[string]string, error) {
 
 // Download returns the raw bytes of a release asset.
 func (c *Client) Download(tag, asset string) ([]byte, error) {
-	return c.get(c.downloadURL(tag, asset), maxArchiveBytes)
+	return c.get(c.downloadURL(tag, asset), c.MaxArchive)
 }
 
 func (c *Client) downloadURL(tag, asset string) string {
@@ -108,7 +111,7 @@ func (c *Client) get(url string, limit int64) ([]byte, error) {
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
-			time.Sleep(retryBackoff * time.Duration(1<<(attempt-1)))
+			time.Sleep(c.Backoff * time.Duration(1<<(attempt-1)))
 		}
 		req, err := http.NewRequest(http.MethodGet, url, nil)
 		if err != nil {

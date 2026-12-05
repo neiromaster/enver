@@ -38,10 +38,7 @@ func TestRunUpdateSelfReplacesDirectBinary(t *testing.T) {
 	version.Version = "0.0.1"
 	t.Cleanup(func() { execPath, version.Version = oldPath, oldVersion })
 
-	oldLook, oldRun := update.LookPath, update.RunCommand
-	update.LookPath = func(string) (string, error) { return "", os.ErrNotExist }
-	update.RunCommand = func(string, ...string) bool { return false }
-	t.Cleanup(func() { update.LookPath, update.RunCommand = oldLook, oldRun })
+	fakeUpdateSystem(t, update.System{})
 
 	pointClientAt(t, mockGitHub(t, "v0.9.1", assets))
 	if err := runUpdate(false); err != nil {

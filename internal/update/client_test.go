@@ -42,11 +42,10 @@ func TestLatestVersionRetriesThenFails(t *testing.T) {
 		hits++
 		http.Error(w, "boom", http.StatusInternalServerError)
 	}))
-	old := retryBackoff
-	retryBackoff = time.Millisecond
-	t.Cleanup(func() { retryBackoff = old })
 
-	if _, err := NewClient(base, base).LatestVersion(); err == nil {
+	c := NewClient(base, base)
+	c.Backoff = time.Millisecond
+	if _, err := c.LatestVersion(); err == nil {
 		t.Fatal("want error after 3 failed attempts")
 	}
 	if hits != 3 {
@@ -98,7 +97,7 @@ func TestChecksumsAndDownload(t *testing.T) {
 }
 
 // TestGetRejectsOversizedBodies pins the response caps: release metadata and
-// checksums.txt stop at 1 MiB, archives at maxArchiveBytes. A hostile or
+// checksums.txt stop at 1 MiB, archives at Client.MaxArchive. A hostile or
 // broken server cannot make enver buffer an unbounded body.
 func TestGetRejectsOversizedBodies(t *testing.T) {
 	big := strings.Repeat("x", 1<<20+1)
@@ -118,21 +117,19 @@ func TestGetRejectsOversizedBodies(t *testing.T) {
 		t.Fatalf("Checksums err = %v, want the 1 MiB cap", err)
 	}
 
-	old := maxArchiveBytes
-	maxArchiveBytes = 1 << 20
-	t.Cleanup(func() { maxArchiveBytes = old })
+	c.MaxArchive = 1 << 20
 	if _, err := c.Download("v1.0.0", "a.tar.gz"); err == nil || !strings.Contains(err.Error(), "response exceeds 1 MiB") {
 		t.Fatalf("Download err = %v, want the archive cap", err)
 	}
-	maxArchiveBytes = 2 << 20
+	c.MaxArchive = 2 << 20
 	if b, err := c.Download("v1.0.0", "a.tar.gz"); err != nil || len(b) != len(big) {
 		t.Fatalf("Download under the cap = %d bytes, %v", len(b), err)
 	}
 }
 
 func TestArchiveCapIs64MiB(t *testing.T) {
-	if maxArchiveBytes != 64<<20 {
-		t.Fatalf("maxArchiveBytes = %d, want 64 MiB", maxArchiveBytes)
+	if got := NewClient("", "").MaxArchive; got != 64<<20 {
+		t.Fatalf("MaxArchive = %d, want 64 MiB", got)
 	}
 }
 

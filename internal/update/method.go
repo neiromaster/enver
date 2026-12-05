@@ -35,37 +35,46 @@ func (m Method) String() string {
 	}
 }
 
-var (
-	// LookPath finds commands on PATH; overridable in tests.
-	LookPath = exec.LookPath
-	// Getenv reads an environment variable; overridable in tests.
-	Getenv = os.Getenv
-	// RunCommand reports whether a command completed with exit status 0.
-	RunCommand = func(name string, args ...string) bool {
-		return exec.Command(name, args...).Run() == nil
-	}
+// System is what install detection asks the machine: commands on PATH, the
+// go install directory, and the output of package-manager commands. Tests supply
+// their own; DefaultSystem asks the real one.
+type System struct {
+	LookPath func(file string) (string, error)
+	// Run reports whether a command completed with exit status 0.
+	Run func(name string, args ...string) bool
 	// Output runs a command and returns its trimmed stdout.
-	Output = func(name string, args ...string) (string, error) {
-		out, err := exec.Command(name, args...).Output()
-		return strings.TrimSpace(string(out)), err
+	Output func(name string, args ...string) (string, error)
+	// GoBinDir returns where `go install` writes binaries.
+	GoBinDir func() (string, bool)
+}
+
+// DefaultSystem asks the real machine.
+func DefaultSystem() System {
+	return System{
+		LookPath: exec.LookPath,
+		Run: func(name string, args ...string) bool {
+			return exec.Command(name, args...).Run() == nil
+		},
+		Output: func(name string, args ...string) (string, error) {
+			out, err := exec.Command(name, args...).Output()
+			return strings.TrimSpace(string(out)), err
+		},
+		GoBinDir: func() (string, bool) {
+			if g := os.Getenv("GOBIN"); g != "" {
+				return g, true
+			}
+			if gopath := build.Default.GOPATH; gopath != "" {
+				return filepath.Join(gopath, "bin"), true
+			}
+			return "", false
+		},
 	}
-	// goBinDir returns where `go install` writes binaries: $GOBIN, else
-	// $GOPATH/bin. Overridable in tests.
-	goBinDir = func() (string, bool) {
-		if g := Getenv("GOBIN"); g != "" {
-			return g, true
-		}
-		if gopath := build.Default.GOPATH; gopath != "" {
-			return filepath.Join(gopath, "bin"), true
-		}
-		return "", false
-	}
-)
+}
 
 // brewPath returns the brew binary: the one on PATH, else the two standard
 // Homebrew prefixes.
-func brewPath() string {
-	if p, err := LookPath("brew"); err == nil {
+func (s System) brewPath() string {
+	if p, err := s.LookPath("brew"); err == nil {
 		return p
 	}
 	for _, p := range []string{"/opt/homebrew/bin/brew", "/usr/local/bin/brew"} {
@@ -78,16 +87,16 @@ func brewPath() string {
 
 // ResolveMethod reports how the binary at exe was installed. exe must be the
 // symlink-resolved executable path (see cmd/enver execPath).
-func ResolveMethod(exe string) Method {
+func (s System) ResolveMethod(exe string) Method {
 	if strings.Contains(filepath.ToSlash(exe), "/node_modules/@enver-go") {
 		return MethodNPM
 	}
-	if b := brewPath(); b != "" && RunCommand(b, "list", "enver") {
-		if prefix, err := Output(b, "--prefix"); err == nil && within(prefix, exe) {
+	if b := s.brewPath(); b != "" && s.Run(b, "list", "enver") {
+		if prefix, err := s.Output(b, "--prefix"); err == nil && within(prefix, exe) {
 			return MethodBrew
 		}
 	}
-	if dir, ok := goBinDir(); ok && within(dir, exe) {
+	if dir, ok := s.GoBinDir(); ok && within(dir, exe) {
 		return MethodGo
 	}
 	return MethodDirect
@@ -104,10 +113,10 @@ func within(dir, path string) bool {
 
 // Command returns the owning package manager's update invocation for this
 // install; ok is false for MethodDirect, which self-replaces instead.
-func (m Method) Command(exe string) (name string, args []string, ok bool) {
+func (s System) Command(m Method, exe string) (name string, args []string, ok bool) {
 	switch m {
 	case MethodNPM:
-		return npmCommand(exe)
+		return s.npmCommand(exe)
 	case MethodBrew:
 		return "brew", []string{"upgrade", "enver"}, true
 	case MethodGo:
@@ -120,8 +129,8 @@ func (m Method) Command(exe string) (name string, args []string, ok bool) {
 // npmCommand decides global vs local: a global install lives under `npm root
 // -g`; anything else under node_modules is a local install whose project root
 // is the path before /node_modules/.
-func npmCommand(exe string) (string, []string, bool) {
-	if g, err := Output("npm", "root", "-g"); err == nil && withinPrefix(g, exe) {
+func (s System) npmCommand(exe string) (string, []string, bool) {
+	if g, err := s.Output("npm", "root", "-g"); err == nil && withinPrefix(g, exe) {
 		return "npm", []string{"update", "-g", "@enver-go/enver"}, true
 	}
 	i := strings.Index(filepath.ToSlash(exe), "/node_modules/")

@@ -7,16 +7,15 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/config"
-	"github.com/neiromaster/enver/internal/ui"
 	"github.com/spf13/cobra"
 )
 
-// Force ui.Interactive=false explicitly rather than relying on go test's stdin.
+// Force interactive=false explicitly rather than relying on go test's stdin.
 func setNonInteractive(t *testing.T) {
 	t.Helper()
-	prev := ui.Interactive
-	ui.Interactive = func() bool { return false }
-	t.Cleanup(func() { ui.Interactive = prev })
+	prev := interactive
+	interactive = func() bool { return false }
+	t.Cleanup(func() { interactive = prev })
 }
 
 func writeEnvFile(t *testing.T) string {

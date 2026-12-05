@@ -63,6 +63,13 @@ var delegate = func(name string, args []string) error {
 	return nil
 }
 
+// newUpdateClient and updateSystem are the release endpoints and the machine
+// the update talks to; tests point them at fakes.
+var (
+	newUpdateClient = func() *update.Client { return update.NewClient(update.APIBase, update.DownloadBase) }
+	updateSystem    = update.DefaultSystem
+)
+
 // runUpdate applies the update, or reports it under --check. The returned
 // codedError carries the exit code out of main (0 nil, 1 available, 2 error).
 func runUpdate(check bool) error {
@@ -70,7 +77,7 @@ func runUpdate(check bool) error {
 	if err != nil {
 		return exitErr(fmt.Errorf("locate the enver binary: %w", err), 2)
 	}
-	c := update.NewClient(update.DefaultAPIBase, update.DefaultDownloadBase)
+	c := newUpdateClient()
 	latest, err := c.LatestVersion()
 	if err != nil {
 		return exitErr(fmt.Errorf("check for the latest release: %w", err), 2)
@@ -95,8 +102,9 @@ func runUpdate(check bool) error {
 
 // applyUpdate delegates to the owning package manager or self-replaces.
 func applyUpdate(c *update.Client, exe, latest string) error {
-	m := update.ResolveMethod(exe)
-	if name, args, ok := m.Command(exe); ok {
+	sys := updateSystem()
+	m := sys.ResolveMethod(exe)
+	if name, args, ok := sys.Command(m, exe); ok {
 		return delegate(name, args)
 	}
 	if err := update.SelfReplace(c, exe, latest); err != nil {

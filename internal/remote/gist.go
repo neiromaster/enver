@@ -9,10 +9,6 @@ import (
 	"strings"
 )
 
-// gistRawOrigin is the host an unpinned gist raw source resolves against;
-// tests point it at an httptest server, as with githubRawOrigin.
-var gistRawOrigin = "https://gist.githubusercontent.com"
-
 // GistHead pins a gist raw source to the revision the gist serves now. The
 // bare raw URL tracks the gist, so the revision is what turns a head source
 // into one whose content a later pull can compare against, and pull records
@@ -21,20 +17,20 @@ var gistRawOrigin = "https://gist.githubusercontent.com"
 // Both results come back empty when rawURL is not an unpinned gist raw URL,
 // or the lookup fails: a rate-limited or down API costs a pull its recorded
 // revision, never its content. The lookup never retries.
-func GistHead(rawURL string) (string, string) {
+func (f Fetcher) GistHead(rawURL string) (string, string) {
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme+"://"+u.Host != gistRawOrigin {
+	if err != nil || u.Scheme+"://"+u.Host != f.GistOrigin {
 		return "", ""
 	}
 	owner, id, file, ok := gistRawShape(u)
 	if !ok {
 		return "", ""
 	}
-	revision := lookupGistRevision(id)
+	revision := f.lookupGistRevision(id)
 	if revision == "" {
 		return "", ""
 	}
-	pinned := gistRawOrigin + "/" + owner + "/" + id + "/raw/" + revision + "/" + file
+	pinned := f.GistOrigin + "/" + owner + "/" + id + "/raw/" + revision + "/" + file
 	return pinned, revision
 }
 
@@ -60,8 +56,8 @@ func IsGistPage(rawURL string) bool {
 // gistNotFoundHint completes a fetch error for the one miss a gist raw URL can
 // be: the file segment is the part a user guesses, and a wrong guess reads as a
 // missing gist. Any other status, host, or shape describes itself fine already.
-func gistNotFoundHint(status int, u *url.URL) string {
-	if status != http.StatusNotFound || u.Scheme+"://"+u.Host != gistRawOrigin {
+func (f Fetcher) gistNotFoundHint(status int, u *url.URL) string {
+	if status != http.StatusNotFound || u.Scheme+"://"+u.Host != f.GistOrigin {
 		return ""
 	}
 	owner, id, _, ok := gistRawShape(u)
@@ -74,15 +70,15 @@ func gistNotFoundHint(status int, u *url.URL) string {
 // lookupGistRevision asks the gist API which revision the gist serves now,
 // returning "" on any failure: a rate limit or an outage costs the pull its
 // recorded revision, never its content.
-func lookupGistRevision(id string) string {
-	origin, err := url.Parse(githubAPIOrigin)
+func (f Fetcher) lookupGistRevision(id string) string {
+	origin, err := url.Parse(f.APIOrigin)
 	if err != nil {
 		return ""
 	}
-	apiURL := githubAPIOrigin + "/gists/" + url.PathEscape(id)
+	apiURL := f.APIOrigin + "/gists/" + url.PathEscape(id)
 	client := &http.Client{
 		Timeout:       commitTimeout,
-		Transport:     fetchTransport,
+		Transport:     f.Transport,
 		CheckRedirect: redirectPolicy(origin),
 	}
 	req, err := http.NewRequest(http.MethodGet, apiURL, nil)

@@ -6,80 +6,89 @@ import (
 	"testing"
 )
 
+// fakeSystem finds nothing and runs nothing; a case sets what it needs.
+func fakeSystem() System {
+	return System{
+		LookPath: func(string) (string, error) { return "", os.ErrNotExist },
+		Run:      func(string, ...string) bool { return false },
+		Output:   func(string, ...string) (string, error) { return "", os.ErrNotExist },
+		GoBinDir: func() (string, bool) { return "", false },
+	}
+}
+
 func TestResolveMethod(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		exe   string
-		setup func()
+		setup func(s *System)
 		want  Method
 	}{
 		{
 			name: "npm path",
 			exe:  filepath.Join("home", "u", "node_modules", "@enver-go", "enver-darwin-arm64", "bin", "enver"),
-			setup: func() {
-				LookPath = func(string) (string, error) { return "", os.ErrNotExist }
-				RunCommand = func(string, ...string) bool { return false }
+			setup: func(s *System) {
+				s.LookPath = func(string) (string, error) { return "", os.ErrNotExist }
+				s.Run = func(string, ...string) bool { return false }
 			},
 			want: MethodNPM,
 		},
 		{
 			name: "brew installed",
 			exe:  filepath.Join("/opt", "homebrew", "Cellar", "enver", "0.9.1", "bin", "enver"),
-			setup: func() {
-				LookPath = func(string) (string, error) { return "/opt/homebrew/bin/brew", nil }
-				RunCommand = func(name string, args ...string) bool {
+			setup: func(s *System) {
+				s.LookPath = func(string) (string, error) { return "/opt/homebrew/bin/brew", nil }
+				s.Run = func(name string, args ...string) bool {
 					return name == "/opt/homebrew/bin/brew" && len(args) == 2 &&
 						args[0] == "list" && args[1] == "enver"
 				}
-				Output = func(name string, args ...string) (string, error) { return "/opt/homebrew", nil }
+				s.Output = func(name string, args ...string) (string, error) { return "/opt/homebrew", nil }
 			},
 			want: MethodBrew,
 		},
 		{
 			name: "brew installed but exe elsewhere",
 			exe:  filepath.Join("/home", "u", ".local", "bin", "enver"),
-			setup: func() {
-				LookPath = func(string) (string, error) { return "/opt/homebrew/bin/brew", nil }
-				RunCommand = func(name string, args ...string) bool {
+			setup: func(s *System) {
+				s.LookPath = func(string) (string, error) { return "/opt/homebrew/bin/brew", nil }
+				s.Run = func(name string, args ...string) bool {
 					return name == "/opt/homebrew/bin/brew" && len(args) == 2 &&
 						args[0] == "list" && args[1] == "enver"
 				}
-				Output = func(name string, args ...string) (string, error) { return "/opt/homebrew", nil }
-				goBinDir = func() (string, bool) { return filepath.Join("/home", "u", "go", "bin"), true }
+				s.Output = func(name string, args ...string) (string, error) { return "/opt/homebrew", nil }
+				s.GoBinDir = func() (string, bool) { return filepath.Join("/home", "u", "go", "bin"), true }
 			},
 			want: MethodDirect,
 		},
 		{
 			name: "go bin",
 			exe:  filepath.Join("home", "u", "go", "bin", "enver"),
-			setup: func() {
-				LookPath = func(string) (string, error) { return "", os.ErrNotExist }
-				RunCommand = func(string, ...string) bool { return false }
-				goBinDir = func() (string, bool) { return filepath.Join("home", "u", "go", "bin"), true }
+			setup: func(s *System) {
+				s.LookPath = func(string) (string, error) { return "", os.ErrNotExist }
+				s.Run = func(string, ...string) bool { return false }
+				s.GoBinDir = func() (string, bool) { return filepath.Join("home", "u", "go", "bin"), true }
 			},
 			want: MethodGo,
 		},
 		{
 			name: "direct",
 			exe:  filepath.Join("usr", "local", "bin", "enver"),
-			setup: func() {
-				LookPath = func(string) (string, error) { return "", os.ErrNotExist }
-				RunCommand = func(string, ...string) bool { return false }
-				goBinDir = func() (string, bool) { return filepath.Join("home", "u", "go", "bin"), true }
+			setup: func(s *System) {
+				s.LookPath = func(string) (string, error) { return "", os.ErrNotExist }
+				s.Run = func(string, ...string) bool { return false }
+				s.GoBinDir = func() (string, bool) { return filepath.Join("home", "u", "go", "bin"), true }
 			},
 			want: MethodDirect,
 		},
 	}
-	origLook, origRun, origGo, origOut := LookPath, RunCommand, goBinDir, Output
-	t.Cleanup(func() { LookPath, RunCommand, goBinDir, Output = origLook, origRun, origGo, origOut })
-
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			LookPath, RunCommand, goBinDir, Output = origLook, origRun, origGo, origOut
+			t.Parallel()
+			s := fakeSystem()
 			if c.setup != nil {
-				c.setup()
+				c.setup(&s)
 			}
-			if got := ResolveMethod(c.exe); got != c.want {
+			if got := s.ResolveMethod(c.exe); got != c.want {
 				t.Errorf("ResolveMethod(%s) = %v, want %v", c.exe, got, c.want)
 			}
 		})
@@ -89,11 +98,11 @@ func TestResolveMethod(t *testing.T) {
 func TestNPMCommandGlobal(t *testing.T) {
 	gbin := filepath.Join("home", "u", "npm", "global")
 	exe := filepath.Join(gbin, "@enver-go", "enver-darwin-arm64", "bin", "enver")
-	orig := Output
-	Output = func(name string, args ...string) (string, error) { return gbin, nil }
-	t.Cleanup(func() { Output = orig })
+	t.Parallel()
+	s := fakeSystem()
+	s.Output = func(name string, args ...string) (string, error) { return gbin, nil }
 
-	name, args, ok := MethodNPM.Command(exe)
+	name, args, ok := s.Command(MethodNPM, exe)
 	if !ok {
 		t.Fatal("global npm detected as not manageable")
 	}
@@ -105,11 +114,11 @@ func TestNPMCommandGlobal(t *testing.T) {
 func TestNPMCommandLocal(t *testing.T) {
 	proj := filepath.Join("work", "project")
 	exe := filepath.Join(proj, "node_modules", "@enver-go", "enver-darwin-arm64", "bin", "enver")
-	orig := Output
-	Output = func(name string, args ...string) (string, error) { return "", os.ErrNotExist }
-	t.Cleanup(func() { Output = orig })
+	t.Parallel()
+	s := fakeSystem()
+	s.Output = func(name string, args ...string) (string, error) { return "", os.ErrNotExist }
 
-	name, args, ok := MethodNPM.Command(exe)
+	name, args, ok := s.Command(MethodNPM, exe)
 	if !ok {
 		t.Fatal("local npm detected as not manageable")
 	}
@@ -119,7 +128,7 @@ func TestNPMCommandLocal(t *testing.T) {
 }
 
 func TestDirectHasNoCommand(t *testing.T) {
-	if _, _, ok := MethodDirect.Command("/some/bin/enver"); ok {
+	if _, _, ok := fakeSystem().Command(MethodDirect, "/some/bin/enver"); ok {
 		t.Fatal("direct install must not delegate")
 	}
 }

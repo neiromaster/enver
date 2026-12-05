@@ -31,16 +31,36 @@ var (
 	ErrDowngrade = errors.New("remote source redirected to plain http")
 	// ErrTooLarge reports a body past maxBodyBytes.
 	ErrTooLarge = fmt.Errorf("remote source body exceeds the %d MiB cap", maxBodyBytes>>20)
-
-	// githubRawOrigin and githubAPIOrigin are the GitHub endpoints commit
-	// resolution talks to; tests point them at an httptest server.
-	githubRawOrigin = "https://raw.githubusercontent.com"
-	githubAPIOrigin = "https://api.github.com"
-	// fetchTransport is the transport behind both clients Fetch builds; tests
-	// set it to an httptest TLS server's transport. A nil transport means
-	// http.DefaultTransport.
-	fetchTransport http.RoundTripper
 )
+
+// Fetcher downloads remote sources. Its fields name the endpoints and the
+// transport it talks to, so a test points one at an httptest server without
+// touching package state.
+type Fetcher struct {
+	// RawOrigin and APIOrigin are the GitHub endpoints commit resolution
+	// talks to.
+	RawOrigin, APIOrigin string
+	// GistOrigin is the host an unpinned gist raw source resolves against.
+	GistOrigin string
+	// Transport is behind every client the fetcher builds; nil means
+	// http.DefaultTransport.
+	Transport http.RoundTripper
+}
+
+// DefaultFetcher talks to the real GitHub endpoints.
+func DefaultFetcher() Fetcher {
+	return Fetcher{
+		RawOrigin:  "https://raw.githubusercontent.com",
+		APIOrigin:  "https://api.github.com",
+		GistOrigin: "https://gist.githubusercontent.com",
+	}
+}
+
+// Fetch is DefaultFetcher().Fetch.
+func Fetch(rawURL, ref string) ([]byte, string, error) { return DefaultFetcher().Fetch(rawURL, ref) }
+
+// GistHead is DefaultFetcher().GistHead.
+func GistHead(rawURL string) (string, string) { return DefaultFetcher().GistHead(rawURL) }
 
 // Fetch downloads the remote config at rawURL, which is fetched exactly as the
 // source resolved it: ref is never appended to it. A ref of "" resolves
@@ -54,7 +74,7 @@ var (
 // Only https is fetched, a hop to another host or to plain http fails the fetch
 // with ErrCrossHostRedirect or ErrDowngrade, and a body past maxBodyBytes fails
 // it with ErrTooLarge.
-func Fetch(rawURL, ref string) ([]byte, string, error) {
+func (f Fetcher) Fetch(rawURL, ref string) ([]byte, string, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, "", fmt.Errorf("remote source %q is not a URL: %w", rawURL, err)
@@ -64,7 +84,7 @@ func Fetch(rawURL, ref string) ([]byte, string, error) {
 	}
 	client := &http.Client{
 		Timeout:       fetchTimeout,
-		Transport:     fetchTransport,
+		Transport:     f.Transport,
 		CheckRedirect: redirectPolicy(u),
 	}
 	resp, err := client.Get(rawURL)
@@ -73,7 +93,7 @@ func Fetch(rawURL, ref string) ([]byte, string, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, "", fmt.Errorf("fetch %s: %s%s", rawURL, resp.Status, gistNotFoundHint(resp.StatusCode, u))
+		return nil, "", fmt.Errorf("fetch %s: %s%s", rawURL, resp.Status, f.gistNotFoundHint(resp.StatusCode, u))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
 	if err != nil {
@@ -82,7 +102,7 @@ func Fetch(rawURL, ref string) ([]byte, string, error) {
 	if len(body) > maxBodyBytes {
 		return nil, "", fmt.Errorf("%w: %s", ErrTooLarge, rawURL)
 	}
-	return body, resolveCommit(u, ref), nil
+	return body, f.resolveCommit(u, ref), nil
 }
 
 // redirectPolicy admits only hops that stay on the host the source names and on
@@ -114,29 +134,29 @@ func redirectPolicy(origin *url.URL) func(*http.Request, []*http.Request) error 
 // sha ref already names what it serves, a source on another host has no
 // repository to ask, and a ref that disagrees with the URL segment is not the
 // commit of what was fetched.
-func resolveCommit(u *url.URL, ref string) string {
-	if ref != "HEAD" || u.Scheme+"://"+u.Host != githubRawOrigin {
+func (f Fetcher) resolveCommit(u *url.URL, ref string) string {
+	if ref != "HEAD" || u.Scheme+"://"+u.Host != f.RawOrigin {
 		return ""
 	}
 	segments := strings.Split(strings.Trim(u.Path, "/"), "/")
 	if len(segments) < 3 || segments[2] != ref {
 		return ""
 	}
-	return lookupCommit(segments[0], segments[1])
+	return f.lookupCommit(segments[0], segments[1])
 }
 
 // lookupCommit asks the GitHub API for the commit HEAD points at, returning ""
 // on any failure: a rate limit costs the pull its commit metadata, never its
 // content.
-func lookupCommit(owner, repo string) string {
-	origin, err := url.Parse(githubAPIOrigin)
+func (f Fetcher) lookupCommit(owner, repo string) string {
+	origin, err := url.Parse(f.APIOrigin)
 	if err != nil {
 		return ""
 	}
-	apiURL := githubAPIOrigin + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/commits/HEAD"
+	apiURL := f.APIOrigin + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/commits/HEAD"
 	client := &http.Client{
 		Timeout:       commitTimeout,
-		Transport:     fetchTransport,
+		Transport:     f.Transport,
 		CheckRedirect: redirectPolicy(origin),
 	}
 	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
