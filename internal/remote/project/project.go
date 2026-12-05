@@ -72,7 +72,7 @@ func Document(doc model.Document, prefix string) (model.Document, error) {
 		out.Profiles[projected] = model.Profile{
 			Extends:     extends,
 			Unset:       stripAll(p.Unset),
-			Env:         projectEnv(&p.Env),
+			Env:         projectEnv(p.Env),
 			Description: StripControlsKeepLines(p.Description),
 			Requires:    projectRequires(p.Requires),
 		}
@@ -91,7 +91,7 @@ func stripAll(list []string) []string {
 	return out
 }
 
-func projectEnv(env *envmap.Map[model.EnvEntry]) envmap.Map[model.EnvEntry] {
+func projectEnv(env envmap.Map[model.EnvEntry]) envmap.Map[model.EnvEntry] {
 	var out envmap.Map[model.EnvEntry]
 	for k, e := range env.All() {
 		out.Set(StripControls(k), model.EnvEntry{
