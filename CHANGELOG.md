@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.19.0 - 2026-12-05
+
 - **Breaking:** mutating commands choose the file from the profile they
   change instead of writing `./.enver.yaml` by default:
 
