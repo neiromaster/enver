@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Breaking:** mutating commands choose the file from the profile they
+  change instead of writing `./.enver.yaml` by default:
+
+  | Situation | Before | Now |
+  |---|---|---|
+  | profile only in the global config | `./.enver.yaml` (refused: not found) | the global config |
+  | profile only in `./.enver.yaml` | `./.enver.yaml` | `./.enver.yaml` |
+  | profile in both | `./.enver.yaml` | asks on a terminal; otherwise fails with `pass --local or --global` |
+  | new profile, or none named | `./.enver.yaml` | the global config |
+  | patch copy of a remote's profile | `./.enver.yaml` | the file that declares the remote (global first) |
+
+  The new `--local` flag pins `./.enver.yaml`, as `-g/--global` pins the global
+  config. To keep writing new profiles into the project file, add `--local`
+  (`enver add --local dev`, `enver import --local .env dev`). Every success
+  message names the file it changed, and completion for these commands offers
+  the profiles of both files.
+
 ## v0.18.0 - 2026-12-05
 
 - **New:** `enver completion install` writes the completion script where

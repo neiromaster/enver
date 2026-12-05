@@ -87,7 +87,8 @@ func TestGolden(t *testing.T) {
 		{name: "err-unknown-command", args: []string{"bogus"}},
 		{name: "err-export-format", args: []string{"export", "--format", "zsh", "prod"}},
 		{name: "err-show-format", args: []string{"show", "--format", "xml", "prod"}},
-		{name: "err-rename-extended", args: []string{"rename", "base", "renamed"}},
+		{name: "err-rename-extended", args: []string{"rename", "--local", "base", "renamed"}},
+		{name: "err-profile-in-both-layers", args: []string{"rename", "base", "renamed"}},
 		{name: "err-extends-cycle", args: []string{"--file", "cycle.yaml", "show", "a"}},
 		{name: "err-file-without-profiles", args: []string{"--file", "missing.yaml", "show", "p"}},
 		{
@@ -146,9 +147,12 @@ func goldenRecord(s *sandbox, args []string, r result) string {
 
 func normalizeGoldenPaths(s *sandbox, out string) string {
 	replace := func(dir, token string) {
+		// The symlink-resolved form first: it contains the raw one on macOS
+		// (/private/var/… vs /var/…), and replacing the raw one first would
+		// leave the /private prefix behind.
 		forms := []string{dir}
 		if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
-			forms = append(forms, real)
+			forms = []string{real, dir}
 		}
 		for _, f := range forms {
 			out = strings.ReplaceAll(out, f, token)
@@ -158,5 +162,8 @@ func normalizeGoldenPaths(s *sandbox, out string) string {
 	// The config dir lives under home, so it goes first.
 	replace(filepath.Join(s.home, ".config", "enver"), "$CONFIG")
 	replace(s.project, "$CWD")
+	// A Windows path keeps backslashes after the placeholder.
+	out = strings.ReplaceAll(out, `$CWD\`, "$CWD/")
+	out = strings.ReplaceAll(out, `$CONFIG\`, "$CONFIG/")
 	return out
 }

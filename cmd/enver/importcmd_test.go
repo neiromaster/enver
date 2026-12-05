@@ -120,11 +120,12 @@ func TestCompleteImport(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Completion reads the parsed root flags through the workspace, as a real
+	// __complete run does.
+	saveGlobalFlags(t)
+	globalFlags.configPath = path
+	globalFlags.global = true
 	cmd := &cobra.Command{}
-	cmd.Flags().String("config", "", "")
-	cmd.Flags().Bool("global", false, "")
-	_ = cmd.Flags().Set("config", path)
-	_ = cmd.Flags().Set("global", "true")
 
 	// arg 0 is a file path: defer to the shell, no suggestions.
 	got, dir := completeImport(cmd, nil, "")
@@ -598,6 +599,8 @@ func TestImportExtendsParentFromOtherLayerAccepted(t *testing.T) {
 	globalFlags.configPath = global
 	globalFlags.global = false
 	globalFlags.noLocal = false
+	// A new profile goes to the user config unless pinned; this one is local.
+	globalFlags.local = true
 
 	if err := runImportCmd(t, "OWN=2\n", "child", "--extends", "gparent"); err != nil {
 		t.Fatalf("merged-view parent rejected: %v", err)
@@ -614,18 +617,19 @@ func TestImportExtendsParentFromOtherLayerAccepted(t *testing.T) {
 // record it patches. The copy the import writes then owns the name, so the
 // steady state — a base under an existing copy — is the same open item edit has.
 func TestImportIntoRemoteNameNamesIt(t *testing.T) {
-	remoteWriteFixture(t, "profiles:\n  base:\n    env:\n      OTHER: keep\n")
+	cfgPath, _ := remoteWriteFixture(t, "profiles:\n  base:\n    env:\n      OTHER: keep\n")
 	out := captureStdout(t, func() {
 		if err := runImportCmd(t, "A=1\n", "llm/base"); err != nil {
 			t.Fatal(err)
 		}
 	})
-	if !strings.Contains(out, `✓ imported 1 var into "llm/base" — created
+	if !strings.Contains(out, `✓ imported 1 var into "llm/base" in `+displayPath(cfgPath)+` — created
 → patches remote "llm": its content stays the base, these keys override it`) {
-		t.Errorf("the import must name the remote it patches:\n%s", out)
+		t.Errorf("the import must name the remote it patches and the file:\n%s", out)
 	}
-	if _, _, ok, _ := config.ReadProfile(store.LocalPath(), "llm/base"); !ok {
-		t.Fatal("the patch copy must land in the local target")
+	// The user config declares the record, so the patch copy goes there.
+	if _, _, ok, _ := config.ReadProfile(cfgPath, "llm/base"); !ok {
+		t.Fatal("the patch copy must land in the user config that declares the record")
 	}
 }
 

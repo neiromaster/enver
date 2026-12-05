@@ -44,6 +44,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -67,6 +68,7 @@ type globalOptions struct {
 	noLocal    bool
 	noExpand   bool
 	global     bool
+	local      bool
 	chdir      string
 	// file is the --file value exactly as typed: hints and the write target
 	// spell it that way, while applyFile derives the absolute path from it.
@@ -95,7 +97,8 @@ func init() {
 	pf.StringVar(&globalFlags.keyPath, "key", "", "key file (or ENVER_KEY env)")
 	pf.BoolVar(&globalFlags.noLocal, "no-local", false, "ignore the ./.enver.yaml layer when reading")
 	pf.BoolVar(&globalFlags.noExpand, "no-expand", false, "do not expand $VAR references")
-	pf.BoolVarP(&globalFlags.global, "global", "g", false, "write to the global config instead of the local .enver.yaml (mutating commands)")
+	pf.BoolVarP(&globalFlags.global, "global", "g", false, "write to the global config (mutating commands; a profile only it holds, and every new profile, goes there anyway)")
+	pf.BoolVar(&globalFlags.local, "local", false, "write to ./.enver.yaml (mutating commands; a profile only it holds goes there anyway)")
 	pf.StringVar(&globalFlags.chdir, "chdir", "", "run as if started from this directory (.enver.yaml, relative --config and relative --file resolve against it)")
 	pf.StringVarP(&globalFlags.file, "file", "f", "", "work on this config file as the whole config (no global or ./.enver.yaml layer); content pulled for it is stored in .enver/<file> beside it")
 
@@ -164,6 +167,7 @@ func flagsFromGlobals() workspace.Flags {
 		NoLocal:    globalFlags.noLocal,
 		NoExpand:   globalFlags.noExpand,
 		Global:     globalFlags.global,
+		Local:      globalFlags.local,
 	}
 }
 
@@ -241,6 +245,110 @@ func applyFile() error {
 	f.Chdir = ""
 	_, err := workspace.New(f)
 	return err
+}
+
+// target scopes ws to the file a write to profile name goes to, asking on a
+// terminal when both user layers hold it.
+func target(ws *workspace.Workspace, name string) (*workspace.Workspace, error) {
+	var choose workspace.Chooser
+	if interactive() {
+		choose = chooseLayer
+	}
+	t, err := ws.TargetFor(name, choose)
+	var both *workspace.BothLayersError
+	if errors.As(err, &both) {
+		return nil, fmt.Errorf("profile %q exists in both %s and %s; pass --local or --global", both.Name, displayPath(both.Global), displayPath(both.Local))
+	}
+	if err != nil || name == "" || ws.Global || ws.File != "" || ws.NoLocal || !t.Global {
+		return t, err
+	}
+	// A name neither user layer holds is a new profile — or a patch copy of
+	// remote content. The user config only sees records it declares itself,
+	// so a patch of a remote declared in ./.enver.yaml alone lands there.
+	silent := ws.Opts
+	silent.Warn = nil
+	merged, err := app.Load(silent)
+	if err != nil || !config.IsRemoteLayer(merged.ProfileLayer[name]) {
+		return t, nil
+	}
+	global, err := config.LoadFile(ws.GlobalPath())
+	if err != nil {
+		return nil, err
+	}
+	if !config.RemoteRecordVisible(merged, global, name) {
+		return ws.Scoped(false), nil
+	}
+	return t, nil
+}
+
+// chooseLayer asks which of the files holding name a write goes to.
+func chooseLayer(name string, paths []string) (int, error) {
+	opts := make([]ui.Option, len(paths))
+	for i, p := range paths {
+		opts[i] = ui.Option{Value: strconv.Itoa(i), Label: displayPath(p)}
+	}
+	picked, err := uiSelect(fmt.Sprintf("Profile %q is in both files; which one?", name), opts)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(picked)
+}
+
+// uiSelect is the single-choice prompt; tests replace it.
+var uiSelect = ui.Select
+
+// displayPath spells a file for a message: the home directory as ~/, with
+// forward slashes after it on every OS.
+func displayPath(p string) string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if rel, err := filepath.Rel(home, p); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+			return "~/" + filepath.ToSlash(rel)
+		}
+	}
+	return p
+}
+
+// loadTargetFor scopes ws to the file a write to name goes to and reads it.
+func loadTargetFor(ws *workspace.Workspace, name string) (*workspace.Workspace, string, config.Config, error) {
+	ws, err := target(ws, name)
+	if err != nil {
+		return nil, "", config.Config{}, err
+	}
+	path, cfg, err := loadTarget(ws)
+	return ws, path, cfg, err
+}
+
+// userProfiles is what a writer's picker and completion offer: the --file's
+// profiles, the pinned layer's under --global or --local, else every profile
+// either user layer holds.
+func userProfiles(ws *workspace.Workspace) (config.Config, error) {
+	switch {
+	case ws.File != "":
+		return config.LoadFile(ws.File)
+	case ws.Global:
+		return config.LoadFile(ws.GlobalPath())
+	case ws.Local:
+		return config.LoadFile(ws.LocalPath())
+	}
+	global, err := config.LoadFile(ws.GlobalPath())
+	if err != nil {
+		return config.Config{}, err
+	}
+	if ws.NoLocal {
+		return global, nil
+	}
+	local, err := config.LoadFile(ws.LocalPath())
+	if err != nil {
+		return config.Config{}, err
+	}
+	out := config.Config{Profiles: map[string]config.Profile{}}
+	for n, p := range global.Profiles {
+		out.Profiles[n] = p
+	}
+	for n, p := range local.Profiles {
+		out.Profiles[n] = p
+	}
+	return out, nil
 }
 
 // readsFile names the commands that only read the --file config. On a file
@@ -478,8 +586,12 @@ func topRecord(record string) string {
 // The relocation flags come through the hint seam; -g rides along as an
 // argument, since cobra accepts persistent flags in any position.
 func addCommandLine(ws *workspace.Workspace, name string) string {
-	if ws.Global {
+	switch {
+	case ws.Resolved:
+	case ws.Global:
 		return hint(ws, "add", "-g", name)
+	case ws.Local:
+		return hint(ws, "add", "--local", name)
 	}
 	return hint(ws, "add", name)
 }
@@ -502,19 +614,12 @@ func targetProfiles(cmd *cobra.Command, toComplete string) []string {
 }
 
 // completionTarget is the config completion offers profile names from: the
-// file under --file (its own profiles — remove, rename, duplicate, default,
-// encrypt and decrypt refuse a name only remote content projects), the local
-// file by default, the global one under --global.
+// profiles a write could reach — the file under --file, the pinned layer
+// under --global or --local, else both user layers (remove, rename,
+// duplicate, default, encrypt and decrypt refuse a name only remote content
+// projects).
 func completionTarget(cmd *cobra.Command) (config.Config, error) {
-	if file, _ := cmd.Flags().GetString("file"); file != "" {
-		return config.LoadFile(file)
-	}
-	g, _ := cmd.Flags().GetBool("global")
-	cfgPath, _ := cmd.Flags().GetString("config")
-	if g {
-		return config.LoadFile(store.GlobalPath(cfgPath))
-	}
-	return config.LoadFile(store.LocalPath())
+	return userProfiles(wsOf(cmd))
 }
 
 // osArgs is the seam completion tests use to fake the raw __complete line.

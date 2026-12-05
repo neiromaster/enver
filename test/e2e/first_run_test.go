@@ -166,7 +166,8 @@ func TestAddOffersDefault(t *testing.T) {
 	if !strings.Contains(got, "✓ set as default") {
 		t.Fatalf("the summary must confirm the default, got:\n%s", got)
 	}
-	if f := s.readLocal(); !strings.Contains(f, "default: dev") {
+	// A new profile, and the default set with it, land in the user config.
+	if f := s.readFile(s.configPath()); !strings.Contains(f, "default: dev") {
 		t.Fatalf("the default must be written, got: %s", f)
 	}
 }

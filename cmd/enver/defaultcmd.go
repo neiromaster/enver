@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/neiromaster/enver/internal/workspace"
 
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/config"
@@ -23,6 +24,10 @@ var defaultCmd = &cobra.Command{
 			return fmt.Errorf("--clear takes no profile, got %q", args[0])
 		}
 		if defaultClear {
+			ws, err := defaultTarget(ws)
+			if err != nil {
+				return err
+			}
 			path := ws.WriteTarget()
 			targetCfg, err := config.LoadFile(path)
 			if err != nil {
@@ -46,7 +51,7 @@ var defaultCmd = &cobra.Command{
 			if err := config.ClearDefault(path); err != nil {
 				return err
 			}
-			fmt.Println("✓ cleared default profile")
+			fmt.Printf("✓ cleared default profile in %s\n", displayPath(path))
 			return nil
 		}
 		cfg, err := app.Load(ws.Opts)
@@ -67,7 +72,7 @@ var defaultCmd = &cobra.Command{
 		if err := validateProfileName(name); err != nil {
 			return err
 		}
-		path, targetCfg, err := loadTarget(ws)
+		ws, path, targetCfg, err := loadTargetFor(ws, name)
 		if err != nil {
 			return err
 		}
@@ -77,9 +82,46 @@ var defaultCmd = &cobra.Command{
 		if err := config.SetDefault(path, name); err != nil {
 			return err
 		}
-		fmt.Printf("✓ default profile set to %q\n", name)
+		fmt.Printf("✓ default profile set to %q in %s\n", name, displayPath(path))
 		return nil
 	},
+}
+
+// defaultTarget is the file a --clear rewrites: the pinned layer, else the one
+// user layer that sets a default (asking, or refusing, when both do). With no
+// default anywhere the user config is the target and the clear reports
+// nothing to clear.
+func defaultTarget(ws *workspace.Workspace) (*workspace.Workspace, error) {
+	if ws.File != "" || ws.Global || ws.Local {
+		return ws, nil
+	}
+	global, err := config.LoadFile(ws.GlobalPath())
+	if err != nil {
+		return nil, err
+	}
+	local := config.Config{}
+	if !ws.NoLocal {
+		if local, err = config.LoadFile(ws.LocalPath()); err != nil {
+			return nil, err
+		}
+	}
+	pinned := *ws
+	switch {
+	case global.Default != "" && local.Default != "":
+		if !interactive() {
+			return nil, fmt.Errorf("both %s and %s set a default; pass --local or --global", displayPath(ws.GlobalPath()), displayPath(ws.LocalPath()))
+		}
+		i, err := chooseLayer("default", []string{ws.GlobalPath(), ws.LocalPath()})
+		if err != nil {
+			return nil, err
+		}
+		pinned.Global, pinned.Local = i == 0, i != 0
+	case local.Default != "":
+		pinned.Local = true
+	default:
+		pinned.Global = true
+	}
+	return &pinned, nil
 }
 
 func init() {

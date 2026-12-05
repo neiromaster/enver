@@ -27,11 +27,12 @@ func TestCompleteProfileForCryptAndDefault(t *testing.T) {
 		}
 	}
 
+	// Completion reads the parsed root flags through the workspace, as a real
+	// __complete run does.
+	saveGlobalFlags(t)
+	globalFlags.configPath = path
+	globalFlags.global = true
 	cmd := &cobra.Command{}
-	cmd.Flags().String("config", "", "")
-	cmd.Flags().Bool("global", false, "")
-	_ = cmd.Flags().Set("config", path)
-	_ = cmd.Flags().Set("global", "true")
 
 	for _, c := range []*cobra.Command{encryptCmd, decryptCmd, defaultCmd} {
 		got, dir := c.ValidArgsFunction(cmd, nil, "")
@@ -82,6 +83,9 @@ func TestEncryptWithoutKeyNamesWhatItBlocked(t *testing.T) {
 		t.Fatalf("the failure must name the blocked keys sorted, got: %v", err)
 	}
 
+	// A run naming no profile writes the user config unless pinned; the
+	// fixture lives in ./.enver.yaml.
+	globalFlags.local = true
 	if err := encryptCmd.RunE(cmd, nil); !strings.Contains(err.Error(), "HIDDEN, OTHER, TOKEN") {
 		t.Fatalf("an all-profile run must name every blocked key, got: %v", err)
 	}

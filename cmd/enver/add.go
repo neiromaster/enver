@@ -322,7 +322,7 @@ func patchRecordRefusal(name, remote string) error {
 // whose content it patches, whether it became the default, and how to run it.
 func addSummary(ws *workspace.Workspace, name, cfgPath, patchRemote string, setDefault bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n✓ wrote profile %q to %s\n", name, cfgPath)
+	fmt.Fprintf(&b, "\n✓ wrote profile %q to %s\n", name, displayPath(cfgPath))
 	if patchRemote != "" {
 		fmt.Fprintf(&b, "→ patches remote %q: its content stays the base, these keys override it\n", patchRemote)
 	}
@@ -387,7 +387,20 @@ func doAdd(cmd *cobra.Command, args []string) error {
 	if err := interactiveOnly("add"); err != nil {
 		return err
 	}
-	cfgPath, targetCfg, err := loadTarget(ws)
+	name := ""
+	if len(args) > 0 {
+		name = args[0]
+	}
+	if name == "" {
+		n, ok := promptProfileName("Profile name", ui.Input)
+		if !ok {
+			return nil
+		}
+		name = n
+	} else if err := validateProfileName(name); err != nil {
+		return err
+	}
+	ws, cfgPath, targetCfg, err := loadTargetFor(ws, name)
 	if err != nil {
 		return err
 	}
@@ -407,20 +420,6 @@ func doAdd(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	names := pickerCfg.ProfileNames()
-
-	name := ""
-	if len(args) > 0 {
-		name = args[0]
-	}
-	if name == "" {
-		n, ok := promptProfileName("Profile name", ui.Input)
-		if !ok {
-			return nil
-		}
-		name = n
-	} else if err := validateProfileName(name); err != nil {
-		return err
-	}
 	patchRemote, err := addPlacement(ws, merged, targetCfg, cfgPath, name)
 	if err != nil {
 		return err

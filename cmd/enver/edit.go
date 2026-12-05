@@ -801,7 +801,22 @@ func doEdit(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	path, targetCfg, err := loadTarget(ws)
+	name := ""
+	if len(args) > 0 {
+		name = args[0]
+	}
+	if name == "" {
+		offered, err := userProfiles(ws)
+		if err != nil {
+			return err
+		}
+		picked, err := pickProfile(offered, "Profile to edit", "")
+		if err != nil || picked == "" {
+			return nil
+		}
+		name = picked
+	}
+	ws, path, targetCfg, err := loadTargetFor(ws, name)
 	if err != nil {
 		return err
 	}
@@ -811,17 +826,6 @@ func doEdit(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-	}
-	name := ""
-	if len(args) > 0 {
-		name = args[0]
-	}
-	if name == "" {
-		picked, err := pickProfile(targetCfg, "Profile to edit", "")
-		if err != nil || picked == "" {
-			return nil
-		}
-		name = picked
 	}
 	prof, isDefault, ok, err := config.ReadProfile(path, name)
 	if err != nil {
@@ -905,10 +909,10 @@ func doEdit(cmd *cobra.Command, args []string) error {
 					continue
 				}
 				if s.deleteProfile {
-					fmt.Printf("\n✓ removed profile %q\n", s.name)
+					fmt.Printf("\n✓ removed profile %q from %s\n", s.name, displayPath(path))
 					return nil
 				}
-				fmt.Printf("\n✓ updated profile %q\n", s.name)
+				fmt.Printf("\n✓ updated profile %q in %s\n", s.name, displayPath(path))
 				if patchRemote != "" {
 					fmt.Printf("→ patches remote %q: its content stays the base, these keys override it\n", patchRemote)
 				}

@@ -95,6 +95,10 @@ var encryptCmd = &cobra.Command{
 		if len(args) > 0 {
 			profile = args[0]
 		}
+		ws, err := target(ws, profile)
+		if err != nil {
+			return err
+		}
 		path, err := requireWriteTargetProfile(ws, profile, "encrypt")
 		if err != nil {
 			return err
@@ -110,7 +114,7 @@ var encryptCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("✓ encrypted %d value(s) in %s\n", n, path)
+		fmt.Printf("✓ encrypted %d value(s) in %s\n", n, displayPath(path))
 		return nil
 	},
 }
@@ -128,6 +132,10 @@ var decryptCmd = &cobra.Command{
 		if len(args) > 0 {
 			profile = args[0]
 		}
+		ws, err := target(ws, profile)
+		if err != nil {
+			return err
+		}
 		path, err := requireWriteTargetProfile(ws, profile, "decrypt")
 		if err != nil {
 			return err
@@ -140,7 +148,7 @@ var decryptCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("✓ decrypted %d value(s) in %s\n", n, path)
+		fmt.Printf("✓ decrypted %d value(s) in %s\n", n, displayPath(path))
 		return nil
 	},
 }

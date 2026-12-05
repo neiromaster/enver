@@ -11,9 +11,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Write-target integration tests: each mutator writes to the file wsOf(nil).WriteTarget()
-// picks (local by default, global under --global) and never leaks to the other
-// layer. add/edit are interactive-only (see noninteractive_test.go).
+// Write-target integration tests: with the layer pinned by --local or
+// --global, each mutator writes that file and never leaks to the other layer.
+// (Unpinned, a write follows the layer holding the profile; the e2e tests
+// cover that rule.) add/edit are interactive-only (see noninteractive_test.go).
 
 // chdirTemp chdir to a temp dir, resolving the macOS /var symlink so LocalPath() holds.
 func chdirTemp(t *testing.T) string {
@@ -96,7 +97,7 @@ func TestDuplicateWriteTarget(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			gPath, lPath := twoLayers(t)
-			globalFlags.global = global
+			globalFlags.global, globalFlags.local = global, !global
 			if err := duplicateCmd.RunE(&cobra.Command{}, []string{"p", "q"}); err != nil {
 				t.Fatalf("duplicate: %v", err)
 			}
@@ -120,7 +121,7 @@ func TestRenameWriteTarget(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			gPath, lPath := twoLayers(t)
-			globalFlags.global = global
+			globalFlags.global, globalFlags.local = global, !global
 			if err := renameCmd.RunE(&cobra.Command{}, []string{"p", "q"}); err != nil {
 				t.Fatalf("rename: %v", err)
 			}
@@ -147,7 +148,7 @@ func TestRemoveWriteTarget(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			gPath, lPath := twoLayers(t)
-			globalFlags.global = global
+			globalFlags.global, globalFlags.local = global, !global
 			if err := removeCmd.RunE(&cobra.Command{}, []string{"p"}); err != nil {
 				t.Fatalf("remove: %v", err)
 			}
@@ -171,7 +172,7 @@ func TestDefaultWriteTarget(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			gPath, lPath := twoLayers(t)
-			globalFlags.global = global
+			globalFlags.global, globalFlags.local = global, !global
 			if err := defaultCmd.RunE(&cobra.Command{}, []string{"p"}); err != nil {
 				t.Fatalf("default: %v", err)
 			}
@@ -195,7 +196,7 @@ func TestImportWriteTarget(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			gPath, lPath := twoLayers(t)
-			globalFlags.global = global
+			globalFlags.global, globalFlags.local = global, !global
 			if err := importCmd.RunE(&cobra.Command{}, []string{writeEnvFile(t), "newprof"}); err != nil {
 				t.Fatalf("import: %v", err)
 			}
@@ -239,7 +240,7 @@ func TestEncryptWriteTarget(t *testing.T) {
 			// Re-create both layers so each subtest starts from plaintext.
 			_ = config.UpsertProfile(gPath, "p", config.Profile{Env: map[string]string{"A": "g"}}, false, true)
 			_ = config.UpsertProfile(lPath, "p", config.Profile{Env: map[string]string{"A": "l"}}, false, true)
-			globalFlags.global = global
+			globalFlags.global, globalFlags.local = global, !global
 			cmd := &cobra.Command{}
 			cmd.Flags().Bool("all", false, "")
 			_ = cmd.Flags().Set("all", "true")
