@@ -157,3 +157,16 @@ func TestHasPrefix(t *testing.T) {
 		t.Fatalf("HasPrefix(enver_key) = %v, want %v on %s", got, want, runtime.GOOS)
 	}
 }
+
+// Fold must agree with Equal on every pair, including non-ASCII runes whose
+// fold orbit has more than two members (K, k and the Kelvin sign).
+func TestFoldAgreesWithEqual(t *testing.T) {
+	names := []string{"PATH", "Path", "path", "PATHEXT", "K", "k", "\u212a", "S", "s", "\u017f", "A_1", "a_1", "", "\u00df", "SS"}
+	for _, a := range names {
+		for _, b := range names {
+			if got, want := Fold(a) == Fold(b), Equal(a, b); got != want {
+				t.Errorf("Fold(%q)==Fold(%q) is %v, Equal is %v", a, b, got, want)
+			}
+		}
+	}
+}

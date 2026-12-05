@@ -35,6 +35,7 @@ layers.
 | `internal/crypto` | core | |
 | `internal/varsubst` | core | |
 | `internal/envname` | core | |
+| `internal/envmap` | core | Env map with the platform's name rule; not wired in yet |
 | `internal/remote/source` | core | |
 | `internal/dotenv` | core | `.env` codec, no I/O; not yet covered by the lint rules |
 | `internal/keys` | adapter | Which key a run uses: `--key`, `ENVER_KEY`, or the key cache |
