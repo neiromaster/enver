@@ -81,8 +81,13 @@ func Pull(rawSource, name string, opts PullOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// A re-pull keeps the keys the user already granted the record.
-	rec := config.RemoteRecord{URL: body, Ref: ref, NoPrefix: opts.NoPrefix, AllowKeys: opts.Target.Remotes[name].AllowKeys}
+	rec := config.RemoteRecord{URL: body, Ref: ref, NoPrefix: opts.NoPrefix}
+	// A re-pull of the same source keeps the keys the user granted it; a
+	// grant is about whose content it trusts, so pointing the record at
+	// another source drops it.
+	if existing, ok := opts.Target.Remotes[name]; ok && existing.URL == body {
+		rec.AllowKeys = existing.AllowKeys
+	}
 	if err := checkNewRecord(name, rec, opts); err != nil {
 		return "", err
 	}
