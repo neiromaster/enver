@@ -89,7 +89,7 @@ func TestXNoExpandKeepsLiteral(t *testing.T) {
 
 func TestXFenceHidesUnsetFromChild(t *testing.T) {
 	s := newSandbox(t)
-	s.writeLocal("profiles:\n  p:\n    unset: [SECRET]\n    env:\n      SECRET: s\n")
+	s.writeLocal("profiles:\n  base:\n    env:\n      SECRET: s\n  p:\n    extends: base\n    unset: [SECRET]\n")
 	r := s.run(append([]string{"x", "p", "--"}, childAbsentProbe("SECRET")...)...)
 	if r.ExitCode != 0 || !strings.Contains(r.Stdout, "absent") {
 		t.Fatalf("a fenced var must not reach the child, got %q (stderr: %s)", r.Stdout, r.Stderr)

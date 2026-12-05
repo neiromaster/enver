@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- **Breaking:** `show`, `x`, `export` and `dotenv` resolve layers with a
+  simpler rule: a profile name stands for all its copies (remote content,
+  global config, `./.enver.yaml`), a key is looked up in those copies from the
+  top layer down and the first mention — a value or an `unset` — decides; only
+  when no copy mentions the key do the parents count. What changes:
+  - an `unset` in a lower copy now hides the key even when a parent brings it
+    from a higher layer. For example, a remote profile `dev` with
+    `unset: [K]` hides `K` from your patch `llm/dev: {extends: [mine]}` even if
+    `mine` sets `K`. To keep the value, set `K` in the higher copy itself
+    (`llm/dev: {env: {K: …}}`);
+  - when several copies list the same parent, its place comes from the
+    topmost listing: global `dev: {extends: [a, b]}` with local
+    `dev: {extends: [a]}` now gives `a` the last word;
+  - a copy that both sets and unsets the same key no longer loads
+    (`profile "dev" both sets and unsets "K"; keep one`). Keep the value or
+    the `unset`; to hide an inherited value, unset it without setting it;
+  - profile names are checked when a file loads: `/`-separated segments of
+    letters, digits, `-` and `_`, each starting with a letter or digit. Remote
+    content and files marked `publish: true` allow at most one `/`.
+- **Changed:** an `extends` cycle error names the whole loop
+  (`extends cycle: a -> b -> a`).
+
 ## v0.19.0 - 2026-12-05
 
 - **Breaking:** mutating commands choose the file from the profile they
