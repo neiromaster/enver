@@ -57,13 +57,14 @@ profiles:
       ANTHROPIC_MODEL: claude-opus-5   # override just the model
 ```
 
-Merge rules: `default` is overridden when set; an empty local `default:` never
-clears the global default — clear it in the layer that set it with
-`enver default --clear`; profiles union; per-profile env
-keys are overridden per-key; when both layers carry a profile's `unset` list it
-stays the overriding layer's verbatim rather than merging; `extends` lists merge
-as `[global…, local…]`, so a local parent takes priority over a global parent on
-a shared key.
+Layering rules: `default` is overridden when set; an empty local `default:`
+never clears the global default — clear it in the layer that set it with
+`enver default --clear`; profiles union; a profile name stands for all its
+copies, and each key is decided by its first mention — a value or an `unset` —
+from the top copy down; the parents of all copies combine as
+`[global…, local…]`, so a local parent takes priority over a global parent on
+a shared key, and a parent several copies list keeps the place the topmost
+copy gives it.
 
 ## Working on one file
 

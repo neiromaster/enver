@@ -575,11 +575,11 @@ func TestOwnWrongKeyOverRemoteBaseHardFails(t *testing.T) {
 	global := fmt.Sprintf("profiles:\n  dev:\n    extends: [llm/base]\n    env:\n      API_KEY: %s\n", encV3(t, "my-secret"))
 	cfgPath := remoteFixture(t, content, global)
 
-	cfg, err := config.LoadMerged(cfgPath, false)
+	cfg, err := config.LoadStack(cfgPath, false, "")
 	if err != nil {
 		t.Fatalf("load merged: %v", err)
 	}
-	pr, err := cfg.ResolveProfile("dev")
+	pr, err := cfg.Resolve([]string{"dev"})
 	if err != nil {
 		t.Fatalf("resolve for the provenance premise: %v", err)
 	}

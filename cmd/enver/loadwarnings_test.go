@@ -101,12 +101,12 @@ func TestLoadWarningsRenderOnReadCommands(t *testing.T) {
 // what a non-TTY test can reach without driving the TUI.
 func TestLoadWarningsReachEveryLoadPath(t *testing.T) {
 	en := newCLI()
-	t.Run("app.Load", func(t *testing.T) {
+	t.Run("app.LoadStack", func(t *testing.T) {
 		en.divergentConfig(t)
 		warnings := en.captureLoadWarnings(t)
-		cfg, err := app.Load(en.wsOf(nil).Opts)
+		cfg, err := app.LoadStack(en.wsOf(nil).Opts)
 		if err != nil {
-			t.Fatalf("Load: %v", err)
+			t.Fatalf("LoadStack: %v", err)
 		}
 		if len(cfg.Warnings) == 0 {
 			t.Fatal("fixture should have produced a load warning")

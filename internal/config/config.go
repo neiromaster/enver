@@ -22,16 +22,8 @@ var ErrExtendsCycle = errors.New("extends cycle")
 
 // Profile is one named environment profile.
 type Profile struct {
-	Extends Extends `yaml:"extends"`
-	Unset   Unsets  `yaml:"unset"` // env keys enver must not set in the resolved env
-	// Carried holds earlier-layer fences whose targets arrive only through
-	// extends ancestors, so Merge could not consume them in place. Each fence
-	// records the layer whose copy declared it, so resolveEnv can attribute
-	// the tombstone it reports. resolveEnv applies the fences between the
-	// inherited fold and the profile's own entries, going silent when the
-	// winning mention already belongs to the later layer. Never serialized;
-	// always empty for load-built profiles.
-	Carried  []CarriedFence    `yaml:"-"`
+	Extends  Extends           `yaml:"extends"`
+	Unset    Unsets            `yaml:"unset"` // env keys enver must not set in the resolved env
 	Env      map[string]string `yaml:"env"`
 	Comments map[string]string `yaml:"-"` // env key → comment; filled at decode
 	// Marked holds the env keys written with a secret mark, by runtime name;
@@ -140,7 +132,7 @@ func stripCommentPrefix(c string) string {
 	return c
 }
 
-// Layer names recorded in Config.Origins for per-key provenance.
+// Layer labels the provenance of a resolved value names.
 const (
 	LayerGlobal = "global"
 	LayerLocal  = "local"
@@ -150,15 +142,6 @@ const (
 // remoteLayerPrefix heads the label a remote's content carries, followed by the
 // record name.
 const remoteLayerPrefix = "remote:"
-
-// Layer is one config stacked with the provenance label readers know it by: the
-// label Merge stamps onto its content and LayerEra ranks. A write folds the
-// stack its target sits on, so a label inherited from any of those layers keeps
-// its era and its mark.
-type Layer struct {
-	Label  string
-	Config Config
-}
 
 // RemoteName returns the record name a remote layer label carries. ok is false
 // for a label that names a user layer.
@@ -175,53 +158,14 @@ func IsRemoteLayer(layer string) bool {
 	return ok
 }
 
-// LayerEra ranks a layer label by its height in the fold: remote content is
-// the lowest base, global folds over it, local highest. An unrecognized label
-// ranks as global, the layer the attribution fallbacks already assume.
-func LayerEra(layer string) int {
-	switch {
-	case IsRemoteLayer(layer):
-		return 0
-	case layer == LayerLocal:
-		return 2
-	default:
-		return 1
-	}
-}
-
-// Config is the merged top-level document. Origins records, per profile and env
-// key, which layer ("global", "local", "file", or "remote:<name>") provided the
-// winning value; it is filled by Merge and never serialized.
+// Config is one decoded config file in the shape the writers and the file
+// checks take. Resolution reads the layer stack instead; see StackView.
 type Config struct {
 	Default  string                  `yaml:"default"`
 	Profiles map[string]Profile      `yaml:"profiles"`
-	Remotes  map[string]RemoteRecord `yaml:"remotes"` // record name → source; Merge folds by name
-	// Warnings holds the load-time advisories about the remotes content on disk:
-	// content fetched from a source its record no longer points at, and content
-	// whose provenance no sidecar records. config never prints — the load path is
-	// shared by shell completion and machine-output commands — so commands render
-	// these and the machine paths drop them. Filled by LoadMerged, never
-	// serialized, and dropped by Merge, which describes a different view.
-	Warnings []string                     `yaml:"-"`
-	Origins  map[string]map[string]string `yaml:"-"` // profile → env key → layer
-	// UnsetOrigins records, per profile and unset entry, which layer
-	// contributed the entry; like Origins it is filled by Merge and never
-	// serialized. Attribution is by exact spelling: Merge records the override
-	// layer's entries under their own spelling.
-	UnsetOrigins map[string]map[string]string `yaml:"-"`
-	// ProfileLayer records, per profile name, the layer whose copy declares
-	// it; like Origins it is filled by Merge and never serialized. An
-	// overriding copy restamps the name, a carried entry keeps its layer.
-	ProfileLayer map[string]string `yaml:"-"`
-	// ExtendsOrigins records, per profile and extends target, the layer whose
-	// copy declared the reference; like Origins it is filled by Merge and never
-	// serialized. An overriding copy restamps only the targets it names itself,
-	// so a reference a remote authored stays the remote's even after a user
-	// patch takes over the profile name.
-	ExtendsOrigins map[string]map[string]string `yaml:"-"`
-	// Store is the remote store the view's remote layers were read from: the
-	// machine-wide one for the merged view, the file's own under --file. Zero
-	// for a single file loaded on its own.
+	Remotes  map[string]RemoteRecord `yaml:"remotes"` // record name → source
+	// Store is the remote store the file's records are pulled into, for the
+	// pull hint a missing profile gets. Zero for a file loaded on its own.
 	Store store.Remotes `yaml:"-"`
 }
 
@@ -297,410 +241,13 @@ func checkProfileEnvNames(name string, p Profile) error {
 	return nil
 }
 
-// findLocal reports the local layer as a 0-or-1-element slice for LoadMerged.
+// findLocal reports the local layer as a 0-or-1-element slice for LoadStack.
 func findLocal() []string {
 	p := store.LocalPath()
 	if _, err := os.Stat(p); err != nil {
 		return nil
 	}
 	return []string{p}
-}
-
-// Merge folds override into base under per-call layer labels, baseLabel for
-// the base layer and overrideLabel for the overriding one — the plain fold,
-// with nothing held back. The fold contract is MergeWithout's.
-func Merge(base, override Config, baseLabel, overrideLabel string) Config {
-	return MergeWithout(base, override, baseLabel, overrideLabel, "")
-}
-
-// MergeWithout is Merge with the override's copy of skip left out as if
-// undeclared: the override loop skips the copy and the fence-carry pass treats
-// the name as absent from the override, so the base copy survives under its own
-// label and provenance, its declared fences carried era-stamped exactly as a
-// profile the override does not declare. Every other profile folds as usual,
-// an empty skip folds everything, and neither input is ever mutated — the fold
-// writes into clones, so the returned config shares no state with base or
-// override.
-//
-// The fold runs under per-call layer labels, baseLabel for the base layer and
-// overrideLabel for the overriding one, so a fold deeper than two layers stamps
-// content with the layer that really authored it instead of positional defaults.
-// The override's env keys and declared unsets carry overrideLabel; base entries
-// no earlier fold attributed — fences, env keys, profile names — carry
-// baseLabel, so a lower base layer keeps its own era rather than reading as the
-// next fold's base. Otherwise override wins for default, per-key env, and
-// remotes by name — an overriding record replaces the inherited one whole, ref
-// included, while a record the override does not redeclare survives — except
-// that an empty override Default never clears the base default: clearing is
-// per-layer, as `enver default --clear` writes the owning file. Extends
-// concatenates as [base…, override…] deduped, so local mixins compose with
-// rather than replace global ones. Unsets are layer-scoped, not unioned:
-// folding a shared profile applies the inherited copy's fence to its own env
-// right here — the overriding copy may refill those keys — while a fence whose
-// target arrives only through extends ancestors moves to Profile.Carried,
-// where resolveEnv applies it era-gated after the inherited fold. The merged
-// profile's declared list is the overriding layer's own, and UnsetOrigins
-// attributes exactly those entries; profiles absent from the override shed
-// their earlier-era declared fences the same way. Warnings describe the view a
-// config was loaded as, so the fold drops them: the merged config's advisories
-// are the merge caller's to compute.
-func MergeWithout(base, override Config, baseLabel, overrideLabel, skip string) Config {
-	out := base
-	out.Warnings = nil
-	out.Profiles = cloneProfiles(base.Profiles)
-	out.Origins = cloneProvenance(base.Origins)
-	out.UnsetOrigins = cloneProvenance(base.UnsetOrigins)
-	out.ProfileLayer = maps.Clone(base.ProfileLayer)
-	out.ExtendsOrigins = cloneProvenance(base.ExtendsOrigins)
-	out.Remotes = mergeRemotes(base.Remotes, override.Remotes)
-	if override.Default != "" {
-		out.Default = override.Default
-	}
-	if out.Profiles == nil {
-		out.Profiles = map[string]Profile{}
-	}
-	for name, p := range override.Profiles {
-		if held(skip, name) {
-			continue
-		}
-		bp := out.Profiles[name]
-		bp.Extends = mergeExtends(bp.Extends, p.Extends)
-		for _, target := range p.Extends {
-			out.extendsOrigin(name, target, overrideLabel)
-		}
-		splitUnsets(&bp, p.Unset, base.UnsetOrigins[name], baseLabel)
-		for _, u := range p.Unset {
-			if out.UnsetOrigins == nil {
-				out.UnsetOrigins = map[string]map[string]string{}
-			}
-			m := out.UnsetOrigins[name]
-			if m == nil {
-				m = map[string]string{}
-				out.UnsetOrigins[name] = m
-			}
-			m[u] = overrideLabel
-		}
-		if bp.Env == nil {
-			bp.Env = map[string]string{}
-		}
-		if bp.Marked == nil {
-			bp.Marked = map[string]bool{}
-		}
-		ownKeys := slices.Sorted(maps.Keys(p.Env))
-		for _, k := range ownKeys {
-			envname.Set(bp.Env, k, p.Env[k])
-			envname.Delete(bp.Marked, k)
-			if p.Marked[k] {
-				envname.Set(bp.Marked, k, true)
-			}
-			if out.Origins == nil {
-				out.Origins = map[string]map[string]string{}
-			}
-			m := out.Origins[name]
-			if m == nil {
-				m = map[string]string{}
-				out.Origins[name] = m
-			}
-			envname.Set(m, k, overrideLabel)
-		}
-		for _, k := range ownKeys {
-			if c := p.Comments[k]; c != "" {
-				if bp.Comments == nil {
-					bp.Comments = map[string]string{}
-				}
-				envname.Set(bp.Comments, k, c)
-			}
-		}
-		bp.Marked = markedOrNil(bp.Marked)
-		out.Profiles[name] = bp
-		if out.ProfileLayer == nil {
-			out.ProfileLayer = map[string]string{}
-		}
-		out.ProfileLayer[name] = overrideLabel
-	}
-	// Profiles without an overriding copy resolve exactly as before; only
-	// their era-declared fences need the same consume-or-carry split.
-	for name := range out.Profiles {
-		if _, overlaid := override.Profiles[name]; overlaid && !held(skip, name) {
-			continue
-		}
-		bp := out.Profiles[name]
-		splitUnsets(&bp, nil, base.UnsetOrigins[name], baseLabel)
-		bp.Marked = markedOrNil(bp.Marked)
-		out.Profiles[name] = bp
-	}
-	// What no earlier fold attributed is the base layer's own: stamp env keys,
-	// profile names, and extends targets that carry no recorded layer with
-	// baseLabel, so a lower base layer keeps its era instead of falling back to
-	// global.
-	for name, bp := range out.Profiles {
-		m := out.Origins[name]
-		for _, k := range slices.Sorted(maps.Keys(bp.Env)) {
-			if _, ok := envname.Get(m, k); ok {
-				continue
-			}
-			if out.Origins == nil {
-				out.Origins = map[string]map[string]string{}
-			}
-			if m == nil {
-				m = map[string]string{}
-				out.Origins[name] = m
-			}
-			envname.Set(m, k, baseLabel)
-		}
-		if _, ok := out.ProfileLayer[name]; !ok {
-			if out.ProfileLayer == nil {
-				out.ProfileLayer = map[string]string{}
-			}
-			out.ProfileLayer[name] = baseLabel
-		}
-		for _, target := range bp.Extends {
-			if _, ok := out.ExtendsOrigins[name][target]; ok {
-				continue
-			}
-			out.extendsOrigin(name, target, baseLabel)
-		}
-	}
-	return out
-}
-
-// held reports whether a fold holds name back: only a named skip does, so the
-// plain fold keeps every copy and its declared fence. Both fold loops ask this
-// one predicate, so they cannot drift — a name the first loop kept, had it
-// slipped into the second's fence-carry pass, would shed the override's
-// declared fence to Carried.
-func held(skip, name string) bool {
-	return skip != "" && name == skip
-}
-
-// skipFor names the profile a fold holds back: name when the override sits at
-// or above dropFrom in the fold, nothing below it, so a view can drop a copy
-// together with every layer stacked over it. An empty dropFrom or an empty
-// name holds nothing back.
-func skipFor(dropFrom, overrideLabel, name string) string {
-	if dropFrom == "" || name == "" {
-		return ""
-	}
-	if LayerEra(overrideLabel) >= LayerEra(dropFrom) {
-		return name
-	}
-	return ""
-}
-
-// extendsOrigin records layer as the authoring layer of one extends target,
-// creating the per-profile map on first use. Attribution is by exact target
-// spelling, matching the merge that dedupes the lists.
-func (o *Config) extendsOrigin(profile, target, layer string) {
-	if o.ExtendsOrigins == nil {
-		o.ExtendsOrigins = map[string]map[string]string{}
-	}
-	m := o.ExtendsOrigins[profile]
-	if m == nil {
-		m = map[string]string{}
-		o.ExtendsOrigins[profile] = m
-	}
-	m[target] = layer
-}
-
-// markedOrNil keeps the Marked nil contract: a set that holds no mark is nil,
-// never an empty map, so "no information" stays distinguishable from "no marks".
-func markedOrNil(m map[string]bool) map[string]bool {
-	if len(m) == 0 {
-		return nil
-	}
-	return m
-}
-
-// cloneProfiles copies the profiles map and every per-profile slice and map
-// the fold replaces or appends to, so mutations never reach the inputs.
-func cloneProfiles(in map[string]Profile) map[string]Profile {
-	out := make(map[string]Profile, len(in))
-	for name, p := range in {
-		p.Extends = slices.Clone(p.Extends)
-		p.Unset = slices.Clone(p.Unset)
-		p.Carried = slices.Clone(p.Carried)
-		p.Env = maps.Clone(p.Env)
-		p.Comments = maps.Clone(p.Comments)
-		p.Marked = maps.Clone(p.Marked)
-		out[name] = p
-	}
-	return out
-}
-
-// cloneProvenance copies a provenance map (outer map plus each inner map) so
-// mutations never reach the inputs. Nil-safe.
-func cloneProvenance(in map[string]map[string]string) map[string]map[string]string {
-	if in == nil {
-		return nil
-	}
-	out := make(map[string]map[string]string, len(in))
-	for profile, inner := range in {
-		out[profile] = maps.Clone(inner)
-	}
-	return out
-}
-
-// splitUnsets sheds the inherited copy's era in favor of the overriding one:
-// every inherited declared fence rides forward in Carried for era-gated
-// application at resolve time (so an ancestor's value cannot resurface just
-// because a local file exists), stamped with the layer that declared it — the
-// unset provenance of the config whose copy the fences leave, baseLabel where
-// nothing is recorded — and a fence whose target sits in this copy's own env
-// additionally drops that entry right at the fold — leaving it would
-// resurrect the value through the own-env overlay.
-func splitUnsets(bp *Profile, fresh Unsets, inheritedOrigins map[string]string, baseLabel string) {
-	for _, u := range bp.Unset {
-		layer := baseLabel
-		if l, ok := envname.Get(inheritedOrigins, u); ok {
-			layer = l
-		}
-		bp.Carried = carryFence(bp.Carried, CarriedFence{Key: u, Layer: layer})
-		if envname.Has(bp.Env, u) {
-			envname.Delete(bp.Env, u)
-			envname.Delete(bp.Comments, u)
-			envname.Delete(bp.Marked, u)
-		}
-	}
-	bp.Unset = slices.Clone(fresh)
-}
-
-// carryFence records a moved unset in Carried, replacing any existing fence
-// for the same key (case-variants too on Windows): a later layer's
-// re-declaration supersedes the earlier one's attribution.
-func carryFence(dst []CarriedFence, f CarriedFence) []CarriedFence {
-	for i := range dst {
-		if envname.Equal(dst[i].Key, f.Key) {
-			dst[i] = f
-			return dst
-		}
-	}
-	return append(dst, f)
-}
-
-// mergeExtends concatenates base and add, deduplicated byte-exactly: profile
-// names are case-sensitive on every platform, so a Windows case-insensitive
-// dedup would wrongly collapse [Prod] + [prod] into one parent.
-func mergeExtends(base, add Extends) Extends {
-	out := slices.Clone(base)
-	for _, x := range add {
-		if !slices.Contains(out, x) {
-			out = append(out, x)
-		}
-	}
-	return Extends(out)
-}
-
-// LoadMerged loads the global config, folds the content of every pulled remote
-// in below it, then applies local .enver.yaml layers. Layer order is fixed no
-// matter which layer declares a record — local above global above remote — so a
-// remote never changes what a user-authored profile resolves to, and adding one
-// cannot disturb a profile chain that never references remote content. The
-// fold's top-level default comes from the user layers only: projection drops a
-// remote's default, which is the user's decision to make.
-// Config.Warnings is filled last, with the advisories the merged view raises:
-// content pulled from a source the record no longer points at, content no
-// sidecar records, content whose record no longer resolves, stored content that
-// cannot be read, and stored content no record declares. Merge drops warnings by
-// design, so nothing may assign them before the fold is done.
-func LoadMerged(globalOverride string, useLocal bool) (Config, error) {
-	return loadMerged(globalOverride, useLocal, "", "")
-}
-
-// LoadUnderView loads the merged view with profile name left out of the fold
-// of layer dropFrom and every layer above it — the view a write into that
-// layer resolves against once its own copy is ignored. A name no user layer
-// declares yields the merged view itself. The under-view carries no advisories:
-// Warnings describe the plain view, so only that view assigns them.
-func LoadUnderView(globalOverride string, useLocal bool, dropFrom, name string) (Config, error) {
-	return loadMerged(globalOverride, useLocal, dropFrom, name)
-}
-
-// loadMerged is LoadMerged and LoadUnderView's body; dropFrom and name name
-// the under-view, the profile left out of the fold of that layer and every
-// layer above it, with an empty dropFrom holding nothing back. Advisories
-// belong to the plain view: only a dropFrom of "" assigns Warnings, so an
-// under-view returns nil.
-func loadMerged(globalOverride string, useLocal bool, dropFrom, name string) (Config, error) {
-	global, err := load(store.GlobalPath(globalOverride))
-	if err != nil {
-		return global, err
-	}
-	var locals []Config
-	if useLocal {
-		for _, p := range findLocal() {
-			overlay, err := load(p)
-			if err != nil {
-				return global, err
-			}
-			locals = append(locals, overlay)
-		}
-	}
-	rs := store.DefaultRemotes()
-	records := global.Remotes
-	for _, overlay := range locals {
-		records = mergeRemotes(records, overlay.Remotes)
-	}
-	base, remoteBaseLabel, skippedContent, err := remoteBase(rs, records)
-	if err != nil {
-		return global, err
-	}
-	if remoteBaseLabel == "" {
-		remoteBaseLabel = LayerGlobal
-	}
-	cfg := MergeWithout(base, global, remoteBaseLabel, LayerGlobal, skipFor(dropFrom, LayerGlobal, name))
-	for _, overlay := range locals {
-		cfg = MergeWithout(cfg, overlay, LayerGlobal, LayerLocal, skipFor(dropFrom, LayerLocal, name))
-	}
-	cfg.Store = rs
-	if dropFrom == "" {
-		cfg.Warnings = slices.Concat(skippedContent, orphanWarnings(rs, records), remoteWarnings(rs, cfg.Remotes))
-	}
-	return cfg, nil
-}
-
-// LoadStandalone loads one named file as the whole config: the file's entries
-// labelled LayerFile, folded over the stored content of the records it
-// declares, with no global or local layer — a --file invocation works on the
-// one file, not on whatever the user home and the working directory contribute.
-// The fold and the warnings are LoadMerged's exactly, so both views describe
-// the same stored content alike; when no remote contributes, the base label is
-// LayerFile, the layer every entry of an empty fold belongs to. A missing file
-// yields an empty Config, no error, like any absent layer.
-func LoadStandalone(path string) (Config, error) {
-	return loadStandalone(path, "", "")
-}
-
-// LoadStandaloneUnder loads the --file view with profile name left out of the
-// file's fold — the view a write into the file resolves against once the
-// file's own copy is ignored. A name the file does not declare yields the
-// plain view's profiles: an under-view carries no advisories, whatever folded
-// into it.
-func LoadStandaloneUnder(path, dropFrom, name string) (Config, error) {
-	return loadStandalone(path, dropFrom, name)
-}
-
-// loadStandalone is LoadStandalone and LoadStandaloneUnder's body; dropFrom
-// and name name the under-view, as loadMerged's do, and advisories ride the
-// plain view alone.
-func loadStandalone(path, dropFrom, name string) (Config, error) {
-	file, err := load(path)
-	if err != nil {
-		return file, err
-	}
-	rs := store.FileRemotes(path)
-	base, remoteBaseLabel, skippedContent, err := remoteBase(rs, file.Remotes)
-	if err != nil {
-		return file, err
-	}
-	if remoteBaseLabel == "" {
-		remoteBaseLabel = LayerFile
-	}
-	cfg := MergeWithout(base, file, remoteBaseLabel, LayerFile, skipFor(dropFrom, LayerFile, name))
-	cfg.Store = rs
-	if dropFrom == "" {
-		cfg.Warnings = slices.Concat(skippedContent, orphanWarnings(rs, file.Remotes), remoteWarnings(rs, cfg.Remotes))
-	}
-	return cfg, nil
 }
 
 // Source identifies where a resolved env value came from: the profile that last
@@ -740,45 +287,6 @@ type Resolved struct {
 	// live key.
 	Unsets map[string]Source
 	Chain  []string
-}
-
-// ResolveProfile resolves name: each parent is resolved transitively and
-// merged left-to-right (a later parent overrides an earlier one on a shared
-// key), then the profile's own env is applied last (child wins). Comments
-// follow the same fold — a definer's comment applies only when it carries
-// one, so a nearer uncommented redefinition keeps the farther comment. Marks
-// ride with values the same way: the nearest mention decides, so a closer
-// unmarked definition clears an inherited mark. The returned chain is a
-// self-first DFS pre-order for display; a cycle, including one spanning
-// multiple parents, is reported as an error. Unset keys are dropped from the
-// env (and comments) after the profile's own fold, so the closest mention of a
-// key wins: a profile's own unset strips a parent's definition, and a closer
-// redefinition overrides an ancestor's unset. Every key the chain deliberately
-// absent — declared unsets with or without a victim, carried fences — is
-// reported in Unsets with the unsetting profile and layer; a key back in play
-// holds no tombstone.
-func (c Config) ResolveProfile(name string) (Resolved, error) {
-	f, err := c.resolveEnv(name, map[string]bool{})
-	if err != nil {
-		return Resolved{}, err
-	}
-	return Resolved{
-		Env:      f.env,
-		Comments: f.comments,
-		Sources:  f.sources,
-		Marked:   markedOrNil(f.marked),
-		Unsets:   f.unsets,
-		Chain:    c.chainOf(name, map[string]bool{}),
-	}, nil
-}
-
-// envFold is one resolution step's merged outcome.
-type envFold struct {
-	env      map[string]string
-	comments map[string]string
-	sources  map[string]Source
-	marked   map[string]bool
-	unsets   map[string]Source
 }
 
 // profileNotFound is the error a reference to a name no layer defines gets: the
@@ -852,232 +360,6 @@ func editDistance(a, b string) int {
 	return prev[len(rb)]
 }
 
-// resolveEnv returns the fully merged env, comments, sources, secret marks, and
-// unset tombstones for name: each parent is resolved transitively and merged
-// left-to-right, then name's own entries are applied last (child wins;
-// comments only when the definer carries one). Each mention moves the key's
-// mark with its value, so the winning entry decides whether the key is marked.
-// Name's own unsets are applied after its own env, so the closest mention of a
-// key wins: a profile's own unset strips a parent's definition, and a closer
-// redefinition overrides an ancestor's unset. Tombstones follow the env:
-// setting a key clears its tombstone, an unset (declared or carried) records
-// one attributed to the unsetting profile, and the final sweep drops any
-// tombstone whose key a sibling parent's define kept alive. The visiting set
-// tracks the active path so a cycle (self, mutual, or across multiple parents)
-// is detected; a name is removed from it on the way back up so a diamond is not
-// mistaken for a cycle.
-func (c Config) resolveEnv(name string, visiting map[string]bool) (envFold, error) {
-	if visiting[name] {
-		return envFold{}, fmt.Errorf("%w at %q", ErrExtendsCycle, name)
-	}
-	p, ok := c.Profiles[name]
-	if !ok {
-		return envFold{}, c.profileNotFound(name)
-	}
-	visiting[name] = true
-	var out envFold
-	out.env = map[string]string{}
-	out.comments = map[string]string{}
-	out.sources = map[string]Source{}
-	out.marked = map[string]bool{}
-	out.unsets = map[string]Source{}
-	for _, parent := range p.Extends {
-		pf, err := c.resolveEnv(parent, visiting)
-		if err != nil {
-			return envFold{}, err
-		}
-		mergeFold(&out, pf)
-	}
-	delete(visiting, name)
-	// Carried earlier-era fences act between the inherited contributions and
-	// this profile's own entries: they strip what the earlier layer supplied,
-	// and go silent the moment a mention from a higher layer owns the key —
-	// LayerEra ranks the two labels, so a fence bites its own era and below.
-	// Every unsilenced fence reports a tombstone attributed to this profile
-	// at the layer whose copy declared the fence: a fence with no victim
-	// alive still carries that declaration's intent.
-	for _, u := range p.Carried {
-		if s, ok := envname.Get(out.sources, u.Key); ok && LayerEra(s.Layer) > LayerEra(u.Layer) {
-			continue
-		}
-		envname.Delete(out.env, u.Key)
-		envname.Delete(out.comments, u.Key)
-		envname.Delete(out.sources, u.Key)
-		envname.Delete(out.marked, u.Key)
-		envname.Set(out.unsets, u.Key, Source{Profile: name, Layer: u.Layer})
-	}
-	// Own entries apply last (child wins). Sorted so a hand-authored
-	// case-variant pair (PATH and path in one env block) resolves
-	// deterministically on Windows, where the later spelling wins; POSIX
-	// keeps both keys, as authored.
-	for _, k := range slices.Sorted(maps.Keys(p.Env)) {
-		envname.Set(out.env, k, p.Env[k])
-		envname.Delete(out.marked, k)
-		if p.Marked[k] {
-			envname.Set(out.marked, k, true)
-		}
-		envname.Set(out.sources, k, Source{Profile: name, Layer: c.layerOf(name, k)})
-		envname.Delete(out.unsets, k)
-	}
-	for _, k := range slices.Sorted(maps.Keys(p.Comments)) {
-		if cc := p.Comments[k]; cc != "" {
-			envname.Set(out.comments, k, cc)
-		}
-	}
-	// Own unsets apply last, stripping only this profile's own fence: a key
-	// this profile unsets is removed even if a parent defined it (closest
-	// mention wins), while a parent's unset does not survive a closer
-	// redefinition here. Every declared entry reports a tombstone, with or
-	// without a victim: the list is the profile's stated intent.
-	for _, u := range p.Unset {
-		envname.Delete(out.env, u)
-		envname.Delete(out.comments, u)
-		envname.Delete(out.sources, u)
-		envname.Delete(out.marked, u)
-		envname.Set(out.unsets, u, Source{Profile: name, Layer: c.unsetLayer(name, u)})
-	}
-	// A tombstone never coexists with a live key, whichever order sibling
-	// parents fold in: parents arrive pre-folded, so the unsetting sibling's
-	// tombstone can land after the victim is already resident from the
-	// sibling that defines it. The final sweep drops stale entries in both
-	// orders — it is the invariant's single enforcement point. A mark rides
-	// with a live value, so a surviving tombstone takes its key's mark along.
-	for k := range out.unsets {
-		if envname.Has(out.env, k) {
-			envname.Delete(out.unsets, k)
-			continue
-		}
-		envname.Delete(out.marked, k)
-	}
-	return out, nil
-}
-
-// mergeFold folds a fully resolved fold (src) into the accumulating fold
-// (out): the values, comments, sources, and marks src carries take their keys
-// over wholesale. The mark fold is dense like the value fold: every key src
-// defines takes its mark from src alone, so a later unmarked entry clears the
-// mark an earlier sibling put there. A tombstone in src never deletes a live
-// key here — the sweep owns that invariant at each fold's end.
-func mergeFold(out *envFold, src envFold) {
-	for k, v := range src.env {
-		envname.Set(out.env, k, v)
-		envname.Delete(out.marked, k)
-	}
-	for k, v := range src.comments {
-		envname.Set(out.comments, k, v)
-	}
-	for k, v := range src.sources {
-		envname.Set(out.sources, k, v)
-	}
-	for k, v := range src.marked {
-		envname.Set(out.marked, k, v)
-	}
-	for k, v := range src.unsets {
-		envname.Set(out.unsets, k, v)
-	}
-}
-
-// ResolveProfiles resolves an ordered composition of profiles: the anonymous
-// run-line equivalent of a profile whose extends lists the same names. Each
-// listed profile resolves with its own full extends chain first; the sibling
-// folds then merge left-to-right, so a later profile overrides an earlier one
-// on a shared env key. The seam behaves exactly like the parent seam inside
-// one profile: a sibling's unset cannot strip another sibling's define (the
-// sweep drops the stale tombstone in either list order), marks move with their
-// values, comments follow the winning value, and Sources name the winning
-// profile per key. Chain lists the lineages in list order, deduplicated. A
-// cycle inside a member's own chain, an unknown name, or a mixed-era salt set
-// errors exactly as a single-profile resolve of the same content would.
-func (c Config) ResolveProfiles(names []string) (Resolved, error) {
-	var out envFold
-	out.env = map[string]string{}
-	out.comments = map[string]string{}
-	out.sources = map[string]Source{}
-	out.marked = map[string]bool{}
-	out.unsets = map[string]Source{}
-	for _, name := range names {
-		f, err := c.resolveEnv(name, map[string]bool{})
-		if err != nil {
-			return Resolved{}, err
-		}
-		mergeFold(&out, f)
-	}
-	// The sweep is the invariant's single enforcement point at the seam: a
-	// tombstone landing next to a live key — the unsetting sibling folded
-	// before the defining one — must not survive the composition.
-	for k := range out.unsets {
-		if envname.Has(out.env, k) {
-			envname.Delete(out.unsets, k)
-			continue
-		}
-		envname.Delete(out.marked, k)
-	}
-	seen := map[string]bool{}
-	var chain []string
-	for _, name := range names {
-		chain = append(chain, c.chainOf(name, seen)...)
-	}
-	return Resolved{
-		Env:      out.env,
-		Comments: out.comments,
-		Sources:  out.sources,
-		Marked:   markedOrNil(out.marked),
-		Unsets:   out.unsets,
-		Chain:    chain,
-	}, nil
-}
-
-// appendUniq appends entries not already present by envname.Equal semantics —
-// on Windows a case-variant counts as present, keeping one entry per real
-// variable.
-func appendUniq(dst []string, add ...string) []string {
-	for _, x := range add {
-		if !slices.ContainsFunc(dst, func(d string) bool { return envname.Equal(d, x) }) {
-			dst = append(dst, x)
-		}
-	}
-	return dst
-}
-
-// layerOf reports which layer ("global", "local", or "remote:<name>") defined
-// key in profile's own env. Merge records the layer that overrode or authored
-// the key; everything unrecorded is global by default.
-func (c Config) layerOf(profile, key string) string {
-	if l, ok := envname.Get(c.Origins[profile], key); ok {
-		return l
-	}
-	return LayerGlobal
-}
-
-// unsetLayer reports which layer contributed unset entry u to profile's merged
-// unset list; everything the merge did not record is global by default.
-// Merged-layer Validate suppresses a same-file global contradiction when both
-// layers unset a key the global layer defines (UnsetOrigins attributes local,
-// env origin is global). enver validate still surfaces it only because the CLI
-// adds an extra isolated-global pass on top of the merged one.
-func (c Config) unsetLayer(profile, key string) string {
-	if l, ok := envname.Get(c.UnsetOrigins[profile], key); ok {
-		return l
-	}
-	return LayerGlobal
-}
-
-// chainOf returns name's lineage as a self-first DFS pre-order: name, then each
-// parent (in listed order) and its lineage transitively, skipping names already
-// emitted. The caller must ensure the graph is acyclic — ResolveProfile checks
-// via resolveEnv before calling this.
-func (c Config) chainOf(name string, seen map[string]bool) []string {
-	if seen[name] {
-		return nil
-	}
-	seen[name] = true
-	out := []string{name}
-	for _, parent := range c.Profiles[name].Extends {
-		out = append(out, c.chainOf(parent, seen)...)
-	}
-	return out
-}
-
 // ProfileNames returns the profile names sorted alphabetically.
 func (c Config) ProfileNames() []string {
 	names := make([]string, 0, len(c.Profiles))
@@ -1086,18 +368,6 @@ func (c Config) ProfileNames() []string {
 	}
 	slices.Sort(names)
 	return names
-}
-
-// ExtendedBy returns the names of profiles that extend name, sorted.
-func (c Config) ExtendedBy(name string) []string {
-	var out []string
-	for n, p := range c.Profiles {
-		if p.Extends.Has(name) {
-			out = append(out, n)
-		}
-	}
-	slices.Sort(out)
-	return out
 }
 
 // urlCredRe matches a value that embeds credentials in a URL authority, e.g.
@@ -1140,4 +410,25 @@ func MaskValue(v string, secret bool) string {
 		return v[:4] + "…" + fmt.Sprintf("(len=%d)", len(v))
 	}
 	return fmt.Sprintf("(len=%d)", len(v))
+}
+
+// appendUniq appends entries not already present by envname.Equal semantics —
+// on Windows a case-variant counts as present, keeping one entry per real
+// variable.
+func appendUniq(dst []string, add ...string) []string {
+	for _, x := range add {
+		if !slices.ContainsFunc(dst, func(d string) bool { return envname.Equal(d, x) }) {
+			dst = append(dst, x)
+		}
+	}
+	return dst
+}
+
+// markedOrNil returns m, or nil when it holds no key, so a profile with no
+// marks carries none.
+func markedOrNil(m map[string]bool) map[string]bool {
+	if len(m) == 0 {
+		return nil
+	}
+	return m
 }

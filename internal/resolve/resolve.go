@@ -174,6 +174,13 @@ func (s Stack) Flatten(name model.ProfileName) model.Profile {
 			if !decided.Has(k) {
 				decided.Set(k, struct{}{})
 				out.Env.Set(k, e)
+				continue
+			}
+			// A value written without a comment keeps the comment of the
+			// value it replaces, as resolution folds it.
+			if top, ok := out.Env.Get(k); ok && top.Comment == "" && e.Comment != "" {
+				top.Comment = e.Comment
+				out.Env.Set(k, top)
 			}
 		}
 		for _, u := range p.Unset {

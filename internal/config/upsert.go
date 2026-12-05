@@ -1,6 +1,7 @@
 package config
 
 import (
+	"github.com/neiromaster/enver/internal/resolve"
 	"slices"
 
 	"github.com/neiromaster/enver/internal/envname"
@@ -74,7 +75,8 @@ func chainMarks(root *yaml.Node, name string) map[string]bool {
 	if err := root.Decode(&c); err != nil {
 		return nil
 	}
-	resolved, err := c.ResolveProfile(name)
+	view := StackView{Stack: resolve.Stack{{Kind: resolve.Global, Doc: c.Model()}}}
+	resolved, err := view.Resolve([]string{name})
 	if err != nil {
 		return nil
 	}
@@ -97,6 +99,9 @@ func chainMarks(root *yaml.Node, name string) map[string]bool {
 // preserve contract). When true, extends is set to exactly p.Extends: empty
 // removes the key, clearing it (mirrors WriteProfile), so callers like add and
 // duplicate honor an explicit (none) choice.
+//
+// A key p sets leaves the profile's own unset list: one copy may not both set
+// and unset a key, so the value written now outranks the unset it replaces.
 func UpsertProfile(path, name string, p Profile, setDefault, forceExtends bool) error {
 	if err := checkProfileEnvNames(name, p); err != nil {
 		return err
@@ -121,6 +126,7 @@ func UpsertProfile(path, name string, p Profile, setDefault, forceExtends bool) 
 	if len(p.Unset) > 0 {
 		writeUnsetNode(prof, p.Unset)
 	}
+	liftUnsets(prof, p.Env)
 	if len(p.Env) > 0 {
 		env := yamldoc.EnsureMapping(prof, "env")
 		keys := make([]string, 0, len(p.Env))
@@ -146,4 +152,26 @@ func UpsertProfile(path, name string, p Profile, setDefault, forceExtends bool) 
 	}
 
 	return saveRoot(path, root)
+}
+
+// liftUnsets drops the profile's own unset entries for the keys env sets,
+// removing the list when nothing is left. Matching follows envname.Equal, as
+// resolution does.
+func liftUnsets(prof *yaml.Node, env map[string]string) {
+	i := yamldoc.FindIndex(prof, "unset")
+	if i < 0 || len(env) == 0 {
+		return
+	}
+	var list Unsets
+	if err := prof.Content[i].Decode(&list); err != nil {
+		return
+	}
+	keep := slices.DeleteFunc(slices.Clone(list), func(u string) bool { return envname.Has(env, u) })
+	switch {
+	case len(keep) == len(list):
+	case len(keep) == 0:
+		yamldoc.RemoveKey(prof, "unset")
+	default:
+		writeUnsetNode(prof, keep)
+	}
 }

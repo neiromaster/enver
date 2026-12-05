@@ -43,22 +43,22 @@ func TestLoadStandalone(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(xdg, "enver", "config.yaml"), []byte("profiles:\n  ghost:\n    env:\n      G: 1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := LoadStandalone(file)
+	cfg, err := LoadStack("", false, file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Profiles["base"].Env["K"] != "v" || cfg.Profiles["r/default"].Env["R"] != "from-store" {
-		t.Fatalf("profiles = %+v", cfg.Profiles)
+	if flat(cfg).Profiles["base"].Env["K"] != "v" || flat(cfg).Profiles["r/default"].Env["R"] != "from-store" {
+		t.Fatalf("profiles = %+v", flat(cfg).Profiles)
 	}
-	if _, ok := cfg.Profiles["ghost"]; ok {
+	if _, ok := flat(cfg).Profiles["ghost"]; ok {
 		t.Fatal("the global config leaked into a standalone load")
 	}
-	if cfg.ProfileLayer["base"] != LayerFile || cfg.ProfileLayer["r/default"] != "remote:r" {
-		t.Fatalf("layers = %v", cfg.ProfileLayer)
+	if cfg.Layer("base") != LayerFile || cfg.Layer("r/default") != "remote:r" {
+		t.Fatalf("layers = %q, %q", cfg.Layer("base"), cfg.Layer("r/default"))
 	}
-	empty, err := LoadStandalone(filepath.Join(dir, "missing.yaml"))
-	if err != nil || len(empty.Profiles) != 0 {
-		t.Fatalf("a missing file must load empty, got %+v, %v", empty.Profiles, err)
+	empty, err := LoadStack("", false, filepath.Join(dir, "missing.yaml"))
+	if err != nil || len(empty.ProfileNames()) != 0 {
+		t.Fatalf("a missing file must load empty, got %v, %v", empty.ProfileNames(), err)
 	}
 }
 

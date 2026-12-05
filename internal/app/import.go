@@ -130,7 +130,23 @@ func ImportEnv(r io.Reader, target, name, extendsFlag string, opts ImportOptions
 		}
 	}
 	summary := formatImportSummary(name, opts.FileLabel, len(imported), mode, d, extendsToWrite, oldExtends, fencedImportedKeys(opts.Resolve, name, imported), opts.RemoteBase)
+	if mode == "merge" {
+		summary += liftedUnsetNote(existingProf.Unset, imported)
+	}
 	return summary + skippedLineNote(skips), nil
+}
+
+// liftedUnsetNote names the profile's own unsets a merge lifted: the write
+// drops an unset of a key it now sets, since one copy may not both set and
+// unset a key.
+func liftedUnsetNote(unset config.Unsets, imported map[string]string) string {
+	var b strings.Builder
+	for _, u := range unset {
+		if envname.Has(imported, u) {
+			fmt.Fprintf(&b, "  unset %s lifted: a profile cannot both set and unset a key\n", u)
+		}
+	}
+	return b.String()
 }
 
 // SplitExtends parses a comma-separated --extends value, dropping empties.
@@ -188,10 +204,11 @@ func removedKeys(oldEnv, imported map[string]string) []diffEntry {
 }
 
 // fencedImportedKeys reports which of the imported keys the effective
-// resolution strips: written to the file, but fenced by the profile's own
-// unset — dead on arrival at every consumption point. An inherited unset does
-// not fence a closer redefinition, so only the profile's own fence can drop
-// an imported key from the resolved env. A nil resolve (tests) or an
+// resolution strips: written to the file, but hidden by an unset in a higher
+// copy of the profile — dead on arrival at every consumption point. The
+// write lifts the copy's own unset of a key it sets, and a parent's unset does
+// not hide a value the profile sets itself, so only a higher copy can drop an
+// imported key from the resolved env. A nil resolve (tests) or an
 // unresolvable profile (validate reports it) disables the reporting. Matching
 // follows envname.Equal, as resolution does.
 func fencedImportedKeys(resolve func(string) (config.Resolved, error), name string, imported map[string]string) map[string]bool {

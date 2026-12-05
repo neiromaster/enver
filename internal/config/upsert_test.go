@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -818,4 +819,37 @@ func TestUpsertFoldsEnvKeyCaseOnWindows(t *testing.T) {
 			t.Fatalf("ancestor disturbed: env %#v marked %#v", base.Env, base.Marked)
 		}
 	})
+}
+
+// TestUpsertLiftsTheOwnUnsetOfASetKey pins the write-side half of the rule
+// that one copy may not both set and unset a key: setting a key drops it from
+// the profile's own unset list, the rest of the list stays, and an emptied
+// list goes away, so the file still loads.
+func TestUpsertLiftsTheOwnUnsetOfASetKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("profiles:\n  p:\n    unset: [A, B]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpsertProfile(path, "p", Profile{Env: map[string]string{"A": "1"}}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	view, err := LoadStack("", false, path)
+	if err != nil {
+		t.Fatalf("the written file must load: %v", err)
+	}
+	got := flat(view).Profiles["p"]
+	if got.Env["A"] != "1" || !slices.Equal([]string(got.Unset), []string{"B"}) {
+		t.Fatalf("profile = env %v unset %v, want A=1 and unset [B]", got.Env, got.Unset)
+	}
+
+	if err := UpsertProfile(path, "p", Profile{Env: map[string]string{"B": "2"}}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "unset") {
+		t.Fatalf("an emptied unset list must go away:\n%s", data)
+	}
 }

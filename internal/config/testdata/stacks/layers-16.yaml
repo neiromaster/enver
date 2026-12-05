@@ -1,9 +1,0 @@
-# Layer-semantics case 16; the new resolver gives K = -.
-remotes:
-  llm: |
-    profiles: {dev: {env: {K: r}}}
-global: |
-  remotes: {llm: {url: "https://example.com/x.yaml"}}
-  profiles: {llm/dev: {env: {K: g}}}
-local: |
-  profiles: {llm/dev: {unset: [K]}}

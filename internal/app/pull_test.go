@@ -1081,11 +1081,11 @@ func TestPullReplacesStoredContentWhole(t *testing.T) {
 			t.Errorf("summary misses %q:\n%s", want, summary)
 		}
 	}
-	merged, err := config.LoadMerged("", true)
+	merged, err := config.LoadStack("", true, "")
 	if err != nil {
-		t.Fatalf("LoadMerged: %v", err)
+		t.Fatalf("LoadStack: %v", err)
 	}
-	if _, ok := merged.Profiles["llm/stale"]; ok {
+	if merged.Has("llm/stale") {
 		t.Fatal("the merged view still projects a profile the re-pull replaced")
 	}
 }
@@ -1417,14 +1417,14 @@ func TestPullFetchesNestedTree(t *testing.T) {
 		}
 	}
 
-	merged, err := Load(Options{})
+	merged, err := LoadStack(Options{})
 	if err != nil {
-		t.Fatalf("Load: %v", err)
+		t.Fatalf("LoadStack: %v", err)
 	}
-	if got := merged.Profiles["ollama/glm-models"].Extends; len(got) != 1 || got[0] != "ollama/claude/default" {
+	if got := merged.Parents("ollama/glm-models"); len(got) != 1 || got[0] != "ollama/claude/default" {
 		t.Fatalf("extends = %q, want ollama/claude/default", got)
 	}
-	r, err := merged.ResolveProfile("ollama/glm-models")
+	r, err := merged.Resolve([]string{"ollama/glm-models"})
 	if err != nil {
 		t.Fatalf("resolve ollama/glm-models: %v", err)
 	}
@@ -1454,14 +1454,14 @@ func TestPullAsRenamesSubtree(t *testing.T) {
 	if _, ok := readOrMissing(t, store.DefaultRemotes().ContentPath("ollama")); ok {
 		t.Fatal("the pull stored content under a name it was not registered as")
 	}
-	merged, err := Load(Options{})
+	merged, err := LoadStack(Options{})
 	if err != nil {
-		t.Fatalf("Load: %v", err)
+		t.Fatalf("LoadStack: %v", err)
 	}
-	if got := merged.Profiles["my-ollama/glm-models"].Extends; len(got) != 1 || got[0] != "my-ollama/claude/default" {
+	if got := merged.Parents("my-ollama/glm-models"); len(got) != 1 || got[0] != "my-ollama/claude/default" {
 		t.Fatalf("extends = %q, want the subtree re-composed under the new prefix", got)
 	}
-	if _, ok := merged.Profiles["my-ollama/claude/default"]; !ok {
+	if !merged.Has("my-ollama/claude/default") {
 		t.Fatal("the nested base did not land under the new prefix")
 	}
 }
@@ -1523,14 +1523,14 @@ func TestPullCycleRefused(t *testing.T) {
 				t.Fatalf("summary misses %s:\n%s", want, summary)
 			}
 		}
-		merged, err := Load(Options{})
+		merged, err := LoadStack(Options{})
 		if err != nil {
-			t.Fatalf("Load: %v", err)
+			t.Fatalf("LoadStack: %v", err)
 		}
-		if _, ok := merged.Profiles["top/one/shared/c"]; !ok {
+		if !merged.Has("top/one/shared/c") {
 			t.Fatal("both copies of the shared source must load")
 		}
-		if _, ok := merged.Profiles["top/two/shared/c"]; !ok {
+		if !merged.Has("top/two/shared/c") {
 			t.Fatal("both copies of the shared source must load")
 		}
 	})
@@ -1691,11 +1691,11 @@ func TestPullNoPrefixTreeCollisions(t *testing.T) {
 			t.Fatalf("summary misses %q:\n%s", want, summary)
 		}
 	}
-	merged, err := Load(Options{})
+	merged, err := LoadStack(Options{})
 	if err != nil {
-		t.Fatalf("Load: %v", err)
+		t.Fatalf("LoadStack: %v", err)
 	}
-	r, err := merged.ResolveProfile("base")
+	r, err := merged.Resolve([]string{"base"})
 	if err != nil {
 		t.Fatalf("resolve base: %v", err)
 	}
@@ -1812,14 +1812,14 @@ func TestPullSyncAddsAndRemovesChildren(t *testing.T) {
 		t.Errorf("the change lines render outside their owning blocks:\n%s", summary)
 	}
 
-	merged, err := Load(Options{})
+	merged, err := LoadStack(Options{})
 	if err != nil {
-		t.Fatalf("Load: %v", err)
+		t.Fatalf("LoadStack: %v", err)
 	}
-	if _, ok := merged.Profiles["tree/second/two"]; !ok {
+	if !merged.Has("tree/second/two") {
 		t.Error("the added child's profile does not resolve after the re-pull")
 	}
-	if _, ok := merged.Profiles["tree/first/one"]; ok {
+	if merged.Has("tree/first/one") {
 		t.Error("the dropped child's profile still resolves after the re-pull")
 	}
 }
@@ -1952,11 +1952,11 @@ remotes:
 	if !ok || content != nestedClaudeContent {
 		t.Errorf("content = %q ok=%v, want the freshly fetched bytes", content, ok)
 	}
-	merged, err := Load(Options{})
+	merged, err := LoadStack(Options{})
 	if err != nil {
-		t.Fatalf("Load: %v", err)
+		t.Fatalf("LoadStack: %v", err)
 	}
-	r, err := merged.ResolveProfile("ollama/glm-models")
+	r, err := merged.Resolve([]string{"ollama/glm-models"})
 	if err != nil {
 		t.Fatalf("resolve ollama/glm-models: %v", err)
 	}
@@ -2120,11 +2120,11 @@ remotes:
 		t.Errorf("the child was fetched %d times; a case-only rename must not loop", fetches["https://example.com/claude.yaml"])
 	}
 
-	merged, err := Load(Options{})
+	merged, err := LoadStack(Options{})
 	if err != nil {
-		t.Fatalf("Load: %v", err)
+		t.Fatalf("LoadStack: %v", err)
 	}
-	r, err := merged.ResolveProfile("ollama/glm-models")
+	r, err := merged.Resolve([]string{"ollama/glm-models"})
 	if err != nil {
 		t.Fatalf("resolve ollama/glm-models: %v", err)
 	}

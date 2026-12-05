@@ -10,43 +10,32 @@ import (
 	"testing"
 	"time"
 
+	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/store"
 )
 
-func TestRemotesRecordMerge(t *testing.T) {
+// TestRemotesRecordsFoldByName pins how the user files' records combine: the
+// record is the unit, so a higher file's record of a name replaces the lower
+// one whole — URL, ref and prefix mode — while a record no higher file
+// redeclares survives.
+func TestRemotesRecordsFoldByName(t *testing.T) {
 	base := Config{Remotes: map[string]RemoteRecord{
 		"llm":    {URL: "github:someone/llm-profiles", Ref: "v1", NoPrefix: true},
 		"legacy": {URL: "https://example.com/old.yaml"},
 	}}
 	over := Config{Remotes: map[string]RemoteRecord{
-		"llm": {URL: "https://example.com/llm.yaml", Ref: "v2"},
-	}}
-	got := Merge(base, over, LayerGlobal, LayerLocal)
-	if r := got.Remotes["llm"]; r != (RemoteRecord{URL: "https://example.com/llm.yaml", Ref: "v2"}) {
-		t.Fatalf("merged llm = %+v, want the local record whole", r)
-	}
-	if r := got.Remotes["legacy"]; r != (RemoteRecord{URL: "https://example.com/old.yaml"}) {
-		t.Fatalf("merged legacy = %+v, want the global-only record kept", r)
-	}
-	if base.Remotes["llm"].Ref != "v1" || !base.Remotes["llm"].NoPrefix {
-		t.Fatalf("base remotes mutated: %+v", base.Remotes)
-	}
-	got.Remotes["legacy"] = RemoteRecord{URL: "https://example.com/new.yaml"}
-	if base.Remotes["legacy"].URL != "https://example.com/old.yaml" {
-		t.Fatal("merged remotes map aliases the base map")
-	}
-
-	// The record is the unit: an overriding record with no ref clears the
-	// inherited ref rather than inheriting it, and the pull mode with it.
-	partial := Merge(base, Config{Remotes: map[string]RemoteRecord{
 		"llm": {URL: "https://example.com/llm.yaml"},
-	}}, LayerGlobal, LayerLocal)
-	if r := partial.Remotes["llm"]; r != (RemoteRecord{URL: "https://example.com/llm.yaml"}) {
-		t.Fatalf("merged llm = %+v, want no inherited ref or prefix mode", r)
+	}}
+	got := stackOfConfigs(base, over).Records()
+	if r := got["llm"]; r != (RemoteRecord{URL: "https://example.com/llm.yaml"}) {
+		t.Fatalf("llm = %+v, want the local record whole, no inherited ref or prefix mode", r)
 	}
-
-	if r := Merge(Config{}, Config{}, LayerGlobal, LayerLocal).Remotes; r != nil {
-		t.Fatalf("remotes = %v, want nil when no layer declares any", r)
+	if r := got["legacy"]; r != (RemoteRecord{URL: "https://example.com/old.yaml"}) {
+		t.Fatalf("legacy = %+v, want the global-only record kept", r)
+	}
+	if r := stackOfConfigs(Config{}, Config{}).Records(); len(r) != 0 {
+		t.Fatalf("records = %v, want none when no file declares any", r)
 	}
 }
 
@@ -55,11 +44,7 @@ func TestRemotesRecordMerge(t *testing.T) {
 // through? The whole record is the comparison, so a target that points the same
 // name at another URL, ref or prefix mode does not count as declaring it.
 func TestRemoteRecordVisible(t *testing.T) {
-	merged := Config{
-		Profiles:     map[string]Profile{"llm/ollama": {}},
-		ProfileLayer: map[string]string{"llm/ollama": RemoteLayer("llm")},
-		Remotes:      map[string]RemoteRecord{"llm": {URL: "B"}},
-	}
+	merged := remoteUnder("llm", "llm/ollama", map[string]RemoteRecord{"llm": {URL: "B"}})
 	const name = "llm/ollama"
 	cases := []struct {
 		what   string
@@ -72,13 +57,22 @@ func TestRemoteRecordVisible(t *testing.T) {
 		{"the target pins another ref", map[string]RemoteRecord{"llm": {URL: "B", Ref: "v2"}}, false},
 	}
 	for _, c := range cases {
-		if got := RemoteRecordVisible(merged, Config{Remotes: c.target}, name); got != c.want {
+		if got := merged.RecordVisible(Config{Remotes: c.target}, name); got != c.want {
 			t.Errorf("%s: visible = %t, want %t", c.what, got, c.want)
 		}
 	}
-	if !RemoteRecordVisible(merged, Config{}, "plain") {
+	if !merged.RecordVisible(Config{}, "plain") {
 		t.Error("a name no remote provides is not the guard's concern")
 	}
+}
+
+// remoteUnder is a view whose remote record supplies name, under a global file
+// declaring records.
+func remoteUnder(record, name string, records map[string]RemoteRecord) StackView {
+	return StackView{Stack: resolve.Stack{
+		{Kind: resolve.Remote, Record: record, Doc: Config{Profiles: map[string]Profile{name: {}}}.Model()},
+		{Kind: resolve.Global, Doc: Config{Remotes: records}.Model()},
+	}}
 }
 
 // TestRemoteRecordVisibleNestedTopLevel pins the top-level segment as the record
@@ -86,16 +80,12 @@ func TestRemoteRecordVisible(t *testing.T) {
 // by the user layer's team record, and the nested path is a record inside the
 // pulled content, which no user file declares.
 func TestRemoteRecordVisibleNestedTopLevel(t *testing.T) {
-	merged := Config{
-		Profiles:     map[string]Profile{"team/llm/profile": {}},
-		ProfileLayer: map[string]string{"team/llm/profile": RemoteLayer("team/llm")},
-		Remotes:      map[string]RemoteRecord{"team": {URL: "A"}},
-	}
+	merged := remoteUnder("team/llm", "team/llm/profile", map[string]RemoteRecord{"team": {URL: "A"}})
 	const name = "team/llm/profile"
-	if !RemoteRecordVisible(merged, Config{Remotes: map[string]RemoteRecord{"team": {URL: "A"}}}, name) {
+	if !merged.RecordVisible(Config{Remotes: map[string]RemoteRecord{"team": {URL: "A"}}}, name) {
 		t.Fatal("a target declaring the top-level team record must see the nested name")
 	}
-	if RemoteRecordVisible(merged, Config{}, name) {
+	if merged.RecordVisible(Config{}, name) {
 		t.Fatal("a target declaring no team record must not see the nested name")
 	}
 }
@@ -519,7 +509,7 @@ func TestDivergenceWarning(t *testing.T) {
 				defer chdir(t, proj)()
 			}
 
-			cfg, err := LoadMerged("", useLocal)
+			cfg, err := LoadStack("", useLocal, "")
 			if err != nil {
 				t.Fatalf("LoadMerged err = %v, want warnings, not an error", err)
 			}
@@ -568,7 +558,7 @@ func TestDivergenceUninspectableContentWarns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg, err := LoadMerged("", false)
+	cfg, err := LoadStack("", false, "")
 	if err != nil {
 		t.Fatalf("LoadMerged err = %v, want a warning, not an error", err)
 	}
@@ -664,9 +654,6 @@ profiles:
 		}
 		if len(proj.Remotes) != 0 {
 			t.Fatalf("projected remotes = %v, want dropped: a remote can never register a fetch", proj.Remotes)
-		}
-		if got := proj.ProfileLayer["llm/ollama"]; got != "remote:llm" {
-			t.Fatalf("llm/ollama layer = %q, want remote:llm", got)
 		}
 
 		// The input is the pulled file's parsed view; projection never edits it.
@@ -779,11 +766,6 @@ profiles:
 		if got, want := proj.Profiles["opus"].Extends, (Extends{"claude/default"}); !slices.Equal(got, want) {
 			t.Fatalf("opus extends = %v, want %v (child-prefixed target passes through)", got, want)
 		}
-		// Provenance is the record either way: a bare-name pull still came from
-		// remote llm, and masking/fence rules key off the layer.
-		if got := proj.ProfileLayer["ollama"]; got != "remote:llm" {
-			t.Fatalf("ollama layer = %q, want remote:llm", got)
-		}
 		if proj.Default != "" || len(proj.Remotes) != 0 {
 			t.Fatalf("projected default/remotes = %q/%v, want both dropped", proj.Default, proj.Remotes)
 		}
@@ -832,22 +814,23 @@ func diskContentOf() func(string) ([]byte, bool) {
 
 // layerLabels lists the provenance labels of a composition, so order tests read
 // as the fold they produce.
-func layerLabels(layers []Layer) []string {
+func layerLabels(layers resolve.Stack) []string {
 	out := make([]string, len(layers))
 	for i, l := range layers {
-		out[i] = l.Label
+		out[i] = RemoteLayer(l.Record)
 	}
 	return out
 }
 
-// foldLayers folds composed layers the way remoteBase does, so a test asserts
-// the view resolution actually sees rather than per-layer shapes alone.
-func foldLayers(layers []Layer) Config {
-	base := layers[0].Config
-	for i := 1; i < len(layers); i++ {
-		base = Merge(base, layers[i].Config, layers[i-1].Label, layers[i].Label)
-	}
-	return base
+// profileOf reads one composed layer's copy of name in the writers' shape.
+func profileOf(l resolve.Layer, name string) Profile {
+	return profileFromModel(l.Doc.Profiles[model.ProfileName(name)])
+}
+
+// foldLayers stands composed layers up as a view, so a test asserts what
+// resolution actually sees rather than per-layer shapes alone.
+func foldLayers(layers resolve.Stack) StackView {
+	return StackView{Stack: layers}
 }
 
 // A record declares a child whose stored content lives under the record's own
@@ -881,17 +864,17 @@ remotes:
 	if got, want := layerLabels(layers), []string{"remote:ollama", "remote:ollama/claude"}; !slices.Equal(got, want) {
 		t.Fatalf("layer labels = %v, want %v (parent first, then the child)", got, want)
 	}
-	if got, want := layers[0].Config.Profiles["ollama/glm-models"].Extends, (Extends{"ollama/claude/default"}); !slices.Equal(got, want) {
+	if got, want := profileOf(layers[0], "ollama/glm-models").Extends, (Extends{"ollama/claude/default"}); !slices.Equal(got, want) {
 		t.Fatalf("glm-models extends = %v, want %v (the child target composes)", got, want)
 	}
-	if got := layers[1].Config.Profiles["ollama/claude/default"].Env["MODEL"]; got != "claude-sonnet-4-5" {
+	if got := profileOf(layers[1], "ollama/claude/default").Env["MODEL"]; got != "claude-sonnet-4-5" {
 		t.Fatalf("child MODEL = %q, want the child's own env", got)
 	}
-	if got := layers[1].Config.ProfileLayer["ollama/claude/default"]; got != "remote:ollama/claude" {
+	if got := RemoteLayer(layers[1].Record); got != "remote:ollama/claude" {
 		t.Fatalf("child layer = %q, want the record path, not the prefix", got)
 	}
 
-	r, err := foldLayers(layers).ResolveProfile("ollama/glm-models")
+	r, err := viewOf(foldLayers(layers)).Resolve([]string{"ollama/glm-models"})
 	if err != nil {
 		t.Fatalf("ResolveProfile err = %v", err)
 	}
@@ -938,7 +921,7 @@ remotes:
 		t.Fatalf("warnings = %q, want none", cfg.Warnings)
 	}
 
-	r, err := cfg.ResolveProfile("ollama/glm-models")
+	r, err := viewOf(cfg).Resolve([]string{"ollama/glm-models"})
 	if err != nil {
 		t.Fatalf("ResolveProfile(ollama/glm-models) err = %v", err)
 	}
@@ -949,7 +932,7 @@ remotes:
 		t.Fatalf("MODEL source = %+v, want the ollama subtree layer", r.Sources["MODEL"])
 	}
 
-	r, err = cfg.ResolveProfile("zai/glm4")
+	r, err = viewOf(cfg).Resolve([]string{"zai/glm4"})
 	if err != nil {
 		t.Fatalf("ResolveProfile(zai/glm4) err = %v", err)
 	}
@@ -1007,7 +990,7 @@ remotes:
 `,
 		})
 		cfg := load(false)
-		if _, ok := cfg.Profiles["ollama/glm-models"]; !ok {
+		if _, ok := flat(cfg).Profiles["ollama/glm-models"]; !ok {
 			t.Fatalf("profiles = %v, want the parent to compose despite the missing child", cfg.ProfileNames())
 		}
 		if len(cfg.Warnings) != 1 {
@@ -1068,13 +1051,13 @@ remotes:
 	if got, want := layerLabels(layers), []string{"remote:ollama", "remote:ollama/claude"}; !slices.Equal(got, want) {
 		t.Fatalf("layer labels = %v, want %v", got, want)
 	}
-	child := layers[1].Config
+	child := flat(StackView{Stack: layers[1:]})
 	for _, name := range []string{"ollama/shared", "ollama/extra"} {
 		if _, ok := child.Profiles[name]; !ok {
 			t.Fatalf("child profiles = %v, want %s under the parent prefix", child.ProfileNames(), name)
 		}
 	}
-	if got := child.ProfileLayer["ollama/shared"]; got != "remote:ollama/claude" {
+	if got := RemoteLayer(layers[1].Record); got != "remote:ollama/claude" {
 		t.Fatalf("child layer = %q, want the record path despite the shared prefix", got)
 	}
 	if len(warnings) != 1 {
@@ -1087,13 +1070,13 @@ remotes:
 	}
 
 	cfg := foldLayers(layers)
-	if cfg.Profiles["ollama/shared"].Env["WHO"] != "child" {
-		t.Fatalf("shared WHO = %q, want the child's copy (the later layer wins)", cfg.Profiles["ollama/shared"].Env["WHO"])
+	if flat(cfg).Profiles["ollama/shared"].Env["WHO"] != "child" {
+		t.Fatalf("shared WHO = %q, want the child's copy (the later layer wins)", flat(cfg).Profiles["ollama/shared"].Env["WHO"])
 	}
-	if cfg.Profiles["ollama/base"].Env["B"] != "parent-b" {
-		t.Fatalf("base B = %q, want the parent's untouched copy", cfg.Profiles["ollama/base"].Env["B"])
+	if flat(cfg).Profiles["ollama/base"].Env["B"] != "parent-b" {
+		t.Fatalf("base B = %q, want the parent's untouched copy", flat(cfg).Profiles["ollama/base"].Env["B"])
 	}
-	if got := cfg.ProfileLayer["ollama/shared"]; got != "remote:ollama/claude" {
+	if got := cfg.Layer("ollama/shared"); got != "remote:ollama/claude" {
 		t.Fatalf("shared layer = %q, want the winning record", got)
 	}
 
@@ -1118,13 +1101,13 @@ remotes:
 		if got, want := layerLabels(layers), []string{"remote:alpha", "remote:alpha/claude"}; !slices.Equal(got, want) {
 			t.Fatalf("layer labels = %v, want %v", got, want)
 		}
-		if _, ok := layers[0].Config.Profiles["bare"]; !ok {
-			t.Fatalf("parent profiles = %v, want the no-prefix root to stay bare", layers[0].Config.ProfileNames())
+		if _, ok := layers[0].Doc.Profiles["bare"]; !ok {
+			t.Fatalf("parent profiles = %v, want the no-prefix root to stay bare", slices.Collect(maps.Keys(layers[0].Doc.Profiles)))
 		}
-		if _, ok := layers[1].Config.Profiles["claude/default"]; !ok {
-			t.Fatalf("child profiles = %v, want claude/default from the bare child name", layers[1].Config.ProfileNames())
+		if _, ok := layers[1].Doc.Profiles["claude/default"]; !ok {
+			t.Fatalf("child profiles = %v, want claude/default from the bare child name", slices.Collect(maps.Keys(layers[1].Doc.Profiles)))
 		}
-		if got := layers[1].Config.ProfileLayer["claude/default"]; got != "remote:alpha/claude" {
+		if got := RemoteLayer(layers[1].Record); got != "remote:alpha/claude" {
 			t.Fatalf("child layer = %q, want the record path, not the prefix", got)
 		}
 		if len(warnings) != 0 {
@@ -1209,7 +1192,7 @@ remotes:
 		t.Fatalf("warnings = %q, want none", cfg.Warnings)
 	}
 
-	r, err := cfg.ResolveProfile("ollama/claude/default")
+	r, err := viewOf(cfg).Resolve([]string{"ollama/claude/default"})
 	if err != nil {
 		t.Fatalf("ResolveProfile err = %v", err)
 	}
@@ -1226,7 +1209,7 @@ remotes:
 		t.Fatalf("MODEL source layer = %q, want the nested record", got)
 	}
 
-	r, err = cfg.ResolveProfile("ollama/glm-models")
+	r, err = viewOf(cfg).Resolve([]string{"ollama/glm-models"})
 	if err != nil {
 		t.Fatalf("ResolveProfile(err) = %v", err)
 	}
@@ -1250,22 +1233,19 @@ func TestLoadMergedFlatRecordsUntouched(t *testing.T) {
 `,
 	})
 	cfg := load(false)
-	if got, want := slices.Sorted(maps.Keys(cfg.Profiles)), []string{"llm/base", "llm/child"}; !slices.Equal(got, want) {
+	if got, want := slices.Sorted(maps.Keys(flat(cfg).Profiles)), []string{"llm/base", "llm/child"}; !slices.Equal(got, want) {
 		t.Fatalf("profiles = %v, want %v", got, want)
 	}
-	if got, want := cfg.Profiles["llm/child"].Extends, (Extends{"llm/base"}); !slices.Equal(got, want) {
+	if got, want := flat(cfg).Profiles["llm/child"].Extends, (Extends{"llm/base"}); !slices.Equal(got, want) {
 		t.Fatalf("llm/child extends = %v, want %v", got, want)
 	}
-	if got := cfg.ProfileLayer["llm/base"]; got != "remote:llm" {
+	if got := cfg.Layer("llm/base"); got != "remote:llm" {
 		t.Fatalf("llm/base layer = %q, want %q", got, "remote:llm")
-	}
-	if got := cfg.ExtendsOrigins["llm/child"]["llm/base"]; got != "remote:llm" {
-		t.Fatalf("extends origin = %q, want %q", got, "remote:llm")
 	}
 	if len(cfg.Warnings) != 0 {
 		t.Fatalf("warnings = %q, want none", cfg.Warnings)
 	}
-	r, err := cfg.ResolveProfile("llm/child")
+	r, err := viewOf(cfg).Resolve([]string{"llm/child"})
 	if err != nil {
 		t.Fatalf("ResolveProfile err = %v", err)
 	}
@@ -1310,16 +1290,16 @@ func TestNoPrefixFoldDeterminism(t *testing.T) {
 	}
 
 	for range 16 {
-		cfg, err := LoadMerged("", false)
+		cfg, err := LoadStack("", false, "")
 		if err != nil {
 			t.Fatalf("LoadMerged err = %v", err)
 		}
-		if got, want := cfg.Profiles["base"].Env["K"], "from-zeta"; got != want {
+		if got, want := flat(cfg).Profiles["base"].Env["K"], "from-zeta"; got != want {
 			t.Fatalf("base.K = %q, want %q (the later record in sorted order wins)", got, want)
 		}
 		// The layer is the winning record, so provenance names what actually
 		// supplied the value rather than merely "a remote".
-		if got, want := cfg.ProfileLayer["base"], "remote:zeta"; got != want {
+		if got, want := cfg.Layer("base"), "remote:zeta"; got != want {
 			t.Fatalf("base layer = %q, want %q", got, want)
 		}
 		if len(cfg.Warnings) != 1 {
@@ -1430,7 +1410,7 @@ remotes:
 // carries, with the warning naming the child by path and the re-pull hint
 // naming the subtree root pull fetches.
 func TestDivergenceRecursesIntoChildren(t *testing.T) {
-	declaredChildFixture := func(t *testing.T, parentRemotes string) func(bool) Config {
+	declaredChildFixture := func(t *testing.T, parentRemotes string) func(bool) StackView {
 		t.Helper()
 		return useRemoteFixture(t, remoteRecordsYAML("ollama"), "", map[string]string{
 			"ollama": `profiles:

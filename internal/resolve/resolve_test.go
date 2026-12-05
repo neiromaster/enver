@@ -273,6 +273,22 @@ func TestFlatten(t *testing.T) {
 	}
 }
 
+// TestFlattenKeepsALowerComment pins that a flattened copy carries what
+// resolution shows: a value redefined without a comment keeps the comment of
+// the lower copy's value.
+func TestFlattenKeepsALowerComment(t *testing.T) {
+	t.Parallel()
+	s := layers(t,
+		"",
+		"profiles:\n  dev:\n    env:\n      # global note\n      A: g\n",
+		"profiles:\n  dev:\n    env:\n      A: l\n")
+	got, _ := s.Flatten("dev").Env.Get("A")
+	want, _ := resolve(t, s, "dev").Env.Get("A")
+	if got != want || got.Comment != "global note" || got.Value != "l" {
+		t.Fatalf("flattened A = %+v, want %+v with the global note", got, want)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	t.Parallel()
 	s := layers(t, "", "profiles: {a: {extends: b}, b: {extends: c}, c: {extends: a}, d: {extends: missing}, self: {extends: self}}", "")

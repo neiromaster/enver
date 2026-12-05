@@ -39,7 +39,7 @@ layers.
 | `internal/model` | core | Config document types and their YAML decoding; not wired in yet |
 | `internal/remote/project` | core | Moves a remote's document into its record's namespace; the namespace rule the pull gate shares |
 | `internal/remote/source` | core | |
-| `internal/resolve` | core | Resolves profiles over a stack of documents, with provenance; not wired in yet |
+| `internal/resolve` | core | Resolves profiles over a stack of documents, with provenance |
 | `internal/dotenv` | core | `.env` codec, no I/O; not yet covered by the lint rules |
 | `internal/keys` | adapter | Which key a run uses: `--key`, `ENVER_KEY`, or the key cache |
 | `internal/runner` | adapter | |
@@ -47,7 +47,7 @@ layers.
 | `internal/update` | adapter | |
 | `internal/xdg` | adapter | |
 | `internal/yamldoc` | adapter | Comment-preserving edits of config documents as YAML node trees |
-| `internal/config` | mixed | Model, loading, layer merge, and the remotes store; being split into core and adapters |
+| `internal/config` | mixed | A thin façade: loads the layer stack, decodes and writes config files, the remotes store and health checks; resolution lives in `resolve`, the document model in `model` |
 | `internal/remote` | mixed | Fetching plus remote rules |
 | `internal/app` | use cases | |
 | `internal/workspace` | use cases | The session one invocation runs in: root flags resolved into the files to read and write |
