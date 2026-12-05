@@ -18,10 +18,6 @@ var renameCmd = &cobra.Command{
 	ValidArgsFunction: completeProfileInTarget,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ws := wsOf(cmd)
-		path, targetCfg, err := loadTarget(ws)
-		if err != nil {
-			return err
-		}
 		oldName := ""
 		if len(args) > 0 {
 			oldName = args[0]
@@ -30,7 +26,11 @@ var renameCmd = &cobra.Command{
 			if err := requireInteractive("profile name"); err != nil {
 				return err
 			}
-			picked, err := pickProfile(targetCfg, "Profile to rename", "")
+			offered, err := userProfiles(ws)
+			if err != nil {
+				return err
+			}
+			picked, err := pickProfile(offered, "Profile to rename", "")
 			if err != nil || picked == "" {
 				return nil
 			}
@@ -52,6 +52,10 @@ var renameCmd = &cobra.Command{
 			}
 			newName = n
 		}
+		ws, path, targetCfg, err := loadTargetFor(ws, oldName)
+		if err != nil {
+			return err
+		}
 		if err := requireTargetProfile(ws, targetCfg, path, oldName, "rename"); err != nil {
 			return err
 		}
@@ -71,7 +75,7 @@ var renameCmd = &cobra.Command{
 		if err := config.RenameProfile(path, oldName, newName); err != nil {
 			return err
 		}
-		fmt.Printf("\n✓ renamed %q → %q\n", oldName, newName)
+		fmt.Printf("\n✓ renamed %q → %q in %s\n", oldName, newName, displayPath(path))
 		return nil
 	},
 }

@@ -34,6 +34,9 @@ type Flags struct {
 	NoLocal    bool
 	NoExpand   bool
 	Global     bool
+	// Local pins writes to ./.enver.yaml, as Global pins them to the user
+	// config.
+	Local bool
 }
 
 // Workspace is one invocation's resolved view of its config files.
@@ -42,6 +45,9 @@ type Workspace struct {
 	Mode Mode
 	// Opts are the options the app use cases take for this session.
 	Opts app.Options
+	// Resolved marks Global/Local as chosen by TargetFor rather than typed:
+	// a hint repeats only the scope flag the user gave.
+	Resolved bool
 }
 
 // New applies --chdir, the one flag that changes the process, checks that a
@@ -50,6 +56,9 @@ type Workspace struct {
 func New(f Flags) (*Workspace, error) {
 	if err := app.Chdir(f.Chdir); err != nil {
 		return nil, err
+	}
+	if f.Global && f.Local {
+		return nil, fmt.Errorf("--local and --global are mutually exclusive")
 	}
 	if f.File != "" {
 		if err := checkFile(f); err != nil {
@@ -107,6 +116,82 @@ func (ws *Workspace) TargetLayer() string {
 	return config.LayerLocal
 }
 
+// Chooser asks the user which of the files holding profile name a write
+// should go to, returning the index into paths. nil means there is no one to
+// ask.
+type Chooser func(name string, paths []string) (int, error)
+
+// TargetFor answers where a write to profile name goes and returns the
+// workspace scoped to that file:
+//
+//   - --file: the file; --global or --local: that layer;
+//   - a profile one user layer holds: that layer;
+//   - a profile both hold: choose asks, and without a chooser it is an error
+//     naming both files;
+//   - anything else — a new profile, a patch copy of remote content, or no
+//     name at all: the user config.
+//
+// --no-local hides ./.enver.yaml from the lookup, as it does from reads.
+func (ws *Workspace) TargetFor(name string, choose Chooser) (*Workspace, error) {
+	if ws.File != "" || ws.Global || ws.Local {
+		return ws, nil
+	}
+	global, local := ws.GlobalPath(), ws.LocalPath()
+	inGlobal, inLocal := false, false
+	if name != "" {
+		var err error
+		if inGlobal, err = declares(global, name); err != nil {
+			return nil, err
+		}
+		if !ws.NoLocal {
+			if inLocal, err = declares(local, name); err != nil {
+				return nil, err
+			}
+		}
+	}
+	switch {
+	case inGlobal && inLocal:
+		if choose == nil {
+			return nil, &BothLayersError{Name: name, Global: global, Local: local}
+		}
+		i, err := choose(name, []string{global, local})
+		if err != nil {
+			return nil, err
+		}
+		return ws.Scoped(i == 0), nil
+	case inLocal:
+		return ws.Scoped(false), nil
+	}
+	return ws.Scoped(true), nil
+}
+
+// BothLayersError reports a profile both user layers hold when there is no
+// one to ask which to write.
+type BothLayersError struct {
+	Name, Global, Local string
+}
+
+func (e *BothLayersError) Error() string {
+	return fmt.Sprintf("profile %q exists in both %s and %s; pass --local or --global", e.Name, e.Global, e.Local)
+}
+
+// Scoped returns a copy of ws pinned to the user config or the local file.
+func (ws *Workspace) Scoped(global bool) *Workspace {
+	c := *ws
+	c.Global, c.Local = global, !global
+	c.Resolved = true
+	return &c
+}
+
+func declares(path, name string) (bool, error) {
+	cfg, err := config.LoadFile(path)
+	if err != nil {
+		return false, err
+	}
+	_, ok := cfg.Profiles[name]
+	return ok, nil
+}
+
 // Remotes is the remote store this session reads and writes: the
 // machine-wide one, or the --file's own beside it.
 func (ws *Workspace) Remotes() store.Remotes {
@@ -127,6 +212,7 @@ func checkFile(f Flags) error {
 		{f.ConfigPath != "", "config"},
 		{f.NoLocal, "no-local"},
 		{f.Global, "global"},
+		{f.Local, "local"},
 	} {
 		if conflict.set {
 			return fmt.Errorf("--file cannot be combined with --%s: it is the whole config", conflict.flag)

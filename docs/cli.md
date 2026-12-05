@@ -98,7 +98,8 @@ style = "bold yellow"
 ## Global flags
 
 ```
-enver --global / -g                       Write to the global config (default: ./.enver.yaml)
+enver --global / -g                       Write to the global config (see "Where changes are written" in profiles.md)
+enver --local                             Write to ./.enver.yaml
 enver --config <path>                     Override the global config file (read path; --global writes)
 enver --key <path>                        Key file (or ENVER_KEY env)
 enver --no-local                          Ignore the ./.enver.yaml layer when reading

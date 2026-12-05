@@ -182,3 +182,41 @@ func TestEnvCardMasksSecretOnScreen(t *testing.T) {
 		}
 	}
 }
+
+// TestWriteTargetAsksWhenBothLayersHoldTheProfile drives the chooser: on a
+// terminal, a profile both layers hold prompts for the file, and the pick
+// decides which one the write touches.
+func TestWriteTargetAsksWhenBothLayersHoldTheProfile(t *testing.T) {
+	s := writeTargetSandbox(t)
+	screen, code := runInPTY(t, s, []string{"\x1b[B", "\r"}, "remove", "-y", "both")
+	if code != 0 {
+		t.Fatalf("remove exited %d; screen:\n%s", code, screen)
+	}
+	if !strings.Contains(screen, `is in both files`) {
+		t.Fatalf("no chooser was shown; screen:\n%s", screen)
+	}
+	if strings.Contains(s.readLocal(), "both:") || !strings.Contains(s.readFile(s.configPath()), "both:") {
+		t.Fatalf("picking the second file must remove the local copy only:\nlocal:\n%s\nglobal:\n%s", s.readLocal(), s.readFile(s.configPath()))
+	}
+}
+
+// TestEditWritesTheLayerHoldingTheProfile pins edit on a local-only profile:
+// the session saves to ./.enver.yaml and names it.
+func TestEditWritesTheLayerHoldingTheProfile(t *testing.T) {
+	s := writeTargetSandbox(t)
+	before := s.readFile(s.configPath())
+	// Open the first row's card, append to the value, submit, then Done.
+	screen, code := runInPTY(t, s, []string{"\r", "\t", "Z", "\t", "\r", "G", "\r"}, "edit", "l")
+	if code != 0 {
+		t.Fatalf("edit exited %d; screen:\n%s", code, screen)
+	}
+	if !strings.Contains(s.readLocal(), "A: lZ") {
+		t.Fatalf("the edit must land in the local file:\n%s\nscreen:\n%s", s.readLocal(), screen)
+	}
+	if s.readFile(s.configPath()) != before {
+		t.Fatal("the edit leaked into the user config")
+	}
+	if !strings.Contains(screen, "✓ updated profile \"l\" in") {
+		t.Fatalf("the summary must name the file; screen:\n%s", screen)
+	}
+}

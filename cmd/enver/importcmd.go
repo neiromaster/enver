@@ -89,7 +89,7 @@ var importCmd = &cobra.Command{
 		// under-view once the target holds a copy — names the base the patch
 		// overrides; a global patch needs the global file to see the record, on
 		// a bootstrap.
-		_, targetCfg, err := loadTarget(ws)
+		ws, path, targetCfg, err := loadTargetFor(ws, name)
 		if err != nil {
 			return err
 		}
@@ -109,7 +109,8 @@ var importCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		summary, err := app.ImportEnv(r, ws.WriteTarget(), name, importExtends, app.ImportOptions{
+		summary, err := app.ImportEnv(r, path, name, importExtends, app.ImportOptions{
+			FileLabel:      displayPath(path),
 			Replace:        importReplace,
 			Force:          importForce,
 			Confirm:        ui.Confirm,

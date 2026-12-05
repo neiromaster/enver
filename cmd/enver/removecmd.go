@@ -20,10 +20,6 @@ var removeCmd = &cobra.Command{
 	ValidArgsFunction: completeProfileInTarget,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ws := wsOf(cmd)
-		path, targetCfg, err := loadTarget(ws)
-		if err != nil {
-			return err
-		}
 		name := ""
 		if len(args) > 0 {
 			name = args[0]
@@ -32,11 +28,19 @@ var removeCmd = &cobra.Command{
 			if err := requireInteractive("profile name"); err != nil {
 				return err
 			}
-			picked, err := pickProfile(targetCfg, "Profile to remove", "")
+			offered, err := userProfiles(ws)
+			if err != nil {
+				return err
+			}
+			picked, err := pickProfile(offered, "Profile to remove", "")
 			if err != nil || picked == "" {
 				return nil
 			}
 			name = picked
+		}
+		ws, path, targetCfg, err := loadTargetFor(ws, name)
+		if err != nil {
+			return err
 		}
 		if err := requireTargetProfile(ws, targetCfg, path, name, "remove"); err != nil {
 			return err
@@ -62,9 +66,9 @@ var removeCmd = &cobra.Command{
 			return err
 		}
 		if clearedDefault {
-			fmt.Printf("\n✓ removed profile %q (default cleared)\n", name)
+			fmt.Printf("\n✓ removed profile %q from %s (default cleared)\n", name, displayPath(path))
 		} else {
-			fmt.Printf("\n✓ removed profile %q\n", name)
+			fmt.Printf("\n✓ removed profile %q from %s\n", name, displayPath(path))
 		}
 		return nil
 	},

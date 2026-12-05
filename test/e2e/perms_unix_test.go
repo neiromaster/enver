@@ -33,7 +33,7 @@ func TestNewConfigFilesArePrivate(t *testing.T) {
 	if got := modeOf(t, filepath.Dir(s.configPath())); got != 0o700 {
 		t.Errorf("new config dir mode = %v, want 0700", got)
 	}
-	if r := s.run("import", "in.env", "q"); r.ExitCode != 0 {
+	if r := s.run("import", "--local", "in.env", "q"); r.ExitCode != 0 {
 		t.Fatalf("import: %s", r.Stderr)
 	}
 	if got := modeOf(t, s.localPath()); got != 0o600 {

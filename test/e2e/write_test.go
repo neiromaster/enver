@@ -6,10 +6,12 @@ import (
 	"testing"
 )
 
+// TestImportWritesLocalLayer pins --local: the import lands in ./.enver.yaml
+// even though a new profile would otherwise go to the user config.
 func TestImportWritesLocalLayer(t *testing.T) {
 	s := newSandbox(t)
 	s.writeFile(filepath.Join(s.project, "incoming.env"), "TOKEN=abc\nMODE=fast\n")
-	r := s.run("import", "incoming.env", "p")
+	r := s.run("import", "--local", "incoming.env", "p")
 	if r.ExitCode != 0 {
 		t.Fatalf("exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}

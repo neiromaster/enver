@@ -770,9 +770,9 @@ func TestEditAddCompletionOffersRemoteNames(t *testing.T) {
 }
 
 // TestMutatorCompletionStaysTargetScoped pins the other half: every mutator that
-// cannot bootstrap a patch keeps offering only the write target's own names, so
-// a remote-projected or global-owned name never suggests a command the mutator
-// would refuse. edit offers the remote projection but still not the global one.
+// cannot bootstrap a patch offers the names either user layer holds — a write
+// goes to whichever layer holds the profile — but never a remote-projected
+// name the mutator would refuse. edit also offers the remote projection.
 func TestMutatorCompletionStaysTargetScoped(t *testing.T) {
 	s := patchCompletionSandbox(t)
 	s.writeGlobal("profiles:\n  g:\n    env:\n      G: \"1\"\n")
@@ -784,13 +784,13 @@ func TestMutatorCompletionStaysTargetScoped(t *testing.T) {
 			t.Fatalf("%s: exit = %d, stderr: %s", sub, r.ExitCode, r.Stderr)
 		}
 		tokens := completionTokens(r.Stdout)
-		if !slices.Contains(tokens, "own") {
-			t.Errorf("%s completion = %q, want the target's own name", sub, tokens)
-		}
-		for _, gone := range []string{"llm/ollama", "g"} {
-			if slices.Contains(tokens, gone) {
-				t.Errorf("%s completion = %q, must not offer %q", sub, tokens, gone)
+		for _, want := range []string{"own", "g"} {
+			if !slices.Contains(tokens, want) {
+				t.Errorf("%s completion = %q, want the user layers' name %q", sub, tokens, want)
 			}
+		}
+		if slices.Contains(tokens, "llm/ollama") {
+			t.Errorf("%s completion = %q, must not offer the remote-projected name", sub, tokens)
 		}
 		if hasPrefixToken(tokens, "ghost/") {
 			t.Errorf("%s completion = %q, an unpulled record must contribute no name", sub, tokens)
@@ -802,8 +802,8 @@ func TestMutatorCompletionStaysTargetScoped(t *testing.T) {
 		t.Fatalf("edit: exit = %d, stderr: %s", edit.ExitCode, edit.Stderr)
 	}
 	tokens := completionTokens(edit.Stdout)
-	if slices.Contains(tokens, "g") {
-		t.Errorf("edit completion = %q, must not offer the global-owned %q: a local-target edit would refuse it", tokens, "g")
+	if !slices.Contains(tokens, "g") {
+		t.Errorf("edit completion = %q, want the global profile %q: the edit goes to the layer holding it", tokens, "g")
 	}
 	if hasPrefixToken(tokens, "ghost/") {
 		t.Errorf("edit completion = %q, an unpulled record must contribute no name", tokens)

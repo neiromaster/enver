@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,5 +65,54 @@ func TestContext(t *testing.T) {
 	ws := Describe(Flags{})
 	if FromContext(WithContext(context.Background(), ws)) != ws {
 		t.Fatal("round trip lost the workspace")
+	}
+}
+
+func TestTargetFor(t *testing.T) {
+	dir := t.TempDir()
+	wd, _ := os.Getwd()
+	t.Cleanup(func() { _ = os.Chdir(wd) })
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	global := filepath.Join(dir, "global.yaml")
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(global, "profiles:\n  g:\n    env:\n      A: \"1\"\n  both:\n    env:\n      A: \"1\"\n")
+	write(filepath.Join(dir, ".enver.yaml"), "profiles:\n  l:\n    env:\n      A: \"1\"\n  both:\n    env:\n      A: \"1\"\n")
+
+	layer := func(ws *Workspace) string {
+		if ws.Global {
+			return "global"
+		}
+		return "local"
+	}
+	base := Describe(Flags{ConfigPath: global})
+	for name, want := range map[string]string{"g": "global", "l": "local", "new": "global", "": "global"} {
+		got, err := base.TargetFor(name, nil)
+		if err != nil || layer(got) != want || !got.Resolved {
+			t.Errorf("TargetFor(%q) = %v, %v; want %s", name, got, err, want)
+		}
+	}
+	var both *BothLayersError
+	if _, err := base.TargetFor("both", nil); !errors.As(err, &both) || both.Name != "both" {
+		t.Errorf("both layers without a chooser = %v", err)
+	}
+	pickLocal := func(string, []string) (int, error) { return 1, nil }
+	if got, err := base.TargetFor("both", pickLocal); err != nil || layer(got) != "local" {
+		t.Errorf("both layers with a chooser = %v, %v", got, err)
+	}
+	if got, _ := Describe(Flags{ConfigPath: global, NoLocal: true}).TargetFor("l", nil); layer(got) != "global" {
+		t.Error("--no-local must hide the local file from the lookup")
+	}
+	if got, _ := Describe(Flags{ConfigPath: global, Local: true}).TargetFor("g", nil); layer(got) != "local" || got.Resolved {
+		t.Error("--local pins the local file and is not a resolution")
+	}
+	if _, err := New(Flags{Local: true, Global: true}); err == nil {
+		t.Error("--local with --global must be refused")
 	}
 }

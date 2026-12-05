@@ -84,7 +84,8 @@ func TestDefaultCorruptTargetFileErrorsLoudly(t *testing.T) {
 	saveGlobalFlags(t)
 	globalFlags.configPath = global
 	globalFlags.noLocal = true
-	globalFlags.global = false
+	// Pinned to the local file, which is the corrupt one.
+	globalFlags.local = true
 
 	err := defaultCmd.RunE(&cobra.Command{}, []string{"prod"})
 	if err == nil {
@@ -121,9 +122,10 @@ func TestDefaultClearWithPositionalArgErrors(t *testing.T) {
 }
 
 // TestDefaultClearNamesTheLayerThatHoldsTheDefault pins the cross-layer dead
-// end: `enver default` prints the merged default while --clear touches one
-// file. When that file holds none and the other layer holds it, the note names
-// the layer and the command that reaches it, and nothing is cleared.
+// end: with the layer pinned, --clear touches that file only. When it holds no
+// default and the other layer does, the note names the layer and the command
+// that reaches it, and nothing is cleared. Unpinned, --clear goes to the layer
+// that holds the default.
 func TestDefaultClearNamesTheLayerThatHoldsTheDefault(t *testing.T) {
 	global := writeTempConfig(t, "prod", map[string]string{"A": "1"}, nil, true)
 	chdirTemp(t)
@@ -132,6 +134,7 @@ func TestDefaultClearNamesTheLayerThatHoldsTheDefault(t *testing.T) {
 	}
 	withGlobalConfig(t, global)
 	globalFlags.global = false
+	globalFlags.local = true
 	globalFlags.noLocal = false
 	if err := defaultCmd.Flags().Set("clear", "true"); err != nil {
 		t.Fatal(err)
@@ -150,7 +153,7 @@ func TestDefaultClearNamesTheLayerThatHoldsTheDefault(t *testing.T) {
 		t.Errorf("the note must clear nothing in the global file: %v, default %q", err, cfg.Default)
 	}
 
-	globalFlags.global = true
+	globalFlags.global, globalFlags.local = true, false
 	out = captureStdout(t, func() {
 		if err := defaultCmd.RunE(&cobra.Command{}, nil); err != nil {
 			t.Fatal(err)
@@ -178,5 +181,19 @@ func TestDefaultClearNamesTheLayerThatHoldsTheDefault(t *testing.T) {
 	}
 	if data, err := os.ReadFile(store.LocalPath()); err != nil || string(data) != local {
 		t.Errorf("the note must clear nothing in the local file: %v\n%s", err, data)
+	}
+
+	// Unpinned, the clear reaches the one layer that sets a default.
+	globalFlags.global = false
+	out = captureStdout(t, func() {
+		if err := defaultCmd.RunE(&cobra.Command{}, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(out, "✓ cleared default profile") {
+		t.Errorf("an unpinned clear must reach the local default:\n%s", out)
+	}
+	if cfg, err := config.LoadFile(store.LocalPath()); err != nil || cfg.Default != "" {
+		t.Errorf("the local default must be gone: %v, default %q", err, cfg.Default)
 	}
 }

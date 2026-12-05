@@ -30,6 +30,9 @@ type ImportOptions struct {
 	Under          []config.Layer
 	TargetIsGlobal bool
 	RemoteBase     string
+	// FileLabel names the written file in the summary, as the CLI spells it;
+	// empty leaves the file out.
+	FileLabel string
 }
 
 // ImportEnv parses .env data from r into profile name at target. Imported
@@ -126,7 +129,7 @@ func ImportEnv(r io.Reader, target, name, extendsFlag string, opts ImportOptions
 			mode = "merge"
 		}
 	}
-	summary := formatImportSummary(name, len(imported), mode, d, extendsToWrite, oldExtends, fencedImportedKeys(opts.Resolve, name, imported), opts.RemoteBase)
+	summary := formatImportSummary(name, opts.FileLabel, len(imported), mode, d, extendsToWrite, oldExtends, fencedImportedKeys(opts.Resolve, name, imported), opts.RemoteBase)
 	return summary + skippedLineNote(skips), nil
 }
 
@@ -261,13 +264,17 @@ func extLabel(e config.Extends) string {
 // so masking would hide exactly what the diff is meant to confirm. A profile
 // remote content provides is patched, and the line under the import says so:
 // the diff alone reads as a whole new profile.
-func formatImportSummary(name string, n int, mode string, d importDiff, extendsToWrite, oldExtends config.Extends, fenced map[string]bool, patchRemote string) string {
+func formatImportSummary(name, file string, n int, mode string, d importDiff, extendsToWrite, oldExtends config.Extends, fenced map[string]bool, patchRemote string) string {
 	var b strings.Builder
 	vars := "1 var"
 	if n != 1 {
 		vars = fmt.Sprintf("%d vars", n)
 	}
-	fmt.Fprintf(&b, "\n✓ imported %s into %q — %s\n", vars, name, mode)
+	where := ""
+	if file != "" {
+		where = " in " + file
+	}
+	fmt.Fprintf(&b, "\n✓ imported %s into %q%s — %s\n", vars, name, where, mode)
 	if patchRemote != "" {
 		fmt.Fprintf(&b, "→ patches remote %q: its content stays the base, these keys override it\n", patchRemote)
 	}

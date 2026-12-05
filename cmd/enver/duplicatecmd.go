@@ -17,10 +17,6 @@ var duplicateCmd = &cobra.Command{
 	ValidArgsFunction: completeProfileInTarget,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ws := wsOf(cmd)
-		path, targetCfg, err := loadTarget(ws)
-		if err != nil {
-			return err
-		}
 		src := ""
 		if len(args) > 0 {
 			src = args[0]
@@ -29,7 +25,11 @@ var duplicateCmd = &cobra.Command{
 			if err := requireInteractive("profile name"); err != nil {
 				return err
 			}
-			picked, err := pickProfile(targetCfg, "Profile to duplicate", "")
+			offered, err := userProfiles(ws)
+			if err != nil {
+				return err
+			}
+			picked, err := pickProfile(offered, "Profile to duplicate", "")
 			if err != nil || picked == "" {
 				return nil
 			}
@@ -51,6 +51,11 @@ var duplicateCmd = &cobra.Command{
 			}
 			newName = n
 		}
+		// The copy goes into the file the source lives in.
+		ws, path, targetCfg, err := loadTargetFor(ws, src)
+		if err != nil {
+			return err
+		}
 		if _, ok := targetCfg.Profiles[newName]; ok {
 			return fmt.Errorf("profile %q already exists", newName)
 		}
@@ -64,7 +69,7 @@ var duplicateCmd = &cobra.Command{
 		if err := config.UpsertProfile(path, newName, prof, false, true); err != nil {
 			return err
 		}
-		fmt.Printf("\n✓ duplicated %q → %q\n", src, newName)
+		fmt.Printf("\n✓ duplicated %q → %q in %s\n", src, newName, displayPath(path))
 		return nil
 	},
 }

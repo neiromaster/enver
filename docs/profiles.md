@@ -6,8 +6,9 @@ commands. Config format rules live in [`config.md`](./config.md).
 ## Creating profiles interactively
 
 `enver add` walks you through a new profile and writes it into the write
-target — `./.enver.yaml` by default, the global config under `--global` —
-preserving any existing structure and comments:
+target (see [Where changes are written](#where-changes-are-written)) — for a
+new profile, the global config — preserving any existing structure and
+comments:
 
 - **Profile name** — letters, digits, `-`, `_`; must start with a letter or
   digit. A bare name is your own; one `/` inside it names a remote's profile,
@@ -38,10 +39,25 @@ profiles:
 
 Env keys merge additively into an existing profile of the same name.
 
+### Where changes are written
+
 Mutating commands (`add`, `edit`, `remove`, `rename`, `duplicate`, `default`,
-`import`, `encrypt`, `decrypt`) write to `./.enver.yaml` by default; pass
-`--global` (`-g`) to write the user config instead. `enver add` creates the
-local file if it is absent. When authoring locally, the `extends` picker lists
+`import`, `encrypt`, `decrypt`) pick the file from the profile they change:
+
+| Situation | File written |
+|---|---|
+| `--file <path>` | that file |
+| `--local` / `--global` (`-g`) | `./.enver.yaml` / the global config |
+| the profile is in one of the two files | that file |
+| the profile is in both | on a terminal you pick the file; otherwise the command fails: `profile "dev" exists in both …; pass --local or --global` |
+| a patch copy of a remote's profile | the global config, or `./.enver.yaml` when only that file declares the remote |
+| a new profile, or no profile named (`encrypt` with no argument) | the global config |
+
+`duplicate` writes the copy next to its source. `default --clear` clears the
+file that sets a default (asking, or failing, when both do). Every success
+message names the file it changed: `✓ removed profile "glm" from
+~/.config/enver/config.yaml`. A command creates the file it writes if it is
+absent. When authoring locally, the `extends` picker lists
 the merged view — local and global profiles plus the projected profiles of every
 pulled remote; under `--global` it lists global profiles only (a global profile
 must not extend a local one, which would break outside this directory), so a
@@ -49,9 +65,9 @@ remote-provided parent shows up there as a dimmed `(external)` row.
 
 Profile completion follows the same split: read commands (`show`, `export`,
 `dotenv`, `x`) complete against the merged view — both user layers plus every
-remote-projected name — while mutating commands complete the profiles the write
-target declares. `add` and `edit` are the exception: they also offer the
-remote-projected names they can patch into the target. On a read command every
+remote-projected name — while mutating commands complete the profiles either
+user file declares (the pinned one under `--local`/`--global`). `add` and
+`edit` also offer the remote-projected names they can patch. On a read command every
 position before `--` offers profiles (already-typed members drop out of the
 candidates), so completion keeps working at every step of a composed run line.
 
@@ -154,7 +170,8 @@ in `$XDG_CONFIG_HOME/enver/remotes/` and the next pull overwrites it.
 - **`enver duplicate <src> [new]`** — make a structural copy of a profile
   (extends, env, and comments). The copy is not made the default.
 - **`enver default [profile]`** — with no argument, print the current default;
-  with a name, set it; `--clear` removes the default from the write target. The
+  with a name, set it in the file that holds the profile; `--clear` removes the
+  default from the file that sets one. The
   effective default is the local file's `default` when set, otherwise the global
   file's — a project can pin its own default while keeping the user-level one as
   fallback. When the default that gets printed lives in the other file,
