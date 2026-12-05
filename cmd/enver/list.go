@@ -7,8 +7,6 @@ import (
 	"strings"
 
 	"github.com/neiromaster/enver/internal/app"
-	"github.com/neiromaster/enver/internal/config"
-	"github.com/neiromaster/enver/internal/envname"
 	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -40,11 +38,11 @@ func (en *cli) initList() {
 }
 
 func doList(ws *workspace.Workspace, w io.Writer) error {
-	cfg, err := app.Load(ws.Opts)
+	view, err := app.LoadStack(ws.Opts)
 	if err != nil {
 		return err
 	}
-	names := cfg.ProfileNames()
+	names := view.ProfileNames()
 	if len(names) == 0 {
 		_, err := fmt.Fprintf(w, "(no profiles defined)\n\nCreate one with `%s` or `%s`\n", hint(ws, "add"), hint(ws, "import", "<file>", "<profile>"))
 		return err
@@ -54,23 +52,24 @@ func doList(ws *workspace.Workspace, w io.Writer) error {
 	}
 	rows := make([]listRow, 0, len(names))
 	profWidth, extWidth := len("PROFILE"), len("EXTENDS")
+	def := view.Default()
 	for _, n := range names {
-		p := cfg.Profiles[n]
+		parents := view.Parents(n)
 		marker := " "
-		if n == cfg.Default {
+		if n == def {
 			marker = "*"
 		}
-		extends := strings.Join(p.Extends, ", ")
+		extends := strings.Join(parents, ", ")
 		if extends == "" {
 			extends = "-"
 		}
-		own := ownVars(p)
+		own := view.OwnVars(n)
 		varsCell := fmt.Sprintf("%d", own)
-		if len(p.Extends) > 0 {
+		if len(parents) > 0 {
 			// Text degrades honestly: an unresolvable chain shows a marker
 			// instead of blending in with parentless profiles. The JSON path
 			// stays strict and errors instead.
-			if r, err := cfg.ResolveProfile(n); err == nil {
+			if r, err := view.Resolve([]string{n}); err == nil {
 				varsCell = fmt.Sprintf("%d (→%d)", own, len(r.Env))
 			} else {
 				varsCell = fmt.Sprintf("%d (→?)", own)
@@ -94,21 +93,6 @@ func doList(ws *workspace.Workspace, w io.Writer) error {
 	return err
 }
 
-// ownVars counts the env keys the profile itself contributes after its own
-// unset fence: a key the profile unsets never reaches the resolved env, and
-// len(p.Env) would overstate the profile. An inherited unset does not fence a
-// closer redefinition, so only the profile's own list matters. Matching goes
-// through envname.MatchesAny for the same case rules resolution applies.
-func ownVars(p config.Profile) int {
-	n := 0
-	for k := range p.Env {
-		if !envname.MatchesAny(p.Unset, k) {
-			n++
-		}
-	}
-	return n
-}
-
 // listJSON is the machine-readable shape of `enver list --format json`.
 type listJSON struct {
 	Profiles []listJSONEntry `json:"profiles"`
@@ -123,23 +107,23 @@ type listJSONEntry struct {
 }
 
 func doListJSON(ws *workspace.Workspace, w io.Writer) error {
-	cfg, err := app.Load(ws.Opts)
+	view, err := app.LoadStack(ws.Opts)
 	if err != nil {
 		return err
 	}
-	names := cfg.ProfileNames()
+	names := view.ProfileNames()
+	def := view.Default()
 	out := listJSON{Profiles: make([]listJSONEntry, 0, len(names))}
 	for _, n := range names {
-		p := cfg.Profiles[n]
-		r, err := cfg.ResolveProfile(n)
+		r, err := view.Resolve([]string{n})
 		if err != nil {
 			return err
 		}
 		out.Profiles = append(out.Profiles, listJSONEntry{
 			Name:     n,
-			Default:  n == cfg.Default,
-			Extends:  p.Extends,
-			Vars:     ownVars(p),
+			Default:  n == def,
+			Extends:  view.Parents(n),
+			Vars:     view.OwnVars(n),
 			Resolved: len(r.Env),
 		})
 	}

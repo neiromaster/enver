@@ -274,3 +274,17 @@ func TestPatchMarks(t *testing.T) {
 		t.Fatal("a nearer plain mention in global must clear the remote's mark for a local write")
 	}
 }
+
+func TestParentsAndOwn(t *testing.T) {
+	t.Parallel()
+	s := layers(t, "", "profiles: {a: {}, b: {}, dev: {extends: [a, b], env: {K: g, U: g}}}", "profiles: {dev: {extends: [a], unset: [U], env: {L: l}}}")
+	if got := s.Parents("dev"); !slices.Equal(got, names("b", "a")) {
+		t.Fatalf("Parents = %v", got)
+	}
+	if got := s.Own("dev").Keys(); !slices.Equal(got, []string{"K", "L"}) {
+		t.Fatalf("Own = %v: U is unset by the higher copy", got)
+	}
+	if s.Own("missing").Len() != 0 || s.Parents("missing") != nil {
+		t.Fatal("a missing profile has no parents and no variables")
+	}
+}
