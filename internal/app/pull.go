@@ -81,7 +81,8 @@ func Pull(rawSource, name string, opts PullOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	rec := config.RemoteRecord{URL: body, Ref: ref, NoPrefix: opts.NoPrefix}
+	// A re-pull keeps the keys the user already granted the record.
+	rec := config.RemoteRecord{URL: body, Ref: ref, NoPrefix: opts.NoPrefix, AllowKeys: opts.Target.Remotes[name].AllowKeys}
 	if err := checkNewRecord(name, rec, opts); err != nil {
 		return "", err
 	}
@@ -449,7 +450,7 @@ func sameSource(a, b config.RemoteRecord) bool {
 	aURL, aRef, aErr := remote.ResolveRecord(a)
 	bURL, bRef, bErr := remote.ResolveRecord(b)
 	if aErr != nil || bErr != nil {
-		return a == b
+		return a.Equal(b)
 	}
 	return aURL == bURL && aRef == bRef
 }
@@ -480,7 +481,7 @@ func patchProfiles(name string, layers ...config.Config) []string {
 // records as they stand. An unchanged record is not rewritten, so a re-pull by
 // source never reformats a hand-authored section.
 func writeRecord(name string, rec config.RemoteRecord, opts PullOptions) error {
-	if existing, ok := opts.Target.Remotes[name]; ok && existing == rec {
+	if existing, ok := opts.Target.Remotes[name]; ok && existing.Equal(rec) {
 		return nil
 	}
 	next := maps.Clone(opts.Target.Remotes)
@@ -563,8 +564,11 @@ type pullWalk struct {
 	// existing holds the profile names the gate collides against: the view
 	// minus the subtree being pulled, plus every name the walk has fetched.
 	existing map[string]bool
-	fetched  map[string][]byte
-	scopes   map[string]pullScope
+	// allow is the allow_keys list of the pulled top-level record, the grant
+	// every record of the tree answers to.
+	allow   []string
+	fetched map[string][]byte
+	scopes  map[string]pullScope
 }
 
 // pullScope is what the tree check needs from one fetched file besides its
@@ -610,6 +614,7 @@ func pullTree(name string, rec config.RemoteRecord, opts PullOptions) (pullResul
 		fetch:    opts.Fetch,
 		gistHead: opts.GistHead,
 		existing: namesOutsideSubtree(opts.View, name),
+		allow:    rec.AllowKeys,
 		fetched:  map[string][]byte{},
 		scopes:   map[string]pullScope{},
 	}
@@ -692,9 +697,10 @@ func (w *pullWalk) record(path string, rec config.RemoteRecord, prefix string, c
 		}
 	}
 	warnings, err := remote.Gate(content, remote.GateOpts{
-		Record:   path,
-		NoPrefix: prefix == "",
-		Existing: w.existing,
+		Record:    path,
+		NoPrefix:  prefix == "",
+		Existing:  w.existing,
+		AllowKeys: w.allow,
 	})
 	if err != nil {
 		if remote.IsGistPage(url) {

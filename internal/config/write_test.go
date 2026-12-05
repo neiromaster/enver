@@ -399,6 +399,7 @@ profiles:
 	remotes := map[string]RemoteRecord{
 		"llm":  {URL: "github:someone/llm-profiles", Ref: "v2"},
 		"bare": {URL: "https://example.com/team.yaml", NoPrefix: true},
+		"net":  {URL: "https://example.com/net.yaml", AllowKeys: []string{"HTTPS_PROXY", "PATH"}},
 	}
 	if err := WriteRemotes(path, remotes); err != nil {
 		t.Fatalf("WriteRemotes: %v", err)
@@ -407,7 +408,7 @@ profiles:
 	if err != nil {
 		t.Fatalf("reload: %v", err)
 	}
-	if !maps.Equal(cfg.Remotes, remotes) {
+	if !maps.EqualFunc(cfg.Remotes, remotes, RemoteRecord.Equal) {
 		t.Fatalf("remotes = %+v, want exactly %+v", cfg.Remotes, remotes)
 	}
 	// The section is the unit: records the caller left out are gone, and the

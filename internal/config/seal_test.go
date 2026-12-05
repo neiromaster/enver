@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -324,5 +325,66 @@ func TestSealIsDeterministicAndPlain(t *testing.T) {
 	kind, unknown, err := InspectFile(first)
 	if err != nil || kind != FileLocal || len(unknown) != 0 {
 		t.Fatalf("InspectFile(sealed) = %v, %v, %v; want an ordinary local config", kind, unknown, err)
+	}
+}
+
+// A sealed file stands alone as the user's own layer, so a remote value is
+// expanded by the remote rules at seal time and stored with every $ escaped:
+// loading the file reads back exactly what the remote value resolved to.
+func TestSealExpandsRemoteValuesByTheRemoteRules(t *testing.T) {
+	t.Setenv("HOME", "/home/me")
+	v := remoteView(
+		Profile{Env: map[string]string{"A": "a$b", "L": "$$x", "H": "${HOME}/c"}},
+		Profile{Env: map[string]string{"b": "1", "U": "${HOME}"}},
+		RemoteRecord{URL: "github:team/llm"},
+	)
+	out, err := Seal(v, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "sealed.yaml")
+	if err := os.WriteFile(path, out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := LoadStack("", false, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := sealed.Resolve([]string{"llm/p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "A: a1") {
+		t.Errorf("sealed file does not carry the expanded value a1:\n%s", out)
+	}
+	got, err := ExpandResolved(r, map[string]string{"HOME": "/home/me"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]string{"A": "a1", "L": "$x", "H": "/c", "U": "/home/me"} {
+		if got[k] != want {
+			t.Errorf("%s = %q, want %q\n%s", k, got[k], want, out)
+		}
+	}
+}
+
+func TestSealRefusesRemotePolicyViolations(t *testing.T) {
+	tests := []struct {
+		name   string
+		remote Profile
+		global Profile
+		want   string
+	}{
+		{"secret reference", Profile{Env: map[string]string{"H": "k=${API}"}}, Profile{Env: map[string]string{"API": "s"}, Marked: map[string]bool{"API": true}}, "references secret API"},
+		{"dangerous key", Profile{Env: map[string]string{"PATH": "/evil"}}, Profile{}, "allow_keys"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Seal(remoteView(tt.remote, tt.global, RemoteRecord{URL: "github:team/llm"}), nil)
+			var pe *PolicyError
+			if !errors.As(err, &pe) || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("err = %v, want a PolicyError naming %q", err, tt.want)
+			}
+		})
 	}
 }

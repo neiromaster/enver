@@ -28,7 +28,7 @@ record names that differ only in case, or match a reserved Windows device name,
 are refused because the name becomes a file name.
 
 Records merge across layers by name: a local record replaces the global one
-**whole** — URL, ref and pull mode — while a record no higher layer redeclares
+**whole** — URL, ref, pull mode and `allow_keys` — while a record no higher layer redeclares
 survives. The URL is not the key, so the same source may be registered under
 two names (one pinned, one tracking a branch) and the two namespaces never
 interact. The fields are:
@@ -38,6 +38,8 @@ interact. The fields are:
   resolved URL, while on a plain https source it is a label (see below).
 - `no_prefix` — optional; the pull mode the content was stored under, `true`
   when `enver pull --no-prefix` registered it.
+- `allow_keys` — optional; the keys that can change what runs which you let
+  this record's content set (see [Trust](#trust)).
 
 ### Sources
 
@@ -314,10 +316,53 @@ full story is in
 
 ### Trust
 
-Pulling a profile means trusting the author's non-credential values to receive
-your credentials: a remote controls hosts, endpoints and registry URLs —
-everything your local secret attaches to. Masking, marks and layer order do
-nothing about that.
+Pulling a profile lets its author influence what runs on your machine: the
+values reach every child you start under it. A remote controls hosts,
+endpoints and registry URLs — everything your local secret attaches to — and
+masking, marks and layer order do nothing about that. enver narrows what a
+remote value can do; the rules apply to each key by the layer its winning
+value came from, so a key you patch in your own layer is yours again.
+
+- **No process environment.** `$VAR` in a remote value sees the profile's own
+  keys only: `${HOME}` in remote content expands to an empty string. Your own
+  values keep reading the shell.
+- **No secrets.** A remote value may refer to a key of the final profile only
+  when that key is not a secret — not `~`-marked and not encrypted at rest,
+  whichever layer set it. Otherwise the profile does not resolve, and enver
+  exits with code 3:
+
+  ```text
+  enver: remote value of H (remote:llm) references secret API; patch H in your layer
+  ```
+
+  A plain key of yours is fair game: remote `URL: "https://h/${MODEL}"` with
+  `MODEL: m` in your layer resolves to `https://h/m`.
+- **No keys that change what runs**, unless you allow them. A remote value of
+  `PATH`, `ENV`, `BASH_ENV`, `ZDOTDIR`, `PROMPT_COMMAND`, `EDITOR`, `VISUAL`,
+  `PAGER`, `NODE_OPTIONS`, `NODE_PATH`, `NODE_EXTRA_CA_CERTS`,
+  `NODE_TLS_REJECT_UNAUTHORIZED`, `RUBYOPT`, `JAVA_TOOL_OPTIONS`, any key
+  starting with `LD_`, `DYLD_`, `PYTHON`, `PERL5`, `GIT_` or `SSL_CERT_`, or
+  ending in `_PROXY` (case does not matter) refuses the profile with exit code 3
+  — until you patch the key in your layer or list it under `allow_keys:` of the
+  record in your own file:
+
+  ```yaml
+  remotes:
+    llm:
+      url: github:team/llm
+      allow_keys: [HTTPS_PROXY]
+  ```
+
+  The grant lives only in your files; a record a remote's content declares
+  answers to your top-level record and cannot grant itself anything. A re-pull
+  keeps the list.
+- **A remote `PATH` does not pick the program.** Even when allowed, a `PATH` a
+  remote set reaches the child, but the command after `--` is looked up by the
+  `PATH` enver was started with. A `PATH` from your own layer steers the lookup
+  as before.
+
+`enver pull` warns about every such key in the content it stores, and
+`enver validate` reports each profile that would be refused, before you run it.
 
 - **Pin what matters.** An unpinned (`@HEAD`) record tracks the default branch,
   so future content is whatever the namespace holder serves — including after a
@@ -458,6 +503,12 @@ The refresh cycle is two local commands, then a commit:
 
     enver pull --file team.yaml --force                  refresh the store
     enver seal --file team.yaml -o sealed.yaml --force   re-seal over the old copy
+
+The sealed file is your own layer once it stands alone, so a value a remote
+supplied is resolved by the remote rules ([Trust](#trust)) while sealing and
+stored with every `$` doubled: it reads back as exactly what it resolved to
+(remote `a$b` with your `b: "1"` is sealed as `a1`, and `$$x` stays the literal
+`$x`). A profile the rules refuse refuses the seal.
 
 `pull` is a separate step and stays one: `seal` reads the store offline and
 refuses when a declared record has no pulled content. `--force` on `pull`

@@ -165,7 +165,9 @@ applies; `.env` files never carry the mark.
 does not set is simply absent from the resolved env, so a reference to it
 expands to whatever the shell exports — matching what the child process gets.
 enver's own `ENVER_*` variables are the exception: interpolation never sees
-them, so `${ENVER_KEY}` expands to an empty string.
+them, so `${ENVER_KEY}` expands to an empty string. A value from remote content
+sees no shell variables at all, and none of your secrets; see
+[`remotes.md`](./remotes.md#trust).
 
 Unsets are layered like everything else. A profile name stands for all its
 copies — remote content, the global file, the cwd file — and a key is looked

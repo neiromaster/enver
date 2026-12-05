@@ -59,7 +59,7 @@ func LoadStack(globalOverride string, useLocal bool, filePath string) (StackView
 	records := map[string]RemoteRecord{}
 	for _, l := range user {
 		for name, r := range l.Doc.Remotes {
-			records[string(name)] = RemoteRecord{URL: r.URL, Ref: r.Ref, NoPrefix: r.NoPrefix}
+			records[string(name)] = recordFromModel(r)
 		}
 	}
 	stack, skipped, err := composeRemotes(rs, records)
@@ -230,7 +230,7 @@ func (v StackView) Records() map[string]RemoteRecord {
 			continue
 		}
 		for name, r := range l.Doc.Remotes {
-			out[string(name)] = RemoteRecord{URL: r.URL, Ref: r.Ref, NoPrefix: r.NoPrefix}
+			out[string(name)] = recordFromModel(r)
 		}
 	}
 	return out
@@ -351,7 +351,7 @@ func (v StackView) RecordVisible(target Config, name string) bool {
 		return false
 	}
 	declared, ok := target.Remotes[top]
-	return ok && declared == effective
+	return ok && declared.Equal(effective)
 }
 
 // Parents returns the parents name resolves through, as names.
@@ -416,7 +416,7 @@ func (v StackView) Probe(target resolve.LayerKind, name string, p Profile) Stack
 			}
 			top, _, _ := strings.Cut(l.Record, "/")
 			declared, ok := global.Remotes[model.RecordName(top)]
-			if !ok || records[top] != (RemoteRecord{URL: declared.URL, Ref: declared.Ref, NoPrefix: declared.NoPrefix}) {
+			if !ok || !records[top].Equal(recordFromModel(declared)) {
 				stack[i].Doc.Profiles = withoutProfile(l.Doc.Profiles, pn)
 			}
 		}
@@ -480,7 +480,7 @@ func (c Config) Model() model.Document {
 		if doc.Remotes == nil {
 			doc.Remotes = map[model.RecordName]model.Record{}
 		}
-		doc.Remotes[model.RecordName(n)] = model.Record{URL: r.URL, Ref: r.Ref, NoPrefix: r.NoPrefix}
+		doc.Remotes[model.RecordName(n)] = r.toModel()
 	}
 	return doc
 }

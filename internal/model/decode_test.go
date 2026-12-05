@@ -1,6 +1,7 @@
 package model
 
 import (
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -45,6 +46,7 @@ remotes:
     url: github:org/repo
     ref: main
     no_prefix: true
+    allow_keys: [PATH, https_proxy]
 profiles:
   dev:
     description: Local development
@@ -60,7 +62,7 @@ profiles:
 	if doc.Default != "dev" || !doc.Publish {
 		t.Fatalf("default=%q publish=%v", doc.Default, doc.Publish)
 	}
-	if got := doc.Remotes["team"]; got != (Record{URL: "github:org/repo", Ref: "main", NoPrefix: true}) {
+	if got := doc.Remotes["team"]; !reflect.DeepEqual(got, Record{URL: "github:org/repo", Ref: "main", NoPrefix: true, AllowKeys: []string{"PATH", "https_proxy"}}) {
 		t.Fatalf("remote = %#v", got)
 	}
 	dev := doc.Profiles["dev"]

@@ -66,7 +66,7 @@ func TestRunMissingCommandReturns127(t *testing.T) {
 	if _, err := exec.LookPath(missing); err == nil {
 		t.Fatalf("precondition failed: %q unexpectedly resolves on PATH", missing)
 	}
-	code := Run([]string{missing}, MergedEnv(nil, nil), "enver x", "p")
+	code := Run([]string{missing}, MergedEnv(nil, nil), nil, "enver x", "p")
 	if code != 127 {
 		t.Fatalf("expected exit code 127 for missing command, got %d", code)
 	}
@@ -211,5 +211,22 @@ func TestLookPathEnvIgnoresParentPath(t *testing.T) {
 	env := MergedEnv(map[string]string{}, map[string]string{"PATH": empty})
 	if got, err := lookPathEnv("enver-probe-cmd", env); err == nil {
 		t.Fatalf("lookPathEnv = %q, want not-found against the merged PATH", got)
+	}
+}
+
+// The child's PATH and the PATH argv[0] is looked up by can differ: a PATH a
+// remote set reaches the child but does not pick the program.
+func TestRunLooksUpByTheLookupEnv(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("executable-bit probe is unix-shaped")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "enver-probe-cmd"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	child := MergedEnv(map[string]string{}, map[string]string{"PATH": dir})
+	lookup := MergedEnv(map[string]string{}, map[string]string{"PATH": t.TempDir()})
+	if code := Run([]string{"enver-probe-cmd"}, child, lookup, "enver x", "p"); code != 127 {
+		t.Fatalf("Run = %d, want 127: the program must be looked up by the lookup env's PATH", code)
 	}
 }

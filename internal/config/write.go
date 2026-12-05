@@ -211,6 +211,16 @@ func remoteEntry(name string, rec RemoteRecord) []*yaml.Node {
 			&yaml.Node{Kind: yaml.ScalarNode, Value: "true", Tag: "!!bool"},
 		)
 	}
+	if len(rec.AllowKeys) > 0 {
+		list := &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
+		for _, k := range rec.AllowKeys {
+			list.Content = append(list.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: k, Tag: "!!str"})
+		}
+		entry.Content = append(entry.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Value: "allow_keys", Tag: "!!str"},
+			list,
+		)
+	}
 	return []*yaml.Node{
 		{Kind: yaml.ScalarNode, Value: name, Tag: "!!str"},
 		entry,
