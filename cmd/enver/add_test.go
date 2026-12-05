@@ -614,14 +614,13 @@ func remoteWriteFixture(t *testing.T, content string) (cfgPath string, merged co
 	t.Helper()
 	dir := chdirTemp(t)
 	saveGlobalFlags(t)
-	prevDir := store.RemotesDir
-	store.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
-	t.Cleanup(func() { store.RemotesDir = prevDir })
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rs := store.DefaultRemotes()
 
-	if err := config.WriteRemoteContent("llm", []byte(content)); err != nil {
+	if err := config.WriteRemoteContent(rs, "llm", []byte(content)); err != nil {
 		t.Fatalf("write remote content: %v", err)
 	}
-	if err := config.WriteRemoteState("llm", config.RemoteState{URL: "https://example.com/enver.yaml", PulledAt: time.Now()}); err != nil {
+	if err := config.WriteRemoteState(rs, "llm", config.RemoteState{URL: "https://example.com/enver.yaml", PulledAt: time.Now()}); err != nil {
 		t.Fatalf("write remote state: %v", err)
 	}
 	cfgPath = filepath.Join(dir, "global.yaml")
@@ -701,7 +700,7 @@ func TestAddBootstrapOverRemote(t *testing.T) {
 		t.Fatalf("the summary must say the copy patches remote content:\n%s", sum)
 	}
 
-	pulled, err := os.ReadFile(store.RemoteContentPath("llm"))
+	pulled, err := os.ReadFile(store.DefaultRemotes().ContentPath("llm"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -780,14 +779,13 @@ func remoteLocalOnlyFixture(t *testing.T) (globalPath string, merged config.Conf
 	t.Helper()
 	dir := chdirTemp(t)
 	saveGlobalFlags(t)
-	prevDir := store.RemotesDir
-	store.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
-	t.Cleanup(func() { store.RemotesDir = prevDir })
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rs := store.DefaultRemotes()
 
-	if err := config.WriteRemoteContent("llm", []byte("profiles:\n  ollama:\n    env:\n      MODEL: llama\n")); err != nil {
+	if err := config.WriteRemoteContent(rs, "llm", []byte("profiles:\n  ollama:\n    env:\n      MODEL: llama\n")); err != nil {
 		t.Fatalf("write remote content: %v", err)
 	}
-	if err := config.WriteRemoteState("llm", config.RemoteState{URL: "https://example.com/enver.yaml", PulledAt: time.Now()}); err != nil {
+	if err := config.WriteRemoteState(rs, "llm", config.RemoteState{URL: "https://example.com/enver.yaml", PulledAt: time.Now()}); err != nil {
 		t.Fatalf("write remote state: %v", err)
 	}
 	record := "remotes:\n  llm:\n    url: https://example.com/enver.yaml\n"

@@ -282,7 +282,7 @@ func (c Config) pullHint(parent string) string {
 	if _, declared := c.Remotes[name]; !declared {
 		return ""
 	}
-	if fi, err := os.Stat(store.RemoteContentPath(name)); err == nil && !fi.IsDir() {
+	if fi, err := os.Stat(c.Store.ContentPath(name)); err == nil && !fi.IsDir() {
 		return ""
 	}
 	return fmt.Sprintf("remote %q is declared but its content is not pulled, so run `%s` to fetch it", name, PullCommand(name))

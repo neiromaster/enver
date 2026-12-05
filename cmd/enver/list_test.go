@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/neiromaster/enver/internal/store"
 	"io"
 	"os"
 	"path/filepath"
@@ -290,10 +291,10 @@ func TestListJSONRemoteDanglingFails(t *testing.T) {
 		writePullFile(t, f.globalPath,
 			"remotes:\n  llm:\n    url: https://example.com/llm.yaml\n"+
 				"profiles:\n  good:\n    env:\n      K: v\n")
-		if err := config.WriteRemoteContent("llm", []byte("profiles:\n  qwen:\n    extends: claude/default\n    env:\n      MODEL: qwen\nremotes:\n  claude:\n    url: https://example.com/claude.yaml\n")); err != nil {
+		if err := config.WriteRemoteContent(store.DefaultRemotes(), "llm", []byte("profiles:\n  qwen:\n    extends: claude/default\n    env:\n      MODEL: qwen\nremotes:\n  claude:\n    url: https://example.com/claude.yaml\n")); err != nil {
 			t.Fatal(err)
 		}
-		if err := config.WriteRemoteState("llm", config.RemoteState{URL: "https://example.com/llm.yaml"}); err != nil {
+		if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{URL: "https://example.com/llm.yaml"}); err != nil {
 			t.Fatal(err)
 		}
 
@@ -309,10 +310,10 @@ func TestListJSONRemoteDanglingFails(t *testing.T) {
 		writePullFile(t, f.globalPath,
 			"remotes:\n  llm:\n    url: https://example.com/llm.yaml\n"+
 				"profiles:\n  good:\n    env:\n      K: v\n")
-		if err := config.WriteRemoteContent("llm", []byte("profiles:\n  a:\n    extends: b\n  b:\n    extends: a\n")); err != nil {
+		if err := config.WriteRemoteContent(store.DefaultRemotes(), "llm", []byte("profiles:\n  a:\n    extends: b\n  b:\n    extends: a\n")); err != nil {
 			t.Fatal(err)
 		}
-		if err := config.WriteRemoteState("llm", config.RemoteState{URL: "https://example.com/llm.yaml"}); err != nil {
+		if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{URL: "https://example.com/llm.yaml"}); err != nil {
 			t.Fatal(err)
 		}
 

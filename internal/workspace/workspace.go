@@ -44,26 +44,23 @@ type Workspace struct {
 	Opts app.Options
 }
 
-// New applies the flags that change the process — --chdir moves the working
-// directory, --file points the remote store beside the file — and returns
-// the workspace. It runs once per invocation, before any command logic.
+// New applies --chdir, the one flag that changes the process, checks that a
+// --file can work as the whole config, and returns the workspace. It runs
+// once per invocation, before any command logic.
 func New(f Flags) (*Workspace, error) {
 	if err := app.Chdir(f.Chdir); err != nil {
 		return nil, err
 	}
 	if f.File != "" {
-		dir, err := fileStoreDir(f)
-		if err != nil {
+		if err := checkFile(f); err != nil {
 			return nil, err
 		}
-		store.RemotesDir = func() string { return dir }
 	}
 	return Describe(f), nil
 }
 
 // Describe returns the workspace the flags name without touching the
-// process: no directory change, no store redirection. New calls it once its
-// side effects are done.
+// process. New calls it once --chdir is applied.
 func Describe(f Flags) *Workspace {
 	ws := &Workspace{Flags: f, Mode: Merged}
 	ws.Opts = app.Options{
@@ -110,10 +107,19 @@ func (ws *Workspace) TargetLayer() string {
 	return config.LayerLocal
 }
 
-// fileStoreDir checks that --file can work as the whole config and returns
-// where the content pulled for it lives. Conflicting layer flags and unusable
-// paths are refused here, once, rather than per command.
-func fileStoreDir(f Flags) (string, error) {
+// Remotes is the remote store this session reads and writes: the
+// machine-wide one, or the --file's own beside it.
+func (ws *Workspace) Remotes() store.Remotes {
+	if ws.File != "" {
+		return store.FileRemotes(ws.File)
+	}
+	return store.DefaultRemotes()
+}
+
+// checkFile checks that --file can work as the whole config. Conflicting
+// layer flags and unusable paths are refused here, once, rather than per
+// command.
+func checkFile(f Flags) error {
 	for _, conflict := range []struct {
 		set  bool
 		flag string
@@ -123,22 +129,22 @@ func fileStoreDir(f Flags) (string, error) {
 		{f.Global, "global"},
 	} {
 		if conflict.set {
-			return "", fmt.Errorf("--file cannot be combined with --%s: it is the whole config", conflict.flag)
+			return fmt.Errorf("--file cannot be combined with --%s: it is the whole config", conflict.flag)
 		}
 	}
 	abs, err := filepath.Abs(f.File)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if info, err := os.Stat(abs); err == nil && info.IsDir() {
-		return "", fmt.Errorf("--file %s is a directory; name a config file", abs)
+		return fmt.Errorf("--file %s is a directory; name a config file", abs)
 	}
 	// A missing parent is fine: a writer creates it, and a reader reports the
 	// missing file. Only a parent path that is a file cannot work.
 	for dir := filepath.Dir(abs); ; dir = filepath.Dir(dir) {
 		if info, err := os.Stat(dir); err == nil {
 			if !info.IsDir() {
-				return "", fmt.Errorf("--file %s: %s is not a directory", abs, dir)
+				return fmt.Errorf("--file %s: %s is not a directory", abs, dir)
 			}
 			break
 		}
@@ -148,9 +154,9 @@ func fileStoreDir(f Flags) (string, error) {
 	}
 	en := filepath.Join(filepath.Dir(abs), ".enver")
 	if info, err := os.Stat(en); err == nil && !info.IsDir() {
-		return "", fmt.Errorf("%s exists but is not a directory, so no content can be stored beside %s", en, abs)
+		return fmt.Errorf("%s exists but is not a directory, so no content can be stored beside %s", en, abs)
 	}
-	return store.FileStoreDir(abs), nil
+	return nil
 }
 
 type ctxKey struct{}

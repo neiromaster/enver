@@ -342,7 +342,7 @@ func patchRemoteFor(ws *workspace.Workspace, view, targetCfg config.Config, name
 // cannot be guessed, so their read errors surface here rather than as a quietly
 // unmarked key.
 func underLayers(ws *workspace.Workspace, merged config.Config) ([]config.Layer, error) {
-	remotes, _, err := config.RemoteLayers(merged.Remotes)
+	remotes, _, err := config.RemoteLayers(merged.Store, merged.Remotes)
 	if err != nil {
 		return nil, err
 	}

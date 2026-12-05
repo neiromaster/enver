@@ -21,18 +21,16 @@ const (
 	// Secret always holds secret material — the key cache, a decrypted
 	// export — so an existing file that others can read is tightened too.
 	Secret
-	// Remote is fetched content and its state sidecar under RemotesDir. The
-	// store can sit in a cloned repository, so its symlinks are not the
-	// user's: a link at the target is replaced, not followed, and a link
-	// among the store's directories is refused.
-	Remote
+	// remote is fetched content and its state sidecar; Remotes.Write is the
+	// only way to write it, since the store root is part of the check.
+	remote
 )
 
 func (k Kind) String() string {
 	switch k {
 	case Secret:
 		return "secret"
-	case Remote:
+	case remote:
 		return "remote"
 	}
 	return "config"
@@ -52,13 +50,10 @@ const (
 // keeps its mode, except that a Secret file others can read is narrowed to
 // 0600. For Config and Secret, a symlink at path is followed: the link's
 // target is written and the link stays, so a config kept in a dotfiles repo
-// is not replaced by a copy. Remote writes never follow links (see Remote).
+// is not replaced by a copy. Remote content goes through Remotes.Write, which
+// never follows links.
 func Write(path string, data []byte, kind Kind) error {
-	if kind == Remote {
-		if err := refuseStoreLinks(path); err != nil {
-			return err
-		}
-	} else {
+	if kind != remote {
 		var err error
 		if path, err = resolveLink(path); err != nil {
 			return err
@@ -154,13 +149,21 @@ func resolveLink(path string) (string, error) {
 	return "", errors.New("too many levels of symbolic links: " + path)
 }
 
-// refuseStoreLinks rejects a symlink among the directories between a remote
-// file and RemotesDir, RemotesDir itself, and the .enver directory a
-// per-file store sits in: following one would let a cloned repository steer
-// fetched content to any path the user can write. A link at the file itself
-// is fine — the rename replaces it.
-func refuseStoreLinks(path string) error {
-	root := filepath.Clean(RemotesDir())
+// Write stores fetched content or a state sidecar at path inside r. The store
+// can sit in a cloned repository, so its symlinks are not the user's: a link
+// at path is replaced rather than followed, and a link among the store's
+// directories, the store root itself, or the .enver directory a per-file
+// store sits in is refused — following one would let a repository steer
+// fetched content to any path the user can write.
+func (r Remotes) Write(path string, data []byte) error {
+	if err := refuseStoreLinks(r.Root(), path); err != nil {
+		return err
+	}
+	return Write(path, data, remote)
+}
+
+func refuseStoreLinks(dir, path string) error {
+	root := filepath.Clean(dir)
 	dirs := []string{root}
 	for d := filepath.Dir(filepath.Clean(path)); d != root; d = filepath.Dir(d) {
 		rel, err := filepath.Rel(root, d)

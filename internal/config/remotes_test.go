@@ -155,19 +155,14 @@ func TestRemotesInvalidRecordName(t *testing.T) {
 	}
 }
 
-// remotesDirIn points the remotes directory at dir for one test and returns the
-// restore func.
-func remotesDirIn(dir string) func() {
-	prev := store.RemotesDir
-	store.RemotesDir = func() string { return dir }
-	return func() { store.RemotesDir = prev }
-}
-
 func TestRemoteStateRoundtrip(t *testing.T) {
-	dir := t.TempDir()
-	defer remotesDirIn(dir)()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rs := store.DefaultRemotes()
+	if err := os.MkdirAll(rs.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 
-	if _, ok := ReadRemoteState("llm"); ok {
+	if _, ok := ReadRemoteState(rs, "llm"); ok {
 		t.Fatal("ReadRemoteState reported state for a remote never pulled")
 	}
 
@@ -177,13 +172,13 @@ func TestRemoteStateRoundtrip(t *testing.T) {
 		Commit:   "9f2c1ab",
 		PulledAt: time.Date(2026, 11, 15, 10, 30, 0, 0, time.UTC),
 	}
-	if err := WriteRemoteState("llm", st); err != nil {
+	if err := WriteRemoteState(rs, "llm", st); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(store.RemoteStatePath("llm")); err != nil {
+	if _, err := os.Stat(rs.StatePath("llm")); err != nil {
 		t.Fatalf("sidecar not written next to the content: %v", err)
 	}
-	got, ok := ReadRemoteState("llm")
+	got, ok := ReadRemoteState(rs, "llm")
 	if !ok {
 		t.Fatal("ReadRemoteState reported no state after a write")
 	}
@@ -203,12 +198,15 @@ func TestRemoteStateWithoutSourceIsNotState(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			defer remotesDirIn(dir)()
-			if err := os.WriteFile(store.RemoteStatePath("llm"), []byte(tc.body), 0o644); err != nil {
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			rs := store.DefaultRemotes()
+			if err := os.MkdirAll(rs.Dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if _, ok := ReadRemoteState("llm"); ok {
+			if err := os.WriteFile(rs.StatePath("llm"), []byte(tc.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := ReadRemoteState(rs, "llm"); ok {
 				t.Fatalf("ReadRemoteState trusted a sidecar holding %q", tc.body)
 			}
 		})
@@ -219,10 +217,10 @@ func TestRemoteStateWithoutSourceIsNotState(t *testing.T) {
 // never re-derives the file names or the atomic-write idiom.
 func TestRemoteContentWriteAndRemoval(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "remotes")
-	defer remotesDirIn(dir)()
+	rs := store.Remotes{Dir: dir}
 
 	content := "profiles:\n  base:\n    env:\n      K: pulled\n"
-	if err := WriteRemoteContent("llm", []byte(content)); err != nil {
+	if err := WriteRemoteContent(rs, "llm", []byte(content)); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(filepath.Join(dir, "llm.yaml"))
@@ -234,44 +232,44 @@ func TestRemoteContentWriteAndRemoval(t *testing.T) {
 	}
 
 	st := RemoteState{URL: "https://example.com/llm.yaml", Ref: "v2"}
-	if err := WriteRemoteState("llm", st); err != nil {
+	if err := WriteRemoteState(rs, "llm", st); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := RemoveRemoteContent("llm"); err != nil {
+	if err := RemoveRemoteContent(rs, "llm"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "llm.yaml")); !os.IsNotExist(err) {
 		t.Fatalf("content survived removal: %v", err)
 	}
-	if err := RemoveRemoteContent("llm"); err != nil {
+	if err := RemoveRemoteContent(rs, "llm"); err != nil {
 		t.Fatalf("removing absent content must be done, not an error: %v", err)
 	}
 
-	if err := RemoveRemoteState("llm"); err != nil {
+	if err := RemoveRemoteState(rs, "llm"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := ReadRemoteState("llm"); ok {
+	if _, ok := ReadRemoteState(rs, "llm"); ok {
 		t.Fatal("state survived removal")
 	}
-	if err := RemoveRemoteState("llm"); err != nil {
+	if err := RemoveRemoteState(rs, "llm"); err != nil {
 		t.Fatalf("removing absent state must be done, not an error: %v", err)
 	}
 
 	for _, name := range []string{"", "../escape"} {
-		if err := WriteRemoteContent(name, nil); err == nil {
-			t.Errorf("WriteRemoteContent(%q) accepted an unusable record name", name)
+		if err := WriteRemoteContent(rs, name, nil); err == nil {
+			t.Errorf("WriteRemoteContent(rs, %q) accepted an unusable record name", name)
 		}
-		if err := RemoveRemoteContent(name); err == nil {
-			t.Errorf("RemoveRemoteContent(%q) accepted an unusable record name", name)
+		if err := RemoveRemoteContent(rs, name); err == nil {
+			t.Errorf("RemoveRemoteContent(rs, %q) accepted an unusable record name", name)
 		}
-		if err := RemoveRemoteState(name); err == nil {
-			t.Errorf("RemoveRemoteState(%q) accepted an unusable record name", name)
+		if err := RemoveRemoteState(rs, name); err == nil {
+			t.Errorf("RemoveRemoteState(rs, %q) accepted an unusable record name", name)
 		}
 	}
 
-	if err := RemoveRemoteContent("a/b"); err != nil {
-		t.Errorf("RemoveRemoteContent(a/b) on absent content = %v, want done", err)
+	if err := RemoveRemoteContent(rs, "a/b"); err != nil {
+		t.Errorf("RemoveRemoteContent(rs, a/b) on absent content = %v, want done", err)
 	}
 }
 
@@ -289,16 +287,20 @@ func TestValidRecordPath(t *testing.T) {
 }
 
 func TestRemoteContentNestedRoundtrip(t *testing.T) {
-	dir := t.TempDir()
-	defer remotesDirIn(dir)()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rs := store.DefaultRemotes()
+	if err := os.MkdirAll(rs.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir := rs.Dir
 
 	content := "profiles:\n  base:\n    env:\n      K: pulled\n"
-	if err := WriteRemoteContent("ollama/claude", []byte(content)); err != nil {
+	if err := WriteRemoteContent(rs, "ollama/claude", []byte(content)); err != nil {
 		t.Fatal(err)
 	}
 	wantPath := filepath.Join(dir, "ollama", "claude.yaml")
-	if store.RemoteContentPath("ollama/claude") != wantPath {
-		t.Fatalf("RemoteContentPath = %q, want %q", store.RemoteContentPath("ollama/claude"), wantPath)
+	if rs.ContentPath("ollama/claude") != wantPath {
+		t.Fatalf("RemoteContentPath = %q, want %q", rs.ContentPath("ollama/claude"), wantPath)
 	}
 	got, err := os.ReadFile(wantPath)
 	if err != nil {
@@ -309,10 +311,10 @@ func TestRemoteContentNestedRoundtrip(t *testing.T) {
 	}
 
 	st := RemoteState{URL: "https://example.com/claude.yaml", Ref: "v2", Commit: "9f2c1ab"}
-	if err := WriteRemoteState("ollama/claude", st); err != nil {
+	if err := WriteRemoteState(rs, "ollama/claude", st); err != nil {
 		t.Fatal(err)
 	}
-	gotState, ok := ReadRemoteState("ollama/claude")
+	gotState, ok := ReadRemoteState(rs, "ollama/claude")
 	if !ok {
 		t.Fatal("ReadRemoteState reported no state after a write")
 	}
@@ -321,32 +323,36 @@ func TestRemoteContentNestedRoundtrip(t *testing.T) {
 	}
 
 	for _, name := range []string{"a//b", ""} {
-		err := WriteRemoteState(name, st)
+		err := WriteRemoteState(rs, name, st)
 		if err == nil {
-			t.Errorf("WriteRemoteState(%q) accepted an unusable record path", name)
+			t.Errorf("WriteRemoteState(rs, %q) accepted an unusable record path", name)
 			continue
 		}
 		if !strings.Contains(err.Error(), "not a valid record path") {
-			t.Errorf("WriteRemoteState(%q) err = %v, want it to name the record-path rule", name, err)
+			t.Errorf("WriteRemoteState(rs, %q) err = %v, want it to name the record-path rule", name, err)
 		}
 	}
 }
 
 func TestRemoveRemoteContentRemovesSubtree(t *testing.T) {
-	dir := t.TempDir()
-	defer remotesDirIn(dir)()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rs := store.DefaultRemotes()
+	if err := os.MkdirAll(rs.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir := rs.Dir
 
-	if err := WriteRemoteContent("ollama", []byte("profiles:\n  base:\n    env:\n      K: flat\n")); err != nil {
+	if err := WriteRemoteContent(rs, "ollama", []byte("profiles:\n  base:\n    env:\n      K: flat\n")); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteRemoteContent("ollama/claude", []byte("profiles:\n  base:\n    env:\n      K: nested\n")); err != nil {
+	if err := WriteRemoteContent(rs, "ollama/claude", []byte("profiles:\n  base:\n    env:\n      K: nested\n")); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteRemoteState("ollama", RemoteState{URL: "https://example.com/ollama.yaml"}); err != nil {
+	if err := WriteRemoteState(rs, "ollama", RemoteState{URL: "https://example.com/ollama.yaml"}); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := RemoveRemoteContent("ollama"); err != nil {
+	if err := RemoveRemoteContent(rs, "ollama"); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{
@@ -359,7 +365,7 @@ func TestRemoveRemoteContentRemovesSubtree(t *testing.T) {
 		}
 	}
 
-	if err := RemoveRemoteState("ollama"); err != nil {
+	if err := RemoveRemoteState(rs, "ollama"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "ollama.meta")); !os.IsNotExist(err) {
@@ -370,10 +376,14 @@ func TestRemoveRemoteContentRemovesSubtree(t *testing.T) {
 // A record name that escapes the remotes directory never reaches the filesystem:
 // the writers validate it, and a reader facing such a name reports no state.
 func TestRemoteStateRefusesUnsafeName(t *testing.T) {
-	dir := t.TempDir()
-	defer remotesDirIn(dir)()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rs := store.DefaultRemotes()
+	if err := os.MkdirAll(rs.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir := rs.Dir
 
-	if err := WriteRemoteState("../escape", RemoteState{URL: "https://example.com/x.yaml"}); err == nil {
+	if err := WriteRemoteState(rs, "../escape", RemoteState{URL: "https://example.com/x.yaml"}); err == nil {
 		t.Fatal("WriteRemoteState accepted a name outside the record-name rule")
 	}
 	entries, err := os.ReadDir(dir)
@@ -383,7 +393,7 @@ func TestRemoteStateRefusesUnsafeName(t *testing.T) {
 	if len(entries) != 0 {
 		t.Fatalf("remotes dir holds %d entries after a refused write, want none", len(entries))
 	}
-	if _, ok := ReadRemoteState("../escape"); ok {
+	if _, ok := ReadRemoteState(rs, "../escape"); ok {
 		t.Fatal("ReadRemoteState accepted a name outside the record-name rule")
 	}
 }
@@ -478,8 +488,10 @@ func TestDivergenceWarning(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			xdg := t.TempDir()
 			t.Setenv("XDG_CONFIG_HOME", xdg)
-			remotes := t.TempDir()
-			defer remotesDirIn(remotes)()
+			remotes := filepath.Join(xdg, "enver", "remotes")
+			if err := os.MkdirAll(remotes, 0o700); err != nil {
+				t.Fatal(err)
+			}
 
 			if err := os.MkdirAll(filepath.Join(xdg, "enver"), 0o755); err != nil {
 				t.Fatal(err)
@@ -494,7 +506,7 @@ func TestDivergenceWarning(t *testing.T) {
 				}
 			}
 			if tc.state != nil {
-				if err := WriteRemoteState("llm", *tc.state); err != nil {
+				if err := WriteRemoteState(store.DefaultRemotes(), "llm", *tc.state); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -544,13 +556,11 @@ func TestDivergenceUninspectableContentWarns(t *testing.T) {
 	}
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
-	remotes := filepath.Join(t.TempDir(), "remotes")
-	if err := os.WriteFile(remotes, []byte("not a directory\n"), 0o644); err != nil {
+	if err := os.MkdirAll(filepath.Join(xdg, "enver"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	defer remotesDirIn(remotes)()
-
-	if err := os.MkdirAll(filepath.Join(xdg, "enver"), 0o755); err != nil {
+	// The store directory is a regular file, so nothing under it can be read.
+	if err := os.WriteFile(filepath.Join(xdg, "enver", "remotes"), []byte("not a directory\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	record := "remotes:\n  llm:\n    url: https://example.com/c.yaml\n"
@@ -595,6 +605,7 @@ func loadProjectFixture(t *testing.T, body string) Config {
 // The two sections a remote author must never own — default and remotes — are
 // dropped.
 func TestProject(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Run("rename, rewrite and drops", func(t *testing.T) {
 		cfg := loadProjectFixture(t, `default: ollama
 remotes:
@@ -802,7 +813,7 @@ profiles:
 // fixtures speak the real storage layout.
 func storeContent(t *testing.T, name, body string) {
 	t.Helper()
-	if err := WriteRemoteContent(name, []byte(body)); err != nil {
+	if err := WriteRemoteContent(store.DefaultRemotes(), name, []byte(body)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -811,7 +822,7 @@ func storeContent(t *testing.T, name, body string) {
 // drive ComposeTree directly against stored fixtures.
 func diskContentOf() func(string) ([]byte, bool) {
 	return func(path string) ([]byte, bool) {
-		data, err := os.ReadFile(store.RemoteContentPath(path))
+		data, err := os.ReadFile(store.DefaultRemotes().ContentPath(path))
 		if err != nil {
 			return nil, false
 		}
@@ -843,8 +854,7 @@ func foldLayers(layers []Layer) Config {
 // directory: the parent composes first, the child lands on the composed path,
 // and the parent's extends target lands on the child's projection.
 func TestComposeTreeTwoLevels(t *testing.T) {
-	dir := t.TempDir()
-	defer remotesDirIn(dir)()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	storeContent(t, "ollama", `profiles:
   glm-models:
@@ -955,9 +965,8 @@ remotes:
 // naming the record and the re-pull that fetches the subtree: the parent still
 // composes, resolution stays offline, and nothing errors.
 func TestComposeTreeMissingChild(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Run("compose reports the record and the re-pull", func(t *testing.T) {
-		dir := t.TempDir()
-		defer remotesDirIn(dir)()
 		storeContent(t, "ollama", `profiles:
   glm-models:
     extends: claude/default
@@ -1018,8 +1027,6 @@ remotes:
 // the line in double quotes and double every backslash, so a Windows path
 // suggested to a Windows shell would arrive mangled.
 func TestPullHintVerbatimPaths(t *testing.T) {
-	dir := t.TempDir()
-	defer remotesDirIn(dir)()
 	prevFlags := HintFlags
 	t.Cleanup(func() { HintFlags = prevFlags })
 	HintFlags = `--chdir C:\Users\my dir`
@@ -1036,8 +1043,7 @@ func TestPullHintVerbatimPaths(t *testing.T) {
 // parent already defines collides and the fold hands it to the child; a
 // prefixed child of a no-prefix parent composes from the bare child name.
 func TestComposeTreeNoPrefixChild(t *testing.T) {
-	dir := t.TempDir()
-	defer remotesDirIn(dir)()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	storeContent(t, "ollama", `profiles:
   shared:
@@ -1283,8 +1289,10 @@ func TestLoadMergedFlatRecordsUntouched(t *testing.T) {
 func TestNoPrefixFoldDeterminism(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
-	remotes := t.TempDir()
-	defer remotesDirIn(remotes)()
+	remotes := filepath.Join(xdg, "enver", "remotes")
+	if err := os.MkdirAll(remotes, 0o700); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := os.MkdirAll(filepath.Join(xdg, "enver"), 0o755); err != nil {
 		t.Fatal(err)
@@ -1301,7 +1309,7 @@ func TestNoPrefixFoldDeterminism(t *testing.T) {
 			t.Fatal(err)
 		}
 		// A matching sidecar keeps the fixture to one warning: the collision.
-		if err := WriteRemoteState(name, RemoteState{URL: "https://example.com/" + name + ".yaml"}); err != nil {
+		if err := WriteRemoteState(store.DefaultRemotes(), name, RemoteState{URL: "https://example.com/" + name + ".yaml"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1407,7 +1415,7 @@ remotes:
       HOST: h
 `,
 		})
-		if err := WriteRemoteState("legacy", RemoteState{URL: remoteContentSource("legacy")}); err != nil {
+		if err := WriteRemoteState(store.DefaultRemotes(), "legacy", RemoteState{URL: remoteContentSource("legacy")}); err != nil {
 			t.Fatal(err)
 		}
 		cfg := load(false)
@@ -1462,7 +1470,7 @@ func TestDivergenceRecursesIntoChildren(t *testing.T) {
 
 	t.Run("a child re-pinned at another ref is named by path", func(t *testing.T) {
 		load := declaredChildFixture(t, "remotes:\n  claude:\n    url: "+remoteContentSource("ollama/claude")+"\n    ref: v2\n")
-		if err := WriteRemoteState("ollama/claude", RemoteState{URL: remoteContentSource("ollama/claude"), Ref: "v1"}); err != nil {
+		if err := WriteRemoteState(store.DefaultRemotes(), "ollama/claude", RemoteState{URL: remoteContentSource("ollama/claude"), Ref: "v1"}); err != nil {
 			t.Fatal(err)
 		}
 		cfg := load(false)
@@ -1478,7 +1486,7 @@ func TestDivergenceRecursesIntoChildren(t *testing.T) {
 
 	t.Run("an unpinned child reports the commit its content came from", func(t *testing.T) {
 		load := declaredChildFixture(t, "remotes:\n  claude:\n    url: https://example.com/claude-fresh.yaml\n")
-		if err := WriteRemoteState("ollama/claude", RemoteState{URL: remoteContentSource("ollama/claude"), Commit: "9f2c1ab"}); err != nil {
+		if err := WriteRemoteState(store.DefaultRemotes(), "ollama/claude", RemoteState{URL: remoteContentSource("ollama/claude"), Commit: "9f2c1ab"}); err != nil {
 			t.Fatal(err)
 		}
 		cfg := load(false)
@@ -1494,7 +1502,7 @@ func TestDivergenceRecursesIntoChildren(t *testing.T) {
 
 	t.Run("a child with no sidecar asks for a re-pull", func(t *testing.T) {
 		load := declaredChildFixture(t, "remotes:\n  claude:\n    url: "+remoteContentSource("ollama/claude")+"\n")
-		if err := os.Remove(store.RemoteStatePath("ollama/claude")); err != nil {
+		if err := os.Remove(store.DefaultRemotes().StatePath("ollama/claude")); err != nil {
 			t.Fatal(err)
 		}
 		cfg := load(false)

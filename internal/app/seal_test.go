@@ -28,9 +28,6 @@ func newSealFixture(t *testing.T, source string) *sealFixture {
 	if err := os.WriteFile(source0, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	old := store.RemotesDir
-	store.RemotesDir = func() string { return store.FileStoreDir(source0) }
-	t.Cleanup(func() { store.RemotesDir = old })
 	oldFlags := config.HintFlags
 	config.HintFlags = "--file team.yaml"
 	t.Cleanup(func() { config.HintFlags = oldFlags })
@@ -39,7 +36,7 @@ func newSealFixture(t *testing.T, source string) *sealFixture {
 
 func (f *sealFixture) store(t *testing.T, name, body string) {
 	t.Helper()
-	if err := config.WriteRemoteContent(name, []byte(body)); err != nil {
+	if err := config.WriteRemoteContent(store.FileRemotes(f.source), name, []byte(body)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -163,7 +160,7 @@ func TestSealWritesHeaderAndSummary(t *testing.T) {
 	f := newSealFixture(t, "remotes:\n  llm:\n    url: https://example.invalid/llm.yaml\n  plain:\n    url: https://example.invalid/plain.yaml\nprofiles:\n  team/base:\n    env:\n      K: v\n")
 	f.store(t, "llm", sealLLM)
 	f.store(t, "plain", "profiles:\n  solo:\n    env:\n      S: \"1\"\n")
-	if err := config.WriteRemoteState("llm", config.RemoteState{URL: "https://example.invalid/llm.yaml", Commit: "abc123"}); err != nil {
+	if err := config.WriteRemoteState(store.FileRemotes(f.source), "llm", config.RemoteState{URL: "https://example.invalid/llm.yaml", Commit: "abc123"}); err != nil {
 		t.Fatal(err)
 	}
 	out := filepath.Join(f.dir, "sub", "sealed.yaml")

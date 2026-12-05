@@ -174,17 +174,15 @@ func TestShowWrongKeyRemote(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("ENVER_KEY", "")
-	prevDir := store.RemotesDir
-	store.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
-	t.Cleanup(func() { store.RemotesDir = prevDir })
+	rs := store.DefaultRemotes()
 	savedFormat := showFormat
 	t.Cleanup(func() { showFormat = savedFormat })
 
 	content := fmt.Sprintf("profiles:\n  app:\n    env:\n      REMOTE_TOKEN: %s\n      PLAIN: remote-value\n", ciphertextV3(t, "author-secret"))
-	if err := config.WriteRemoteContent("llm", []byte(content)); err != nil {
+	if err := config.WriteRemoteContent(rs, "llm", []byte(content)); err != nil {
 		t.Fatalf("write remote content: %v", err)
 	}
-	if err := config.WriteRemoteState("llm", config.RemoteState{URL: "https://example.com/enver.yaml", PulledAt: time.Now()}); err != nil {
+	if err := config.WriteRemoteState(rs, "llm", config.RemoteState{URL: "https://example.com/enver.yaml", PulledAt: time.Now()}); err != nil {
 		t.Fatalf("write remote state: %v", err)
 	}
 	cfgPath := filepath.Join(dir, "config.yaml")
@@ -238,9 +236,7 @@ func TestShowWrongKeyRemote(t *testing.T) {
 func TestUnpulledRemoteReferenceNamesPull(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
-	prevDir := store.RemotesDir
-	store.RemotesDir = func() string { return filepath.Join(dir, "remotes") }
-	t.Cleanup(func() { store.RemotesDir = prevDir })
+	rs := store.DefaultRemotes()
 	cfgPath := filepath.Join(dir, "config.yaml")
 	writeDoc(t, cfgPath, "remotes:\n  other:\n    url: https://example.com/other.yaml\n")
 	// The fixture declares an unpulled record on purpose; keep its load advisory
@@ -270,7 +266,7 @@ func TestUnpulledRemoteReferenceNamesPull(t *testing.T) {
 		t.Fatalf("an undeclared prefix must keep the plain miss, got: %v", err)
 	}
 
-	if err := config.WriteRemoteContent("other", []byte("profiles:\n  app:\n    env:\n      K: v\n")); err != nil {
+	if err := config.WriteRemoteContent(rs, "other", []byte("profiles:\n  app:\n    env:\n      K: v\n")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := runCommand(t, "--config", cfgPath, "--chdir", dir, "show", "other/base"); err == nil || strings.Contains(err.Error(), "enver pull") {

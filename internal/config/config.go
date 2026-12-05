@@ -219,6 +219,10 @@ type Config struct {
 	// so a reference a remote authored stays the remote's even after a user
 	// patch takes over the profile name.
 	ExtendsOrigins map[string]map[string]string `yaml:"-"`
+	// Store is the remote store the view's remote layers were read from: the
+	// machine-wide one for the merged view, the file's own under --file. Zero
+	// for a single file loaded on its own.
+	Store store.Remotes `yaml:"-"`
 }
 
 // load reads a single YAML file. A missing file yields an empty Config, no error.
@@ -631,11 +635,12 @@ func loadMerged(globalOverride string, useLocal bool, dropFrom, name string) (Co
 			locals = append(locals, overlay)
 		}
 	}
+	rs := store.DefaultRemotes()
 	records := global.Remotes
 	for _, overlay := range locals {
 		records = mergeRemotes(records, overlay.Remotes)
 	}
-	base, remoteBaseLabel, skippedContent, err := remoteBase(records)
+	base, remoteBaseLabel, skippedContent, err := remoteBase(rs, records)
 	if err != nil {
 		return global, err
 	}
@@ -646,8 +651,9 @@ func loadMerged(globalOverride string, useLocal bool, dropFrom, name string) (Co
 	for _, overlay := range locals {
 		cfg = MergeWithout(cfg, overlay, LayerGlobal, LayerLocal, skipFor(dropFrom, LayerLocal, name))
 	}
+	cfg.Store = rs
 	if dropFrom == "" {
-		cfg.Warnings = slices.Concat(skippedContent, orphanWarnings(records), remoteWarnings(cfg.Remotes))
+		cfg.Warnings = slices.Concat(skippedContent, orphanWarnings(rs, records), remoteWarnings(rs, cfg.Remotes))
 	}
 	return cfg, nil
 }
@@ -681,7 +687,8 @@ func loadStandalone(path, dropFrom, name string) (Config, error) {
 	if err != nil {
 		return file, err
 	}
-	base, remoteBaseLabel, skippedContent, err := remoteBase(file.Remotes)
+	rs := store.FileRemotes(path)
+	base, remoteBaseLabel, skippedContent, err := remoteBase(rs, file.Remotes)
 	if err != nil {
 		return file, err
 	}
@@ -689,8 +696,9 @@ func loadStandalone(path, dropFrom, name string) (Config, error) {
 		remoteBaseLabel = LayerFile
 	}
 	cfg := MergeWithout(base, file, remoteBaseLabel, LayerFile, skipFor(dropFrom, LayerFile, name))
+	cfg.Store = rs
 	if dropFrom == "" {
-		cfg.Warnings = slices.Concat(skippedContent, orphanWarnings(file.Remotes), remoteWarnings(cfg.Remotes))
+		cfg.Warnings = slices.Concat(skippedContent, orphanWarnings(rs, file.Remotes), remoteWarnings(rs, cfg.Remotes))
 	}
 	return cfg, nil
 }

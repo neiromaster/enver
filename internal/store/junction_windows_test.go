@@ -24,11 +24,8 @@ func TestRemoteWriteRefusesJunction(t *testing.T) {
 	if out, err := exec.Command("cmd", "/c", "mklink", "/J", junction, outside).CombinedOutput(); err != nil {
 		t.Skipf("cannot create a junction: %v: %s", err, out)
 	}
-	old := RemotesDir
-	RemotesDir = func() string { return root }
-	t.Cleanup(func() { RemotesDir = old })
-
-	if err := Write(filepath.Join(junction, "x.yaml"), []byte("fetched"), Remote); err == nil {
+	rs := Remotes{Dir: root}
+	if err := rs.Write(filepath.Join(junction, "x.yaml"), []byte("fetched")); err == nil {
 		t.Fatal("a junction inside the store must be refused")
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {

@@ -218,10 +218,10 @@ func PullRemove(name string, opts PullOptions) (string, error) {
 			name, into.layerName(), recordSource(rec), config.PullCommand(name))
 		return b.String(), nil
 	}
-	if err := config.RemoveRemoteContent(name); err != nil {
+	if err := config.RemoveRemoteContent(opts.Merged.Store, name); err != nil {
 		return "", err
 	}
-	if err := config.RemoveRemoteState(name); err != nil {
+	if err := config.RemoveRemoteState(opts.Merged.Store, name); err != nil {
 		return "", err
 	}
 	b.WriteString("  its stored content and pull state are deleted\n")
@@ -315,7 +315,7 @@ func confirmTakeover(name string, rec config.RemoteRecord, opts PullOptions) (ch
 	if !declared {
 		return nil, true, nil
 	}
-	before := storedSource(name, effective)
+	before := storedSource(opts.Merged.Store, name, effective)
 	sourceChanged := !sameSource(before, rec)
 	if sourceChanged {
 		changes = append(changes, fmt.Sprintf("source changed from %s to %s", recordSource(before), recordSource(rec)))
@@ -356,7 +356,7 @@ func confirmRefetch(name string, rec config.RemoteRecord, opts PullOptions) (cha
 	if resolveErr != nil {
 		return nil, true, nil // pullTree reports the unusable source
 	}
-	st, ok := config.ReadRemoteState(name)
+	st, ok := config.ReadRemoteState(opts.Merged.Store, name)
 	if !ok || (st.URL == url && st.Ref == ref) {
 		return nil, true, nil
 	}
@@ -402,8 +402,8 @@ func gateTakeover(warning string, opts PullOptions) (bool, error) {
 // trustworthy record of the content's origin — after a re-declaration the merged
 // record names the new source, so comparing against it would call a poisoned
 // record unchanged. A record with no sidecar is its own prior source.
-func storedSource(name string, rec config.RemoteRecord) config.RemoteRecord {
-	st, ok := config.ReadRemoteState(name)
+func storedSource(rs store.Remotes, name string, rec config.RemoteRecord) config.RemoteRecord {
+	st, ok := config.ReadRemoteState(rs, name)
 	if !ok {
 		return rec
 	}
@@ -556,6 +556,7 @@ type pulledRecord struct {
 // gated against, the fresh composition built so far, and the contents the tree
 // check will compose.
 type pullWalk struct {
+	rs       store.Remotes
 	fetch    func(url, ref string) ([]byte, string, error)
 	gistHead func(rawURL string) (pinned, revision string)
 	base     config.Config
@@ -606,6 +607,7 @@ type pullScope struct {
 // story of an upstream re-organization.
 func pullTree(name string, rec config.RemoteRecord, opts PullOptions) (pullResult, error) {
 	w := &pullWalk{
+		rs:         opts.Merged.Store,
 		fetch:      opts.Fetch,
 		gistHead:   opts.GistHead,
 		base:       gateViewSubtree(opts.Merged, name),
@@ -627,10 +629,10 @@ func pullTree(name string, rec config.RemoteRecord, opts PullOptions) (pullResul
 	if err != nil {
 		return pullResult{}, err
 	}
-	if err := commitPulled(root); err != nil {
+	if err := commitPulled(w.rs, root); err != nil {
 		return pullResult{}, err
 	}
-	if err := sweepStale(root); err != nil {
+	if err := sweepStale(w.rs, root); err != nil {
 		return pullResult{}, err
 	}
 	res := root.result()
@@ -668,7 +670,7 @@ func (w *pullWalk) record(path string, rec config.RemoteRecord, prefix string, c
 	var content []byte
 	commit, change, renamedFrom, kept := "", "", "", false
 	if len(chain) > 0 {
-		content, commit, change, renamedFrom, kept = syncChild(path, rec, url, ref)
+		content, commit, change, renamedFrom, kept = syncChild(w.rs, path, rec, url, ref)
 	}
 	if !kept {
 		fetchURL, commitHint := url, ""
@@ -753,12 +755,12 @@ func (w *pullWalk) record(path string, rec config.RemoteRecord, prefix string, c
 // rename: the child is fetched fresh under the declared spelling, renamedFrom
 // carries the old spelling for the commit to clear, and the change line names
 // what moved.
-func syncChild(path string, rec config.RemoteRecord, url, ref string) (content []byte, commit, change, renamedFrom string, kept bool) {
-	exact, old := storedSpelling(path)
+func syncChild(rs store.Remotes, path string, rec config.RemoteRecord, url, ref string) (content []byte, commit, change, renamedFrom string, kept bool) {
+	exact, old := storedSpelling(rs, path)
 	if !exact && old != "" {
 		return nil, "", fmt.Sprintf("renamed from %q", old), old, false
 	}
-	st, ok := config.ReadRemoteState(path)
+	st, ok := config.ReadRemoteState(rs, path)
 	if !ok {
 		return nil, "", "added", "", false
 	}
@@ -769,10 +771,10 @@ func syncChild(path string, rec config.RemoteRecord, url, ref string) (content [
 	if !exact {
 		return nil, "", "", "", false
 	}
-	if fi, err := os.Stat(store.RemoteContentPath(path)); err != nil || fi.IsDir() {
+	if fi, err := os.Stat(rs.ContentPath(path)); err != nil || fi.IsDir() {
 		return nil, "", "", "", false
 	}
-	data, err := os.ReadFile(store.RemoteContentPath(path))
+	data, err := os.ReadFile(rs.ContentPath(path))
 	if err != nil {
 		return nil, "", "", "", false
 	}
@@ -787,9 +789,9 @@ func syncChild(path string, rec config.RemoteRecord, url, ref string) (content [
 // exact path, or the sweep's byte-exact walk would drop entries a kept record
 // still answers for. An entry under no spelling at all reports exact=false
 // with no old spelling, which leaves the classification to the sidecar.
-func storedSpelling(path string) (exact bool, old string) {
+func storedSpelling(rs store.Remotes, path string) (exact bool, old string) {
 	segments := strings.Split(path, "/")
-	dir := store.RemotesDir()
+	dir := rs.Root()
 	for _, segment := range segments[:len(segments)-1] {
 		entries, err := os.ReadDir(dir)
 		if err != nil || !hasEntry(entries, segment) {
@@ -911,20 +913,20 @@ func danglingError(record, name, target string, scope pullScope) error {
 // nothing to disagree with. Descendants of a renamed record are never kept
 // (their stored path is not exact either), so clearing the old subtree removes
 // only bytes this commit re-stores.
-func commitPulled(r *pulledRecord) error {
+func commitPulled(rs store.Remotes, r *pulledRecord) error {
 	if !r.kept {
 		if r.renamedFrom != "" {
-			if err := config.RemoveRemoteContent(r.renamedFrom); err != nil {
+			if err := config.RemoveRemoteContent(rs, r.renamedFrom); err != nil {
 				return err
 			}
-			if err := config.RemoveRemoteState(r.renamedFrom); err != nil {
+			if err := config.RemoveRemoteState(rs, r.renamedFrom); err != nil {
 				return err
 			}
 		}
-		if err := config.WriteRemoteContent(r.path, r.content); err != nil {
+		if err := config.WriteRemoteContent(rs, r.path, r.content); err != nil {
 			return err
 		}
-		if err := config.WriteRemoteState(r.path, config.RemoteState{
+		if err := config.WriteRemoteState(rs, r.path, config.RemoteState{
 			URL:      r.url,
 			Ref:      r.ref,
 			Commit:   r.commit,
@@ -934,7 +936,7 @@ func commitPulled(r *pulledRecord) error {
 		}
 	}
 	for _, child := range r.children {
-		if err := commitPulled(child); err != nil {
+		if err := commitPulled(rs, child); err != nil {
 			return err
 		}
 	}
@@ -948,7 +950,7 @@ func commitPulled(r *pulledRecord) error {
 // Removal runs after the commit, so a tree the check refused sweeps nothing,
 // and unknown file names are left for the load-side orphan advisories, which
 // already report what no record path can address.
-func sweepStale(root *pulledRecord) error {
+func sweepStale(rs store.Remotes, root *pulledRecord) error {
 	reached := map[string]*pulledRecord{}
 	var collect func(r *pulledRecord)
 	collect = func(r *pulledRecord) {
@@ -959,7 +961,7 @@ func sweepStale(root *pulledRecord) error {
 	}
 	collect(root)
 
-	base := filepath.Join(store.RemotesDir(), filepath.FromSlash(root.path))
+	base := filepath.Join(rs.Root(), filepath.FromSlash(root.path))
 	stale := map[string]bool{}
 	_ = filepath.Walk(base, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
@@ -985,10 +987,10 @@ func sweepStale(root *pulledRecord) error {
 		return nil
 	})
 	for _, path := range slices.Sorted(maps.Keys(stale)) {
-		if err := config.RemoveRemoteContent(path); err != nil {
+		if err := config.RemoveRemoteContent(rs, path); err != nil {
 			return err
 		}
-		if err := config.RemoveRemoteState(path); err != nil {
+		if err := config.RemoveRemoteState(rs, path); err != nil {
 			return err
 		}
 		owner := root

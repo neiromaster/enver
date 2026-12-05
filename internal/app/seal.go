@@ -92,7 +92,7 @@ func sealHeader(cfg config.Config, file string) []string {
 	header := []string{"sealed from " + filepath.Base(file)}
 	for _, name := range slices.Sorted(maps.Keys(cfg.Remotes)) {
 		line := name + ": " + recordSource(cfg.Remotes[name])
-		if st, ok := config.ReadRemoteState(name); ok && st.Commit != "" {
+		if st, ok := config.ReadRemoteState(cfg.Store, name); ok && st.Commit != "" {
 			line += " (commit " + st.Commit + ")"
 		}
 		header = append(header, line)

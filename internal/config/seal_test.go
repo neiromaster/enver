@@ -56,15 +56,12 @@ func sealRoundTrip(t *testing.T, source string, storeFiles map[string]string) (C
 	if err := os.WriteFile(src, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	storeDir := store.FileStoreDir(src)
-	old := store.RemotesDir
-	store.RemotesDir = func() string { return storeDir }
-	t.Cleanup(func() { store.RemotesDir = old })
+	rs := store.FileRemotes(src)
 	for name, body := range storeFiles {
-		if err := os.MkdirAll(filepath.Dir(store.RemoteContentPath(name)), 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(rs.ContentPath(name)), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(store.RemoteContentPath(name), []byte(body), 0o600); err != nil {
+		if err := os.WriteFile(rs.ContentPath(name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -194,11 +194,18 @@ func TestPaths(t *testing.T) {
 	if got := GlobalPath("x.yaml"); got != "x.yaml" {
 		t.Errorf("GlobalPath override = %q", got)
 	}
-	if got, want := RemoteContentPath("ollama/claude"), filepath.Join(RemotesDir(), "ollama", "claude.yaml"); got != want {
-		t.Errorf("RemoteContentPath = %q, want %q", got, want)
+	rs := DefaultRemotes()
+	if want := filepath.Join(cfg, "enver", "remotes"); rs.Dir != want || (Remotes{}).Root() != want {
+		t.Errorf("DefaultRemotes = %q, zero Root = %q, want %q", rs.Dir, (Remotes{}).Root(), want)
 	}
-	if got, want := RemoteStatePath("acme"), filepath.Join(RemotesDir(), "acme.meta"); got != want {
-		t.Errorf("RemoteStatePath = %q, want %q", got, want)
+	if got, want := rs.ContentPath("ollama/claude"), filepath.Join(rs.Dir, "ollama", "claude.yaml"); got != want {
+		t.Errorf("ContentPath = %q, want %q", got, want)
+	}
+	if got, want := rs.StatePath("acme"), filepath.Join(rs.Dir, "acme.meta"); got != want {
+		t.Errorf("StatePath = %q, want %q", got, want)
+	}
+	if got := FileRemotes(filepath.Join(cfg, "team.yaml")).Dir; got != filepath.Join(cfg, ".enver", "team.yaml") {
+		t.Errorf("FileRemotes = %q", got)
 	}
 	if got, want := FileStoreDir(filepath.Join("a", "team.yaml")), filepath.Join("a", ".enver", "team.yaml"); got != want {
 		t.Errorf("FileStoreDir = %q, want %q", got, want)
@@ -219,9 +226,7 @@ func TestRemoteWriteNeverFollowsLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := filepath.Join(base, "proj", ".enver", "team.yaml")
-	old := RemotesDir
-	RemotesDir = func() string { return root }
-	t.Cleanup(func() { RemotesDir = old })
+	rs := Remotes{Dir: root}
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +235,7 @@ func TestRemoteWriteNeverFollowsLinks(t *testing.T) {
 	if err := os.Symlink(victim, link); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	if err := Write(link, []byte("fetched"), Remote); err != nil {
+	if err := rs.Write(link, []byte("fetched")); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := os.ReadFile(victim); string(data) != "keep" {
@@ -247,7 +252,7 @@ func TestRemoteWriteNeverFollowsLinks(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "acme")); err != nil {
 		t.Fatal(err)
 	}
-	if err := Write(filepath.Join(root, "acme", "x.yaml"), []byte("fetched"), Remote); err == nil {
+	if err := rs.Write(filepath.Join(root, "acme", "x.yaml"), []byte("fetched")); err == nil {
 		t.Fatal("a symlinked directory inside the store must be refused")
 	}
 
@@ -258,8 +263,8 @@ func TestRemoteWriteNeverFollowsLinks(t *testing.T) {
 	if err := os.Symlink(outside, enverLinked); err != nil {
 		t.Fatal(err)
 	}
-	RemotesDir = func() string { return filepath.Join(enverLinked, "team.yaml") }
-	if err := Write(filepath.Join(enverLinked, "team.yaml", "r.yaml"), []byte("fetched"), Remote); err == nil {
+	linked := Remotes{Dir: filepath.Join(enverLinked, "team.yaml")}
+	if err := linked.Write(filepath.Join(enverLinked, "team.yaml", "r.yaml"), []byte("fetched")); err == nil {
 		t.Fatal("a symlinked .enver directory must be refused")
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {

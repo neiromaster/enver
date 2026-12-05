@@ -60,8 +60,8 @@ func RemoteStatuses(cfg config.Config) []RemoteStatus {
 			return
 		}
 		seen[path] = true
-		out = append(out, remoteStatus(path, rec, depth))
-		data, err := os.ReadFile(store.RemoteContentPath(path))
+		out = append(out, remoteStatus(cfg.Store, path, rec, depth))
+		data, err := os.ReadFile(cfg.Store.ContentPath(path))
 		if err != nil {
 			return
 		}
@@ -82,7 +82,7 @@ func RemoteStatuses(cfg config.Config) []RemoteStatus {
 // remoteStatus assembles one record's row. An unresolvable source keeps the
 // spelling the record holds and contributes no pin state: the load path already
 // reports what the resolver could not read.
-func remoteStatus(name string, rec config.RemoteRecord, depth int) RemoteStatus {
+func remoteStatus(rs store.Remotes, name string, rec config.RemoteRecord, depth int) RemoteStatus {
 	status := RemoteStatus{Name: name, Depth: depth}
 	url, ref, err := remote.ResolveRecord(rec)
 	if err != nil {
@@ -97,10 +97,10 @@ func remoteStatus(name string, rec config.RemoteRecord, depth int) RemoteStatus 
 			status.Source = rec.URL
 		}
 	}
-	if _, err := os.Stat(store.RemoteContentPath(name)); err == nil || !os.IsNotExist(err) {
+	if _, err := os.Stat(rs.ContentPath(name)); err == nil || !os.IsNotExist(err) {
 		status.Stored = true
 	}
-	st, ok := config.ReadRemoteState(name)
+	st, ok := config.ReadRemoteState(rs, name)
 	if !ok {
 		return status
 	}
