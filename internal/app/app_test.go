@@ -666,13 +666,19 @@ func TestResolveHidesEnverVarsFromInterpolation(t *testing.T) {
 	t.Setenv("ENVER_KEY", "sk-hidden-key")
 	t.Setenv("ENVER_FORWARD_KEY", "1")
 	t.Setenv("ENVER_ANYTHING", "hidden")
+	t.Setenv("ENVER_SELF", "hidden")
+	t.Setenv("SELF", "s")
 	t.Setenv("HOME", "/home/u")
 
 	cfg := config.Config{Profiles: map[string]config.Profile{
 		"p": {Env: map[string]string{
-			"K":         "a${ENVER_KEY}b",
-			"F":         "a${ENVER_FORWARD_KEY}b",
-			"A":         "a${ENVER_ANYTHING}b",
+			"K":          "a${ENVER_KEY}b",
+			"F":          "a${ENVER_FORWARD_KEY}b",
+			"A":          "a${ENVER_ANYTHING}b",
+			"ENVER_SELF": "a${ENVER_SELF}b",
+			// A value naming its own key reads the process value of that
+			// name: allowed for the rest of the shell.
+			"SELF":      "$SELF!",
 			"H":         "${HOME}/x",
 			"ENVER_OWN": "mine",
 			"OWN":       "${ENVER_OWN}",
@@ -682,7 +688,7 @@ func TestResolveHidesEnverVarsFromInterpolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for k, want := range map[string]string{"K": "ab", "F": "ab", "A": "ab", "H": "/home/u/x", "OWN": "mine"} {
+	for k, want := range map[string]string{"K": "ab", "F": "ab", "A": "ab", "ENVER_SELF": "ab", "SELF": "s!", "H": "/home/u/x", "OWN": "mine"} {
 		if got.Env[k] != want {
 			t.Errorf("%s = %q, want %q", k, got.Env[k], want)
 		}

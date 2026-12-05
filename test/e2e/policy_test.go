@@ -41,6 +41,15 @@ func TestRemoteInterpolationRules(t *testing.T) {
 			t.Fatalf("exit %d, X = %q, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
 		}
 	})
+	t.Run("a remote value does not read the process environment under its own name either", func(t *testing.T) {
+		s := newSandbox(t)
+		s.setEnv("V", "proc")
+		seedPolicyRemote(s, "profiles:\n  p:\n    env:\n      V: \"x$V\"\n", "", "")
+		r := s.run(append([]string{"x", "llm/p", "--"}, childPrinter("V")...)...)
+		if r.ExitCode != 0 || strings.TrimSpace(r.Stdout) != "x" {
+			t.Fatalf("exit %d, V = %q, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
+		}
+	})
 	t.Run("a remote value reads a plain key of the user's", func(t *testing.T) {
 		s := newSandbox(t)
 		seedPolicyRemote(s, "profiles:\n  p:\n    env:\n      URL: \"https://h/${MODEL}\"\n", "", "profiles:\n  llm/p:\n    env:\n      MODEL: m\n")

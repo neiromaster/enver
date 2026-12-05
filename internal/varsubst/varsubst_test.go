@@ -89,14 +89,63 @@ func TestExpandForwardRefAndFixpoint(t *testing.T) {
 	}
 }
 
-func TestExpandCyclesAndSelfEmpty(t *testing.T) {
-	out := Expand(map[string]string{"A": "$B", "B": "$A"}, nil) // 2-key cycle
-	if out["A"] != "" || out["B"] != "" {
-		t.Errorf("cycle should resolve empty: A=%q B=%q", out["A"], out["B"])
+// TestExpandCyclesBetweenKeysAreEmpty: a reference loop through other keys is
+// still a cycle and resolves to empty, whatever the process holds under those
+// names — only a value's own name reaches the process environment.
+func TestExpandCyclesBetweenKeysAreEmpty(t *testing.T) {
+	osEnv := map[string]string{"A": "proc-a", "B": "proc-b", "C": "proc-c"}
+	for _, env := range []map[string]string{
+		{"A": "$B", "B": "$A"},
+		{"A": "$B", "B": "$C", "C": "$A"},
+	} {
+		out := Expand(env, osEnv)
+		for k := range env {
+			if out[k] != "" {
+				t.Errorf("%v: a cycle should resolve empty, %s = %q", env, k, out[k])
+			}
+		}
 	}
-	out = Expand(map[string]string{"A": "$A"}, nil) // self-ref
-	if out["A"] != "" {
-		t.Errorf("self-ref should resolve empty: A=%q", out["A"])
+	// The reference that closes the loop is what is unset, and a braced
+	// operator sees exactly that: each key resolves with itself as the start.
+	if out := Expand(map[string]string{"A": "${B:-x}", "B": "${A:+y}"}, osEnv); out["A"] != "x" || out["B"] != "y" {
+		t.Errorf("A = %q, B = %q, want x and y", out["A"], out["B"])
+	}
+	// Inside a loop a value's own name still means the process value; only
+	// the way back through the other key is cut, and each key is the start of
+	// its own resolution.
+	if out := Expand(map[string]string{"A": "$A/$B", "B": "[$A]"}, osEnv); out["A"] != "proc-a/[]" || out["B"] != "[proc-a/]" {
+		t.Errorf("A = %q, B = %q, want proc-a/[] and [proc-a/]", out["A"], out["B"])
+	}
+}
+
+// TestExpandSelfReferenceReadsTheProcessEnv: a value naming its own key
+// starts from what the process already holds for that name, so a profile can
+// put one entry in front of PATH without knowing the rest of it. Only the
+// value's own name reads the process that way: another key's reference still
+// gets the profile value, and without a process value the name is unset.
+func TestExpandSelfReferenceReadsTheProcessEnv(t *testing.T) {
+	osEnv := map[string]string{"PATH": "/usr/bin:/bin", "A": "x"}
+	out := Expand(map[string]string{
+		"PATH": "/tools:$PATH",
+		// From another key, the reference gets the profile value, as always.
+		"TAIL": "${PATH}/s",
+		"A":    "<${A}>",
+		// No process value under the name: it is unset.
+		"C":   "${C:-fallback}",
+		"HAS": "${A:+has}",
+	}, osEnv)
+	want := map[string]string{"PATH": "/tools:/usr/bin:/bin", "TAIL": "/tools:/usr/bin:/bin/s", "A": "<x>", "C": "fallback", "HAS": "has"}
+	for k, w := range want {
+		if out[k] != w {
+			t.Errorf("%s = %q, want %q", k, out[k], w)
+		}
+	}
+	if out := Expand(map[string]string{"A": "$A"}, nil); out["A"] != "" {
+		t.Errorf("with no process value the name is unset, got %q", out["A"])
+	}
+	// The process value is a leaf, never expanded again.
+	if out := Expand(map[string]string{"PATH": "/x:$PATH"}, map[string]string{"PATH": "$HOME"}); out["PATH"] != "/x:$HOME" {
+		t.Errorf("PATH = %q, want /x:$HOME", out["PATH"])
 	}
 }
 
@@ -217,5 +266,32 @@ func TestExpandRulesSecretValueItselfIsFine(t *testing.T) {
 	delete(env, "U")
 	if _, err := ExpandRules(env, nil, rules); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestExpandRulesRestrictedSelfReferenceSkipsProcessEnv: a restricted value
+// never reads the process environment, its own name included. A user's value
+// keeps reading it by its own rules, even when a restricted value refers to it.
+func TestExpandRulesRestrictedSelfReferenceSkipsProcessEnv(t *testing.T) {
+	env := map[string]string{"R": "r$R", "V": "${V:-none}", "U": "$U/u"}
+	rules := Rules{Restricted: func(k string) bool { return k == "R" || k == "V" }}
+	osEnv := map[string]string{"R": "proc-r", "V": "proc-v", "U": "proc-u"}
+	got, err := ExpandRules(env, osEnv, rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]string{"R": "r", "V": "none", "U": "proc-u/u"} {
+		if got[k] != want {
+			t.Errorf("%s = %q, want %q", k, got[k], want)
+		}
+	}
+	env = map[string]string{"R": "${DIR}/x", "DIR": "$DIR!"}
+	rules = Rules{Restricted: func(k string) bool { return k == "R" }}
+	got, err = ExpandRules(env, map[string]string{"DIR": "/h"}, rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["R"] != "/h!/x" || got["DIR"] != "/h!" {
+		t.Errorf("R = %q, DIR = %q, want /h!/x and /h!", got["R"], got["DIR"])
 	}
 }

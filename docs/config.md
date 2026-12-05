@@ -213,6 +213,22 @@ them, so `${ENVER_KEY}` expands to an empty string. A value from remote content
 sees no shell variables at all, and none of your secrets; see
 [`remotes.md`](./remotes.md#trust).
 
+A value may name its own key. It then starts from what the shell already
+holds for that name, so a profile can put one directory in front of your
+`PATH` without spelling out the rest of it:
+
+```yaml
+profiles:
+  dev:
+    env:
+      PATH: "/opt/tools:$PATH"   # /opt/tools, then the PATH you started from
+```
+
+The braced forms see the shell's value the same way: `${PATH:-/usr/bin}`
+falls back only when the shell sets no `PATH`. Only the value's own name
+works like that. A reference loop through other keys is still a cycle and
+expands to an empty string.
+
 Unsets are layered like everything else. A profile name stands for all its
 copies — remote content, the global file, the cwd file — and a key is looked
 up in those copies from the top layer down: the first mention, a value or an

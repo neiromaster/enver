@@ -156,9 +156,10 @@ func (e *SecretRefError) Error() string {
 
 // Expand resolves references across env. Each value is expanded depth-first
 // against the profile's own values first, then osEnv; osEnv values are leaves
-// (not re-expanded). A reference that forms a cycle (including self-reference)
-// is treated as unset and so resolves to empty. The result is a new map; env and
-// osEnv are not mutated.
+// (not re-expanded). A value that refers to its own key reads that name from
+// osEnv instead, so PATH: "/x:$PATH" extends the process PATH. Any other
+// reference that forms a cycle is treated as unset and so resolves to empty.
+// The result is a new map; env and osEnv are not mutated.
 func Expand(env, osEnv map[string]string) map[string]string {
 	out, _ := ExpandRules(env, osEnv, Rules{})
 	return out
@@ -179,10 +180,13 @@ func ExpandRules(env, osEnv map[string]string, rules Rules) (map[string]string, 
 	// one; owner is the key whose value is being read.
 	var resolve func(s, owner, origin string, visited map[string]bool) string
 	lookup := func(name, owner, origin string, visited map[string]bool) (string, bool) {
-		if v, ok := env[name]; ok {
-			if visited[name] {
-				return "", false // cycle: act as unset
-			}
+		v, ok := env[name]
+		// A value naming its own key (PATH: "/x:$PATH") extends what the
+		// process has, so the lookup falls through to osEnv.
+		if ok && visited[name] && name != owner {
+			return "", false // a cycle through other keys: act as unset
+		}
+		if ok && !visited[name] {
 			if origin != "" && secret(name) {
 				if failure == nil {
 					failure = &SecretRefError{Key: origin, Ref: name}
