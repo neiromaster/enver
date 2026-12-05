@@ -34,10 +34,10 @@ var defaultCmd = &cobra.Command{
 				// here, and the note names the command that can.
 				if merged, err := app.Load(ws.Opts); err == nil && merged.Default != "" {
 					if ws.Global {
-						fmt.Printf("(the default profile %q is set in the local .enver.yaml, not in the global config — run `%s` without --global)\n", merged.Default, config.HintCommand("default", "--clear"))
+						fmt.Printf("(the default profile %q is set in the local .enver.yaml, not in the global config — run `%s` without --global)\n", merged.Default, hint(ws, "default", "--clear"))
 						return nil
 					}
-					fmt.Printf("(the default profile %q is set in the global config, not in this file — run `%s`)\n", merged.Default, config.HintCommand("default", "--clear", "-g"))
+					fmt.Printf("(the default profile %q is set in the global config, not in this file — run `%s`)\n", merged.Default, hint(ws, "default", "--clear", "-g"))
 					return nil
 				}
 				fmt.Println("(no default set in this file)")
@@ -58,7 +58,7 @@ var defaultCmd = &cobra.Command{
 				return app.NoProfilesError()
 			}
 			if cfg.Default == "" {
-				return fmt.Errorf("no default profile set; set one with `%s`", config.HintCommand("default", "<profile>"))
+				return fmt.Errorf("no default profile set; set one with `%s`", hint(ws, "default", "<profile>"))
 			}
 			fmt.Println(cfg.Default)
 			return nil

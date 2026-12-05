@@ -108,7 +108,8 @@ func TestLoadWarningsReachEveryLoadPath(t *testing.T) {
 		if len(cfg.Warnings) == 0 {
 			t.Fatal("fixture should have produced a load warning")
 		}
-		if !strings.Contains(warnings.String(), cfg.Warnings[0]) {
+		// The sink adds the invocation's flags to the warning's hint.
+		if !strings.Contains(warnings.String(), withHintFlags(cfg.Warnings[0], hintFlags())) {
 			t.Fatalf("sink = %q, want the load warning", warnings.String())
 		}
 	})

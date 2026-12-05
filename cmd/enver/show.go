@@ -53,7 +53,7 @@ var showCmd = &cobra.Command{
 		}); err != nil {
 			return err
 		}
-		if hint := encryptHint(r.Marked, r.Encrypted, r.Sources, keyAvailable(ws)); hint != "" {
+		if hint := encryptHint(ws, r.Marked, r.Encrypted, r.Sources, keyAvailable(ws)); hint != "" {
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), hint)
 		}
 		return nil

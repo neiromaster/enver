@@ -2133,13 +2133,13 @@ remotes:
 	}
 }
 
-func TestPullHintsCarryFileFlags(t *testing.T) {
-	old := config.HintFlags
-	config.HintFlags = "--file x.yaml"
-	t.Cleanup(func() { config.HintFlags = old })
+// TestPullHintsAreBackquotedCommands pins the hint shape the CLI relies on:
+// app spells the suggested command in backquotes with no flags, and the CLI
+// inserts the invocation's --file/--chdir/--config when it prints it.
+func TestPullHintsAreBackquotedCommands(t *testing.T) {
 	_, err := PullUpdate("nope", PullOptions{})
-	if err == nil || !strings.Contains(err.Error(), "enver pull --file x.yaml <source> --as nope") {
-		t.Fatalf("hint without --file: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "`enver pull <source> --as nope`") {
+		t.Fatalf("hint = %v", err)
 	}
 }
 

@@ -320,7 +320,7 @@ func patchRecordRefusal(name, remote string) error {
 
 // addSummary renders add's closing report: where the profile landed, the remote
 // whose content it patches, whether it became the default, and how to run it.
-func addSummary(name, cfgPath, patchRemote string, setDefault bool) string {
+func addSummary(ws *workspace.Workspace, name, cfgPath, patchRemote string, setDefault bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n✓ wrote profile %q to %s\n", name, cfgPath)
 	if patchRemote != "" {
@@ -329,7 +329,7 @@ func addSummary(name, cfgPath, patchRemote string, setDefault bool) string {
 	if setDefault {
 		b.WriteString("✓ set as default\n")
 	}
-	fmt.Fprintf(&b, "\nUse it: %s -- <command>\n", config.HintCommand("x", name))
+	fmt.Fprintf(&b, "\nUse it: %s -- <command>\n", hint(ws, "x", name))
 	return b.String()
 }
 
@@ -360,7 +360,7 @@ func ciphertextClobberError(ws *workspace.Workspace, cfgPath, name string, entri
 		return nil
 	}
 	return fmt.Errorf("refusing to overwrite the encrypted value of %s: no key is available (`%s`, or set --key/ENVER_KEY)",
-		strings.Join(keys, ", "), config.HintCommand("decrypt"))
+		strings.Join(keys, ", "), hint(ws, "decrypt"))
 }
 
 // upsertEntry appends entry, or replaces the existing entry with the same key.
@@ -500,6 +500,6 @@ func doAdd(cmd *cobra.Command, args []string) error {
 	if err := commitAdd(ws, cfgPath, name, extends, entries, under, targetCfg, setDefault); err != nil {
 		return err
 	}
-	fmt.Print(addSummary(name, cfgPath, reportRemote, setDefault))
+	fmt.Print(addSummary(ws, name, cfgPath, reportRemote, setDefault))
 	return nil
 }

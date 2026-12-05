@@ -695,7 +695,7 @@ func TestAddBootstrapOverRemote(t *testing.T) {
 		t.Fatalf("the local file must spell the inherited mark:\n%s", data)
 	}
 
-	sum := addSummary(name, target, patchRemote, false)
+	sum := addSummary(wsOf(nil), name, target, patchRemote, false)
 	if !strings.Contains(sum, `remote "llm"`) || !strings.Contains(sum, "patches") {
 		t.Fatalf("the summary must say the copy patches remote content:\n%s", sum)
 	}

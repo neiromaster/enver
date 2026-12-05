@@ -57,7 +57,8 @@ func TestSealCmdRun(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "--out is required") {
 		t.Fatalf("err = %v, want the --out refusal", err)
 	}
-	if _, err := run("sealed.yaml", false); err == nil || !strings.Contains(err.Error(), "enver pull --file team.yaml") {
+	// main renders the hint with the invocation's flags; do the same here.
+	if _, err := run("sealed.yaml", false); err == nil || !strings.Contains(withHintFlags(err.Error(), hintFlags()), "enver pull --file team.yaml") {
 		t.Fatalf("err = %v, want the unpulled refusal through the command", err)
 	}
 	if err := config.WriteRemoteContent(store.FileRemotes("team.yaml"), "llm", []byte("profiles:\n  base:\n    env:\n      OTHER: keep\n")); err != nil {

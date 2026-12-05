@@ -40,7 +40,7 @@ func chdirTemp(t *testing.T) string {
 func saveGlobalFlags(t *testing.T) {
 	t.Helper()
 	saved := globalFlags
-	t.Cleanup(func() { globalFlags, config.HintFlags = saved, "" })
+	t.Cleanup(func() { globalFlags = saved })
 }
 
 // twoLayers builds distinct global and local files, each with profile "p" (A=g

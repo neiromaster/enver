@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/neiromaster/enver/internal/workspace"
 	"io"
 	"strings"
 	"time"
@@ -9,7 +10,6 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/neiromaster/enver/internal/app"
-	"github.com/neiromaster/enver/internal/config"
 	"github.com/spf13/cobra"
 )
 
@@ -40,7 +40,7 @@ func runPullList(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	return printRemoteStatuses(cmd.OutOrStdout(), app.RemoteStatuses(cfg))
+	return printRemoteStatuses(ws, cmd.OutOrStdout(), app.RemoteStatuses(cfg))
 }
 
 // printRemoteStatuses renders one line per record: the name as the key, its
@@ -49,13 +49,13 @@ func runPullList(cmd *cobra.Command, args []string) error {
 // two spaces per level under its declarer, so the listing reads as the tree a
 // pull stores. The color gate follows the writer, exactly as enver show does,
 // so a redirect or NO_COLOR keeps the listing escape-free.
-func printRemoteStatuses(w io.Writer, rows []app.RemoteStatus) error {
+func printRemoteStatuses(ws *workspace.Workspace, w io.Writer, rows []app.RemoteStatus) error {
 	var dim, bold lipgloss.Style
 	if colorEnabled(w) {
 		dim, bold = dimStyle, boldStyle
 	}
 	if len(rows) == 0 {
-		_, err := fmt.Fprintln(w, dim.Render("# no remotes registered; register one with "+config.PullCommand("<source>", "--as", "<name>")))
+		_, err := fmt.Fprintln(w, dim.Render("# no remotes registered; register one with "+hint(ws, "pull", "<source>", "--as", "<name>")))
 		return err
 	}
 	if _, err := fmt.Fprintln(w, dim.Render(fmt.Sprintf("# remotes: %d", len(rows)))); err != nil {
@@ -64,7 +64,7 @@ func printRemoteStatuses(w io.Writer, rows []app.RemoteStatus) error {
 	now := pullListNow()
 	for _, row := range rows {
 		indent := strings.Repeat("  ", max(row.Depth-1, 0))
-		line := indent + bold.Render(row.Name) + "  " + row.Source + "  " + dim.Render("# "+freshnessNote(row, now))
+		line := indent + bold.Render(row.Name) + "  " + row.Source + "  " + dim.Render("# "+freshnessNote(ws, row, now))
 		if _, err := fmt.Fprintln(w, line); err != nil {
 			return err
 		}
@@ -76,7 +76,7 @@ func printRemoteStatuses(w io.Writer, rows []app.RemoteStatus) error {
 // sidecar records about the last pull. An unpinned record leads with that,
 // because the commit it was last pulled at is the only fixed point its content
 // has.
-func freshnessNote(row app.RemoteStatus, now time.Time) string {
+func freshnessNote(ws *workspace.Workspace, row app.RemoteStatus, now time.Time) string {
 	var parts []string
 	if !row.Pinned {
 		parts = append(parts, "unpinned")
@@ -86,7 +86,7 @@ func freshnessNote(row app.RemoteStatus, now time.Time) string {
 		parts = append(parts, commitNote(row))
 		parts = append(parts, pulledNote(row, now))
 	case row.Stored:
-		parts = append(parts, "no pull state; run "+config.PullCommand(row.Name))
+		parts = append(parts, "no pull state; run "+hint(ws, "pull", row.Name))
 	default:
 		parts = append(parts, "never pulled")
 	}

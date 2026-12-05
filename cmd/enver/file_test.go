@@ -18,7 +18,7 @@ import (
 func resetFile(t *testing.T, file string) string {
 	t.Helper()
 	old := globalFlags
-	t.Cleanup(func() { globalFlags = old; config.HintFlags = "" })
+	t.Cleanup(func() { globalFlags = old })
 	globalFlags = globalOptions{}
 	if file != "" {
 		globalFlags.file = file
@@ -176,14 +176,12 @@ func TestWriteTargetAndAddCommandLineUnderFile(t *testing.T) {
 
 func TestAddCommandLineCarriesRelocationFlags(t *testing.T) {
 	old := globalFlags
-	t.Cleanup(func() { globalFlags = old; config.HintFlags = "" })
+	t.Cleanup(func() { globalFlags = old })
 	globalFlags = globalOptions{chdir: "sub", configPath: "c.yaml", global: true}
-	config.HintFlags = hintFlags()
 	if got := addCommandLine(wsOf(nil), "p"); got != "enver add --chdir sub --config c.yaml -g p" {
 		t.Fatalf("addCommandLine(wsOf(nil)) = %q", got)
 	}
 	globalFlags = globalOptions{global: true}
-	config.HintFlags = hintFlags()
 	if got := addCommandLine(wsOf(nil), "p"); got != "enver add -g p" {
 		t.Fatalf("addCommandLine(wsOf(nil)) without relocation flags = %q", got)
 	}

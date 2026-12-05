@@ -143,7 +143,7 @@ func TestDefaultClearNamesTheLayerThatHoldsTheDefault(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if want := `(the default profile "prod" is set in the global config, not in this file — run ` + "`enver default --clear -g`" + `)`; !strings.Contains(out, want) {
+	if want := `(the default profile "prod" is set in the global config, not in this file — run ` + "`" + hint(wsOf(nil), "default", "--clear", "-g") + "`" + `)`; !strings.Contains(out, want) {
 		t.Errorf("a local clear over a global default:\n%s\nwant %s", out, want)
 	}
 	if cfg, err := config.LoadFile(global); err != nil || cfg.Default != "prod" {
@@ -173,7 +173,7 @@ func TestDefaultClearNamesTheLayerThatHoldsTheDefault(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if want := `(the default profile "dev" is set in the local .enver.yaml, not in the global config — run ` + "`enver default --clear`" + ` without --global)`; !strings.Contains(out, want) {
+	if want := `(the default profile "dev" is set in the local .enver.yaml, not in the global config — run ` + "`" + hint(wsOf(nil), "default", "--clear") + "`" + ` without --global)`; !strings.Contains(out, want) {
 		t.Errorf("a global clear over a local default:\n%s\nwant %s", out, want)
 	}
 	if data, err := os.ReadFile(store.LocalPath()); err != nil || string(data) != local {

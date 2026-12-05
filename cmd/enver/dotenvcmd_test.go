@@ -36,8 +36,8 @@ func withGlobalConfig(t *testing.T, path string) {
 }
 
 // TestWithGlobalConfigRestoresTheHint pins the fixture helper against hint
-// taint: runRoot applies --config through PersistentPreRunE, so a helper that
-// restores only the flag fields leaves the next hint naming this test's temp
+// taint: hints carry the invocation's --config, so a helper that does not
+// restore the flags leaves the next test's hints naming this test's temp
 // config.
 func TestWithGlobalConfigRestoresTheHint(t *testing.T) {
 	t.Run("applies the flags", func(t *testing.T) {
@@ -45,14 +45,11 @@ func TestWithGlobalConfigRestoresTheHint(t *testing.T) {
 		if out := runRoot(t, "show", "base"); !strings.Contains(out, "ENDPOINT=from-base") {
 			t.Fatalf("show under the fixture: %q", out)
 		}
-		if config.HintFlags == "" {
-			t.Fatal("the fixture set no hint text, so this test proves nothing")
+		if !strings.Contains(hint(wsOf(nil), "pull", "x"), "--config") {
+			t.Fatal("the fixture set no --config, so this test proves nothing")
 		}
 	})
-	if config.HintFlags != "" {
-		t.Fatalf("the helper leaked a hint: %q", config.HintFlags)
-	}
-	if got := config.HintCommand("pull", "x"); got != "enver pull x" {
+	if got := hint(wsOf(nil), "pull", "x"); got != "enver pull x" {
 		t.Fatalf("a later hint still names the previous config: %q", got)
 	}
 }

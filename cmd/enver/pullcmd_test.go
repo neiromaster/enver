@@ -206,7 +206,7 @@ func TestPullCmdRemoveBothLayers(t *testing.T) {
 		if _, err := os.Stat(store.DefaultRemotes().ContentPath("llm")); err != nil {
 			t.Fatalf("content must survive a surviving declaration: %v", err)
 		}
-		for _, want := range []string{`remote "llm"`, "global", "https://example.com/global.yaml", "enver pull llm"} {
+		for _, want := range []string{`remote "llm"`, "global", "https://example.com/global.yaml", hint(wsOf(nil), "pull", "llm")} {
 			if !strings.Contains(out, want) {
 				t.Errorf("summary misses %q:\n%s", want, out)
 			}
@@ -798,7 +798,7 @@ func TestPrintRemoteStatusesColor(t *testing.T) {
 	}}
 
 	var plain bytes.Buffer
-	if err := printRemoteStatuses(&plain, rows); err != nil {
+	if err := printRemoteStatuses(wsOf(nil), &plain, rows); err != nil {
 		t.Fatalf("printRemoteStatuses: %v", err)
 	}
 	if strings.ContainsRune(plain.String(), '\x1b') {
@@ -821,7 +821,7 @@ func TestPrintRemoteStatusesColor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := printRemoteStatuses(f, rows); err != nil {
+	if err := printRemoteStatuses(wsOf(nil), f, rows); err != nil {
 		t.Fatalf("printRemoteStatuses: %v", err)
 	}
 	if err := f.Close(); err != nil {
@@ -853,7 +853,7 @@ func TestPrintRemoteStatusesIndentsTree(t *testing.T) {
 	}
 
 	var plain bytes.Buffer
-	if err := printRemoteStatuses(&plain, rows); err != nil {
+	if err := printRemoteStatuses(wsOf(nil), &plain, rows); err != nil {
 		t.Fatalf("printRemoteStatuses: %v", err)
 	}
 	want := `# remotes: 3

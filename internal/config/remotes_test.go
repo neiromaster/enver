@@ -1022,17 +1022,12 @@ remotes:
 }
 
 // TestPullHintVerbatimPaths pins the unpulled-profile hint's exact spelling:
-// the command sits in backticks, the record name keeps its quotes, and
-// HintFlags reach the command with their separators untouched — %q would wrap
-// the line in double quotes and double every backslash, so a Windows path
-// suggested to a Windows shell would arrive mangled.
+// the command sits in backticks with no flags (the CLI inserts the
+// invocation's own when it prints it) and the record name keeps its quotes —
+// %q would wrap the line in double quotes and double every backslash.
 func TestPullHintVerbatimPaths(t *testing.T) {
-	prevFlags := HintFlags
-	t.Cleanup(func() { HintFlags = prevFlags })
-	HintFlags = `--chdir C:\Users\my dir`
-
 	cfg := Config{Remotes: map[string]RemoteRecord{"llm": {URL: "https://example.com/llm.yaml"}}}
-	want := "remote \"llm\" is declared but its content is not pulled, so run `enver pull --chdir C:\\Users\\my dir llm` to fetch it"
+	want := "remote \"llm\" is declared but its content is not pulled, so run `enver pull llm` to fetch it"
 	if got := cfg.pullHint("llm/base"); got != want {
 		t.Fatalf("pullHint(llm/base) = %q, want %q", got, want)
 	}

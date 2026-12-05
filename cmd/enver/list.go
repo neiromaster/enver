@@ -46,7 +46,7 @@ func doList(ws *workspace.Workspace, w io.Writer) error {
 	}
 	names := cfg.ProfileNames()
 	if len(names) == 0 {
-		_, err := fmt.Fprintf(w, "(no profiles defined)\n\nCreate one with `%s` or `%s`\n", config.HintCommand("add"), config.HintCommand("import", "<file>", "<profile>"))
+		_, err := fmt.Fprintf(w, "(no profiles defined)\n\nCreate one with `%s` or `%s`\n", hint(ws, "add"), hint(ws, "import", "<file>", "<profile>"))
 		return err
 	}
 	type listRow struct {

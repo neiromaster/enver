@@ -70,9 +70,9 @@ file the way a consumer's pull will.`,
 		}
 		paths = append(paths, args...)
 		if len(paths) == 0 {
-			return validateMerged(ws, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			return validateMerged(ws, hintWriter{cmd.OutOrStdout(), hintFlagsFor(ws)}, hintWriter{cmd.ErrOrStderr(), hintFlagsFor(ws)})
 		}
-		return runFileValidate(cmd.OutOrStdout(), paths, validateStrict)
+		return runFileValidate(hintWriter{cmd.OutOrStdout(), hintFlagsFor(ws)}, paths, validateStrict)
 	},
 }
 

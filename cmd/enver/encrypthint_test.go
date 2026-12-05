@@ -29,7 +29,7 @@ func TestEncryptHint(t *testing.T) {
 			`hint: run "enver keygen", then "enver encrypt", to encrypt 1 marked value(s)`},
 	}
 	for _, c := range cases {
-		if got := encryptHint(c.marked, c.encrypted, c.sources, c.key); got != c.want {
+		if got := encryptHint(wsOf(nil), c.marked, c.encrypted, c.sources, c.key); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
