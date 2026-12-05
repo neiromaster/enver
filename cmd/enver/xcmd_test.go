@@ -26,7 +26,7 @@ func TestXNonInteractiveNoKeyFailsLoudly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("derive: %v", err)
 	}
-	enc, err := crypto.EncryptValueWithParams("secret", key, salt, crypto.CurrentParams)
+	enc, err := crypto.EncryptValue("secret", "API_KEY", key, salt, crypto.CurrentParams)
 	if err != nil {
 		t.Fatalf("encrypt: %v", err)
 	}

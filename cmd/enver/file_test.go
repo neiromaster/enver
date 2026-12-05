@@ -211,7 +211,7 @@ func TestScanCryptIncludesFile(t *testing.T) {
 	en.resetFile(t, "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	en.globalFlags.file = filepath.Join(t.TempDir(), "team.yaml")
-	if err := os.WriteFile(en.globalFlags.file, []byte("profiles:\n  p:\n    env:\n      K: "+sealedValue(t, "v")+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(en.globalFlags.file, []byte("profiles:\n  p:\n    env:\n      K: "+sealedValue(t, "K", "v")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	scan, err := scanCryptForApp(en.wsOf(nil))

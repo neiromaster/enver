@@ -70,7 +70,7 @@ func TestFileWriterKeepsUnknownTopLevelKeys(t *testing.T) {
 	if r := s.run("encrypt", "--file", "team.yaml"); r.ExitCode != 0 {
 		t.Fatalf("encrypt --file: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
-	if cfg := s.readFile(filepath.Join(s.project, "team.yaml")); !strings.Contains(cfg, "x-notes: keep") || !strings.Contains(cfg, "enc:v3:") {
+	if cfg := s.readFile(filepath.Join(s.project, "team.yaml")); !strings.Contains(cfg, "x-notes: keep") || !strings.Contains(cfg, "enc:v4:") {
 		t.Fatalf("encrypt --file rewrote the document:\n%s", cfg)
 	}
 }

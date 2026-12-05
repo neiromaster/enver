@@ -204,7 +204,7 @@ func TestMenuOptionsMasksMarkedValue(t *testing.T) {
 // masks instead of printing enc:v3: text, and a readable inherited sibling must
 // stay visible.
 func TestMenuOptionsMasksInheritedRemoteCiphertext(t *testing.T) {
-	sealed := sealedValue(t, "author-secret")
+	sealed := sealedValue(t, "REMOTE_DATA", "author-secret")
 	remote, err := config.Project(config.Config{Profiles: map[string]config.Profile{
 		"base": {Env: map[string]string{"REMOTE_DATA": sealed, "REMOTE_PLAIN": "visible"}},
 	}}, "llm", false)
@@ -518,7 +518,7 @@ func TestOverrideSeedFillsValueAndComment(t *testing.T) {
 // typed replacement is committed sealed instead of in the clear, while a readable
 // row seeds no flag.
 func TestOverrideSeedCarriesSealedFlag(t *testing.T) {
-	sealed := sealedValue(t, "author-secret")
+	sealed := sealedValue(t, "REMOTE_DATA", "author-secret")
 	inherited := []ui.EnvEntry{{Key: "REMOTE_DATA", Value: sealed, Secret: true, Encrypted: true}}
 	seed := overrideSeed(inherited, map[string]string{"REMOTE_DATA": "why"}, "REMOTE_DATA")
 	if !seed.Encrypted {
@@ -1171,7 +1171,7 @@ func TestEditOverrideResealsInheritedCiphertext(t *testing.T) {
 	}
 
 	remote, err := config.Project(config.Config{Profiles: map[string]config.Profile{
-		"base": {Env: map[string]string{"REMOTE_DATA": sealedValue(t, "author-secret")}},
+		"base": {Env: map[string]string{"REMOTE_DATA": sealedValue(t, "REMOTE_DATA", "author-secret")}},
 	}}, "llm", false)
 	if err != nil {
 		t.Fatal(err)
@@ -1231,7 +1231,7 @@ func TestEditOverrideResealsInheritedCiphertext(t *testing.T) {
 	if !crypto.IsEncrypted(written) {
 		t.Fatalf("the override landed in the clear: %q", written)
 	}
-	plain, err := crypto.DecryptValue(written, key)
+	plain, err := crypto.DecryptValue(written, "REMOTE_DATA", key)
 	if err != nil {
 		t.Fatalf("the override must be readable with the local key: %v", err)
 	}
@@ -1639,7 +1639,7 @@ func TestSecretsEncryptRunsAfterCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, err := crypto.DecryptValue(got.Env["TOKEN"], key)
+	plain, err := crypto.DecryptValue(got.Env["TOKEN"], "TOKEN", key)
 	if err != nil || plain != "plain-value" {
 		t.Fatalf("round trip = %q, %v; want the committed plaintext", plain, err)
 	}
@@ -1704,7 +1704,7 @@ func TestSecretsEncryptCancelledPassphraseKeepsMarks(t *testing.T) {
 	t.Cleanup(func() { en.promptPassword = prevPrompt })
 
 	path := filepath.Join(dir, "config.yaml")
-	sealed := ciphertextV3(t, "old")
+	sealed := ciphertext(t, "old")
 	if err := config.UpsertProfile(path, "p", config.Profile{
 		Env:    map[string]string{"TOKEN": "plain-value", "SEALED": sealed},
 		Marked: map[string]bool{"TOKEN": true},
@@ -1778,9 +1778,9 @@ func testCrypter() *valueCrypter {
 	return &valueCrypter{Key: testKey, Salt: testSalt, Params: crypto.CurrentParams}
 }
 
-func sealedValue(t *testing.T, value string) string {
+func sealedValue(t *testing.T, name, value string) string {
 	t.Helper()
-	enc, err := crypto.EncryptValueWithParams(value, testKey, testSalt, crypto.CurrentParams)
+	enc, err := crypto.EncryptValue(value, name, testKey, testSalt, crypto.CurrentParams)
 	if err != nil {
 		t.Fatalf("encrypt: %v", err)
 	}
@@ -1792,7 +1792,7 @@ func sealedValue(t *testing.T, value string) string {
 // a plain sibling comes through untouched. The decrypted load must also leave the
 // copy clean — an unchanged profile may never read as unsaved.
 func TestEditDecryptsForDisplay(t *testing.T) {
-	sealed := sealedValue(t, "plain-value")
+	sealed := sealedValue(t, "TOKEN", "plain-value")
 	prof := config.Profile{Env: map[string]string{"TOKEN": sealed, "PLAIN": "visible"}}
 	s, err := newEditState("p", prof, nil, false, testCrypter())
 	if err != nil {
@@ -1820,7 +1820,7 @@ func TestEditSaveReencrypts(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
 	if err := config.UpsertProfile(path, "p", config.Profile{
-		Env: map[string]string{"TOKEN": sealedValue(t, "old-value"), "OTHER": "1"},
+		Env: map[string]string{"TOKEN": sealedValue(t, "TOKEN", "old-value"), "OTHER": "1"},
 	}, false, false); err != nil {
 		t.Fatal(err)
 	}
@@ -1855,7 +1855,7 @@ func TestEditSaveReencrypts(t *testing.T) {
 	if !crypto.IsEncrypted(stored) {
 		t.Fatalf("the saved value is not ciphertext: %q", stored)
 	}
-	plain, err := crypto.DecryptValue(stored, testKey)
+	plain, err := crypto.DecryptValue(stored, "TOKEN", testKey)
 	if err != nil || plain != "new-value" {
 		t.Fatalf("saved ciphertext decrypts to %q (%v), want the edited text", plain, err)
 	}
@@ -1870,7 +1870,7 @@ func TestEditSaveReencrypts(t *testing.T) {
 func TestEditSaveWithoutKeyKeepsCiphertext(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	sealed := sealedValue(t, "old-value")
+	sealed := sealedValue(t, "TOKEN", "old-value")
 	if err := config.UpsertProfile(path, "p", config.Profile{
 		Env: map[string]string{"TOKEN": sealed, "OTHER": "1"},
 	}, false, false); err != nil {
@@ -1919,7 +1919,7 @@ func TestEditCannotReencryptWithEnvKey(t *testing.T) {
 	en.saveGlobalFlags(t)
 	t.Setenv("ENVER_KEY", crypto.EncodeKey(testKey))
 	path := filepath.Join(dir, "config.yaml")
-	sealed := sealedValue(t, "old-value")
+	sealed := sealedValue(t, "TOKEN", "old-value")
 	if err := config.UpsertProfile(path, "p", config.Profile{Env: map[string]string{"TOKEN": sealed}}, false, false); err != nil {
 		t.Fatal(err)
 	}
@@ -1972,7 +1972,7 @@ func TestEditCrypterNeedsNoKey(t *testing.T) {
 
 	path := filepath.Join(dir, "config.yaml")
 	if err := config.UpsertProfile(path, "p", config.Profile{
-		Env: map[string]string{"PLAIN": "1", "TOKEN": sealedValue(t, "sealed")},
+		Env: map[string]string{"PLAIN": "1", "TOKEN": sealedValue(t, "TOKEN", "sealed")},
 	}, false, false); err != nil {
 		t.Fatal(err)
 	}
@@ -2000,7 +2000,7 @@ func TestEditCrypterNeedsNoKey(t *testing.T) {
 // ciphertext in hand with no key to open it. A sealed flag over a readable value
 // — the typed replacement of an inherited sealed row — must leave it open.
 func TestEditCardBlockedWithoutCrypter(t *testing.T) {
-	encrypted := ui.EnvEntry{Key: "K", Value: sealedValue(t, "hunter2"), Encrypted: true}
+	encrypted := ui.EnvEntry{Key: "K", Value: sealedValue(t, "K", "hunter2"), Encrypted: true}
 	if !editCardBlocked(encrypted, nil) {
 		t.Fatal("an encrypted entry without a crypter must not open its card")
 	}
@@ -2032,7 +2032,7 @@ func TestEditCardBlockedDegradedValue(t *testing.T) {
 // picker now hold decrypted values, so Encrypted has to mask them there — the
 // flag replaces the placeholder both menus used to pass.
 func TestEditMenuMasksEncryptedPlaintext(t *testing.T) {
-	prof := config.Profile{Env: map[string]string{"K": sealedValue(t, "hunter2hunter2")}}
+	prof := config.Profile{Env: map[string]string{"K": sealedValue(t, "K", "hunter2hunter2")}}
 	s, err := newEditState("p", prof, nil, false, testCrypter())
 	if err != nil {
 		t.Fatalf("newEditState: %v", err)
@@ -2056,7 +2056,7 @@ func TestEditMenuMasksEncryptedPlaintext(t *testing.T) {
 // express the encryption state, so re-adding an encrypted key must keep sealing
 // the typed value instead of writing it to the file in the clear.
 func TestEditAddKeepsEncryptedFlag(t *testing.T) {
-	prof := config.Profile{Env: map[string]string{"K": sealedValue(t, "old")}}
+	prof := config.Profile{Env: map[string]string{"K": sealedValue(t, "K", "old")}}
 	s, err := newEditState("p", prof, nil, false, testCrypter())
 	if err != nil {
 		t.Fatalf("newEditState: %v", err)
@@ -2070,7 +2070,7 @@ func TestEditAddKeepsEncryptedFlag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("envForWrite: %v", err)
 	}
-	plain, err := crypto.DecryptValue(env["K"], testKey)
+	plain, err := crypto.DecryptValue(env["K"], "K", testKey)
 	if err != nil || plain != "typed" {
 		t.Fatalf("written value decrypts to %q (%v), want the typed text sealed", plain, err)
 	}
@@ -2079,7 +2079,7 @@ func TestEditAddKeepsEncryptedFlag(t *testing.T) {
 // TestEditRenameKeepsEncryptedFlag pins the rename path a card drives: the flag
 // rides with the entry, so the value is sealed under the new name.
 func TestEditRenameKeepsEncryptedFlag(t *testing.T) {
-	prof := config.Profile{Env: map[string]string{"K": sealedValue(t, "old")}}
+	prof := config.Profile{Env: map[string]string{"K": sealedValue(t, "K", "old")}}
 	s, err := newEditState("p", prof, nil, false, testCrypter())
 	if err != nil {
 		t.Fatalf("newEditState: %v", err)
@@ -2099,9 +2099,13 @@ func TestEditRenameKeepsEncryptedFlag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("envForWrite: %v", err)
 	}
-	plain, err := crypto.DecryptValue(env["RENAMED"], testKey)
+	plain, err := crypto.DecryptValue(env["RENAMED"], "RENAMED", testKey)
 	if err != nil || plain != "old" {
 		t.Fatalf("renamed value decrypts to %q (%v), want the sealed original", plain, err)
+	}
+	// Sealed again, not carried over: the value no longer reads as K.
+	if _, err := crypto.DecryptValue(env["RENAMED"], "K", testKey); err == nil {
+		t.Fatal("the renamed value must be bound to its new name")
 	}
 }
 
@@ -2112,7 +2116,7 @@ func TestEditRenameKeepsEncryptedFlag(t *testing.T) {
 func TestEditRefusesPlaintextOverSecretWithoutKey(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	sealed := sealedValue(t, "old-value")
+	sealed := sealedValue(t, "TOKEN", "old-value")
 	if err := config.UpsertProfile(path, "p", config.Profile{Env: map[string]string{"TOKEN": sealed}}, false, false); err != nil {
 		t.Fatal(err)
 	}

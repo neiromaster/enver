@@ -16,7 +16,7 @@ import (
 // variable under test.
 func gateSeal(t *testing.T, p crypto.Argon2Params) string {
 	t.Helper()
-	enc, err := crypto.EncryptValueWithParams("secret", make([]byte, 32), make([]byte, crypto.SaltSize), p)
+	enc, err := crypto.EncryptValue("secret", "K", make([]byte, 32), make([]byte, crypto.SaltSize), p)
 	if err != nil {
 		t.Fatalf("seal test value with %+v: %v", p, err)
 	}
@@ -327,7 +327,7 @@ func TestGateRejectsForeignEraCiphertext(t *testing.T) {
 		{"v1", []string{"TOKEN", "enc:v1:YWJj"}, []string{"cannot read", "enc:v1:"}},
 		{"v2", []string{"TOKEN", "enc:v2:YWJj"}, []string{"cannot read", "enc:v2:"}},
 		{"two foreign eras", []string{"TOKEN", "enc:v1:YWJj", "API_KEY", "enc:v2:YWJj"}, []string{"cannot read", "enc:v1:", "enc:v2:"}},
-		{"mixed eras", []string{"TOKEN", "enc:v2:YWJj", "API_KEY", current}, []string{"mixes ciphertext eras", "enc:v2:", "enc:v3"}},
+		{"mixed eras", []string{"TOKEN", "enc:v2:YWJj", "API_KEY", current}, []string{"mixes ciphertext eras", "enc:v2:", "encrypted values this build reads"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

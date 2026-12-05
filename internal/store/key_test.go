@@ -73,11 +73,11 @@ func TestLoadKeyRoundTrip(t *testing.T) {
 	if len(salt) != crypto.SaltSize {
 		t.Fatalf("loaded salt len = %d, want %d", len(salt), crypto.SaltSize)
 	}
-	enc, err := crypto.EncryptValueWithParams("secret", loaded, salt, crypto.CurrentParams)
+	enc, err := crypto.EncryptValue("secret", "K", loaded, salt, crypto.CurrentParams)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := crypto.DecryptValue(enc, loaded); err != nil {
+	if _, err := crypto.DecryptValue(enc, "K", loaded); err != nil {
 		t.Fatalf("round-trip via loaded key: %v", err)
 	}
 }

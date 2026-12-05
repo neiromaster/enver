@@ -235,9 +235,11 @@ func FirstRoot(doc yaml.Node) *yaml.Node {
 	return doc.Content[0]
 }
 
-// ForEachEnvValue calls fn for every scalar env value of every profile (only
-// profile when non-empty), in file order, stopping at the first error.
-func ForEachEnvValue(pm *yaml.Node, profile string, fn func(v string) error) error {
+// ForEachEnvNode calls fn with the key and value node of every scalar env
+// value of every profile (only profile when non-empty), in file order,
+// stopping at the first error. The key node holds the key as written,
+// including a leading ~ secret mark; fn may rewrite the value node.
+func ForEachEnvNode(pm *yaml.Node, profile string, fn func(key, val *yaml.Node) error) error {
 	// A nil profiles mapping holds no values.
 	if pm == nil {
 		return nil
@@ -251,16 +253,21 @@ func ForEachEnvValue(pm *yaml.Node, profile string, fn func(v string) error) err
 			continue
 		}
 		for j := 0; j+1 < len(env.Content); j += 2 {
-			valNode := env.Content[j+1]
-			if valNode.Kind != yaml.ScalarNode {
+			if env.Content[j+1].Kind != yaml.ScalarNode {
 				continue
 			}
-			if err := fn(valNode.Value); err != nil {
+			if err := fn(env.Content[j], env.Content[j+1]); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// ForEachEnvValue is ForEachEnvNode reduced to the key as written and the
+// value.
+func ForEachEnvValue(pm *yaml.Node, profile string, fn func(key, v string) error) error {
+	return ForEachEnvNode(pm, profile, func(k, v *yaml.Node) error { return fn(k.Value, v.Value) })
 }
 
 // RequireMappingRoot rejects a parsed document whose root is not a mapping,

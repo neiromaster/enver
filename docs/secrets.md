@@ -65,7 +65,7 @@ PROJECT_PATH=/hom…(len=16)  # from work (global) ~ marked, not encrypted
 ```
 
 `enver encrypt` seals a marked key the profile spells out itself under its
-marked spelling (`~PROJECT_PATH: enc:v3:…`), under the same key and KDF-era
+marked spelling (`~PROJECT_PATH: enc:v4:…`), under the same key and KDF-era
 rules as any other value, and the annotation disappears once the value is
 ciphertext. `enver decrypt` restores the plaintext and **keeps the mark**, so a
 marked variable stays a candidate and the next `encrypt` picks it up again.
@@ -144,7 +144,7 @@ to open; it degrades per key instead.
 
 ### Ciphertext someone else wrote
 
-Publishing `enc:v3` values in a remote config is a distribution feature, not an
+Publishing encrypted values in a remote config is a distribution feature, not an
 error: the author's own machines read them with the author's key, and everyone
 else patches the keys they cannot read. Pull says so, listing the encrypted keys
 it landed.
@@ -179,11 +179,25 @@ profile, which breaks passphrase recovery (see
 [Value format and era rules](#value-format-and-era-rules)). Pull's warning says
 the same thing in the same words, so the path is never folklore.
 
+The opposite case is suspicious: remote ciphertext that **your** key opens.
+The author seals with their key, so such a value is most likely your own
+ciphertext copied out of a config you published, under a key the remote
+decides where to send. It still resolves, with a warning:
+`remote value decrypts with your key: OTEL_HEADERS; …`.
+
 ## Value format and era rules
 
 Encrypted values are
-`enc:v3:argon2id:<t>:<m-KiB>:<p>:<base64(salt||nonce||ciphertext)>`
-(AES-256-GCM, argon2id). KDF parameters travel inside every value, so
+`enc:v4:argon2id:<t>:<m-KiB>:<p>:<base64(salt||nonce||ciphertext)>`
+(AES-256-GCM, argon2id). Each value is bound to the name of the key it is
+written under, exactly as the file spells it (case kept, without the `~`
+mark): ciphertext moved to another key does not decrypt, and enver exits with
+code 4 and the hint `encrypted for a different key name`. Renaming a key in
+`enver edit` seals the value again under the new name; renaming a profile
+changes nothing, since the binding is the key name only. To move a value by
+hand, decrypt it first and encrypt it again under the new name.
+
+KDF parameters travel inside every value, so
 passphrase recovery survives future parameter upgrades — after such an
 upgrade, re-encrypt the whole file (recovery derives the key from the first
 value; a file mixing parameter eras only partially decrypts). Values with
@@ -198,6 +212,17 @@ allowed by design and leaves the file mixed-salt, which makes keygen refuse
 until the stranded values are removed. New values join the KDF-parameter era
 of same-salt values anywhere in the file, so a per-profile encrypt cannot
 split the file into two eras under one passphrase.
+
+### Upgrading `enc:v3` values
+
+Values in the older `enc:v3` format carry no key name. They still decrypt, and
+any command that loads them prints one warning:
+`enc:v3 values found; run enver encrypt --upgrade`. `enver encrypt --upgrade
+[profile]` rewrites them as `enc:v4` in every config you own (the global
+config and a trusted `./.enver.yaml`, or the `--file` file), keeping the key,
+salt, KDF parameters, comments and file mode, so passphrase recovery keeps
+working. Remote content is not rewritten; its author upgrades it. A later
+release stops reading `enc:v3`.
 
 ## Runtime resolution
 
@@ -274,8 +299,8 @@ From then on `enver x` runs without prompting.
 
 ## Threat model
 
-- **Secrets at rest** — `enver encrypt` stores values as `enc:v3:` ciphertext
-  (AES-256-GCM, argon2id with parameters embedded). Values with other `enc:`
+- **Secrets at rest** — `enver encrypt` stores values as `enc:v4:` ciphertext
+  (AES-256-GCM, argon2id with parameters embedded, bound to the key name). Values with other `enc:`
   prefixes (older formats) are rejected. The key cache lives at
   `~/.config/enver/key` (mode `0600`) — **never commit the key**.
 - **Preview masking** — `enver show` redacts a value whose key is marked with

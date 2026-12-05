@@ -202,7 +202,7 @@ stored content is missing contributes no profiles and warns, naming the
   with machine-local state.
 - **Pull is the validation gate.** Before replacing anything it checks the
   fetched file: it must parse, carry valid env names and unsets, have no
-  profile that sets and unsets the same key, hold no in-file `extends` cycle, and contain only current-era `enc:v3` values whose
+  profile that sets and unsets the same key, hold no in-file `extends` cycle, and contain only `enc:v4` or `enc:v3` encrypted values whose
   KDF parameters parse within the caps (with a count cap on encrypted values).
   A refused upstream fails the pull and leaves the record, the content and the
   sidecar exactly as they were.
@@ -295,7 +295,7 @@ write, as an inherited mark from the other user layer does.
 
 ### Encrypted values in remote content
 
-Publishing `enc:v3` values in a remote is supported, not an error: pull warns
+Publishing encrypted values in a remote is supported, not an error: pull warns
 listing the encrypted keys, since they decrypt only for the author's key. That
 is the distribution case — the author's own machines read them without edits,
 and everyone else **patches** those keys with plaintext values in their own

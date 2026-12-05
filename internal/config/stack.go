@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/envname"
 	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/remote/project"
@@ -111,7 +112,7 @@ func LoadStackWith(o LoadOptions) (StackView, error) {
 		return StackView{}, err
 	}
 	stack = append(stack, user...)
-	warnings := slices.Concat(skipped, orphanWarnings(rs, records), remoteWarnings(rs, records))
+	warnings := slices.Concat(skipped, orphanWarnings(rs, records), remoteWarnings(rs, records), legacyWarnings(user))
 	return StackView{Stack: stack, Store: rs, Warnings: warnings, TrustNotice: notice, Ignored: ignored}, nil
 }
 
@@ -591,4 +592,23 @@ func profileFromModel(p model.Profile) Profile {
 		}
 	}
 	return out
+}
+
+// legacyCiphertextWarning asks for the one-time rewrite of enc:v3 values,
+// which are not bound to their key name.
+const legacyCiphertextWarning = "enc:v3 values found; run `enver encrypt --upgrade`"
+
+// legacyWarnings returns the upgrade advisory, once, when a user layer holds
+// an enc:v3 value. Remote content is not counted: the user cannot rewrite it.
+func legacyWarnings(user []resolve.Layer) []string {
+	for _, l := range user {
+		for _, p := range l.Doc.Profiles {
+			for _, e := range p.Env.All() {
+				if crypto.IsLegacy(e.Value) {
+					return []string{legacyCiphertextWarning}
+				}
+			}
+		}
+	}
+	return nil
 }

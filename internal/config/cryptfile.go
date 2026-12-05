@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"fmt"
+	"strings"
 
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/store"
@@ -36,7 +37,7 @@ func requireProfile(pm *yaml.Node, profile string) error {
 	return nil
 }
 
-// sameSaltEra returns the KDF parameters of the enc:v3 values under salt
+// sameSaltEra returns the KDF parameters of the encrypted values under salt
 // anywhere in the file. When the profiles being written hold no encrypted
 // values of their own, new values still join the era of same-salt values in
 // the rest of the file: same salt plus different params derives a different
@@ -45,7 +46,7 @@ func requireProfile(pm *yaml.Node, profile string) error {
 // are skipped.
 func sameSaltEra(pm *yaml.Node, salt []byte) (crypto.Argon2Params, bool, error) {
 	var scan crypto.SaltScan
-	err := yamldoc.ForEachEnvValue(pm, "", func(v string) error {
+	err := yamldoc.ForEachEnvValue(pm, "", func(k, v string) error {
 		if !crypto.IsEncrypted(v) {
 			return nil
 		}
@@ -56,7 +57,7 @@ func sameSaltEra(pm *yaml.Node, salt []byte) (crypto.Argon2Params, bool, error) 
 		if !bytes.Equal(vSalt, salt) {
 			return nil
 		}
-		return scan.Add(v)
+		return scan.Add(k, v)
 	})
 	if err != nil {
 		return crypto.Argon2Params{}, false, err
@@ -75,7 +76,7 @@ func sameSaltEra(pm *yaml.Node, salt []byte) (crypto.Argon2Params, bool, error) 
 // encrypted in this run: passphrase recovery derives the key from the first
 // value in the file, so per-value salts would strand the rest. New values carry the KDF params of the encrypted values already under the write key — those in the profiles being written, else same-salt values elsewhere in the file (the header must describe how the key in play was derived). Values under a different salt are refused before anything is written: encrypting beside them would mix two keys and strand them. Values
 // stranded under other profiles do not block the write. Values this build
-// cannot read (foreign enc: prefixes, malformed enc:v3) fail loudly in every
+// cannot read (foreign enc: prefixes, malformed headers) fail loudly in every
 // profile, filtered or not. Returns the count of newly encrypted values.
 func EncryptFile(path string, key, salt []byte, profile string, all bool) (int, error) {
 	root, err := loadOrInitRoot(path)
@@ -93,7 +94,7 @@ func EncryptFile(path string, key, salt []byte, profile string, all bool) (int, 
 	if pm == nil {
 		return 0, nil
 	}
-	if err := yamldoc.ForEachEnvValue(pm, "", crypto.CheckReadable); err != nil {
+	if err := checkReadable(pm); err != nil {
 		return 0, err
 	}
 	var scan crypto.SaltScan
@@ -113,34 +114,24 @@ func EncryptFile(path string, key, salt []byte, profile string, all bool) (int, 
 		params = era
 	}
 	count := 0
-	for i := 0; i+1 < len(pm.Content); i += 2 {
-		name := pm.Content[i].Value
-		if profile != "" && name != profile {
-			continue
+	err = yamldoc.ForEachEnvNode(pm, profile, func(keyNode, valNode *yaml.Node) error {
+		if crypto.IsEncrypted(valNode.Value) {
+			return nil
 		}
-		env := yamldoc.EnvMapping(pm.Content[i+1])
-		if env == nil {
-			continue
+		if !all && !ShouldEncrypt(keyNode.Value, valNode.Value) {
+			return nil
 		}
-		for j := 0; j+1 < len(env.Content); j += 2 {
-			keyNode, valNode := env.Content[j], env.Content[j+1]
-			if valNode.Kind != yaml.ScalarNode {
-				continue
-			}
-			if crypto.IsEncrypted(valNode.Value) {
-				continue
-			}
-			if !all && !ShouldEncrypt(keyNode.Value, valNode.Value) {
-				continue
-			}
-			enc, err := crypto.EncryptValueWithParams(valNode.Value, key, salt, params)
-			if err != nil {
-				return count, err
-			}
-			valNode.Value = enc
-			valNode.Tag = "!!str"
-			count++
+		enc, err := crypto.EncryptValue(valNode.Value, keyNode.Value, key, salt, params)
+		if err != nil {
+			return err
 		}
+		valNode.Value = enc
+		valNode.Tag = "!!str"
+		count++
+		return nil
+	})
+	if err != nil {
+		return count, err
 	}
 	if count == 0 {
 		return 0, nil
@@ -169,7 +160,7 @@ func DecryptFile(path string, key []byte, profile string) (int, error) {
 	if pm == nil {
 		return 0, nil
 	}
-	if err := yamldoc.ForEachEnvValue(pm, "", func(v string) error {
+	if err := yamldoc.ForEachEnvValue(pm, "", func(_, v string) error {
 		if p := crypto.ForeignEncPrefix(v); p != "" {
 			return crypto.ForeignEncError(p)
 		}
@@ -186,37 +177,26 @@ func DecryptFile(path string, key []byte, profile string) (int, error) {
 		return 0, err
 	}
 	if verify.Found() {
-		_, _, sample := verify.Result()
-		if _, derr := crypto.DecryptValue(sample, key); derr != nil {
-			return 0, fmt.Errorf("the key does not decrypt the existing values in %s; install the matching key (`enver keygen --force` with the passphrase that encrypted them, or restore their key file), then retry", path)
+		if _, _, sample := verify.Result(); !sample.Opens(key) {
+			return 0, fmt.Errorf("the key does not decrypt the existing values in %s (or %s was encrypted for a different key name); install the matching key (`enver keygen --force` with the passphrase that encrypted them, or restore their key file), then retry", path, strings.TrimPrefix(sample.Name, "~"))
 		}
 	}
 	count := 0
-	for i := 0; i+1 < len(pm.Content); i += 2 {
-		name := pm.Content[i].Value
-		if profile != "" && name != profile {
-			continue
+	err = yamldoc.ForEachEnvNode(pm, profile, func(keyNode, valNode *yaml.Node) error {
+		if !crypto.IsEncrypted(valNode.Value) {
+			return nil
 		}
-		env := yamldoc.EnvMapping(pm.Content[i+1])
-		if env == nil {
-			continue
+		plain, err := crypto.DecryptValue(valNode.Value, keyNode.Value, key)
+		if err != nil {
+			return fmt.Errorf("decrypt %s: %w", strings.TrimPrefix(keyNode.Value, "~"), err)
 		}
-		for j := 0; j+1 < len(env.Content); j += 2 {
-			valNode := env.Content[j+1]
-			if valNode.Kind != yaml.ScalarNode {
-				continue
-			}
-			if !crypto.IsEncrypted(valNode.Value) {
-				continue
-			}
-			plain, err := crypto.DecryptValue(valNode.Value, key)
-			if err != nil {
-				return count, err
-			}
-			valNode.Value = plain
-			valNode.Tag = "!!str"
-			count++
-		}
+		valNode.Value = plain
+		valNode.Tag = "!!str"
+		count++
+		return nil
+	})
+	if err != nil {
+		return count, err
 	}
 	if count == 0 {
 		return 0, nil
@@ -231,7 +211,7 @@ func DecryptFile(path string, key []byte, profile string) (int, error) {
 }
 
 // ScanCrypt walks every env value in the config at path through salts.Add.
-// Foreign enc: values and enc:v3 values disagreeing on salt or KDF parameters
+// Foreign enc: values and encrypted values disagreeing on salt or KDF parameters
 // are errors, so a scan that returns nil saw values from a single key era.
 func ScanCrypt(path string, salts *crypto.SaltScan) error {
 	c, err := load(path)
@@ -239,8 +219,8 @@ func ScanCrypt(path string, salts *crypto.SaltScan) error {
 		return err
 	}
 	for _, prof := range c.Profiles {
-		for _, v := range prof.Env {
-			if err := salts.Add(v); err != nil {
+		for k, v := range prof.Env {
+			if err := salts.Add(k, v); err != nil {
 				return err
 			}
 		}
@@ -248,18 +228,66 @@ func ScanCrypt(path string, salts *crypto.SaltScan) error {
 	return nil
 }
 
-// FirstSaltAndSample returns the salt, KDF parameters, and full value of the
-// first enc:v3: value the map iteration reaches in the config at path, or a
+// FirstSaltAndSample returns the salt, KDF parameters, and sample of the
+// first encrypted value the map iteration reaches in the config at path, or a
 // nil salt when none exists.
 // Used to recover the salt and params for passphrase key derivation. Foreign
-// enc: values, malformed enc:v3 values, and values disagreeing on salt or
+// enc: values, malformed encrypted values, and values disagreeing on salt or
 // params are errors: recovery must not silently pick from what it cannot
 // fully read.
-func FirstSaltAndSample(path string) (salt []byte, p crypto.Argon2Params, sample string, err error) {
+func FirstSaltAndSample(path string) (salt []byte, p crypto.Argon2Params, sample crypto.Sample, err error) {
 	var scan crypto.SaltScan
 	if err := ScanCrypt(path, &scan); err != nil {
-		return nil, crypto.Argon2Params{}, "", err
+		return nil, crypto.Argon2Params{}, crypto.Sample{}, err
 	}
 	salt, p, sample = scan.Result()
 	return salt, p, sample, nil
+}
+
+// checkReadable fails on the first value in pm this build cannot read.
+func checkReadable(pm *yaml.Node) error {
+	return yamldoc.ForEachEnvValue(pm, "", func(_, v string) error { return crypto.CheckReadable(v) })
+}
+
+// UpgradeFile rewrites every enc:v3 value in the config at path (in profile
+// only, when non-empty) as enc:v4 bound to its key name, under the same key,
+// salt, and KDF parameters, preserving structure, comments, and the file's
+// mode. Values this build cannot read fail loudly in every profile. Returns
+// the count of upgraded values; a file with none is left untouched.
+func UpgradeFile(path string, key []byte, profile string) (int, error) {
+	root, err := loadOrInitRoot(path)
+	if err != nil {
+		return 0, err
+	}
+	pm, err := profilesMappingOrError(root.Content[0], path)
+	if err != nil {
+		return 0, err
+	}
+	if err := requireProfile(pm, profile); err != nil {
+		return 0, err
+	}
+	if err := checkReadable(pm); err != nil {
+		return 0, err
+	}
+	count := 0
+	err = yamldoc.ForEachEnvNode(pm, profile, func(keyNode, valNode *yaml.Node) error {
+		if !crypto.IsLegacy(valNode.Value) {
+			return nil
+		}
+		up, err := crypto.Upgrade(valNode.Value, keyNode.Value, key)
+		if err != nil {
+			return fmt.Errorf("upgrade %s in %s: %w", strings.TrimPrefix(keyNode.Value, "~"), path, err)
+		}
+		valNode.Value = up
+		count++
+		return nil
+	})
+	if err != nil || count == 0 {
+		return 0, err
+	}
+	out, err := yaml.Marshal(root)
+	if err != nil {
+		return 0, err
+	}
+	return count, writeConfigFile(path, out, store.Config)
 }

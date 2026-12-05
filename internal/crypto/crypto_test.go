@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -23,14 +24,14 @@ func TestEncryptDecryptRoundTrip(t *testing.T) {
 		"unicode: ключ-пароль-密码 🔐",
 	}
 	for _, plain := range cases {
-		enc, err := EncryptValueWithParams(plain, key, salt, CurrentParams)
+		enc, err := EncryptValue(plain, "K", key, salt, CurrentParams)
 		if err != nil {
 			t.Fatalf("encrypt %q: %v", plain, err)
 		}
 		if !IsEncrypted(enc) {
 			t.Fatalf("encrypted value missing prefix: %q", enc)
 		}
-		got, err := DecryptValue(enc, key)
+		got, err := DecryptValue(enc, "K", key)
 		if err != nil {
 			t.Fatalf("decrypt %q: %v", plain, err)
 		}
@@ -44,8 +45,8 @@ func TestEncryptUsesRandomNonce(t *testing.T) {
 	key := make([]byte, keySize)
 	salt := make([]byte, saltSize)
 	plain := "sk-same-input"
-	a, _ := EncryptValueWithParams(plain, key, salt, CurrentParams)
-	b, _ := EncryptValueWithParams(plain, key, salt, CurrentParams)
+	a, _ := EncryptValue(plain, "K", key, salt, CurrentParams)
+	b, _ := EncryptValue(plain, "K", key, salt, CurrentParams)
 	if a == b {
 		t.Fatal("two encryptions of the same value produced identical ciphertext (nonce not random)")
 	}
@@ -55,27 +56,29 @@ func TestDecryptWrongKeyFails(t *testing.T) {
 	keyA := make([]byte, keySize)
 	keyB := make([]byte, keySize)
 	keyB[0] = 1
-	enc, _ := EncryptValueWithParams("secret", keyA, make([]byte, saltSize), CurrentParams)
-	if _, err := DecryptValue(enc, keyB); err == nil {
+	enc, _ := EncryptValue("secret", "K", keyA, make([]byte, saltSize), CurrentParams)
+	if _, err := DecryptValue(enc, "K", keyB); err == nil {
 		t.Fatal("decrypt with wrong key should fail (GCM auth)")
 	}
 }
 
 func TestDecryptNonEncryptedFails(t *testing.T) {
 	key := make([]byte, keySize)
-	if _, err := DecryptValue("sk-plain", key); err == nil {
+	if _, err := DecryptValue("sk-plain", "K", key); err == nil {
 		t.Fatal("decrypting a non-encrypted value should error")
 	}
 }
 
-func TestEncryptValueV3Format(t *testing.T) {
+func TestEncryptValueV4Format(t *testing.T) {
 	key := make([]byte, 32)
 	salt := make([]byte, SaltSize)
-	enc, err := EncryptValueWithParams("secret", key, salt, CurrentParams)
+	enc, err := EncryptValue("secret", "K", key, salt, CurrentParams)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "enc:v3:argon2id:3:65536:4:"
+	// New values are written in the name-bound format, and new keys derive
+	// with 256 MiB of memory.
+	want := "enc:v4:argon2id:3:262144:4:"
 	if !strings.HasPrefix(enc, want) {
 		t.Fatalf("encrypted value = %q, want prefix %q", enc, want)
 	}
@@ -85,11 +88,11 @@ func TestDecryptUsesEmbeddedParams(t *testing.T) {
 	key := make([]byte, 32)
 	salt := make([]byte, SaltSize)
 	custom := Argon2Params{Time: 2, Memory: 16 * 1024, Threads: 1}
-	enc, err := EncryptValueWithParams("secret", key, salt, custom)
+	enc, err := EncryptValue("secret", "K", key, salt, custom)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, err := DecryptValue(enc, key)
+	plain, err := DecryptValue(enc, "K", key)
 	if err != nil {
 		t.Fatalf("value with non-current params must decrypt: %v", err)
 	}
@@ -102,7 +105,7 @@ func TestSaltFromValueReturnsParams(t *testing.T) {
 	key := make([]byte, 32)
 	salt := make([]byte, SaltSize)
 	custom := Argon2Params{Time: 1, Memory: 8 * 1024, Threads: 1}
-	enc, _ := EncryptValueWithParams("s", key, salt, custom)
+	enc, _ := EncryptValue("s", "K", key, salt, custom)
 	gotSalt, p, err := SaltFromValue(enc)
 	if err != nil {
 		t.Fatal(err)
@@ -128,6 +131,10 @@ func TestParseV3Errors(t *testing.T) {
 		"enc:v3:argon2id:3:1048577:4:AAAA", // m too big (m > 1 GiB)
 		// t and m each within their caps but t*m above the cost bound.
 		"enc:v3:argon2id:32:1048576:4:AAAA",
+		// The v4 header shares the bounds.
+		"enc:v4:argon2id:99:65536:4:AAAA",
+		"enc:v4:argon2id:3:65536:0:AAAA",
+		"enc:v4:argon2id:3:65536:4",
 	}
 	for _, v := range cases {
 		if _, _, err := SaltFromValue(v); err == nil {
@@ -140,7 +147,7 @@ func TestParseV3AcceptsBoundedCost(t *testing.T) {
 	// t*m exactly at the bound parses: the caps bound what a committed config
 	// can make recovery pay per attempt, not what a legitimate params upgrade
 	// may carry.
-	p, _, err := parseV3("enc:v3:argon2id:16:196608:4:AAAA")
+	p, _, err := parseHeader("enc:v3:argon2id:16:196608:4:AAAA")
 	if err != nil {
 		t.Fatalf("parseV3: %v", err)
 	}
@@ -161,7 +168,7 @@ func TestEncryptValueWithParamsRejectsOutOfCaps(t *testing.T) {
 	key := make([]byte, 32)
 	salt := make([]byte, SaltSize)
 	bad := Argon2Params{Time: maxKDFTime + 1, Memory: 64 * 1024, Threads: 4}
-	if _, err := EncryptValueWithParams("s", key, salt, bad); err == nil {
+	if _, err := EncryptValue("s", "K", key, salt, bad); err == nil {
 		t.Fatal("params beyond the parse caps must not be writable")
 	}
 }
@@ -173,19 +180,19 @@ func TestSaltScan(t *testing.T) {
 	paramsA := Argon2Params{Time: 2, Memory: 16 * 1024, Threads: 1}
 	paramsB := Argon2Params{Time: 4, Memory: 32 * 1024, Threads: 2}
 
-	encA, err := EncryptValueWithParams("a", key, saltA, paramsA)
+	encA, err := EncryptValue("a", "K", key, saltA, paramsA)
 	if err != nil {
 		t.Fatal(err)
 	}
-	encA2, err := EncryptValueWithParams("b", key, saltA, paramsA)
+	encA2, err := EncryptValue("b", "K", key, saltA, paramsA)
 	if err != nil {
 		t.Fatal(err)
 	}
-	encSaltB, err := EncryptValueWithParams("c", key, saltB, paramsA)
+	encSaltB, err := EncryptValue("c", "K", key, saltB, paramsA)
 	if err != nil {
 		t.Fatal(err)
 	}
-	encParamsB, err := EncryptValueWithParams("d", key, saltA, paramsB)
+	encParamsB, err := EncryptValue("d", "K", key, saltA, paramsB)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,21 +201,21 @@ func TestSaltScan(t *testing.T) {
 	if empty.Found() {
 		t.Fatal("zero scan must not be Found")
 	}
-	if salt, p, sample := empty.Result(); salt != nil || p != (Argon2Params{}) || sample != "" {
+	if salt, p, sample := empty.Result(); salt != nil || p != (Argon2Params{}) || sample != (Sample{}) {
 		t.Fatalf("zero scan Result = %v/%+v/%q, want zero values", salt, p, sample)
 	}
-	if err := empty.Add("plaintext"); err != nil || empty.Found() {
+	if err := empty.Add("K", "plaintext"); err != nil || empty.Found() {
 		t.Fatalf("plaintext must be ignored, got err=%v found=%v", err, empty.Found())
 	}
 
 	var scan SaltScan
 	for _, v := range []string{"plaintext", encA, encA2} {
-		if err := scan.Add(v); err != nil {
+		if err := scan.Add("K", v); err != nil {
 			t.Fatalf("Add(%q): %v", v, err)
 		}
 	}
 	salt, p, sample := scan.Result()
-	if !bytes.Equal(salt, saltA) || p != paramsA || sample != encA {
+	if !bytes.Equal(salt, saltA) || p != paramsA || sample != (Sample{Name: "K", Value: encA}) {
 		t.Fatalf("Result = %x/%+v/%q, want the first value %x/%+v", salt, p, sample, saltA, paramsA)
 	}
 
@@ -217,17 +224,17 @@ func TestSaltScan(t *testing.T) {
 		"params disagreement": {encA, encParamsB},
 	} {
 		var s SaltScan
-		if err := s.Add(pair[0]); err != nil {
+		if err := s.Add("K", pair[0]); err != nil {
 			t.Fatalf("%s: first Add: %v", name, err)
 		}
-		if err := s.Add(pair[1]); err == nil {
+		if err := s.Add("K", pair[1]); err == nil {
 			t.Fatalf("%s: disagreement must be an error", name)
 		}
 	}
 
 	for _, v := range []string{"enc:v2:YWJj", "enc:v3:"} {
 		var s SaltScan
-		if err := s.Add(v); err == nil {
+		if err := s.Add("K", v); err == nil {
 			t.Fatalf("Add(%q) must be an error", v)
 		}
 	}
@@ -236,7 +243,7 @@ func TestSaltScan(t *testing.T) {
 func TestCheckReadable(t *testing.T) {
 	key := make([]byte, 32)
 	salt := make([]byte, SaltSize)
-	enc, err := EncryptValueWithParams("secret", key, salt, CurrentParams)
+	enc, err := EncryptValue("secret", "K", key, salt, CurrentParams)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,6 +279,9 @@ func TestIsEncrypted(t *testing.T) {
 	}
 	if !IsEncrypted("enc:v3:argon2id:3:65536:4:" + base64.StdEncoding.EncodeToString(make([]byte, 44))) {
 		t.Fatal("enc:v3: value must be recognized as encrypted")
+	}
+	if v := "enc:v4:argon2id:3:65536:4:" + base64.StdEncoding.EncodeToString(make([]byte, 44)); !IsEncrypted(v) || IsLegacy(v) {
+		t.Fatal("enc:v4: value must be recognized as encrypted and current")
 	}
 }
 
@@ -312,17 +322,16 @@ func TestDeriveKeyDeterministic(t *testing.T) {
 	}
 }
 
-func TestEncryptV3RoundTrip(t *testing.T) {
+// TestLegacyV3StillDecrypts: enc:v3 values carry no key name, so they read
+// under any name until they are upgraded.
+func TestLegacyV3StillDecrypts(t *testing.T) {
 	salt := make([]byte, 16)
 	key := make([]byte, keySize)
-	enc, err := EncryptValueWithParams("secret", key, salt, CurrentParams)
-	if err != nil {
-		t.Fatalf("encrypt: %v", err)
+	enc := encryptV3(t, "secret", key, salt, Argon2Params{3, 65536, 4})
+	if !IsEncrypted(enc) || !IsLegacy(enc) {
+		t.Fatalf("an enc:v3 value must read as encrypted and legacy: %q", enc)
 	}
-	if !strings.HasPrefix(enc, prefixV3) {
-		t.Fatalf("encrypted value = %q, want enc:v3: prefix", enc)
-	}
-	plain, err := DecryptValue(enc, key)
+	plain, err := DecryptValue(enc, "ANY_NAME", key)
 	if err != nil {
 		t.Fatalf("decrypt: %v", err)
 	}
@@ -334,7 +343,7 @@ func TestEncryptV3RoundTrip(t *testing.T) {
 func TestSaltFromValue(t *testing.T) {
 	salt := []byte("0123456789abcdef")
 	key := make([]byte, keySize)
-	enc, err := EncryptValueWithParams("secret", key, salt, CurrentParams)
+	enc, err := EncryptValue("secret", "K", key, salt, CurrentParams)
 	if err != nil {
 		t.Fatalf("encrypt: %v", err)
 	}
@@ -364,7 +373,7 @@ func TestEncryptValueWithParamsRejectsBadSaltLength(t *testing.T) {
 		nil,
 	}
 	for _, salt := range badSalts {
-		if _, err := EncryptValueWithParams("secret", key, salt, CurrentParams); err == nil {
+		if _, err := EncryptValue("secret", "K", key, salt, CurrentParams); err == nil {
 			t.Fatalf("EncryptValueWithParams with %d-byte salt must error", len(salt))
 		}
 	}
@@ -421,6 +430,8 @@ func TestForeignEncPrefix(t *testing.T) {
 		"enc:v2:AAAA":                    "enc:v2:",
 		"enc:v1:AAAA":                    "enc:v1:",
 		"enc:v3:argon2id:3:65536:4:AAAA": "",
+		"enc:v4:argon2id:3:65536:4:AAAA": "",
+		"enc:v5:AAAA":                    "enc:v5:",
 		"plaintext":                      "",
 		"encrypt":                        "",
 		"":                               "",
@@ -455,7 +466,7 @@ func TestParseV3ErrorEchoBounded(t *testing.T) {
 	// unbounded into error messages.
 	longJunk := strings.Repeat("X", 40) // 40 chars, longer than the 16-byte bound
 	malformed := fmt.Sprintf("enc:v3:argon2id:%s:65536:4:AAAA", longJunk)
-	_, _, err := parseV3(malformed)
+	_, _, err := parseHeader(malformed)
 	if err == nil {
 		t.Fatal("malformed value with long t field should error")
 	}
@@ -486,4 +497,122 @@ func TestEncodeKeyRoundTrip(t *testing.T) {
 	if !bytes.Equal(decoded, key) {
 		t.Fatalf("round trip mismatch: got %v, want %v", decoded, key)
 	}
+}
+
+// encryptV3 writes a value in the older format, which binds no key name: the
+// build reads it but no longer writes it.
+func encryptV3(t *testing.T, plain string, key, salt []byte, p Argon2Params) string {
+	t.Helper()
+	gcm, err := newGCM(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	sealed := gcm.Seal(nil, nonce, []byte(plain), nil)
+	payload := append(append(append([]byte{}, salt...), nonce...), sealed...)
+	return fmt.Sprintf("%sargon2id:%d:%d:%d:%s", prefixV3, p.Time, p.Memory, p.Threads, base64.StdEncoding.EncodeToString(payload))
+}
+
+func TestValueIsBoundToItsKeyName(t *testing.T) {
+	key := make([]byte, keySize)
+	salt := make([]byte, saltSize)
+	enc, err := EncryptValue("secret", "A", key, salt, CurrentParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := DecryptValue(enc, "A", key); err != nil || got != "secret" {
+		t.Fatalf("decrypt as A = %q, %v", got, err)
+	}
+	_, err = DecryptValue(enc, "B", key)
+	var de *DecryptError
+	if !errors.As(err, &de) || !strings.Contains(err.Error(), "encrypted for a different key name") {
+		t.Fatalf("decrypt as B = %v, want a DecryptError naming a different key name", err)
+	}
+	if strings.Contains(err.Error(), "secret") {
+		t.Fatalf("the error leaks the value: %v", err)
+	}
+	// The secret mark is not part of the name.
+	marked, err := EncryptValue("secret", "~A", key, salt, CurrentParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"A", "~A"} {
+		if got, err := DecryptValue(marked, name, key); err != nil || got != "secret" {
+			t.Fatalf("value written under ~A, decrypt as %s = %q, %v", name, got, err)
+		}
+	}
+	// Case is part of the name on every OS: Api_Key reads as Api_Key only.
+	mixed, err := EncryptValue("secret", "Api_Key", key, salt, CurrentParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecryptValue(mixed, "Api_Key", key); err != nil {
+		t.Fatalf("decrypt as Api_Key: %v", err)
+	}
+	if _, err := DecryptValue(mixed, "API_KEY", key); err == nil {
+		t.Fatal("a value written for Api_Key must not read as API_KEY")
+	}
+}
+
+func TestWrongKeyIsADecryptError(t *testing.T) {
+	key, other := make([]byte, keySize), make([]byte, keySize)
+	other[0] = 1
+	salt := make([]byte, saltSize)
+	for _, enc := range []string{
+		encryptV3(t, "s", key, salt, Argon2Params{3, 65536, 4}),
+		mustEncrypt(t, "s", "K", key, salt),
+	} {
+		_, err := DecryptValue(enc, "K", other)
+		var de *DecryptError
+		if !errors.As(err, &de) {
+			t.Fatalf("wrong key on %.7s: %v, want a DecryptError", enc, err)
+		}
+	}
+}
+
+func TestUpgrade(t *testing.T) {
+	key := make([]byte, keySize)
+	salt := []byte("0123456789abcdef")
+	p := Argon2Params{3, 65536, 4}
+	old := encryptV3(t, "secret", key, salt, p)
+	up, err := Upgrade(old, "~K", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if IsLegacy(up) || !IsEncrypted(up) {
+		t.Fatalf("upgraded value = %.7s, want enc:v4", up)
+	}
+	gotSalt, gotP, err := SaltFromValue(up)
+	if err != nil || !bytes.Equal(gotSalt, salt) || gotP != p {
+		t.Fatalf("an upgrade keeps the salt and parameters: %x %+v %v", gotSalt, gotP, err)
+	}
+	if got, err := DecryptValue(up, "K", key); err != nil || got != "secret" {
+		t.Fatalf("decrypt upgraded = %q, %v", got, err)
+	}
+	if same, err := Upgrade(up, "K", key); err != nil || same != up {
+		t.Fatalf("a current value is left as it is: %v", err)
+	}
+	if _, err := Upgrade(old, "K", make([]byte, 5)); err == nil {
+		t.Fatal("an upgrade with a bad key must fail")
+	}
+}
+
+func TestSampleOpens(t *testing.T) {
+	key := make([]byte, keySize)
+	enc := mustEncrypt(t, "s", "K", key, make([]byte, saltSize))
+	if !(Sample{Name: "K", Value: enc}).Opens(key) {
+		t.Fatal("the sample must open under its own name")
+	}
+	if (Sample{Name: "J", Value: enc}).Opens(key) {
+		t.Fatal("the sample must not open under another name")
+	}
+}
+
+func mustEncrypt(t *testing.T, plain, name string, key, salt []byte) string {
+	t.Helper()
+	enc, err := EncryptValue(plain, name, key, salt, CurrentParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return enc
 }

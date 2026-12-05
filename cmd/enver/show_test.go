@@ -117,16 +117,16 @@ func TestShowWiresSecretMarks(t *testing.T) {
 	}
 }
 
-// ciphertextV3 encrypts value under a throwaway key so a fixture can carry an
-// enc:v3 value no test key can read.
-func ciphertextV3(t *testing.T, value string) string {
+// ciphertext encrypts value under a throwaway key so a fixture can carry an
+// encrypted value no test key can read.
+func ciphertext(t *testing.T, value string) string {
 	t.Helper()
 	salt := []byte("0123456789abcdef")
 	key, err := crypto.DeriveKey("hunter2", salt, crypto.CurrentParams)
 	if err != nil {
 		t.Fatalf("derive: %v", err)
 	}
-	enc, err := crypto.EncryptValueWithParams(value, key, salt, crypto.CurrentParams)
+	enc, err := crypto.EncryptValue(value, "K", key, salt, crypto.CurrentParams)
 	if err != nil {
 		t.Fatalf("encrypt: %v", err)
 	}
@@ -148,7 +148,7 @@ func TestShowDegradesWithoutKey(t *testing.T) {
 	t.Cleanup(func() { en.showFormat, en.showNoMask = savedFormat, savedNoMask })
 
 	cfgPath := filepath.Join(dir, "config.yaml")
-	writeDoc(t, cfgPath, fmt.Sprintf("profiles:\n  work:\n    env:\n      TOKEN: %s\n      PLAIN: kept\n", ciphertextV3(t, "secret")))
+	writeDoc(t, cfgPath, fmt.Sprintf("profiles:\n  work:\n    env:\n      TOKEN: %s\n      PLAIN: kept\n", ciphertext(t, "secret")))
 
 	out, err := en.runCommand(t, "--config", cfgPath, "--chdir", dir, "show", "work")
 	if err != nil {
@@ -157,7 +157,7 @@ func TestShowDegradesWithoutKey(t *testing.T) {
 	if !strings.Contains(out, "TOKEN=(cannot decrypt: no key — run enver keygen)") {
 		t.Fatalf("degraded note missing:\n%s", out)
 	}
-	if strings.Contains(out, "enc:v3:") {
+	if strings.Contains(out, "enc:v4:") {
 		t.Fatalf("ciphertext reached the display:\n%s", out)
 	}
 	if !strings.Contains(out, "PLAIN=kept") {
@@ -182,7 +182,7 @@ func TestShowWrongKeyRemote(t *testing.T) {
 	savedFormat := en.showFormat
 	t.Cleanup(func() { en.showFormat = savedFormat })
 
-	content := fmt.Sprintf("profiles:\n  app:\n    env:\n      REMOTE_TOKEN: %s\n      PLAIN: remote-value\n", ciphertextV3(t, "author-secret"))
+	content := fmt.Sprintf("profiles:\n  app:\n    env:\n      REMOTE_TOKEN: %s\n      PLAIN: remote-value\n", ciphertext(t, "author-secret"))
 	if err := config.WriteRemoteContent(rs, "llm", []byte(content)); err != nil {
 		t.Fatalf("write remote content: %v", err)
 	}
@@ -206,7 +206,7 @@ func TestShowWrongKeyRemote(t *testing.T) {
 	if !strings.Contains(out, "PLAIN=remote-value") {
 		t.Fatalf("readable remote value lost:\n%s", out)
 	}
-	if strings.Contains(out, "enc:v3:") {
+	if strings.Contains(out, "enc:v4:") {
 		t.Fatalf("ciphertext reached the display:\n%s", out)
 	}
 
@@ -227,7 +227,7 @@ func TestShowWrongKeyRemote(t *testing.T) {
 	if got.Env["PLAIN"] != "remote-value" {
 		t.Fatalf("PLAIN = %q, want remote-value", got.Env["PLAIN"])
 	}
-	if strings.Contains(jout, "enc:v3:") {
+	if strings.Contains(jout, "enc:v4:") {
 		t.Fatalf("ciphertext reached the JSON output:\n%s", jout)
 	}
 }

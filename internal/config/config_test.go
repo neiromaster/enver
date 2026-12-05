@@ -741,7 +741,7 @@ func TestEncryptFileRefusesKeyMismatch(t *testing.T) {
 		t.Fatalf("n = %d, want 0 (nothing written on refusal)", n)
 	}
 	data, _ := os.ReadFile(path)
-	if strings.Count(string(data), "enc:v3:") != 1 {
+	if strings.Count(string(data), "enc:v4:") != 1 {
 		t.Fatal("file must keep exactly one encrypted value")
 	}
 }
@@ -763,7 +763,7 @@ func TestEncryptFileRejectsForeignEnc(t *testing.T) {
 		t.Fatalf("n = %d, want 0", n)
 	}
 	data, _ := os.ReadFile(path)
-	if !strings.Contains(string(data), "enc:v2:YWJj") || strings.Contains(string(data), "enc:v3:") {
+	if !strings.Contains(string(data), "enc:v2:YWJj") || strings.Contains(string(data), "enc:v4:") {
 		t.Fatal("file must be left untouched (no double encryption)")
 	}
 }

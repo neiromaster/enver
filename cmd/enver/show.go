@@ -216,7 +216,7 @@ type showJSON struct {
 // values a consumer reads back. Provenance rides along per key, as do the
 // unset tombstones — omitted entirely when there are none, so profiles
 // without unsets keep their previous shape. A key whose ciphertext stayed unread
-// is reported instead of rendered: handing out enc:v3: text where a value
+// is reported instead of rendered: handing out ciphertext where a value
 // belongs is the trap the report exists to avoid.
 func printEnvJSON(ws *workspace.Workspace, w io.Writer, profile string, chain []string, env map[string]string, sources, unsets map[string]config.Source, undecryptable map[string]string) error {
 	sources = relabelSources(ws, sources)
