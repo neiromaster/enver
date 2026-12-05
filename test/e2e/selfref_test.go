@@ -37,10 +37,13 @@ func TestSelfReferenceExtendsTheProcessPath(t *testing.T) {
 		t.Fatalf("%s = %q, want %q", key, got, "/x:"+proc)
 	}
 
+	// PATH lists directories separated by : on unix and ; on Windows, so the
+	// profile joins with the list separator to keep each directory an entry
+	// of its own.
 	s = newSandbox(t)
 	dir := toolDir(t)
 	s.setEnv(key, dir+string(os.PathListSeparator)+proc)
-	s.writeGlobal(doc)
+	s.writeGlobal("profiles:\n  dev:\n    env:\n      " + key + ": '/x" + string(os.PathListSeparator) + "$" + key + "'\n")
 	if r := s.run("x", "dev", "--", "enver-tool", "--help"); r.ExitCode != 0 {
 		t.Fatalf("a program on the process PATH must still run: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
