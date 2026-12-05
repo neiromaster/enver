@@ -29,9 +29,11 @@ func (en *cli) newValidateCmd() *cobra.Command {
 own content declares.
 
 With no files, the merged config of the current directory is checked: dangling
-extends and extends cycles, empty profiles, profiles that define and unset the
-same key, ~-marked keys left in plaintext, a global profile that extends a name
-only a local or remote layer defines, and a default naming no profile. Exits
+extends and extends cycles, empty profiles, ~-marked keys left in plaintext, a
+global profile that extends a name only a local or remote layer defines, a
+default naming no profile, and profiles older releases resolved differently
+(layer-semantics-changed: one copy that sets and unsets a key, several copies
+listing the same parent, an unset now hiding a value from a higher layer). Exits
 non-zero on an error, and on a warning under --strict.
 
 With file arguments, every named file is checked offline: no store is read, no
@@ -81,10 +83,15 @@ func (en *cli) initValidatecmd() {
 
 // validateMerged is the no-files mode: the health of the merged config of the
 // current directory. The checks are the merged view's own, so an extends edge
-// that crosses layers is judged where it resolves.
+// that crosses layers is judged where it resolves. A user file the loader
+// refuses because one copy sets and unsets a key is explained first, so the
+// user upgrading from a release that ignored the unset learns what to fix.
 func (en *cli) validateMerged(ws *workspace.Workspace, w, errW io.Writer) error {
-	cfg, err := app.Load(ws.Opts)
+	view, err := app.LoadStack(ws.Opts)
 	if err != nil {
+		for _, is := range setAndUnsetIssues(ws) {
+			_, _ = fmt.Fprintf(w, "%s: %s: %s\n", is.File, is.Severity, is)
+		}
 		return err
 	}
 	// Isolated-global catches a global profile extending a local-only name.
@@ -97,7 +104,7 @@ func (en *cli) validateMerged(ws *workspace.Workspace, w, errW io.Writer) error 
 		return err
 	}
 	issues := dedupIssues(slices.Concat(
-		config.Validate(cfg),
+		view.Validate(),
 		globalIssues,
 		accessIssues,
 	))
@@ -124,7 +131,7 @@ func (en *cli) validateMerged(ws *workspace.Workspace, w, errW io.Writer) error 
 			return err
 		}
 	}
-	if hint := markedPlaintextHint(ws, cfg); hint != "" {
+	if hint := markedPlaintextHint(ws, view); hint != "" {
 		_, _ = fmt.Fprintln(errW, hint)
 	}
 	if hasErr {
@@ -136,16 +143,40 @@ func (en *cli) validateMerged(ws *workspace.Workspace, w, errW io.Writer) error 
 	return nil
 }
 
-// fileAccessIssues checks the global and local files the merged view reads
-// for plaintext secrets others can read. Each file is judged by what it
-// declares itself, not by what it inherits.
-func fileAccessIssues(ws *workspace.Workspace) ([]config.Issue, error) {
+// userFiles lists the files the merged view reads that the user writes, each
+// with the label findings name it by.
+func userFiles(ws *workspace.Workspace) []struct{ path, label string } {
 	files := []struct{ path, label string }{{store.GlobalPath(ws.ConfigPath), "global"}}
 	if !ws.NoLocal {
 		files = append(files, struct{ path, label string }{store.LocalPath(), "local"})
 	}
+	return files
+}
+
+// setAndUnsetIssues reads each user file the lenient way the loader no longer
+// does and reports the copies that set and unset one key. A file that cannot
+// be read at all reports nothing here; the load error names it.
+func setAndUnsetIssues(ws *workspace.Workspace) []config.Issue {
 	var issues []config.Issue
-	for _, f := range files {
+	for _, f := range userFiles(ws) {
+		cfg, err := config.LoadFile(f.path)
+		if err != nil {
+			continue
+		}
+		for _, is := range config.SetAndUnset(cfg) {
+			is.File = f.label
+			issues = append(issues, is)
+		}
+	}
+	return issues
+}
+
+// fileAccessIssues checks the global and local files the merged view reads
+// for plaintext secrets others can read. Each file is judged by what it
+// declares itself, not by what it inherits.
+func fileAccessIssues(ws *workspace.Workspace) ([]config.Issue, error) {
+	var issues []config.Issue
+	for _, f := range userFiles(ws) {
 		cfg, err := config.LoadFile(f.path)
 		if err != nil {
 			return nil, err

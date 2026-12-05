@@ -93,7 +93,24 @@ is silent by design. (A declared child with no stored content is the exception
   `add` and `edit` on a name only the remote provides open on the remote's
   keys, shown as inherited rows, instead of refusing, and save only the entries
   you made.
-- `unset` entries are env keys, not profile names — never rewritten.
+- `unset` entries are env keys, not profile names — never rewritten. A
+  remote copy's `unset` counts like any other mention: your patch's own keys
+  win over it, but a value your patch only inherits does not. With the remote
+  `dev: {unset: [K]}` and your patch below, `K` stays unset even though `mine`
+  sets it:
+
+  ```yaml
+  profiles:
+    llm/dev:
+      extends: mine     # mine sets K, the remote's unset still hides it
+    mine:
+      env:
+        K: mine
+  ```
+
+  To keep the value, set `K` in the patch itself (`llm/dev: {env: {K: …}}`).
+  `enver validate` warns about such an unset (`layer-semantics-changed`), since
+  older releases let the inherited value through.
 - Secret marks (`~KEY`) ride through untouched, so a patch you write over a
   marked remote value stays masked and remains an encrypt candidate.
 - A remote's `default:` is discarded: which profile is default is your decision,
@@ -182,8 +199,8 @@ stored content is missing contributes no profiles and warns, naming the
   pull ran. Recording it in the record would dirty a checked-in `.enver.yaml`
   with machine-local state.
 - **Pull is the validation gate.** Before replacing anything it checks the
-  fetched file: it must parse, carry valid env names and unsets, hold no
-  in-file `extends` cycle, and contain only current-era `enc:v3` values whose
+  fetched file: it must parse, carry valid env names and unsets, have no
+  profile that sets and unsets the same key, hold no in-file `extends` cycle, and contain only current-era `enc:v3` values whose
   KDF parameters parse within the caps (with a count cap on encrypted values).
   A refused upstream fails the pull and leaves the record, the content and the
   sidecar exactly as they were.
@@ -382,8 +399,8 @@ an enver config needs an `exclude` of its own. Authoring happens through
 
 `enver validate` audits config health: dangling `extends` and `extends`
 cycles (errors); profiles with nothing to contribute — no env, no extends, no
-unset (warning); a profile that both defines and unsets the same key in
-one layer (`contradictory-unset`, warning); and a `~`-marked key still stored in
+unset (warning); a resolution that changed with the current layer rule
+(`layer-semantics-changed`, warning — see [`config.md`](./config.md)); and a `~`-marked key still stored in
 plaintext (`plaintext-secret`, warning). It also checks the global file against
 the remote content it sits on (a global profile may extend a remote-provided
 name; extending a local-only one is flagged, since it is fine in this directory

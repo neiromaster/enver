@@ -21,6 +21,9 @@
   - profile names are checked when a file loads: `/`-separated segments of
     letters, digits, `-` and `_`, each starting with a letter or digit. Remote
     content and files marked `publish: true` allow at most one `/`.
+  `enver validate` warns `layer-semantics-changed` for each profile the first
+  three points affect, and `enver pull` refuses remote content with a copy
+  that sets and unsets one key.
 - **Changed:** an `extends` cycle error names the whole loop
   (`extends cycle: a -> b -> a`).
 - **Changed:** `enver seal` writes each profile as one copy that stands for

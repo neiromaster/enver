@@ -9,7 +9,10 @@ import (
 	"strings"
 
 	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/envmap"
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/store"
 )
 
@@ -17,19 +20,36 @@ import (
 type IssueKind string
 
 const (
-	KindDanglingExtends    IssueKind = "dangling-extends"
-	KindCycle              IssueKind = "cycle"
-	KindEmpty              IssueKind = "empty"
-	KindContradictoryUnset IssueKind = "contradictory-unset"
-	KindPlaintextSecret    IssueKind = "plaintext-secret"
-	KindMarkedEmpty        IssueKind = "marked-empty"
-	KindDanglingDefault    IssueKind = "dangling-default"
-	KindReadableSecrets    IssueKind = "readable-secrets"
+	KindDanglingExtends IssueKind = "dangling-extends"
+	KindCycle           IssueKind = "cycle"
+	KindEmpty           IssueKind = "empty"
+	KindLayerSemantics  IssueKind = "layer-semantics-changed"
+	KindPlaintextSecret IssueKind = "plaintext-secret"
+	KindMarkedEmpty     IssueKind = "marked-empty"
+	KindDanglingDefault IssueKind = "dangling-default"
+	KindReadableSecrets IssueKind = "readable-secrets"
 )
 
 // detailURLCredentials grades a plaintext-secret issue as a URL credential
 // value rather than a ~-marked key.
 const detailURLCredentials = "url-credentials"
+
+// The cases of a layer-semantics-changed warning: a configuration that older
+// releases resolved one way and the current rule resolves another, or no
+// longer loads.
+const (
+	// DetailSetAndUnset is one copy of a profile that sets and unsets the same
+	// key. Older releases ignored the unset; the loader now refuses the file.
+	DetailSetAndUnset = "set-and-unset"
+	// DetailParentOrder is a parent several copies list. Older releases kept
+	// the place of the lowest mention; the topmost copy's place now decides,
+	// which can change which parent's value wins.
+	DetailParentOrder = "parent-order"
+	// DetailUnsetHidesHigher is an unset in a copy that now also hides the
+	// value a parent from a higher layer brings. Older releases let a value
+	// from above the unset's layer through.
+	DetailUnsetHidesHigher = "unset-hides-higher"
+)
 
 // Severity grades how loudly an Issue surfaces.
 type Severity string
@@ -51,6 +71,8 @@ type Issue struct {
 	Target   string // dangling target, unset key
 	Detail   string // kind-specific detail (cycle chain path, what makes a plaintext value a secret)
 	Hint     string // actionable lead: which remote expects a missing parent, the pull that supplies it
+	Layer    string // the copy a layer-semantics finding concerns, by layer label
+	Parent   string // the parent whose value an unset now hides
 	File     string // source scope when known (e.g. "global"); "" means the merged view
 }
 
@@ -75,8 +97,8 @@ func (i Issue) Reason() string {
 		return fmt.Sprintf("extends cycle (%s)", i.Detail)
 	case KindEmpty:
 		return "no env vars, no extends, and no unset"
-	case KindContradictoryUnset:
-		return fmt.Sprintf("unsets %q which it also defines in env", i.Target)
+	case KindLayerSemantics:
+		return i.layerSemanticsReason()
 	case KindPlaintextSecret:
 		if i.Detail == detailURLCredentials {
 			return fmt.Sprintf("%q embeds URL credentials but is stored in plaintext", i.Target)
@@ -93,9 +115,8 @@ func (i Issue) Reason() string {
 }
 
 // ValidateOwn reports the health findings that concern one file's own
-// declarations: an empty profile, a ~-marked key or a URL credential stored
-// in plaintext, and a profile that defines and unsets the same key in one
-// layer. It names no extends relations, so a file that legitimately extends
+// declarations: an empty profile, and a ~-marked key or a URL credential
+// stored in plaintext. It names no extends relations, so a file that legitimately extends
 // into a record it declares can be checked with it alone; Validate adds the
 // dangling and cycle rules the merged view needs.
 func ValidateOwn(cfg Config) []Issue {
@@ -119,18 +140,6 @@ func ValidateOwn(cfg Config) []Issue {
 			}
 			issues = append(issues, issue)
 		}
-		for _, u := range p.Unset {
-			if !envname.Has(p.Env, u) {
-				continue
-			}
-			// A definition and an unset from different layers is the documented
-			// cross-layer fence (a local unset stripping a shared global key),
-			// not a contradiction; only same-layer pairs misconfigure one file.
-			if cfg.unsetLayer(n, u) != cfg.layerOf(n, u) {
-				continue
-			}
-			issues = append(issues, Issue{Profile: n, Kind: KindContradictoryUnset, Severity: SeverityWarning, Target: u})
-		}
 	}
 	return issues
 }
@@ -149,19 +158,38 @@ func ValidateFileAccess(path, label string, cfg Config) []Issue {
 }
 
 func hasMarkedPlaintext(cfg Config) bool {
-	return len(MarkedPlaintext(cfg)) > 0
-}
-
-// MarkedPlaintext lists the ~-marked values cfg still holds in plaintext,
-// each with the layer whose file carries it, so a caller can say which file
-// to encrypt.
-func MarkedPlaintext(cfg Config) []MarkedValue {
-	var out []MarkedValue
 	for _, n := range cfg.ProfileNames() {
 		p := cfg.Profiles[n]
-		for _, k := range slices.Sorted(maps.Keys(p.Env)) {
-			if p.Marked[k] && !crypto.IsEncrypted(p.Env[k]) {
-				out = append(out, MarkedValue{Profile: n, Key: k, Layer: cfg.layerOf(n, k)})
+		for k, v := range p.Env {
+			if p.Marked[k] && !crypto.IsEncrypted(v) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// MarkedPlaintext lists the ~-marked values the view resolves in plaintext,
+// each with the layer whose file carries it, so a caller can say which file
+// to encrypt. A value counts where it decides: the first mention of its key
+// among a profile's copies, from the top layer down.
+func (v StackView) MarkedPlaintext() []MarkedValue {
+	var out []MarkedValue
+	for _, n := range v.ProfileNames() {
+		var decided envmap.Map[struct{}]
+		for _, l := range v.Stack.Copies(model.ProfileName(n)) {
+			p := l.Doc.Profiles[model.ProfileName(n)]
+			for _, k := range p.Env.Keys() {
+				if decided.Has(k) {
+					continue
+				}
+				decided.Set(k, struct{}{})
+				if e, _ := p.Env.Get(k); e.Marked && !crypto.IsEncrypted(e.Value) {
+					out = append(out, MarkedValue{Profile: n, Key: k, Layer: layerLabel(resolve.Source{Layer: l.Kind, Record: l.Record})})
+				}
+			}
+			for _, u := range p.Unset {
+				decided.Set(u, struct{}{})
 			}
 		}
 	}
@@ -206,31 +234,155 @@ func (c Config) remoteProjected(name string) bool {
 	return declared
 }
 
-// Validate audits cfg for dangling extends, cycles, no-op profiles, unset
-// contradictions, marked secrets still stored in plaintext, and a default
-// naming no profile.
-func Validate(cfg Config) []Issue {
-	exists := map[string]bool{}
-	for n := range cfg.Profiles {
-		exists[n] = true
+// Validate audits the view for dangling extends, cycles, no-op profiles,
+// marked secrets still stored in plaintext, a default naming no profile, and
+// the configurations whose resolution changed with the current layer rule.
+// Each profile is judged as it resolves: its copies taken together.
+func (v StackView) Validate() []Issue {
+	var issues, own []Issue
+	flat := Config{Profiles: map[string]Profile{}}
+	for _, n := range v.ProfileNames() {
+		name := model.ProfileName(n)
+		parents := v.Stack.Parents(name)
+		for _, parent := range parents {
+			if !v.Stack.Has(parent) {
+				issues = append(issues, v.danglingIssue(n, string(parent)))
+			}
+		}
+		if len(parents) > 0 {
+			if _, err := v.Resolve([]string{n}); errors.Is(err, ErrExtendsCycle) {
+				issues = append(issues, Issue{Profile: n, Kind: KindCycle, Severity: SeverityError, Detail: err.Error()})
+			}
+		}
+		issues = append(issues, v.parentOrderIssues(name)...)
+		issues = append(issues, v.unsetHidesHigherIssues(name)...)
+		flat.Profiles[n] = profileFromModel(v.Stack.Flatten(name))
 	}
+	own = ValidateOwn(flat)
+	defaults := ValidateDefault(Config{Default: v.Default(), Profiles: flat.Profiles, Remotes: v.Records()})
+	return slices.Concat(issues, own, defaults)
+}
+
+// Validate audits one decoded file as a view of its own; see StackView.Validate.
+func Validate(cfg Config) []Issue {
+	return StackView{Stack: resolve.Stack{{Kind: resolve.Global, Doc: cfg.Model()}}, Store: cfg.Store}.Validate()
+}
+
+// SetAndUnset reports every profile of one decoded file that sets and unsets
+// the same key. The loader refuses such a file, so the finding comes from a
+// lenient parse and explains the refusal to a user upgrading from a release
+// that ignored the unset.
+func SetAndUnset(cfg Config) []Issue {
 	var issues []Issue
 	for _, n := range cfg.ProfileNames() {
 		p := cfg.Profiles[n]
-		for _, parent := range p.Extends {
-			if !exists[parent] {
-				issues = append(issues, cfg.danglingIssue(n, parent))
-			}
-		}
-		if len(p.Extends) > 0 {
-			if _, err := cfg.ResolveProfile(n); err != nil {
-				if errors.Is(err, ErrExtendsCycle) {
-					issues = append(issues, Issue{Profile: n, Kind: KindCycle, Severity: SeverityError, Detail: err.Error()})
-				}
+		for _, u := range p.Unset {
+			if envname.Has(p.Env, u) {
+				issues = append(issues, Issue{Profile: n, Kind: KindLayerSemantics, Severity: SeverityWarning, Target: u, Detail: DetailSetAndUnset})
 			}
 		}
 	}
-	return append(append(issues, ValidateOwn(cfg)...), ValidateDefault(cfg)...)
+	return issues
+}
+
+// parentOrderIssues reports each parent more than one copy of name lists:
+// the parent now keeps the place its topmost mention gives it, where older
+// releases kept the lowest, so the copies' combined order may differ.
+func (v StackView) parentOrderIssues(name model.ProfileName) []Issue {
+	count := map[model.ProfileName]int{}
+	var order []model.ProfileName
+	for _, l := range v.Stack.Copies(name) {
+		seen := map[model.ProfileName]bool{}
+		for _, parent := range l.Doc.Profiles[name].Extends {
+			if seen[parent] {
+				continue
+			}
+			seen[parent] = true
+			if count[parent] == 0 {
+				order = append(order, parent)
+			}
+			count[parent]++
+		}
+	}
+	var issues []Issue
+	for _, parent := range order {
+		if count[parent] > 1 {
+			issues = append(issues, Issue{Profile: string(name), Kind: KindLayerSemantics, Severity: SeverityWarning, Target: string(parent), Detail: DetailParentOrder})
+		}
+	}
+	return issues
+}
+
+// unsetHidesHigherIssues reports each key an unset in a copy of name decides
+// while one of name's parents brings a value for it from a layer above that
+// copy. Older releases confined an unset to its own layer and those below, so
+// the value came through; the unset now decides wherever the value comes from.
+func (v StackView) unsetHidesHigherIssues(name model.ProfileName) []Issue {
+	parents := v.Stack.Parents(name)
+	if len(parents) == 0 {
+		return nil
+	}
+	inherited, err := v.Stack.Resolve(parents...)
+	if err != nil {
+		return nil
+	}
+	var issues []Issue
+	var decided envmap.Map[struct{}]
+	for i := len(v.Stack) - 1; i >= 0; i-- {
+		l := v.Stack[i]
+		p, ok := l.Doc.Profiles[name]
+		if !ok {
+			continue
+		}
+		for _, k := range p.Env.Keys() {
+			decided.Set(k, struct{}{})
+		}
+		for _, u := range p.Unset {
+			if decided.Has(u) {
+				continue
+			}
+			decided.Set(u, struct{}{})
+			src, ok := inherited.Sources.Get(u)
+			if !ok || v.layerIndex(src) <= i {
+				continue
+			}
+			issues = append(issues, Issue{
+				Profile: string(name), Kind: KindLayerSemantics, Severity: SeverityWarning,
+				Target: u, Detail: DetailUnsetHidesHigher,
+				Layer:  layerLabel(resolve.Source{Layer: l.Kind, Record: l.Record}),
+				Parent: string(src.Profile) + " (" + layerLabel(src) + ")",
+			})
+		}
+	}
+	return issues
+}
+
+// layerIndex is the position in the stack of the topmost layer src can name:
+// its kind, its record for remote content, and a copy of its profile.
+func (v StackView) layerIndex(src resolve.Source) int {
+	for i := len(v.Stack) - 1; i >= 0; i-- {
+		l := v.Stack[i]
+		if l.Kind != src.Layer || (l.Kind == resolve.Remote && l.Record != src.Record) {
+			continue
+		}
+		if _, ok := l.Doc.Profiles[src.Profile]; ok {
+			return i
+		}
+	}
+	return -1
+}
+
+// layerSemanticsReason renders a layer-semantics-changed finding.
+func (i Issue) layerSemanticsReason() string {
+	switch i.Detail {
+	case DetailSetAndUnset:
+		return fmt.Sprintf("sets and unsets %q in one copy; older releases ignored the unset, and the file no longer loads: keep the value or the unset", i.Target)
+	case DetailParentOrder:
+		return fmt.Sprintf("several copies extend %q; it now keeps the place the topmost copy gives it, which can change which parent's value wins", i.Target)
+	case DetailUnsetHidesHigher:
+		return fmt.Sprintf("the %s copy's unset of %q now also hides the value %s brings from a higher layer; set %q in the topmost copy to keep it", i.Layer, i.Target, i.Parent, i.Target)
+	}
+	return string(i.Kind)
 }
 
 // ValidateGlobal audits the global config over the remote layers it sits on
@@ -242,17 +394,14 @@ func Validate(cfg Config) []Issue {
 // the merged pass. A load or parse failure is returned as an error, not reported
 // as a valid file.
 func ValidateGlobal(globalPath string) ([]Issue, error) {
-	global, err := load(store.GlobalPath(globalPath))
+	view, err := LoadStack(globalPath, false, "")
 	if err != nil {
 		return nil, err
 	}
-	view, err := LoadMerged(globalPath, false)
-	if err != nil {
-		return nil, err
-	}
+	global := view.Stack[len(view.Stack)-1].Doc
 	var issues []Issue
-	for _, is := range Validate(view) {
-		if _, declared := global.Profiles[is.Profile]; !declared {
+	for _, is := range view.Validate() {
+		if _, declared := global.Profiles[model.ProfileName(is.Profile)]; !declared {
 			continue
 		}
 		is.File = "global"
@@ -266,23 +415,23 @@ func ValidateGlobal(globalPath string) ([]Issue, error) {
 // but unpulled record. Strict scoping leaves no authorship to grade: a remote
 // file cannot name a parent outside its own namespace, so a reference no
 // profile defines is a concrete breakage whoever declared it.
-func (c Config) danglingIssue(profile, parent string) Issue {
-	return Issue{Profile: profile, Kind: KindDanglingExtends, Severity: SeverityError, Target: parent, Hint: c.pullHint(parent)}
+func (v StackView) danglingIssue(profile, parent string) Issue {
+	return Issue{Profile: profile, Kind: KindDanglingExtends, Severity: SeverityError, Target: parent, Hint: pullHint(v.Records(), v.Store, parent)}
 }
 
 // pullHint names the pull that would supply parent when its prefix is a record
 // declared but never pulled. It stays empty when no pull can help: an
 // undeclared prefix is a typo, and a pulled record that lacks the profile
 // upstream will not gain it by fetching again.
-func (c Config) pullHint(parent string) string {
+func pullHint(records map[string]RemoteRecord, rs store.Remotes, parent string) string {
 	name, rest, ok := strings.Cut(parent, "/")
 	if !ok || rest == "" || !ValidRecordName(name) {
 		return ""
 	}
-	if _, declared := c.Remotes[name]; !declared {
+	if _, declared := records[name]; !declared {
 		return ""
 	}
-	if fi, err := os.Stat(c.Store.ContentPath(name)); err == nil && !fi.IsDir() {
+	if fi, err := os.Stat(rs.ContentPath(name)); err == nil && !fi.IsDir() {
 		return ""
 	}
 	return fmt.Sprintf("remote %q is declared but its content is not pulled, so run `%s` to fetch it", name, PullCommand(name))

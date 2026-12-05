@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -297,22 +298,21 @@ func TestResolveSourcesMergedLayers(t *testing.T) {
 	}
 }
 
-func TestValidateContradictoryUnset(t *testing.T) {
+// TestSetAndUnsetFindsTheRefusedCopies pins the explanation for a file the
+// loader refuses: a profile that sets and unsets one key is reported, with the
+// key, as a layer-semantics change; a profile unsetting another key is not.
+func TestSetAndUnsetFindsTheRefusedCopies(t *testing.T) {
 	cfg := Config{Profiles: map[string]Profile{
 		"bad":  {Env: map[string]string{"A": "1"}, Unset: Unsets{"A"}},
 		"good": {Env: map[string]string{"A": "1"}, Unset: Unsets{"B"}},
 	}}
-	found := false
-	for _, is := range Validate(cfg) {
-		if is.Profile == "bad" && is.Kind == "contradictory-unset" && is.Severity == "warning" {
-			found = true
-		}
-		if is.Profile == "good" {
-			t.Error("good profile reported an issue")
-		}
+	got := SetAndUnset(cfg)
+	want := []Issue{{Profile: "bad", Kind: KindLayerSemantics, Severity: SeverityWarning, Target: "A", Detail: DetailSetAndUnset}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("SetAndUnset = %+v, want %+v", got, want)
 	}
-	if !found {
-		t.Fatal("contradictory unset not flagged")
+	if text := got[0].String(); !strings.Contains(text, `sets and unsets "A" in one copy`) || !strings.Contains(text, "no longer loads") {
+		t.Fatalf("finding text = %q, want it to name the key and the refusal", text)
 	}
 }
 

@@ -786,7 +786,7 @@ type envFold struct {
 // profile of a declared but unpulled record. Pull cannot help an undeclared
 // prefix, so that case keeps the plain message.
 func (c Config) profileNotFound(name string) error {
-	if hint := c.pullHint(name); hint != "" {
+	if hint := pullHint(c.Remotes, c.Store, name); hint != "" {
 		return fmt.Errorf("profile %q not found (%s)", name, hint)
 	}
 	names := c.ProfileNames()

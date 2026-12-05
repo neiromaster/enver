@@ -269,10 +269,8 @@ func TestSealResolvesIdentically(t *testing.T) {
 			if got, want := issueKeys(ValidateOwn(sealed)), issueKeys(ValidateOwn(source)); !slices.Equal(got, want) {
 				t.Fatalf("sealed findings %v differ from the source's %v", got, want)
 			}
-			for _, is := range ValidateOwn(sealed) {
-				if is.Kind == KindContradictoryUnset {
-					t.Fatalf("the sealed file contradicts itself: %v", is)
-				}
+			if is := SetAndUnset(sealed); len(is) != 0 {
+				t.Fatalf("the sealed file contradicts itself: %v", is)
 			}
 			if c.strictOK && len(ValidateOwn(sealed)) != 0 {
 				t.Fatalf("a clean source must seal clean: %v", ValidateOwn(sealed))

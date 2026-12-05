@@ -168,7 +168,18 @@ func parseStage(content []byte, prefix string) (config.Config, []Finding, bool) 
 			return config.Config{}, []Finding{newErrorFinding(prefix, "", "", fmt.Errorf("not a valid config: %w", err))}, true
 		}
 	}
-	return cfg, checkEnvNames(cfg, prefix), false
+	return cfg, append(checkEnvNames(cfg, prefix), setAndUnsetFindings(cfg, prefix)...), false
+}
+
+// setAndUnsetFindings refuses each profile that sets and unsets the same key:
+// the loader refuses such a file, so content carrying one would break every
+// load after the pull that landed it.
+func setAndUnsetFindings(cfg config.Config, prefix string) []Finding {
+	var findings []Finding
+	for _, is := range config.SetAndUnset(cfg) {
+		findings = append(findings, newErrorFinding(prefix, is.Profile, is.Target, fmt.Errorf("profile %q both sets and unsets %q; keep one", is.Profile, is.Target)))
+	}
+	return findings
 }
 
 // checkEnvNames reports every name the load-time rule refuses, one finding

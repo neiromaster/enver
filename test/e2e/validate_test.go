@@ -267,3 +267,41 @@ func TestValidateStrictCatchesPlaintextURLCredential(t *testing.T) {
 		t.Fatalf("stdout misses the warning:\n%s", r.Stdout)
 	}
 }
+
+// TestValidateExplainsASetAndUnsetCopy pins the upgrade path for a profile
+// that sets and unsets one key: the loader refuses the file, and validate
+// names the file, the profile and the key before failing with the refusal.
+// Named alone, the same file fails the check with the refusal as an error.
+func TestValidateExplainsASetAndUnsetCopy(t *testing.T) {
+	s := newSandbox(t)
+	s.writeLocal("profiles:\n  dev:\n    env:\n      K: v\n    unset: [K]\n")
+	r := s.run("validate")
+	if r.ExitCode != 1 {
+		t.Fatalf("exit %d, stdout: %s, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
+	}
+	if !strings.Contains(r.Stdout, `local: warning: dev: sets and unsets "K" in one copy`) {
+		t.Fatalf("stdout misses the explanation:\n%s", r.Stdout)
+	}
+	if !strings.Contains(r.Stderr, `profile "dev" both sets and unsets "K"`) {
+		t.Fatalf("stderr misses the load refusal:\n%s", r.Stderr)
+	}
+
+	s.writeFile(filepath.Join(s.project, "team.yaml"), "profiles:\n  dev:\n    env:\n      K: v\n    unset: [K]\n")
+	r = s.run("validate", "team.yaml")
+	if r.ExitCode != 1 || !strings.Contains(r.Stdout, `team.yaml: error: profile "dev" both sets and unsets "K"; keep one`) {
+		t.Fatalf("exit %d, stdout: %s, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
+	}
+}
+
+// TestValidateWarnsAnUnsetHidingAHigherValue pins the third migration case:
+// an unset in the global copy now also hides the value a parent brings from
+// the local file, which older releases let through.
+func TestValidateWarnsAnUnsetHidingAHigherValue(t *testing.T) {
+	s := newSandbox(t)
+	s.writeGlobal("profiles:\n  p1:\n    unset: [A]\n")
+	s.writeLocal("profiles:\n  p0:\n    env:\n      A: l\n  p1:\n    extends: p0\n")
+	r := s.run("validate")
+	if r.ExitCode != 0 || !strings.Contains(r.Stdout, `warning: p1: the global copy's unset of "A" now also hides the value p0 (local) brings`) {
+		t.Fatalf("exit %d, stdout: %s, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
+	}
+}

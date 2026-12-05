@@ -166,24 +166,30 @@ expands to whatever the shell exports — matching what the child process gets.
 enver's own `ENVER_*` variables are the exception: interpolation never sees
 them, so `${ENVER_KEY}` expands to an empty string.
 
-Unsets are layered like everything else, but lists are never unioned across
-copies of a profile: each copy applies its own unset at its turn — the global
-file's fold first, the cwd file's second — so a key the later copy defines
-beats an earlier copy's unset. Fences also keep working along extends chains:
-one strips its target no matter which ancestor supplies the value, so an
-unrelated local override of that profile cannot resurrect it. The reverse is
-just as strict — a mention from a later layer always outruns an earlier fence;
-redefine the key in the cwd copy, or in an ancestor refilled by that layer,
-and the older fence goes silent from there on. Within one file the same rules
-hold branch-by-branch: a profile's own unset strips what its ancestors
-supplied, while a sibling parent listed alongside contributes fresh values
-regardless of unsets inside the other parent's branch.
+Unsets are layered like everything else. A profile name stands for all its
+copies — remote content, the global file, the cwd file — and a key is looked
+up in those copies from the top layer down: the first mention, a value or an
+`unset`, decides. Only when no copy mentions the key do the parents count. So
+a key the cwd copy defines beats the global copy's unset, and a cwd unset
+hides a key the global copy sets. An unset also hides what any parent brings,
+whichever layer the parent comes from: to keep an inherited value a lower
+copy unsets, set the key in the higher copy itself. Along extends chains a
+profile's own unset strips what its ancestors supplied, while a sibling parent
+listed alongside contributes fresh values regardless of unsets inside the
+other parent's branch.
 
 Author `unset` in YAML like multi-parent `extends` — a single name or a list,
 never a mapping (`enver edit` manages the list too — see **Manage unsets** in
-[`profiles.md`](./profiles.md#editing-profiles)). `enver validate` flags an
-`unset` naming a key the same profile also sets in the same layer's env
-(`contradictory-unset`; a cross-layer pair — say a local unset suppressing a
-global definition — resolves by ordering instead and draws no warning). On
+[`profiles.md`](./profiles.md#editing-profiles)). One copy may not both set
+and unset a key: the file fails to load (`profile "dev" both sets and unsets
+"K"; keep one`), and a pull refuses remote content that does it. A cross-copy
+pair — say a local unset hiding a global definition — is the rule above and
+draws no warning.
+
+`enver validate` warns `layer-semantics-changed` where older releases resolved
+a profile differently: one copy that sets and unsets a key (the warning names
+the file the load refuses); several copies that list the same parent, which
+now keeps the place the topmost copy gives it; and an unset in a copy that now
+also hides a value a parent brings from a higher layer. On
 Windows, where env names are case-insensitive, unset matching is
 case-insensitive too.
