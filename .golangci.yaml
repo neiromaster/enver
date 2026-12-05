@@ -27,6 +27,7 @@ linters:
             - "**/internal/envmap/*.go"
             - "**/internal/envname/*.go"
             - "**/internal/model/*.go"
+            - "**/internal/remote/project/*.go"
             - "**/internal/remote/source/*.go"
             - "**/internal/varsubst/*.go"
           deny:
