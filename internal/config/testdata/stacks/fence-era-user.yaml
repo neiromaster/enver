@@ -1,0 +1,11 @@
+# A global copy unsets A; the local copy extends a profile whose A comes from
+# the local file. The old fold let the global unset hide only values from the
+# global layer and below, so A stayed; the copies-first rule hides it.
+global: |
+  profiles:
+    a: {env: {A: a}}
+    p1: {unset: [A]}
+local: |
+  profiles:
+    p0: {env: {A: l}}
+    p1: {extends: [p0]}

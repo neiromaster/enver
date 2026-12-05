@@ -1,0 +1,12 @@
+# A remote profile unsets K; the user's patch extends a profile of their own
+# that sets K. The old fold kept the user's K; the copies-first rule lets the
+# remote copy's unset decide, since no higher copy mentions K itself.
+remotes:
+  llm: |
+    profiles: {dev: {unset: [K]}}
+global: |
+  remotes: {llm: {url: "https://example.com/x.yaml"}}
+  profiles:
+    llm/dev: {extends: [mine]}
+    mine: {env: {K: g}}
+local: ""

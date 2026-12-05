@@ -1,0 +1,4 @@
+# Layer-semantics case 11: one copy sets and unsets K.
+global: |
+  profiles: {dev: {env: {K: v}, unset: [K]}}
+local: ""

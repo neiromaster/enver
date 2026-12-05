@@ -207,13 +207,23 @@ func TestDecodeErrors(t *testing.T) {
 		{"profile name starting with dash", "profiles:\n  -x:\n    env: {A: x}\n", `invalid profile name "-x"`},
 		{"set and unset in one copy", "profiles:\n  dev:\n    env: {K: v}\n    unset: [K]\n", `profile "dev" both sets and unsets "K"`},
 		{"set and unset across a mark", "profiles:\n  dev:\n    env: {~K: v}\n    unset: [K]\n", `both sets and unsets "K"`},
-		{"publish not a bool", "publish: maybe\n", "test.yaml"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			decodeErr(t, c.src, c.want)
 		})
+	}
+}
+
+// A malformed publish mark does not make the file unloadable; only the
+// boolean true marks it.
+func TestDecodePublishMark(t *testing.T) {
+	t.Parallel()
+	for src, want := range map[string]bool{"publish: true\n": true, "publish: false\n": false, "publish: \"true\"\n": false, "publish: 1\n": false, "publish: maybe\n": false, "publish: [x]\n": false} {
+		if got := decode(t, src).Publish; got != want {
+			t.Errorf("Decode(%q).Publish = %v, want %v", src, got, want)
+		}
 	}
 }
 
