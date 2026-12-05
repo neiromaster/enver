@@ -31,10 +31,13 @@ func TestDescribe(t *testing.T) {
 }
 
 func TestNewAppliesChdirAndFile(t *testing.T) {
+	// TempDir before the chdir restore: cleanups run in reverse, so the
+	// working directory leaves dir before dir is removed (Windows refuses to
+	// delete the current directory).
+	dir := t.TempDir()
 	wd, _ := os.Getwd()
 	t.Cleanup(func() { _ = os.Chdir(wd) })
 
-	dir := t.TempDir()
 	ws, err := New(Flags{Chdir: dir, File: "team.yaml"})
 	if err != nil {
 		t.Fatal(err)
