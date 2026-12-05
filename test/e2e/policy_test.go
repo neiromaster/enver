@@ -35,9 +35,9 @@ func toolDir(t *testing.T) string {
 func TestRemoteInterpolationRules(t *testing.T) {
 	t.Run("a remote value does not read the process environment", func(t *testing.T) {
 		s := newSandbox(t)
-		seedPolicyRemote(s, "profiles:\n  p:\n    env:\n      X: \"<${HOME}>\"\n", "", "")
+		seedPolicyRemote(s, "profiles:\n  p:\n    env:\n      X: \"[${HOME}]\"\n", "", "")
 		r := s.run(append([]string{"x", "llm/p", "--"}, childPrinter("X")...)...)
-		if r.ExitCode != 0 || strings.TrimSpace(r.Stdout) != "<>" {
+		if r.ExitCode != 0 || strings.TrimSpace(r.Stdout) != "[]" {
 			t.Fatalf("exit %d, X = %q, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
 		}
 	})
