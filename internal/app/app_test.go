@@ -373,9 +373,7 @@ func noKeyFixture(t *testing.T) string {
 	restoreKeyFile := store.KeyPath
 	store.KeyPath = func() string { return filepath.Join(t.TempDir(), "missing-key") }
 	t.Cleanup(func() { store.KeyPath = restoreKeyFile })
-	restoreInteractive := Interactive
-	Interactive = func() bool { return false }
-	t.Cleanup(func() { Interactive = restoreInteractive })
+	// Options carry no terminal by default, so resolve cannot prompt.
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	body := fmt.Sprintf("profiles:\n  work:\n    env:\n      TOKEN: %s\n      PLAIN: kept\n      DERIVED: '$PLAIN/x'\n      AUTH: 'Bearer $TOKEN'\n", encV3(t, "secret"))
@@ -828,6 +826,7 @@ func TestResolveKeyOrPromptNoSaltErrors(t *testing.T) {
 }
 
 func TestResolveRecovery(t *testing.T) {
+	h := &testHooks{}
 	dir := t.TempDir()
 	oldKeyFile := store.KeyPath
 	store.KeyPath = func() string { return filepath.Join(dir, "key") }
@@ -847,16 +846,10 @@ func TestResolveRecovery(t *testing.T) {
 	cfg := config.Config{Profiles: map[string]config.Profile{
 		"e": {Env: map[string]string{"API_KEY": enc}},
 	}}
-	oldPrompt := PromptPassphrase
-	oldInteractive := Interactive
-	PromptPassphrase = func(prompt string) (string, error) { return pass, nil }
-	Interactive = func() bool { return true }
-	t.Cleanup(func() {
-		PromptPassphrase = oldPrompt
-		Interactive = oldInteractive
-	})
+	h.prompt = func(prompt string) (string, error) { return pass, nil }
+	h.interactive = true
 
-	r, err := resolve(cfg, []string{"e"}, Options{})
+	r, err := resolve(cfg, []string{"e"}, h.apply(Options{}))
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -871,6 +864,7 @@ func TestResolveRecovery(t *testing.T) {
 // TestResolveRecoveryNotifiesKeyCache pins that a successful recovery tells
 // the user where the derived key was cached, and a failed one says nothing.
 func TestResolveRecoveryNotifiesKeyCache(t *testing.T) {
+	h := &testHooks{}
 	dir := t.TempDir()
 	oldKeyFile := store.KeyPath
 	store.KeyPath = func() string { return filepath.Join(dir, "key") }
@@ -889,21 +883,19 @@ func TestResolveRecoveryNotifiesKeyCache(t *testing.T) {
 	cfg := config.Config{Profiles: map[string]config.Profile{"e": {Env: map[string]string{"API_KEY": enc}}}}
 
 	var notices []string
-	oldPrompt, oldInteractive, oldNotices := PromptPassphrase, Interactive, Notices
-	Interactive = func() bool { return true }
-	Notices = func(msg string) { notices = append(notices, msg) }
-	t.Cleanup(func() { PromptPassphrase, Interactive, Notices = oldPrompt, oldInteractive, oldNotices })
+	h.interactive = true
+	h.notices = func(msg string) { notices = append(notices, msg) }
 
-	PromptPassphrase = func(string) (string, error) { return "wrong", nil }
-	if _, err := resolve(cfg, []string{"e"}, Options{}); err == nil {
+	h.prompt = func(string) (string, error) { return "wrong", nil }
+	if _, err := resolve(cfg, []string{"e"}, h.apply(Options{})); err == nil {
 		t.Fatal("a wrong passphrase must fail")
 	}
 	if len(notices) != 0 {
 		t.Fatalf("a failed recovery must not notify, got %q", notices)
 	}
 
-	PromptPassphrase = func(string) (string, error) { return "hunter2", nil }
-	if _, err := resolve(cfg, []string{"e"}, Options{}); err != nil {
+	h.prompt = func(string) (string, error) { return "hunter2", nil }
+	if _, err := resolve(cfg, []string{"e"}, h.apply(Options{})); err != nil {
 		t.Fatal(err)
 	}
 	want := "key cached at " + filepath.Join(dir, "key") + " (mode 0600); delete it to forget the key"
@@ -913,6 +905,7 @@ func TestResolveRecoveryNotifiesKeyCache(t *testing.T) {
 }
 
 func TestResolveRecoveryWrongPassphrase(t *testing.T) {
+	h := &testHooks{}
 	dir := t.TempDir()
 	oldKeyFile := store.KeyPath
 	store.KeyPath = func() string { return filepath.Join(dir, "key") }
@@ -925,21 +918,16 @@ func TestResolveRecoveryWrongPassphrase(t *testing.T) {
 	cfg := config.Config{Profiles: map[string]config.Profile{
 		"e": {Env: map[string]string{"API_KEY": enc}},
 	}}
-	oldPrompt := PromptPassphrase
-	oldInteractive := Interactive
-	PromptPassphrase = func(prompt string) (string, error) { return "wrong", nil }
-	Interactive = func() bool { return true }
-	t.Cleanup(func() {
-		PromptPassphrase = oldPrompt
-		Interactive = oldInteractive
-	})
+	h.prompt = func(prompt string) (string, error) { return "wrong", nil }
+	h.interactive = true
 
-	if _, err := resolve(cfg, []string{"e"}, Options{}); err == nil || !strings.Contains(err.Error(), "wrong passphrase") {
+	if _, err := resolve(cfg, []string{"e"}, h.apply(Options{})); err == nil || !strings.Contains(err.Error(), "wrong passphrase") {
 		t.Fatalf("expected wrong-passphrase error, got: %v", err)
 	}
 }
 
 func TestResolveRecoveryNonInteractive(t *testing.T) {
+	h := &testHooks{}
 	dir := t.TempDir()
 	oldKeyFile := store.KeyPath
 	store.KeyPath = func() string { return filepath.Join(dir, "key") }
@@ -952,11 +940,9 @@ func TestResolveRecoveryNonInteractive(t *testing.T) {
 	cfg := config.Config{Profiles: map[string]config.Profile{
 		"e": {Env: map[string]string{"API_KEY": enc}},
 	}}
-	oldInteractive := Interactive
-	Interactive = func() bool { return false }
-	t.Cleanup(func() { Interactive = oldInteractive })
+	h.interactive = false
 
-	if _, err := resolve(cfg, []string{"e"}, Options{}); err == nil || !strings.Contains(err.Error(), "no key found") {
+	if _, err := resolve(cfg, []string{"e"}, h.apply(Options{})); err == nil || !strings.Contains(err.Error(), "no key found") {
 		t.Fatalf("expected no-key-found error, got: %v", err)
 	}
 }
@@ -978,6 +964,7 @@ func TestResolveForeignEncFailsLoudly(t *testing.T) {
 }
 
 func TestResolveRecoveryUsesEmbeddedParams(t *testing.T) {
+	h := &testHooks{}
 	dir := t.TempDir()
 	oldKeyFile := store.KeyPath
 	store.KeyPath = func() string { return filepath.Join(dir, "key") }
@@ -997,16 +984,10 @@ func TestResolveRecoveryUsesEmbeddedParams(t *testing.T) {
 	cfg := config.Config{Profiles: map[string]config.Profile{
 		"p": {Env: map[string]string{"TOKEN": enc}},
 	}}
-	oldPrompt := PromptPassphrase
-	oldInteractive := Interactive
-	PromptPassphrase = func(string) (string, error) { return "hunter2", nil }
-	Interactive = func() bool { return true }
-	t.Cleanup(func() {
-		PromptPassphrase = oldPrompt
-		Interactive = oldInteractive
-	})
+	h.prompt = func(string) (string, error) { return "hunter2", nil }
+	h.interactive = true
 
-	r, err := resolve(cfg, []string{"p"}, Options{})
+	r, err := resolve(cfg, []string{"p"}, h.apply(Options{}))
 	if err != nil {
 		t.Fatalf("recovery must derive with embedded params: %v", err)
 	}
@@ -1064,6 +1045,7 @@ profiles:
 }
 
 func TestResolveRecoveryConflictingEras(t *testing.T) {
+	h := &testHooks{}
 	// Two eras in one profile cannot share a passphrase-derived key; picking a
 	// salt by map order would flip recovery between working and failing per
 	// run, so Resolve must report the conflict instead.
@@ -1079,19 +1061,13 @@ func TestResolveRecoveryConflictingEras(t *testing.T) {
 	keyB, _ := crypto.DeriveKey("hunter2", saltB, crypto.CurrentParams)
 	encA, _ := crypto.EncryptValueWithParams("a", keyA, saltA, crypto.CurrentParams)
 	encB, _ := crypto.EncryptValueWithParams("b", keyB, saltB, crypto.CurrentParams)
-	oldPrompt := PromptPassphrase
-	oldInteractive := Interactive
-	PromptPassphrase = func(prompt string) (string, error) { return "hunter2", nil }
-	Interactive = func() bool { return true }
-	t.Cleanup(func() {
-		PromptPassphrase = oldPrompt
-		Interactive = oldInteractive
-	})
+	h.prompt = func(prompt string) (string, error) { return "hunter2", nil }
+	h.interactive = true
 
 	cfg := config.Config{Profiles: map[string]config.Profile{
 		"e": {Env: map[string]string{"A": encA, "B": encB}},
 	}}
-	if _, err := resolve(cfg, []string{"e"}, Options{}); err == nil || !strings.Contains(err.Error(), "disagree") {
+	if _, err := resolve(cfg, []string{"e"}, h.apply(Options{})); err == nil || !strings.Contains(err.Error(), "disagree") {
 		t.Fatalf("expected era-conflict error, got: %v", err)
 	}
 }
@@ -1419,6 +1395,7 @@ func TestChildEnvForwardInvalidKeyFails(t *testing.T) {
 // merged load already reported are not replayed, and the view itself carries
 // none, while the remote under the name shows through.
 func TestLoadUnderViewIsSilent(t *testing.T) {
+	h := &testHooks{}
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	rs := store.DefaultRemotes()
@@ -1435,11 +1412,9 @@ func TestLoadUnderViewIsSilent(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	prevSink := LoadWarnings
-	LoadWarnings = func([]string) { calls++ }
-	t.Cleanup(func() { LoadWarnings = prevSink })
+	h.warn = func([]string) { calls++ }
 
-	merged, err := Load(Options{})
+	merged, err := Load(h.apply(Options{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1447,7 +1422,7 @@ func TestLoadUnderViewIsSilent(t *testing.T) {
 		t.Fatalf("control: the merged load must report the orphan content once, calls=%d warnings=%v", calls, merged.Warnings)
 	}
 
-	under, err := LoadUnderView(Options{}, config.LayerLocal, "llm/ollama")
+	under, err := LoadUnderView(h.apply(Options{}), config.LayerLocal, "llm/ollama")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1474,4 +1449,40 @@ func TestWithProfileVarReplacesProfileValue(t *testing.T) {
 			t.Fatalf("a case variant must be replaced on Windows: %v", out)
 		}
 	}
+}
+
+// testHooks stands in for the terminal and the output sinks the CLI hands the
+// use cases. A test sets the fields it drives, then passes h.apply(opts).
+type testHooks struct {
+	interactive bool
+	prompt      func(string) (string, error)
+	notices     func(string)
+	warn        func([]string)
+}
+
+func (h *testHooks) apply(o Options) Options {
+	o.Interactive = func() bool { return h.interactive }
+	o.Prompt = func(p string) (string, error) {
+		if h.prompt == nil {
+			return "", errors.New("no prompt in this test")
+		}
+		return h.prompt(p)
+	}
+	o.Notice = func(m string) {
+		if h.notices != nil {
+			h.notices(m)
+		}
+	}
+	o.Warn = func(w []string) {
+		if h.warn != nil {
+			h.warn(w)
+		}
+	}
+	return o
+}
+
+func (h *testHooks) keygen(o KeygenOptions) KeygenOptions {
+	full := h.apply(Options{})
+	o.Interactive, o.Prompt = full.Interactive, full.Prompt
+	return o
 }

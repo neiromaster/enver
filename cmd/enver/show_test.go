@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/neiromaster/enver/internal/ui"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/store"
@@ -138,9 +138,9 @@ func TestShowDegradesWithoutKey(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("ENVER_KEY", "")
-	prevInteractive := app.Interactive
-	app.Interactive = func() bool { return false }
-	t.Cleanup(func() { app.Interactive = prevInteractive })
+	prevInteractive := ui.Interactive
+	ui.Interactive = func() bool { return false }
+	t.Cleanup(func() { ui.Interactive = prevInteractive })
 	savedFormat, savedNoMask := showFormat, showNoMask
 	t.Cleanup(func() { showFormat, showNoMask = savedFormat, savedNoMask })
 

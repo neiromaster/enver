@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/store"
@@ -1621,9 +1620,9 @@ func TestSecretsEncryptWithoutKeyKeepsMarks(t *testing.T) {
 	prevKeyFile := store.KeyPath
 	store.KeyPath = func() string { return filepath.Join(dir, "missing-key") }
 	t.Cleanup(func() { store.KeyPath = prevKeyFile })
-	prevInteractive := app.Interactive
-	app.Interactive = func() bool { return false }
-	t.Cleanup(func() { app.Interactive = prevInteractive })
+	prevInteractive := ui.Interactive
+	ui.Interactive = func() bool { return false }
+	t.Cleanup(func() { ui.Interactive = prevInteractive })
 
 	path := filepath.Join(dir, "config.yaml")
 	if err := config.UpsertProfile(path, "p", config.Profile{
@@ -1656,12 +1655,12 @@ func TestSecretsEncryptCancelledPassphraseKeepsMarks(t *testing.T) {
 	prevKeyFile := store.KeyPath
 	store.KeyPath = func() string { return filepath.Join(dir, "missing-key") }
 	t.Cleanup(func() { store.KeyPath = prevKeyFile })
-	prevInteractive := app.Interactive
-	app.Interactive = func() bool { return true }
-	t.Cleanup(func() { app.Interactive = prevInteractive })
-	prevPrompt := app.PromptPassphrase
-	app.PromptPassphrase = func(string) (string, error) { return "", ui.ErrCanceled }
-	t.Cleanup(func() { app.PromptPassphrase = prevPrompt })
+	prevInteractive := ui.Interactive
+	ui.Interactive = func() bool { return true }
+	t.Cleanup(func() { ui.Interactive = prevInteractive })
+	prevPrompt := promptPassword
+	promptPassword = func(string) (string, error) { return "", ui.ErrCanceled }
+	t.Cleanup(func() { promptPassword = prevPrompt })
 
 	path := filepath.Join(dir, "config.yaml")
 	sealed := ciphertextV3(t, "old")
@@ -1924,9 +1923,9 @@ func TestEditCrypterNeedsNoKey(t *testing.T) {
 	prevKeyFile := store.KeyPath
 	store.KeyPath = func() string { return filepath.Join(dir, "missing-key") }
 	t.Cleanup(func() { store.KeyPath = prevKeyFile })
-	prevInteractive := app.Interactive
-	app.Interactive = func() bool { return false }
-	t.Cleanup(func() { app.Interactive = prevInteractive })
+	prevInteractive := ui.Interactive
+	ui.Interactive = func() bool { return false }
+	t.Cleanup(func() { ui.Interactive = prevInteractive })
 
 	path := filepath.Join(dir, "config.yaml")
 	if err := config.UpsertProfile(path, "p", config.Profile{

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/neiromaster/enver/internal/ui"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -64,9 +65,9 @@ func TestEncryptWithoutKeyNamesWhatItBlocked(t *testing.T) {
 	store.KeyPath = func() string { return filepath.Join(dir, "missing-key") }
 	t.Cleanup(func() { store.KeyPath = prevKeyFile })
 	t.Setenv("ENVER_KEY", "")
-	prevInteractive := app.Interactive
-	app.Interactive = func() bool { return false }
-	t.Cleanup(func() { app.Interactive = prevInteractive })
+	prevInteractive := ui.Interactive
+	ui.Interactive = func() bool { return false }
+	t.Cleanup(func() { ui.Interactive = prevInteractive })
 
 	writeDoc(t, store.LocalPath(), fmt.Sprintf(
 		"profiles:\n  work:\n    env:\n      TOKEN: %s\n      OTHER: %s\n  extra:\n    env:\n      HIDDEN: %s\n",
@@ -212,13 +213,13 @@ func TestKeygenReusesParamsFromConfig(t *testing.T) {
 	}
 
 	globalFlags.keyPath = filepath.Join(dir, "key")
-	oldPassword := app.PromptPassphrase
-	oldInteractive := app.Interactive
-	app.PromptPassphrase = func(prompt string) (string, error) { return "test-pass", nil }
-	app.Interactive = func() bool { return true }
+	oldPassword := promptPassword
+	oldInteractive := ui.Interactive
+	promptPassword = func(prompt string) (string, error) { return "test-pass", nil }
+	ui.Interactive = func() bool { return true }
 	t.Cleanup(func() {
-		app.PromptPassphrase = oldPassword
-		app.Interactive = oldInteractive
+		promptPassword = oldPassword
+		ui.Interactive = oldInteractive
 	})
 
 	if err := keygenCmd.RunE(keygenCmd, nil); err != nil {
@@ -260,17 +261,17 @@ func TestKeygenVerifiesPassphraseAgainstConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	oldPassword := app.PromptPassphrase
-	oldInteractive := app.Interactive
-	app.Interactive = func() bool { return true }
+	oldPassword := promptPassword
+	oldInteractive := ui.Interactive
+	ui.Interactive = func() bool { return true }
 	t.Cleanup(func() {
-		app.PromptPassphrase = oldPassword
-		app.Interactive = oldInteractive
+		promptPassword = oldPassword
+		ui.Interactive = oldInteractive
 	})
 
 	// A mistyped passphrase derives the wrong key for the reused salt: keygen
 	// must refuse instead of caching a key the values never open with.
-	app.PromptPassphrase = func(prompt string) (string, error) { return "wrong-pass", nil }
+	promptPassword = func(prompt string) (string, error) { return "wrong-pass", nil }
 	if err := keygenCmd.RunE(keygenCmd, nil); err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("keygen with wrong passphrase: err=%v, want a mismatch error", err)
 	}
@@ -278,7 +279,7 @@ func TestKeygenVerifiesPassphraseAgainstConfig(t *testing.T) {
 		t.Fatal("mismatched passphrase must not write a key file")
 	}
 
-	app.PromptPassphrase = func(prompt string) (string, error) { return "right-pass", nil }
+	promptPassword = func(prompt string) (string, error) { return "right-pass", nil }
 	if err := keygenCmd.RunE(keygenCmd, nil); err != nil {
 		t.Fatalf("keygen with right passphrase: %v", err)
 	}
@@ -322,12 +323,12 @@ func TestKeygenDeclinedConfirmAbortsCleanly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	oldPassword, oldInteractive, oldConfirm := app.PromptPassphrase, app.Interactive, uiConfirm
-	app.Interactive = func() bool { return true }
-	app.PromptPassphrase = func(prompt string) (string, error) { return "wrong-pass", nil }
+	oldPassword, oldInteractive, oldConfirm := promptPassword, ui.Interactive, uiConfirm
+	ui.Interactive = func() bool { return true }
+	promptPassword = func(prompt string) (string, error) { return "wrong-pass", nil }
 	uiConfirm = func(string, bool) (bool, error) { return false, nil }
 	t.Cleanup(func() {
-		app.PromptPassphrase, app.Interactive, uiConfirm = oldPassword, oldInteractive, oldConfirm
+		promptPassword, ui.Interactive, uiConfirm = oldPassword, oldInteractive, oldConfirm
 	})
 	if err := keygenCmd.Flags().Set("force", "true"); err != nil {
 		t.Fatal(err)
@@ -388,15 +389,15 @@ func TestKeygenForceMatchingPassphraseSkipsStrandingConfirm(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	oldPassword, oldInteractive, oldConfirm := app.PromptPassphrase, app.Interactive, uiConfirm
-	app.Interactive = func() bool { return true }
-	app.PromptPassphrase = func(prompt string) (string, error) { return "right-pass", nil }
+	oldPassword, oldInteractive, oldConfirm := promptPassword, ui.Interactive, uiConfirm
+	ui.Interactive = func() bool { return true }
+	promptPassword = func(prompt string) (string, error) { return "right-pass", nil }
 	uiConfirm = func(msg string, _ bool) (bool, error) {
 		t.Errorf("matching passphrase must not be confirmed as stranding: %q", msg)
 		return false, nil
 	}
 	t.Cleanup(func() {
-		app.PromptPassphrase, app.Interactive, uiConfirm = oldPassword, oldInteractive, oldConfirm
+		promptPassword, ui.Interactive, uiConfirm = oldPassword, oldInteractive, oldConfirm
 	})
 	if err := keygenCmd.Flags().Set("force", "true"); err != nil {
 		t.Fatal(err)
@@ -439,9 +440,9 @@ func TestKeygenForceWrongPassphraseConfirmsStranding(t *testing.T) {
 	}
 
 	confirmed := false
-	oldPassword, oldInteractive, oldConfirm := app.PromptPassphrase, app.Interactive, uiConfirm
-	app.Interactive = func() bool { return true }
-	app.PromptPassphrase = func(prompt string) (string, error) { return "wrong-pass", nil }
+	oldPassword, oldInteractive, oldConfirm := promptPassword, ui.Interactive, uiConfirm
+	ui.Interactive = func() bool { return true }
+	promptPassword = func(prompt string) (string, error) { return "wrong-pass", nil }
 	uiConfirm = func(msg string, _ bool) (bool, error) {
 		confirmed = true
 		if !strings.Contains(msg, "strands") {
@@ -450,7 +451,7 @@ func TestKeygenForceWrongPassphraseConfirmsStranding(t *testing.T) {
 		return true, nil
 	}
 	t.Cleanup(func() {
-		app.PromptPassphrase, app.Interactive, uiConfirm = oldPassword, oldInteractive, oldConfirm
+		promptPassword, ui.Interactive, uiConfirm = oldPassword, oldInteractive, oldConfirm
 	})
 	if err := keygenCmd.Flags().Set("force", "true"); err != nil {
 		t.Fatal(err)
