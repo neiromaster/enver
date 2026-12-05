@@ -63,56 +63,47 @@ func (en *cli) newImportCmd() *cobra.Command {
 			} else if err := validateProfileName(name); err != nil {
 				return err
 			}
-			// Resolution spans every layer, so the merged view answers the extends
+			// Resolution spans every layer, so the full view answers the extends
 			// judgments and supplies the stack the write's marks come from.
-			merged, err := app.Load(ws.Opts)
+			view, err := app.LoadStack(ws.Opts)
 			if err != nil {
 				return err
 			}
-			if en.importExtends != "" {
-				parents := app.SplitExtends(en.importExtends)
-				for _, p := range parents {
-					if _, ok := merged.Profiles[p]; !ok {
-						return fmt.Errorf("extends profile %q does not exist", p)
-					}
-				}
-				if err := extendsCycleError(merged, name, parents); err != nil {
-					return err
-				}
-			}
-			// The remote under the name — the merged view on a bootstrap, the
-			// under-view once the target holds a copy — names the base the patch
+			// The remote under the name — the full view on a bootstrap, the view
+			// under the copy once the target holds one — names the base the patch
 			// overrides; a global patch needs the global file to see the record, on
 			// a bootstrap.
 			ws, path, targetCfg, err := en.loadTargetFor(ws, name)
 			if err != nil {
 				return err
 			}
+			st := stageFor(ws, view)
+			if en.importExtends != "" {
+				parents := app.SplitExtends(en.importExtends)
+				for _, p := range parents {
+					if !view.Has(p) {
+						return fmt.Errorf("extends profile %q does not exist", p)
+					}
+				}
+				if err := extendsCycleError(st, name, parents); err != nil {
+					return err
+				}
+			}
 			_, declared := targetCfg.Profiles[name]
 			bootstrap := !declared
-			view, err := underViewFor(ws, merged, name, bootstrap)
-			if err != nil {
-				return err
-			}
-			patchRemote, err := patchRemoteFor(ws, view, targetCfg, name, bootstrap)
-			if err != nil {
-				return err
-			}
-			// The marks come from the layers this write leaves untouched: the profile
-			// being rewritten cannot see an ancestor that lives below it.
-			under, err := underLayers(ws, merged)
+			patchRemote, err := patchRemoteFor(ws, underViewFor(st, name, bootstrap), targetCfg, name, bootstrap)
 			if err != nil {
 				return err
 			}
 			summary, err := app.ImportEnv(r, path, name, en.importExtends, app.ImportOptions{
-				FileLabel:      displayPath(path),
-				Replace:        en.importReplace,
-				Force:          en.importForce,
-				Confirm:        ui.Confirm,
-				Resolve:        func(profile string) (config.Resolved, error) { return effectiveResolve(ws, profile) },
-				Under:          under,
-				TargetIsGlobal: ws.Global,
-				RemoteBase:     patchRemote,
+				FileLabel:  displayPath(path),
+				Replace:    en.importReplace,
+				Force:      en.importForce,
+				Confirm:    ui.Confirm,
+				Resolve:    func(profile string) (config.Resolved, error) { return effectiveResolve(ws, profile) },
+				View:       st.view,
+				Target:     st.target,
+				RemoteBase: patchRemote,
 			})
 			if err != nil {
 				return err
@@ -158,13 +149,13 @@ func (en *cli) completeImportExtends(cmd *cobra.Command, args []string, toComple
 	return out, cobra.ShellCompDirectiveNoFileComp
 }
 
-// effectiveResolve resolves a profile from the merged two-layer view the
-// read commands use, after import has written its target file — fence
-// reporting must judge the profile as show, export, and x will see it.
+// effectiveResolve resolves a profile from the view the read commands use,
+// after import has written its target file — fence reporting must judge the
+// profile as show, export, and x will see it.
 func effectiveResolve(ws *workspace.Workspace, profile string) (config.Resolved, error) {
-	cfg, err := app.Load(ws.Opts)
+	view, err := app.LoadStack(ws.Opts)
 	if err != nil {
 		return config.Resolved{}, err
 	}
-	return cfg.ResolveProfile(profile)
+	return view.Resolve([]string{profile})
 }

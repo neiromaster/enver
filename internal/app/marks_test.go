@@ -4,35 +4,28 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/config"
-	"github.com/neiromaster/enver/internal/store"
+	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/remote/project"
+	"github.com/neiromaster/enver/internal/resolve"
 )
 
-// projectedRemote lands one record's content in a temporary remotes directory and
-// returns its projected layer, labelled remote:<name>.
-func projectedRemote(t *testing.T, name, content string) config.Layer {
+// stackOf builds the view a write into the local layer reads: one record's
+// content projected under "llm", then the global file, then the local file.
+func stackOf(t *testing.T, remote string, global, local config.Config) config.StackView {
 	t.Helper()
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	rs := store.DefaultRemotes()
-
-	if err := config.WriteRemoteContent(rs, name, []byte(content)); err != nil {
-		t.Fatalf("write remote content: %v", err)
-	}
-	layers, warnings, err := config.RemoteLayers(rs, map[string]config.RemoteRecord{
-		name: {URL: "https://example.com/enver.yaml"},
-	})
+	doc, err := model.DecodeRemote([]byte(remote), "remote")
 	if err != nil {
-		t.Fatalf("remote layers: %v", err)
+		t.Fatal(err)
 	}
-	if len(warnings) != 0 {
-		t.Fatalf("fixture raised warnings: %v", warnings)
+	projected, err := project.Document(doc, "llm")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(layers) != 1 {
-		t.Fatalf("layers = %d, want one", len(layers))
-	}
-	if !config.IsRemoteLayer(layers[0].Label) {
-		t.Fatalf("label = %q, want a remote layer", layers[0].Label)
-	}
-	return layers[0]
+	return config.StackView{Stack: resolve.Stack{
+		{Kind: resolve.Remote, Record: "llm", Doc: projected},
+		{Kind: resolve.Global, Doc: global.Model()},
+		{Kind: resolve.Local, Doc: local.Model()},
+	}}
 }
 
 // TestWriteMarksRemoteUnderStack pins the write-side mark rule across three
@@ -41,13 +34,12 @@ func projectedRemote(t *testing.T, name, content string) config.Layer {
 // unmarked mention still clears it — nearest mention wins, not "remote always
 // loses" and not "any mention marks".
 func TestWriteMarksRemoteUnderStack(t *testing.T) {
-	remote := projectedRemote(t, "llm", "profiles:\n  base:\n    env:\n      ~GH_TOKEN: remote-secret\n      PLAIN: remote\n")
-	global := config.Layer{Label: config.LayerGlobal, Config: config.Config{}}
+	const remote = "profiles:\n  base:\n    env:\n      ~GH_TOKEN: remote-secret\n      PLAIN: remote\n"
 	keys := []string{"GH_TOKEN", "PLAIN"}
 
 	query := WriteQuery{
-		Under:   []config.Layer{global, remote},
-		Target:  config.Config{},
+		View:    stackOf(t, remote, config.Config{}, config.Config{}),
+		Target:  resolve.Local,
 		Name:    "work",
 		Extends: config.Extends{"llm/base"},
 		Keys:    keys,
@@ -68,58 +60,49 @@ func TestWriteMarksRemoteUnderStack(t *testing.T) {
 		t.Fatalf("a patch over a marked remote profile must keep the mark: %#v", marks)
 	}
 
-	// A global copy of the same profile folds over the remote one, so its plain
+	// A global copy of the same profile sits over the remote one, so its plain
 	// entry is the nearer mention and clears the mark the remote set.
-	query.Under = []config.Layer{
-		{Label: config.LayerGlobal, Config: config.Config{Profiles: map[string]config.Profile{
-			"llm/base": {Env: map[string]string{"GH_TOKEN": "user"}},
-		}}},
-		remote,
-	}
+	query.View = stackOf(t, remote, config.Config{Profiles: map[string]config.Profile{
+		"llm/base": {Env: map[string]string{"GH_TOKEN": "user"}},
+	}}, config.Config{})
 	if marks := WriteMarks(query); marks["GH_TOKEN"] {
 		t.Fatalf("a nearer unmarked mention must clear the remote's mark: %#v", marks)
 	}
 
-	// Nothing under the target means no view: the writer keeps its own in-file
-	// fallback rather than treating an unknown chain as unmarked.
-	if marks := WriteMarks(WriteQuery{Target: config.Config{}, Name: "work", Keys: keys}); marks != nil {
-		t.Fatalf("an empty stack must answer nil, got %#v", marks)
+	// The target's own plain entry outranks every mark beneath it.
+	query.Copy = config.Profile{Env: map[string]string{"GH_TOKEN": "mine"}}
+	if marks := WriteMarks(query); marks["GH_TOKEN"] {
+		t.Fatalf("the target copy's own plain entry must decide: %#v", marks)
+	}
+
+	// No view means no answer: the writer keeps its own in-file fallback rather
+	// than treating an unknown chain as unmarked.
+	if marks := WriteMarks(WriteQuery{Name: "work", Keys: keys}); marks != nil {
+		t.Fatalf("an empty view must answer nil, got %#v", marks)
 	}
 }
 
-// TestWriteMarksRemoteFenceEra pins that each stacked layer keeps the era it was
-// declared in: a fence a remote declared rides along as a carried fence stamped
-// with the remote layer, so it bites remote-era values and goes silent under the
-// user's own closer mention — an era-less fold would misfire in both directions.
-func TestWriteMarksRemoteFenceEra(t *testing.T) {
-	remote := projectedRemote(t, "llm", "profiles:\n  base:\n    unset: [GH_TOKEN]\n    env:\n      ~GH_TOKEN: remote-secret\n")
-	global := config.Layer{Label: config.LayerGlobal, Config: config.Config{}}
-
-	// The remote copy unsets the key it also defines: the fence wins in its own
-	// era, so the key resolves unset and nothing is marked.
+// TestWriteMarksRemoteFence pins how a remote's unset meets a mark: copies are
+// read from the top down and the first mention decides, so a remote copy's
+// unset strips a key its parent marks, while a user copy above it that defines
+// the key decides first.
+func TestWriteMarksRemoteFence(t *testing.T) {
+	const remote = "profiles:\n  seed:\n    env:\n      ~GH_TOKEN: remote-secret\n  base:\n    extends: seed\n    unset: [GH_TOKEN]\n"
 	query := WriteQuery{
-		Under:   []config.Layer{global, remote},
-		Target:  config.Config{},
+		View:    stackOf(t, remote, config.Config{}, config.Config{}),
+		Target:  resolve.Local,
 		Name:    "work",
 		Extends: config.Extends{"llm/base"},
 		Keys:    []string{"GH_TOKEN"},
 	}
 	if marks := WriteMarks(query); marks["GH_TOKEN"] {
-		t.Fatalf("a remote fence must strip the key it fences: %#v", marks)
+		t.Fatalf("a remote unset must strip the key it names: %#v", marks)
 	}
 
-	// The same stack with the remote's own env left untouched but the fence
-	// declared in the remote layer under a profile the write extends: the
-	// global layer's plain mention outranks it, exactly as a global fence gates
-	// a local redefinition.
-	remote = projectedRemote(t, "llm", "profiles:\n  base:\n    unset: [GH_TOKEN]\n")
-	query.Under = []config.Layer{
-		{Label: config.LayerGlobal, Config: config.Config{Profiles: map[string]config.Profile{
-			"llm/base": {Env: map[string]string{"GH_TOKEN": "user"}, Marked: map[string]bool{"GH_TOKEN": true}},
-		}}},
-		remote,
-	}
+	query.View = stackOf(t, remote, config.Config{Profiles: map[string]config.Profile{
+		"llm/base": {Env: map[string]string{"GH_TOKEN": "user"}, Marked: map[string]bool{"GH_TOKEN": true}},
+	}}, config.Config{})
 	if marks := WriteMarks(query); !marks["GH_TOKEN"] {
-		t.Fatalf("a user-layer mention must outrank a remote fence: %#v", marks)
+		t.Fatalf("a user copy above the remote one must decide first: %#v", marks)
 	}
 }

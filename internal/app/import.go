@@ -9,27 +9,27 @@ import (
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/dotenv"
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/resolve"
 )
 
 // ImportOptions carries the import knobs the CLI layer binds flags to.
 // Confirm gates destructive --replace removals; Resolve computes the
 // post-write effective resolution for fence reporting (nil disables it,
-// tests). Under is the stack beneath the target file, nearest first — the only
-// place a secret mark inherited from another layer can come from: nil leaves
-// Profile.Marked nil, so the writer keeps its own in-file fallback.
-// TargetIsGlobal says which layer the target file is, because the stack folds
-// in reader order rather than in argument order. RemoteBase is the record whose
+// tests). View is the stack the target file sits in — the only place a secret
+// mark inherited from another layer can come from: an empty view leaves
+// Profile.Marked nil, so the writer keeps its own in-file fallback. Target is
+// the kind of the target file's layer in that stack. RemoteBase is the record whose
 // content provides the profile in the merged view: the import then patches
 // that content, every unwritten key keeps flowing from it, and the summary says
 // so. Empty for a profile the target owns outright.
 type ImportOptions struct {
-	Replace        bool
-	Force          bool
-	Confirm        func(msg string, def bool) (bool, error)
-	Resolve        func(profile string) (config.Resolved, error)
-	Under          []config.Layer
-	TargetIsGlobal bool
-	RemoteBase     string
+	Replace    bool
+	Force      bool
+	Confirm    func(msg string, def bool) (bool, error)
+	Resolve    func(profile string) (config.Resolved, error)
+	View       config.StackView
+	Target     resolve.LayerKind
+	RemoteBase string
 	// FileLabel names the written file in the summary, as the CLI spells it;
 	// empty leaves the file out.
 	FileLabel string
@@ -93,13 +93,13 @@ func ImportEnv(r io.Reader, target, name, extendsFlag string, opts ImportOptions
 	// env, because WriteProfile writes the field wholesale, while UpsertProfile
 	// never clears it.
 	marked := WriteMarks(WriteQuery{
-		Under:          opts.Under,
-		Target:         existing,
-		TargetIsGlobal: opts.TargetIsGlobal,
-		Name:           name,
-		Extends:        extendsToWrite,
-		ClearsFences:   opts.Replace,
-		Keys:           keys,
+		View:         opts.View,
+		Target:       opts.Target,
+		Copy:         existingProf,
+		Name:         name,
+		Extends:      extendsToWrite,
+		ClearsFences: opts.Replace,
+		Keys:         keys,
 	})
 	written := config.Profile{Extends: extendsToWrite, Unset: nil, Env: imported, Comments: comments, Marked: marked}
 

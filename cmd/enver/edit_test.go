@@ -13,6 +13,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/ui"
 )
@@ -223,7 +224,7 @@ func TestMenuOptionsMasksInheritedRemoteCiphertext(t *testing.T) {
 		Extends: config.Extends{"llm/base"},
 		Env:     map[string]string{"OWN": "x"},
 	}, nil, false)
-	opts := s.menuOptions(listedInheritedForState(cfg, s), nil)
+	opts := s.menuOptions(listedInheritedForState(stageOf(cfg), s), nil)
 
 	row := findOption(t, opts, "inherited:REMOTE_DATA")
 	if strings.Contains(row.Label, sealed) {
@@ -306,12 +307,12 @@ func TestInheritedForStateReflectsWorkingExtends(t *testing.T) {
 	}}
 	// Working copy starts with no extends: nothing inherited.
 	s := plainState(t, "a", config.Profile{Env: map[string]string{"OWN": "x"}}, nil, false)
-	if got := inheritedForState(cfg, s); len(got) != 0 {
+	if got := inheritedForState(stageOf(cfg), s); len(got) != 0 {
 		t.Fatalf("expected no inherited before extends set, got %+v", got)
 	}
 	// User picks "extends base" inside the editor without committing.
 	s.extends = config.Extends{"base"}
-	got := inheritedForState(cfg, s)
+	got := inheritedForState(stageOf(cfg), s)
 	if len(got) != 1 || got[0].Key != "FROM_BASE" {
 		t.Fatalf("expected FROM_BASE inherited after extends change, got %+v", got)
 	}
@@ -323,11 +324,11 @@ func TestInheritedForStateReexposesDeletedShadow(t *testing.T) {
 		"base": {Env: map[string]string{"OWN": "from-base"}},
 	}}
 	s := plainState(t, "a", config.Profile{Extends: config.Extends{"base"}, Env: map[string]string{"OWN": "mine"}}, nil, false)
-	if got := inheritedForState(cfg, s); len(got) != 0 {
+	if got := inheritedForState(stageOf(cfg), s); len(got) != 0 {
 		t.Fatalf("expected no inherited while own shadows, got %+v", got)
 	}
 	s.deleteKey("OWN")
-	got := inheritedForState(cfg, s)
+	got := inheritedForState(stageOf(cfg), s)
 	if len(got) != 1 || got[0].Key != "OWN" || got[0].Value != "from-base" {
 		t.Fatalf("expected inherited OWN after shadow deleted, got %+v", got)
 	}
@@ -340,7 +341,7 @@ func TestInheritedForStateEmptyOnCycle(t *testing.T) {
 	}}
 	s := plainState(t, "a", config.Profile{Env: map[string]string{"OWN": "x"}}, nil, false)
 	s.extends = config.Extends{"b"} // would cycle
-	if got := inheritedForState(cfg, s); got != nil {
+	if got := inheritedForState(stageOf(cfg), s); got != nil {
 		t.Fatalf("expected nil inherited on pending cycle, got %+v", got)
 	}
 }
@@ -353,7 +354,7 @@ func TestCommitValidateCycleRejected(t *testing.T) {
 	}}
 	s := plainState(t, "a", config.Profile{Extends: config.Extends{"b"}, Env: map[string]string{"K": "v"}}, nil, false)
 	s.extends = config.Extends{"b"} // a extending b, where b extends a
-	if err := commitValidate(cfg, s); err == nil {
+	if err := commitValidate(stageOf(cfg), s); err == nil {
 		t.Fatal("cycle not rejected")
 	}
 }
@@ -366,7 +367,7 @@ func TestApplyExtendsPickRejectsCycle(t *testing.T) {
 	}}
 	s := plainState(t, "a", config.Profile{}, nil, false)
 	s.extends = config.Extends{"base"}
-	err := applyExtendsPick(cfg, "a", &s, []string{"b"})
+	err := applyExtendsPick(stageOf(cfg), "a", &s, []string{"b"})
 	if err == nil {
 		t.Fatal("cycling pick accepted")
 	}
@@ -378,13 +379,13 @@ func TestApplyExtendsPickRejectsCycle(t *testing.T) {
 func TestApplyExtendsPickAppliesAndClears(t *testing.T) {
 	cfg := config.Config{Profiles: map[string]config.Profile{"base": {}}}
 	s := plainState(t, "a", config.Profile{}, nil, false)
-	if err := applyExtendsPick(cfg, "a", &s, []string{"base"}); err != nil {
+	if err := applyExtendsPick(stageOf(cfg), "a", &s, []string{"base"}); err != nil {
 		t.Fatalf("valid pick rejected: %v", err)
 	}
 	if len(s.extends) != 1 || s.extends[0] != "base" {
 		t.Fatalf("pick not applied: %v", s.extends)
 	}
-	if err := applyExtendsPick(cfg, "a", &s, nil); err != nil {
+	if err := applyExtendsPick(stageOf(cfg), "a", &s, nil); err != nil {
 		t.Fatalf("clear rejected: %v", err)
 	}
 	if s.extends != nil {
@@ -398,14 +399,14 @@ func TestCommitValidateValidExtends(t *testing.T) {
 		"a":    {Env: map[string]string{"K2": "v2"}},
 	}}
 	s := plainState(t, "a", config.Profile{Extends: config.Extends{"base"}, Env: map[string]string{"K2": "v2"}}, nil, false)
-	if err := commitValidate(cfg, s); err != nil {
+	if err := commitValidate(stageOf(cfg), s); err != nil {
 		t.Fatalf("valid extends rejected: %v", err)
 	}
 }
 
 func TestCommitValidateEmpty(t *testing.T) {
 	s := plainState(t, "a", config.Profile{}, nil, false)
-	if err := commitValidate(config.Config{}, s); err == nil {
+	if err := commitValidate(stageOf(config.Config{}), s); err == nil {
 		t.Fatal("empty non-extending profile should not validate")
 	}
 }
@@ -428,7 +429,7 @@ func TestCommitEditRoundTripsCommentsAndDefault(t *testing.T) {
 	s.upsert(ui.EnvEntry{Key: "A", Value: "1-new", Comment: "a-hint"})
 	s.deleteKey("B")
 	s.upsert(ui.EnvEntry{Key: "C", Value: "3", Comment: "c-hint"})
-	if err := commitEdit(path, cfg, s, true, nil); err != nil {
+	if err := commitEdit(path, stageOf(cfg), s, true, nil); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 	p, isDef, _, err := config.ReadProfile(path, "p")
@@ -453,10 +454,10 @@ func TestMenuOptionsMarksOverrides(t *testing.T) {
 	}}
 	s := plainState(t, "p", config.Profile{Extends: config.Extends{"base"}, Env: map[string]string{"SHADOW": "mine", "OWN": "x"}}, nil, false)
 	// Integration reality: SHADOW is an override, so inheritedForState excludes it.
-	if got := inheritedForState(cfg, s); len(got) != 0 {
+	if got := inheritedForState(stageOf(cfg), s); len(got) != 0 {
 		t.Fatalf("shadowed key leaked into inherited set: %+v", got)
 	}
-	opts := s.menuOptions(inheritedForState(cfg, s), overrideKeySet(cfg, s))
+	opts := s.menuOptions(inheritedForState(stageOf(cfg), s), overrideKeySet(stageOf(cfg), s))
 	for _, o := range opts {
 		switch o.Value {
 		case "SHADOW":
@@ -471,22 +472,26 @@ func TestMenuOptionsMarksOverrides(t *testing.T) {
 	}
 }
 
-func TestProbeConfigCarriesWorkingExtendsAndEnv(t *testing.T) {
+func TestWorkingCopyResolvesWorkingExtendsAndEnv(t *testing.T) {
 	cfg := config.Config{Profiles: map[string]config.Profile{
-		"base": {Env: map[string]string{"FROM_BASE": "b"}},
+		"base":  {Env: map[string]string{"FROM_BASE": "b"}},
+		"other": {Env: map[string]string{"O": "o"}},
 	}}
 	s := plainState(t, "a", config.Profile{Env: map[string]string{"OWN": "x"}}, nil, false)
 	s.extends = config.Extends{"base"} // changed in-session, not yet committed
-	probe := probeConfig(cfg, s)
-	tp := probe.Profiles["a"]
-	if !tp.Extends.Has("base") {
-		t.Fatalf("probe extends = %q, want base", tp.Extends)
+	st := stageOf(cfg)
+	r, err := st.resolveAs("a", workingCopy(s))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if tp.Env["OWN"] != "x" {
-		t.Fatalf("probe own env lost OWN: %+v", tp.Env)
+	if r.Env["FROM_BASE"] != "b" {
+		t.Fatalf("the working extends must resolve: %v", r.Env)
 	}
-	if probe.Profiles["base"].Env["FROM_BASE"] != "b" {
-		t.Fatal("probe dropped an unrelated profile")
+	if r.Env["OWN"] != "x" {
+		t.Fatalf("the working env must resolve: %v", r.Env)
+	}
+	if !st.view.Has("other") || st.view.Has("a") {
+		t.Fatal("the probe must leave the view it was built from untouched")
 	}
 }
 
@@ -570,11 +575,11 @@ func TestOverrideKeySetIgnoresWorkingFences(t *testing.T) {
 			Env:   map[string]string{"SHADOW": "mine"},
 			Unset: config.Unsets{"SHADOW"}},
 		nil, false)
-	if !overrideKeySet(cfg, s)["SHADOW"] {
+	if !overrideKeySet(stageOf(cfg), s)["SHADOW"] {
 		t.Fatal("a fenced override should still count as parent-contributed")
 	}
 	// The resolved inherited view stays fence-aware — the two probes disagree on purpose.
-	if got := inheritedForState(cfg, s); len(got) != 0 {
+	if got := inheritedForState(stageOf(cfg), s); len(got) != 0 {
 		t.Fatalf("fenced key leaked into the resolved inherited view: %+v", got)
 	}
 }
@@ -593,7 +598,7 @@ func TestDeleteVarOptionsMarksOverrides(t *testing.T) {
 		"base": {Env: map[string]string{"SHADOW": "from-base"}},
 	}}
 	s := plainState(t, "p", config.Profile{Extends: config.Extends{"base"}, Env: map[string]string{"SHADOW": "mine", "OWN": "x"}}, nil, false)
-	opts := deleteVarOptions(s, overrideKeySet(cfg, s))
+	opts := deleteVarOptions(s, overrideKeySet(stageOf(cfg), s))
 	find := func(val string) ui.Option {
 		for _, o := range opts {
 			if o.Value == val {
@@ -685,16 +690,16 @@ func TestInheritedViaProbeUnionsBaseAndChain(t *testing.T) {
 		}
 		return out
 	}
-	got := keys(inheritedViaProbe(cfg, s, true))
+	got := keys(inheritedViaProbe(stageOf(cfg), s, true))
 	if want := []string{"B=2", "C=3"}; !slices.Equal(got, want) {
 		t.Fatalf("rows = %v, want %v (own A kept out, base B over the parent's 99)", got, want)
 	}
 
 	s.unset = config.Unsets{"B"}
-	if got, want := keys(inheritedViaProbe(cfg, s, true)), []string{"C=3"}; !slices.Equal(got, want) {
+	if got, want := keys(inheritedViaProbe(stageOf(cfg), s, true)), []string{"C=3"}; !slices.Equal(got, want) {
 		t.Fatalf("resolved view with a fence on B = %v, want %v", got, want)
 	}
-	if got, want := keys(inheritedViaProbe(cfg, s, false)), []string{"B=2", "C=3"}; !slices.Equal(got, want) {
+	if got, want := keys(inheritedViaProbe(stageOf(cfg), s, false)), []string{"B=2", "C=3"}; !slices.Equal(got, want) {
 		t.Fatalf("listing with a fence on B = %v, want %v (kept, dimmed elsewhere)", got, want)
 	}
 }
@@ -709,7 +714,7 @@ func TestOverrideKeySetUnionsBaseAndChain(t *testing.T) {
 	s := editState{name: "p", extends: config.Extends{"parent"}, entries: []ui.EnvEntry{{Key: "A"}, {Key: "C"}, {Key: "D"}}}
 	s.base = &patchBase{env: map[string]string{"A": "1", "B": "2"}}
 
-	got := overrideKeySet(cfg, s)
+	got := overrideKeySet(stageOf(cfg), s)
 	if !got["A"] || !got["C"] || got["D"] || len(got) != 2 {
 		t.Fatalf("override set = %v, want exactly A (base) and C (chain)", got)
 	}
@@ -764,7 +769,7 @@ func TestMenuOptionsMarksFencedOwnVar(t *testing.T) {
 			Env:   map[string]string{"SHADOW": "mine", "PLAIN": "v"},
 			Unset: config.Unsets{"SHADOW"}},
 		nil, false)
-	opts := s.menuOptions(listedInheritedForState(cfg, s), overrideKeySet(cfg, s))
+	opts := s.menuOptions(listedInheritedForState(stageOf(cfg), s), overrideKeySet(stageOf(cfg), s))
 	fenced := findOption(t, opts, "SHADOW")
 	if !fenced.Dim {
 		t.Fatal("fenced var should render as a dimmed row (fence outranks the override mark)")
@@ -786,7 +791,7 @@ func TestMenuOptionsListsFencedInheritedDimmed(t *testing.T) {
 		config.Profile{Extends: config.Extends{"base"}, Env: map[string]string{"OWN": "x"},
 			Unset: config.Unsets{"FROM_BASE"}},
 		nil, false)
-	listed := listedInheritedForState(cfg, s)
+	listed := listedInheritedForState(stageOf(cfg), s)
 	if len(listed) != 2 {
 		t.Fatalf("fenced inherited key must stay listed for display, got %+v", listed)
 	}
@@ -801,33 +806,43 @@ func TestMenuOptionsListsFencedInheritedDimmed(t *testing.T) {
 	}
 }
 
-func TestListedInheritedSurvivesCarriedFence(t *testing.T) {
-	// A load-built config parks every fence in Carried at merge time and leaves
-	// Unset holding the overriding layer's fresh list — so a display probe that
-	// clears only Unset still strips through Carried and the row never appears.
-	cfg := config.Config{Profiles: map[string]config.Profile{
-		"a": {Extends: config.Extends{"base"}, Env: map[string]string{"OWN": "x"},
-			Carried: []config.CarriedFence{{Key: "FROM_BASE", Layer: config.LayerGlobal}}},
+// workingCopyOver stands under up as the global layer and edits name's copy in
+// the local layer above it.
+func workingCopyOver(under config.Config) stage {
+	return stage{view: config.StackView{Stack: resolve.Stack{{Kind: resolve.Global, Doc: under.Model()}}}, target: resolve.Local}
+}
+
+// TestListedInheritedHonorsLowerCopyUnset pins how an edit meets an unset in a
+// copy below it: copies are read from the top down and the first mention
+// decides, so the lower copy's unset hides the parent's key in both the
+// resolved and the listed view — lifting it is not the working copy's to do,
+// only an own unset is.
+func TestListedInheritedHonorsLowerCopyUnset(t *testing.T) {
+	under := config.Config{Profiles: map[string]config.Profile{
+		"a":    {Unset: config.Unsets{"FROM_BASE"}},
 		"base": {Env: map[string]string{"FROM_BASE": "b", "LIVE": "l"}},
 	}}
-	s := plainState(t, "a", cfg.Profiles["a"], nil, false)
-	if listed := listedInheritedForState(cfg, s); len(listed) != 2 {
-		t.Fatalf("carried-fenced inherited keys dropped from display listing: %+v", listed)
+	s := plainState(t, "a", config.Profile{Extends: config.Extends{"base"}, Env: map[string]string{"OWN": "x"}}, nil, false)
+	if listed := listedInheritedForState(workingCopyOver(under), s); len(listed) != 1 || listed[0].Key != "LIVE" {
+		t.Fatalf("listed view = %+v, want only LIVE", listed)
 	}
-	if got := inheritedForState(cfg, s); len(got) != 1 || got[0].Key != "LIVE" {
-		t.Fatalf("resolved view must keep honoring the carried fence, got %+v", got)
+	if got := inheritedForState(workingCopyOver(under), s); len(got) != 1 || got[0].Key != "LIVE" {
+		t.Fatalf("resolved view = %+v, want only LIVE", got)
 	}
 }
 
-func TestOverrideKeySetSurvivesCarriedFence(t *testing.T) {
-	cfg := config.Config{Profiles: map[string]config.Profile{
-		"a": {Extends: config.Extends{"base"}, Env: map[string]string{"SHADOW": "mine"},
-			Carried: []config.CarriedFence{{Key: "SHADOW", Layer: config.LayerGlobal}}},
+// TestOverrideKeySetSurvivesLowerCopyUnset pins that an unset says nothing
+// about who contributes a key: an own key the parent provides still counts as
+// an override while a copy below unsets it, and so does one a copy below sets.
+func TestOverrideKeySetSurvivesLowerCopyUnset(t *testing.T) {
+	under := config.Config{Profiles: map[string]config.Profile{
+		"a":    {Env: map[string]string{"LOWER": "g"}, Unset: config.Unsets{"SHADOW"}},
 		"base": {Env: map[string]string{"SHADOW": "from-base"}},
 	}}
-	s := plainState(t, "a", cfg.Profiles["a"], nil, false)
-	if !overrideKeySet(cfg, s)["SHADOW"] {
-		t.Fatal("a carried-fenced override should still count as parent-contributed")
+	s := plainState(t, "a", config.Profile{Extends: config.Extends{"base"}, Env: map[string]string{"SHADOW": "mine", "LOWER": "l", "MINE": "m"}}, nil, false)
+	got := overrideKeySet(workingCopyOver(under), s)
+	if !got["SHADOW"] || !got["LOWER"] || got["MINE"] {
+		t.Fatalf("overrides = %v, want SHADOW and LOWER only", got)
 	}
 }
 
@@ -839,11 +854,11 @@ func TestInheritedForStateExcludesDeclaredUnset(t *testing.T) {
 		config.Profile{Extends: config.Extends{"base"}, Env: map[string]string{"OWN": "x"},
 			Unset: config.Unsets{"FROM_BASE"}},
 		nil, false)
-	if got := inheritedForState(cfg, s); len(got) != 0 {
+	if got := inheritedForState(stageOf(cfg), s); len(got) != 0 {
 		t.Fatalf("declared-unset inherited key still resolved: %+v", got)
 	}
 	s.unset = nil
-	if got := inheritedForState(cfg, s); len(got) != 1 || got[0].Key != "FROM_BASE" {
+	if got := inheritedForState(stageOf(cfg), s); len(got) != 1 || got[0].Key != "FROM_BASE" {
 		t.Fatalf("lifting the fence should re-expose inherited key, got %+v", got)
 	}
 }
@@ -947,7 +962,7 @@ func TestCommitEditRoundTripsUnset(t *testing.T) {
 	cfg := config.Config{Profiles: map[string]config.Profile{"p": prof}}
 	s := plainState(t, "p", prof, prof.Comments, isDefault)
 	s.upsert(ui.EnvEntry{Key: "A", Value: "1-new"})
-	if err := commitEdit(path, cfg, s, false, nil); err != nil {
+	if err := commitEdit(path, stageOf(cfg), s, false, nil); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 	gotProf, _, _, err := config.ReadProfile(path, "p")
@@ -1036,7 +1051,7 @@ func TestEditStateMarksSurviveCommit(t *testing.T) {
 	if s.entries[1].Secret {
 		t.Fatalf("unmarked key read as marked: %+v", s.entries)
 	}
-	if err := commitEdit(path, config.Config{Profiles: map[string]config.Profile{"p": prof}}, s, false, nil); err != nil {
+	if err := commitEdit(path, stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 	raw, err := os.ReadFile(path)
@@ -1083,13 +1098,13 @@ func TestEditOverrideInheritsMark(t *testing.T) {
 	}
 	cfg := config.Config{Profiles: map[string]config.Profile{"base": base, "work": prof}}
 	s := plainState(t, "work", prof, prof.Comments, isDefault)
-	seed := overrideSeed(inheritedForState(cfg, s), nil, "GH_TOKEN")
+	seed := overrideSeed(inheritedForState(stageOf(cfg), s), nil, "GH_TOKEN")
 	if !seed.Secret || seed.Value != "from-base" {
 		t.Fatalf("override seed = %+v, want the inherited value and its mark", seed)
 	}
 
 	s.upsert(seed)
-	if err := commitEdit(path, cfg, s, false, nil); err != nil {
+	if err := commitEdit(path, stageOf(cfg), s, false, nil); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 	got, _, _, err := config.ReadProfile(path, "work")
@@ -1154,7 +1169,7 @@ func TestEditOverrideResealsInheritedCiphertext(t *testing.T) {
 	if c, cerr := onDemand.own(prof); c != nil || cerr != nil {
 		t.Fatalf("fixture premise broken: the profile's own env holds no sealed value, got (%v, %v)", c, cerr)
 	}
-	inherited := listedInheritedForState(cfg, s)
+	inherited := listedInheritedForState(stageOf(cfg), s)
 	var row ui.EnvEntry
 	for _, e := range inherited {
 		if e.Key == "REMOTE_DATA" {
@@ -1180,7 +1195,7 @@ func TestEditOverrideResealsInheritedCiphertext(t *testing.T) {
 	if crypter == nil {
 		t.Fatal("a typed value over an inherited sealed row must get a key to seal it")
 	}
-	if err := commitEdit(path, cfg, s, false, crypter); err != nil {
+	if err := commitEdit(path, stageOf(cfg), s, false, crypter); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 
@@ -1233,8 +1248,8 @@ func TestEditAddKeepsInheritedMark(t *testing.T) {
 	cfg := config.Config{Profiles: map[string]config.Profile{"base": base, "work": prof}}
 	s := plainState(t, "work", prof, prof.Comments, isDefault)
 
-	s.addEntry(ui.EnvEntry{Key: "GH_TOKEN", Value: "typed"}, listedInheritedForState(cfg, s))
-	if err := commitEdit(path, cfg, s, false, nil); err != nil {
+	s.addEntry(ui.EnvEntry{Key: "GH_TOKEN", Value: "typed"}, listedInheritedForState(stageOf(cfg), s))
+	if err := commitEdit(path, stageOf(cfg), s, false, nil); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 	raw, err := os.ReadFile(path)
@@ -1280,7 +1295,7 @@ func TestEditAddKeepsOwnMark(t *testing.T) {
 	}
 
 	s.addEntry(ui.EnvEntry{Key: "K", Value: "typed"}, nil)
-	if err := commitEdit(path, config.Config{Profiles: map[string]config.Profile{"p": prof}}, s, false, nil); err != nil {
+	if err := commitEdit(path, stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 	raw, err := os.ReadFile(path)
@@ -1327,7 +1342,7 @@ func TestEditDeleteMatchesMarkedKey(t *testing.T) {
 	}
 
 	s.deleteKey("GH_TOKEN")
-	if err := commitEdit(path, config.Config{Profiles: map[string]config.Profile{"p": prof}}, s, false, nil); err != nil {
+	if err := commitEdit(path, stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 	raw, err := os.ReadFile(path)
@@ -1372,7 +1387,7 @@ func TestEditFoldsKeyCaseOnWindows(t *testing.T) {
 		if len(s.entries) != 1 {
 			t.Fatalf("working copy holds %d entries, want one: %+v", len(s.entries), s.entries)
 		}
-		if err := commitEdit(path, config.Config{Profiles: map[string]config.Profile{"p": prof}}, s, false, nil); err != nil {
+		if err := commitEdit(path, stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil); err != nil {
 			t.Fatalf("commitEdit: %v", err)
 		}
 		got, _, _, err := config.ReadProfile(path, "p")
@@ -1575,7 +1590,7 @@ func TestSecretsEncryptRunsAfterCommit(t *testing.T) {
 	}
 	s := plainState(t, "p", prof, prof.Comments, isDefault)
 	applySecretsPick(&s, []string{"TOKEN", actionEncryptNow}, nil, nil)
-	if err := commitEdit(path, config.Config{Profiles: map[string]config.Profile{"p": prof}}, s, false, nil); err != nil {
+	if err := commitEdit(path, stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 	raw, err := os.ReadFile(path)
@@ -1797,7 +1812,7 @@ func TestEditSaveReencrypts(t *testing.T) {
 	cur, _ := s.find("TOKEN")
 	cur.Value = "new-value"
 	s.upsert(cur)
-	if err := commitEdit(path, config.Config{Profiles: map[string]config.Profile{"p": prof}}, s, false, c); err != nil {
+	if err := commitEdit(path, stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, c); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 
@@ -1855,7 +1870,7 @@ func TestEditSaveWithoutKeyKeepsCiphertext(t *testing.T) {
 	other, _ := s.find("OTHER")
 	other.Value = "2"
 	s.upsert(other)
-	if err := commitEdit(path, config.Config{Profiles: map[string]config.Profile{"p": prof}}, s, false, nil); err != nil {
+	if err := commitEdit(path, stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 
@@ -1903,7 +1918,7 @@ func TestEditCannotReencryptWithEnvKey(t *testing.T) {
 	cur.Value = "new-value"
 	s.upsert(cur)
 
-	err = commitEdit(path, config.Config{Profiles: map[string]config.Profile{"p": prof}}, s, false, c)
+	err = commitEdit(path, stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, c)
 	if err == nil || !strings.Contains(err.Error(), "cannot encrypt") {
 		t.Fatalf("commit error = %v, want a loud saltless-key refusal", err)
 	}
@@ -2087,7 +2102,7 @@ func TestEditRefusesPlaintextOverSecretWithoutKey(t *testing.T) {
 	}
 	s.addEntry(ui.EnvEntry{Key: "TOKEN", Value: "typed"}, nil)
 
-	err = commitEdit(path, config.Config{Profiles: map[string]config.Profile{"p": prof}}, s, false, nil)
+	err = commitEdit(path, stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil)
 	if err == nil || !strings.Contains(err.Error(), "plaintext") || !strings.Contains(err.Error(), "TOKEN") {
 		t.Fatalf("commit error = %v, want a refusal naming TOKEN", err)
 	}

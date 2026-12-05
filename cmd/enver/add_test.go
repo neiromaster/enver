@@ -11,15 +11,19 @@ import (
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/spf13/cobra"
 )
 
-// globalUnder wraps one config as the stack a local write sits on, with no pulled
-// remote below it.
-func globalUnder(cfg config.Config) []config.Layer {
-	return []config.Layer{{Label: config.LayerGlobal, Config: cfg}}
+// localOver stands target up as the local layer over under as the global one,
+// the stack a local write reads.
+func localOver(under, target config.Config) stage {
+	return stage{view: config.StackView{Stack: resolve.Stack{
+		{Kind: resolve.Global, Doc: under.Model()},
+		{Kind: resolve.Local, Doc: target.Model()},
+	}}, target: resolve.Local}
 }
 
 func TestValidateProfileName(t *testing.T) {
@@ -99,7 +103,7 @@ func TestParentEnvForResolvesChain(t *testing.T) {
 		"ci":   {Env: map[string]string{"A": "2", "B": "3"}},
 		"dev":  {Env: map[string]string{"A": "own", "C": "own"}, Unset: config.Unsets{"A"}},
 	}}
-	got, _, warns := parentEnvFor(cfg, "dev", config.Extends{"base", "ci"})
+	got, _, warns := parentEnvFor(stageOf(cfg), "dev", config.Extends{"base", "ci"})
 	if len(warns) != 0 {
 		t.Fatalf("healthy chain must not warn: %v", warns)
 	}
@@ -118,7 +122,7 @@ func TestParentEnvForEmptyExtendsIsEmpty(t *testing.T) {
 	cfg := config.Config{Profiles: map[string]config.Profile{
 		"dev": {Env: map[string]string{"A": "own"}},
 	}}
-	got, _, warns := parentEnvFor(cfg, "dev", nil)
+	got, _, warns := parentEnvFor(stageOf(cfg), "dev", nil)
 	if len(got) != 0 || len(warns) != 0 {
 		t.Fatalf("parentEnv = %v, warns = %v, want empty", got, warns)
 	}
@@ -129,7 +133,7 @@ func TestParentEnvForCycleIsEmpty(t *testing.T) {
 		"base": {Extends: config.Extends{"dev"}, Env: map[string]string{"A": "1"}},
 		"dev":  {},
 	}}
-	got, _, warns := parentEnvFor(cfg, "dev", config.Extends{"base"})
+	got, _, warns := parentEnvFor(stageOf(cfg), "dev", config.Extends{"base"})
 	if len(got) != 0 {
 		t.Fatalf("parentEnv = %v, want empty (pending cycle)", got)
 	}
@@ -145,7 +149,7 @@ func TestParentEnvForSkipsBrokenBranch(t *testing.T) {
 		"base": {Extends: config.Extends{"ghost"}, Env: map[string]string{"A": "1"}},
 		"ci":   {Env: map[string]string{"B": "3"}},
 	}}
-	got, _, warns := parentEnvFor(cfg, "dev", config.Extends{"base", "ci"})
+	got, _, warns := parentEnvFor(stageOf(cfg), "dev", config.Extends{"base", "ci"})
 	if got["B"] != "3" {
 		t.Fatalf("parentEnv = %v, want ci's B=3 to survive base's broken ancestry", got)
 	}
@@ -167,7 +171,7 @@ func TestParentEnvForCarriesMarks(t *testing.T) {
 		"ci":   {Env: map[string]string{"PLAIN": "p"}},
 		"dev":  {},
 	}}
-	env, marked, warns := parentEnvFor(cfg, "dev", config.Extends{"base", "ci"})
+	env, marked, warns := parentEnvFor(stageOf(cfg), "dev", config.Extends{"base", "ci"})
 	if len(warns) != 0 {
 		t.Fatalf("healthy chain must not warn: %v", warns)
 	}
@@ -182,7 +186,7 @@ func TestParentEnvForCarriesMarks(t *testing.T) {
 		"base": {Extends: config.Extends{"ghost"}, Env: map[string]string{"A": "1", "K": "1"}, Marked: map[string]bool{"A": true, "K": true}},
 		"ci":   {Env: map[string]string{"B": "3", "K": "2"}, Marked: map[string]bool{"B": true}},
 	}}
-	env2, marked2, warns2 := parentEnvFor(broken, "dev", config.Extends{"base", "ci"})
+	env2, marked2, warns2 := parentEnvFor(stageOf(broken), "dev", config.Extends{"base", "ci"})
 	if len(warns2) != 1 {
 		t.Fatalf("warns = %v, want exactly the broken branch", warns2)
 	}
@@ -326,7 +330,7 @@ func TestBuildSummaryMarksWhatTheWriteKeeps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := buildSummary(entries, map[string]string{}, nil, addMarks(en.wsOf(nil), globalUnder(noOther), stored, "work", nil, entries))
+	sum := buildSummary(entries, map[string]string{}, nil, addMarks(localOver(noOther, stored), stored, "work", nil, entries))
 	if len(sum) != 1 || sum[0].Key != "~"+key {
 		t.Fatalf("a stored mark must survive a plain retype in the preview: %+v", sum)
 	}
@@ -334,7 +338,7 @@ func TestBuildSummaryMarksWhatTheWriteKeeps(t *testing.T) {
 		t.Fatalf("the stored mark must mask the preview value: %+v", sum[0])
 	}
 
-	if err := commitAdd(en.wsOf(nil), path, "work", nil, entries, globalUnder(noOther), stored, false); err != nil {
+	if err := commitAdd(en.wsOf(nil), path, "work", nil, entries, localOver(noOther, stored), stored, false); err != nil {
 		t.Fatalf("commitAdd: %v", err)
 	}
 	got, err := config.LoadFile(path)
@@ -355,7 +359,7 @@ func TestBuildSummaryMarksWhatTheWriteKeeps(t *testing.T) {
 		"work": {Extends: config.Extends{"base"}, Env: map[string]string{key: "old"}},
 	}}
 	sum = buildSummary(entries, map[string]string{key: "parent"}, map[string]bool{key: true},
-		addMarks(en.wsOf(nil), globalUnder(other), own, "work", config.Extends{"base"}, entries))
+		addMarks(localOver(other, own), own, "work", config.Extends{"base"}, entries))
 	if len(sum) != 1 || sum[0].Key != key {
 		t.Fatalf("an own entry outranks the inherited mark, so the preview must stay bare: %+v", sum)
 	}
@@ -385,7 +389,7 @@ func TestParentEnvForResolvesThroughMergedParents(t *testing.T) {
 		"child": {Extends: config.Extends{"base"}},
 		"base":  {Env: map[string]string{"B": "1"}},
 	}}
-	env, _, warns := parentEnvFor(merged, "newkid", config.Extends{"child"})
+	env, _, warns := parentEnvFor(stageOf(merged), "newkid", config.Extends{"child"})
 	if len(warns) != 0 {
 		t.Fatalf("unexpected warns: %v", warns)
 	}
@@ -398,20 +402,19 @@ func TestParentEnvForResolvesThroughMergedParents(t *testing.T) {
 // an entry the picked chain marks is written marked, a key marked nowhere is
 // not, and the target file's own unmarked entry outranks the inherited mark.
 func TestAddMarksInheritAcrossLayers(t *testing.T) {
-	en := newCLI()
 	other := config.Config{Profiles: map[string]config.Profile{
 		"base": {Env: map[string]string{"GH_TOKEN": "parent"}, Marked: map[string]bool{"GH_TOKEN": true}},
 	}}
 	entries := []ui.EnvEntry{{Key: "GH_TOKEN", Value: "typed"}, {Key: "PLAIN", Value: "p"}}
 
-	marks := addMarks(en.wsOf(nil), globalUnder(other), config.Config{}, "work", config.Extends{"base"}, entries)
+	marks := addMarks(localOver(other, config.Config{}), config.Config{}, "work", config.Extends{"base"}, entries)
 	if !marks["GH_TOKEN"] || marks["PLAIN"] {
 		t.Fatalf("marks = %#v, want GH_TOKEN marked and PLAIN not", marks)
 	}
 	own := config.Config{Profiles: map[string]config.Profile{
 		"work": {Env: map[string]string{"GH_TOKEN": "old"}},
 	}}
-	if marks := addMarks(en.wsOf(nil), globalUnder(other), own, "work", config.Extends{"base"}, entries); marks["GH_TOKEN"] {
+	if marks := addMarks(localOver(other, own), own, "work", config.Extends{"base"}, entries); marks["GH_TOKEN"] {
 		t.Fatalf("the target's own unmarked entry must win: %#v", marks)
 	}
 }
@@ -426,7 +429,7 @@ func TestCommitAddWritesInheritedMark(t *testing.T) {
 		"base": {Env: map[string]string{"GH_TOKEN": "parent"}, Marked: map[string]bool{"GH_TOKEN": true}},
 	}}
 	entries := []ui.EnvEntry{{Key: "GH_TOKEN", Value: "typed"}, {Key: "PLAIN", Value: "p"}}
-	if err := commitAdd(en.wsOf(nil), path, "work", config.Extends{"base"}, entries, globalUnder(other), config.Config{}, false); err != nil {
+	if err := commitAdd(en.wsOf(nil), path, "work", config.Extends{"base"}, entries, localOver(other, config.Config{}), config.Config{}, false); err != nil {
 		t.Fatalf("commitAdd: %v", err)
 	}
 	got, err := config.LoadFile(path)
@@ -463,7 +466,7 @@ func TestCommitAddMergesTypedMarks(t *testing.T) {
 		{Key: "PROJECT_PATH", Value: "/tmp", Secret: true},
 		{Key: "~SECOND", Value: "s"},
 	}
-	if err := commitAdd(en.wsOf(nil), path, "work", config.Extends{"base"}, entries, globalUnder(other), config.Config{}, false); err != nil {
+	if err := commitAdd(en.wsOf(nil), path, "work", config.Extends{"base"}, entries, localOver(other, config.Config{}), config.Config{}, false); err != nil {
 		t.Fatalf("commitAdd: %v", err)
 	}
 	got, err := config.LoadFile(path)
@@ -612,10 +615,10 @@ func TestPromptProfileNameAbortsOnReadFailure(t *testing.T) {
 }
 
 // remoteWriteFixture lands a pulled remote's content together with a global file
-// declaring its record, and returns the merged view a writer answers against. The
+// declaring its record, and returns the view a writer answers against. The
 // cwd is the fixture's directory, so the local layer is store.LocalPath() and the
 // remote's content sits where a re-pull would look for it.
-func (en *cli) remoteWriteFixture(t *testing.T, content string) (cfgPath string, merged config.Config) {
+func (en *cli) remoteWriteFixture(t *testing.T, content string) (cfgPath string, merged config.StackView) {
 	t.Helper()
 	dir := chdirTemp(t)
 	en.saveGlobalFlags(t)
@@ -636,7 +639,7 @@ func (en *cli) remoteWriteFixture(t *testing.T, content string) (cfgPath string,
 	en.globalFlags.configPath = cfgPath
 	en.globalFlags.global = false
 	en.globalFlags.noLocal = false
-	merged, err := app.Load(en.wsOf(nil).Opts)
+	merged, err := app.LoadStack(en.wsOf(nil).Opts)
 	if err != nil {
 		t.Fatalf("load merged: %v", err)
 	}
@@ -654,11 +657,11 @@ func TestAddBootstrapOverRemote(t *testing.T) {
 	cfgPath, merged := en.remoteWriteFixture(t, content)
 	const name = "llm/ollama"
 
-	if _, ok := merged.Profiles[name]; !ok {
+	if !merged.Has(name) {
 		t.Fatalf("fixture premise: %q must resolve through the remote projection (%v)", name, merged.ProfileNames())
 	}
-	if !config.IsRemoteLayer(merged.ProfileLayer[name]) {
-		t.Fatalf("fixture premise: %q must be remote-provided, layer = %q", name, merged.ProfileLayer[name])
+	if !config.IsRemoteLayer(merged.Layer(name)) {
+		t.Fatalf("fixture premise: %q must be remote-provided, layer = %q", name, merged.Layer(name))
 	}
 	target := store.LocalPath()
 	targetCfg, err := config.LoadFile(target)
@@ -677,10 +680,7 @@ func TestAddBootstrapOverRemote(t *testing.T) {
 		t.Fatalf("patchRemote = %q, want llm", patchRemote)
 	}
 
-	under, err := underLayers(en.wsOf(nil), merged)
-	if err != nil {
-		t.Fatalf("under layers: %v", err)
-	}
+	under := stageFor(en.wsOf(nil), merged)
 	entries := []ui.EnvEntry{{Key: "GH_TOKEN", Value: "mine"}}
 	if err := commitAdd(en.wsOf(nil), target, name, nil, entries, under, targetCfg, false); err != nil {
 		t.Fatalf("commitAdd: %v", err)
@@ -716,11 +716,11 @@ func TestAddBootstrapOverRemote(t *testing.T) {
 
 	// The patch composes on top: the remote's other keys still resolve and the
 	// patched one wins.
-	merged, err = config.LoadMerged(cfgPath, true)
+	merged, err = config.LoadStack(cfgPath, true, "")
 	if err != nil {
-		t.Fatalf("load merged after the patch: %v", err)
+		t.Fatalf("load after the patch: %v", err)
 	}
-	r, err := merged.ResolveProfile(name)
+	r, err := merged.Resolve([]string{name})
 	if err != nil {
 		t.Fatalf("resolve the patched profile: %v", err)
 	}
@@ -747,11 +747,11 @@ func TestAddRefusesCrossLayerShadow(t *testing.T) {
 	}, false, false); err != nil {
 		t.Fatal(err)
 	}
-	merged, err := app.Load(en.wsOf(nil).Opts)
+	merged, err := app.LoadStack(en.wsOf(nil).Opts)
 	if err != nil {
 		t.Fatalf("load merged: %v", err)
 	}
-	if layer := merged.ProfileLayer[name]; layer != config.LayerGlobal {
+	if layer := merged.Layer(name); layer != config.LayerGlobal {
 		t.Fatalf("fixture premise: %q must be the global layer's, got %q", name, layer)
 	}
 	targetCfg, err := config.LoadFile(localPath)
@@ -782,7 +782,7 @@ func TestAddRefusesCrossLayerShadow(t *testing.T) {
 // in the local .enver.yaml alone, which is what a -g write cannot see: the
 // merged view the guard is answered against still carries the record, the
 // global file the patch would land in does not.
-func (en *cli) remoteLocalOnlyFixture(t *testing.T) (globalPath string, merged config.Config) {
+func (en *cli) remoteLocalOnlyFixture(t *testing.T) (globalPath string, merged config.StackView) {
 	t.Helper()
 	dir := chdirTemp(t)
 	en.saveGlobalFlags(t)
@@ -803,7 +803,7 @@ func (en *cli) remoteLocalOnlyFixture(t *testing.T) (globalPath string, merged c
 	en.globalFlags.configPath = globalPath
 	en.globalFlags.global = true
 	en.globalFlags.noLocal = false
-	merged, err := app.Load(en.wsOf(nil).Opts)
+	merged, err := app.LoadStack(en.wsOf(nil).Opts)
 	if err != nil {
 		t.Fatalf("load merged: %v", err)
 	}
@@ -820,7 +820,7 @@ func TestAddPlacementRefusesGlobalInvisibleRecord(t *testing.T) {
 	en := newCLI()
 	globalPath, merged := en.remoteLocalOnlyFixture(t)
 	const name = "llm/ollama"
-	if _, ok := merged.Profiles[name]; !ok {
+	if !merged.Has(name) {
 		t.Fatalf("fixture premise: %q must resolve through the local record's projection (%v)", name, merged.ProfileNames())
 	}
 	targetCfg, err := config.LoadFile(globalPath)
@@ -842,7 +842,7 @@ func TestAddPlacementRefusesGlobalInvisibleRecord(t *testing.T) {
 	if err := os.WriteFile(globalPath, []byte("remotes:\n  llm:\n    url: https://example.com/enver.yaml\n"), 0o600); err != nil {
 		t.Fatalf("write global config: %v", err)
 	}
-	merged, err = app.Load(en.wsOf(nil).Opts)
+	merged, err = app.LoadStack(en.wsOf(nil).Opts)
 	if err != nil {
 		t.Fatalf("load merged after declaring the record globally: %v", err)
 	}
@@ -870,14 +870,11 @@ func TestAddReportRemoteNamesTheRemoteUnderACopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	under, err := underLayers(en.wsOf(nil), merged)
-	if err != nil {
-		t.Fatal(err)
-	}
+	under := stageFor(en.wsOf(nil), merged)
 	if err := commitAdd(en.wsOf(nil), target, "llm/ollama", nil, []ui.EnvEntry{{Key: "MODEL", Value: "llama3"}}, under, targetCfg, false); err != nil {
 		t.Fatal(err)
 	}
-	merged, err = app.Load(en.wsOf(nil).Opts)
+	merged, err = app.LoadStack(en.wsOf(nil).Opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -886,14 +883,14 @@ func TestAddReportRemoteNamesTheRemoteUnderACopy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	remote, err := addReportRemote(en.wsOf(nil), merged, targetCfg, "llm/ollama", "")
+	remote, err := addReportRemote(en.wsOf(nil), stageFor(en.wsOf(nil), merged), targetCfg, "llm/ollama", "")
 	if err != nil || remote != "llm" {
 		t.Fatalf("report remote = %q err = %v, want llm", remote, err)
 	}
-	if remote, err := addReportRemote(en.wsOf(nil), merged, targetCfg, "llm/ollama", "bootstrap-wins"); err != nil || remote != "bootstrap-wins" {
+	if remote, err := addReportRemote(en.wsOf(nil), stageFor(en.wsOf(nil), merged), targetCfg, "llm/ollama", "bootstrap-wins"); err != nil || remote != "bootstrap-wins" {
 		t.Fatalf("a bootstrap placement must pass through: %q %v", remote, err)
 	}
-	if remote, err := addReportRemote(en.wsOf(nil), merged, targetCfg, "fresh", ""); err != nil || remote != "" {
+	if remote, err := addReportRemote(en.wsOf(nil), stageFor(en.wsOf(nil), merged), targetCfg, "fresh", ""); err != nil || remote != "" {
 		t.Fatalf("a new name reports no remote: %q %v", remote, err)
 	}
 }

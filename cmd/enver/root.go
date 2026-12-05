@@ -255,15 +255,15 @@ func (en *cli) target(ws *workspace.Workspace, name string) (*workspace.Workspac
 	// so a patch of a remote declared in ./.enver.yaml alone lands there.
 	silent := ws.Opts
 	silent.Warn = nil
-	merged, err := app.Load(silent)
-	if err != nil || !config.IsRemoteLayer(merged.ProfileLayer[name]) {
+	view, err := app.LoadStack(silent)
+	if err != nil || !config.IsRemoteLayer(view.Layer(name)) {
 		return t, nil
 	}
 	global, err := config.LoadFile(ws.GlobalPath())
 	if err != nil {
 		return nil, err
 	}
-	if !config.RemoteRecordVisible(merged, global, name) {
+	if !view.RecordVisible(global, name) {
 		return ws.Scoped(false), nil
 	}
 	return t, nil
@@ -416,14 +416,14 @@ func aborted(w io.Writer) error {
 }
 
 // underViewFor answers the view a patch session's backdrop resolves against:
-// the merged view while the target holds no copy of name (a bootstrap bases on
-// the merged remote projection), else the under-view that holds the name out of
-// the target layer, so the remote shows through the copy.
-func underViewFor(ws *workspace.Workspace, merged config.Config, name string, bootstrap bool) (config.Config, error) {
+// the full view while the target holds no copy of name (a bootstrap bases on
+// the remote projection), else the view that holds the name out of the target
+// layer and the layers above it, so the remote shows through the copy.
+func underViewFor(st stage, name string, bootstrap bool) config.StackView {
 	if bootstrap {
-		return merged, nil
+		return st.view
 	}
-	return app.LoadUnderView(ws.Opts, ws.TargetLayer(), name)
+	return st.under(name)
 }
 
 // patchRemoteFor names the remote a patch session bases on, or "" when the name
@@ -431,48 +431,18 @@ func underViewFor(ws *workspace.Workspace, merged config.Config, name string, bo
 // record the global file does not declare is refused while the target holds no
 // copy, and once it holds one the invisible record simply yields no base, since
 // the copy would mean nothing outside this directory.
-func patchRemoteFor(ws *workspace.Workspace, view, targetCfg config.Config, name string, bootstrap bool) (string, error) {
-	remote, ok := config.RemoteName(view.ProfileLayer[name])
+func patchRemoteFor(ws *workspace.Workspace, view config.StackView, targetCfg config.Config, name string, bootstrap bool) (string, error) {
+	remote, ok := config.RemoteName(view.Layer(name))
 	if !ok {
 		return "", nil
 	}
-	if ws.Global && !config.RemoteRecordVisible(view, targetCfg, name) {
+	if ws.Global && !view.RecordVisible(targetCfg, name) {
 		if bootstrap {
 			return "", patchRecordRefusal(name, remote)
 		}
 		return "", nil
 	}
 	return remote, nil
-}
-
-// underLayers reads the stack a write sits on, nearest first: the global file
-// under a local write, and every pulled remote below that. Under --file the
-// file replaces the user layers, so only the remotes pulled for it remain. A
-// remote never folds over a user layer, whichever layer declares its record, so
-// the records come from the merged view the write's marks are answered against.
-// The advisories about that content are the merged load's to report, which is
-// why they are dropped here. A secret mark inherited from any of those layers
-// cannot be guessed, so their read errors surface here rather than as a quietly
-// unmarked key.
-func underLayers(ws *workspace.Workspace, merged config.Config) ([]config.Layer, error) {
-	remotes, _, err := config.RemoteLayers(merged.Store, merged.Remotes)
-	if err != nil {
-		return nil, err
-	}
-	under := make([]config.Layer, 0, len(remotes)+1)
-	if ws.File == "" && !ws.Global {
-		global, err := config.LoadFile(store.GlobalPath(ws.ConfigPath))
-		if err != nil {
-			return nil, err
-		}
-		under = append(under, config.Layer{Label: config.LayerGlobal, Config: global})
-	}
-	// RemoteLayers folds in sorted record order, so the last one is the nearest
-	// layer under the target.
-	for i := len(remotes) - 1; i >= 0; i-- {
-		under = append(under, remotes[i])
-	}
-	return under, nil
 }
 
 // loadTarget reads the file mutators rewrite: local by default, global under
@@ -510,13 +480,29 @@ func requireWriteTargetProfile(ws *workspace.Workspace, profile, verb string) (s
 	return path, requireTargetProfile(ws, cfg, path, profile, verb)
 }
 
-// pickerConfig is the extends-picker set: merged by default (a local profile may
-// extend a global one), global-only under --global.
-func pickerConfig(ws *workspace.Workspace, merged config.Config) (config.Config, error) {
+// picker is the extends-picker set: the names offered and the parents each
+// one names, for the option labels.
+type picker struct {
+	names   []string
+	extends func(name string) []string
+}
+
+// pickerFor is the extends-picker set: the full view by default (a local
+// profile may extend a global one), the global file alone under --global.
+func pickerFor(ws *workspace.Workspace, view config.StackView) (picker, error) {
 	if ws.Global {
-		return config.LoadFile(store.GlobalPath(ws.ConfigPath))
+		global, err := config.LoadFile(store.GlobalPath(ws.ConfigPath))
+		if err != nil {
+			return picker{}, err
+		}
+		return pickerOf(global), nil
 	}
-	return merged, nil
+	return picker{names: view.ProfileNames(), extends: view.Parents}, nil
+}
+
+// pickerOf offers the profiles one file declares.
+func pickerOf(cfg config.Config) picker {
+	return picker{names: cfg.ProfileNames(), extends: func(n string) []string { return cfg.Profiles[n].Extends }}
 }
 
 // notFoundInTarget hints at --global when the profile lives in the other layer,
@@ -538,10 +524,10 @@ func notFoundInTarget(ws *workspace.Workspace, name, target, verb string) error 
 			}
 		}
 	}
-	// A merged load that fails here would only replace a message the caller
-	// already knows is a miss, so the plain not-found answer stands.
-	if merged, err := app.Load(ws.Opts); err == nil {
-		if remote, ok := config.RemoteName(merged.ProfileLayer[name]); ok {
+	// A load that fails here would only replace a message the caller already
+	// knows is a miss, so the plain not-found answer stands.
+	if view, err := app.LoadStack(ws.Opts); err == nil {
+		if remote, ok := config.RemoteName(view.Layer(name)); ok {
 			return remoteOnlyRefusal(ws, name, remote, verb)
 		}
 	}

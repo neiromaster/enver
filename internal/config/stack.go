@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/neiromaster/enver/internal/envname"
 	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/remote/project"
 	"github.com/neiromaster/enver/internal/resolve"
@@ -173,6 +174,11 @@ func (v StackView) ProfileNames() []string {
 	return slices.Sorted(maps.Keys(set))
 }
 
+// Has reports whether any layer of the view defines name.
+func (v StackView) Has(name string) bool {
+	return v.Stack.Has(model.ProfileName(name))
+}
+
 // Resolve resolves a profile or a composition and converts the outcome to the
 // shape the read commands render. A missing profile is reported with the
 // current suggestions and pull hint; a cycle keeps ErrExtendsCycle as its
@@ -282,4 +288,151 @@ func (v StackView) Parents(name string) []string {
 // OwnVars counts the variables name sets itself, after its copies' unsets.
 func (v StackView) OwnVars(name string) int {
 	return v.Stack.Own(model.ProfileName(name)).Len()
+}
+
+// OwnKeys returns the variables name sets itself, after its copies' unsets.
+func (v StackView) OwnKeys(name string) []string {
+	return v.Stack.Own(model.ProfileName(name)).Keys()
+}
+
+// KindOf maps a user layer's label — LayerGlobal, LayerLocal or LayerFile — to
+// the kind of its layer in the stack. Any other label is the global kind.
+func KindOf(label string) resolve.LayerKind {
+	switch label {
+	case LayerLocal:
+		return resolve.Local
+	case LayerFile:
+		return resolve.File
+	}
+	return resolve.Global
+}
+
+// Under returns the view with name's copy in the target layer, and every copy
+// above it, left out: what an edit of that copy overrides.
+func (v StackView) Under(target resolve.LayerKind, name string) StackView {
+	v.Stack = v.Stack.Under(target, model.ProfileName(name))
+	return v
+}
+
+// Probe returns the view an uncommitted working copy of name would resolve
+// in: p stands in for the target layer's copy, and the copies above it, which
+// would only hide the edit, are left out. The copies below stay, so a profile
+// still resolves over what it overrides — except, for a global copy, a remote
+// copy whose record the global file does not declare: outside this directory
+// the global copy overrides nothing there, so it must not preview as if it did.
+func (v StackView) Probe(target resolve.LayerKind, name string, p Profile) StackView {
+	pn := model.ProfileName(name)
+	stack := v.Stack.Under(target, pn)
+	if target == resolve.Global {
+		stack = slices.Clone(stack)
+		var global model.Document
+		for _, l := range stack {
+			if l.Kind == resolve.Global {
+				global = l.Doc
+			}
+		}
+		records := v.Records()
+		for i, l := range stack {
+			if l.Kind != resolve.Remote {
+				continue
+			}
+			top, _, _ := strings.Cut(l.Record, "/")
+			declared, ok := global.Remotes[model.RecordName(top)]
+			if !ok || records[top] != (RemoteRecord{URL: declared.URL, Ref: declared.Ref, NoPrefix: declared.NoPrefix}) {
+				stack[i].Doc.Profiles = withoutProfile(l.Doc.Profiles, pn)
+			}
+		}
+	}
+	v.Stack = stack.WithCopy(target, pn, p.Model())
+	return v
+}
+
+// withoutProfile returns profiles without name, copying only when it must.
+func withoutProfile(profiles map[model.ProfileName]model.Profile, name model.ProfileName) map[model.ProfileName]model.Profile {
+	if _, ok := profiles[name]; !ok {
+		return profiles
+	}
+	out := make(map[model.ProfileName]model.Profile, len(profiles)-1)
+	for n, p := range profiles {
+		if n != name {
+			out[n] = p
+		}
+	}
+	return out
+}
+
+// ExtendedBy returns the profiles that name a parent in any of their copies,
+// sorted.
+func (v StackView) ExtendedBy(name string) []string {
+	var out []string
+	for _, n := range v.ProfileNames() {
+		if slices.Contains(v.Parents(n), name) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// Model converts a profile to the document model: the env in sorted key order
+// with each key's mark and comment, the parents and unsets as written.
+func (p Profile) Model() model.Profile {
+	out := model.Profile{Unset: slices.Clone(p.Unset)}
+	for _, n := range p.Extends {
+		out.Extends = append(out.Extends, model.ProfileName(n))
+	}
+	for _, k := range slices.Sorted(maps.Keys(p.Env)) {
+		marked, _ := envname.Get(p.Marked, k)
+		comment, _ := envname.Get(p.Comments, k)
+		out.Env.Set(k, model.EnvEntry{Value: p.Env[k], Marked: marked, Comment: comment})
+	}
+	return out
+}
+
+// Model converts a decoded file to the document model, so a file a write has
+// in hand can stand as a layer of a stack.
+func (c Config) Model() model.Document {
+	doc := model.Document{Default: model.ProfileName(c.Default)}
+	for n, p := range c.Profiles {
+		if doc.Profiles == nil {
+			doc.Profiles = map[model.ProfileName]model.Profile{}
+		}
+		doc.Profiles[model.ProfileName(n)] = p.Model()
+	}
+	for n, r := range c.Remotes {
+		if doc.Remotes == nil {
+			doc.Remotes = map[model.RecordName]model.Record{}
+		}
+		doc.Remotes[model.RecordName(n)] = model.Record{URL: r.URL, Ref: r.Ref, NoPrefix: r.NoPrefix}
+	}
+	return doc
+}
+
+// MarksForWrite answers the secret-mark question for a caller writing keys into
+// profile, where the writers cannot see the ancestry themselves: the
+// profile's topmost copy decides first — an unmarked own entry outranks an
+// inherited mark, exactly as resolution folds it — the resolution supplies the
+// keys that copy does not define, and a key marked nowhere is false. The result
+// is non-nil and covers every requested key, so a writer takes it as
+// authoritative, which is why a profile the view cannot resolve (cycle,
+// dangling parent, unknown name) is no mark rather than an error.
+func (v StackView) MarksForWrite(profile string, keys []string) map[string]bool {
+	var own model.Profile
+	if copies := v.Stack.Copies(model.ProfileName(profile)); len(copies) > 0 {
+		own = copies[0].Doc.Profiles[model.ProfileName(profile)]
+	}
+	var chain map[string]bool
+	if slices.ContainsFunc(keys, func(k string) bool { return !own.Env.Has(k) }) {
+		if r, err := v.Resolve([]string{profile}); err == nil {
+			chain = r.Marked
+		}
+	}
+	out := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		if e, ok := own.Env.Get(k); ok {
+			out[k] = e.Marked
+			continue
+		}
+		out[k], _ = envname.Get(chain, k)
+	}
+	return out
 }

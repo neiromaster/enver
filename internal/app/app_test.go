@@ -16,6 +16,7 @@ import (
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/runner"
 	"github.com/neiromaster/enver/internal/store"
 )
@@ -256,7 +257,7 @@ func TestResolveLazyKey(t *testing.T) {
 		"p": {Env: map[string]string{"MODEL": "claude-sonnet-5"}},
 	}}
 	t.Setenv("ENVER_KEY", "")
-	r, err := resolve(cfg, []string{"p"}, Options{})
+	r, err := resolveCfg(cfg, []string{"p"}, Options{})
 	if err != nil {
 		t.Fatalf("plaintext resolve: %v", err)
 	}
@@ -285,12 +286,12 @@ func TestResolveLazyKey(t *testing.T) {
 	encCfg := config.Config{Profiles: map[string]config.Profile{
 		"e": {Env: map[string]string{"API_KEY": enc}},
 	}}
-	if _, err := resolve(encCfg, []string{"e"}, Options{KeyPath: "/nonexistent/key"}); err == nil {
+	if _, err := resolveCfg(encCfg, []string{"e"}, Options{KeyPath: "/nonexistent/key"}); err == nil {
 		t.Fatal("encrypted profile without key should error")
 	}
 
 	// Same profile with the right key file → decrypts.
-	r2, err := resolve(encCfg, []string{"e"}, Options{KeyPath: kpath})
+	r2, err := resolveCfg(encCfg, []string{"e"}, Options{KeyPath: kpath})
 	if err != nil {
 		t.Fatalf("decrypt: %v", err)
 	}
@@ -320,7 +321,7 @@ func TestResolveRecordsEncrypted(t *testing.T) {
 	cfg := config.Config{Profiles: map[string]config.Profile{
 		"p": {Env: map[string]string{"API_KEY": enc, "MODEL": "claude-sonnet-5"}},
 	}}
-	r, err := resolve(cfg, []string{"p"}, Options{KeyPath: kpath})
+	r, err := resolveCfg(cfg, []string{"p"}, Options{KeyPath: kpath})
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -337,7 +338,7 @@ func TestResolveRecordsEncrypted(t *testing.T) {
 	plain := config.Config{Profiles: map[string]config.Profile{
 		"p": {Env: map[string]string{"MODEL": "claude-sonnet-5"}},
 	}}
-	pr, err := resolve(plain, []string{"p"}, Options{})
+	pr, err := resolveCfg(plain, []string{"p"}, Options{})
 	if err != nil {
 		t.Fatalf("plaintext resolve: %v", err)
 	}
@@ -636,7 +637,7 @@ func TestResolveExpandsAndNoExpand(t *testing.T) {
 	t.Setenv("S", "sec")
 
 	// default: expanded.
-	got, err := resolve(cfg, []string{"p"}, Options{})
+	got, err := resolveCfg(cfg, []string{"p"}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -644,7 +645,7 @@ func TestResolveExpandsAndNoExpand(t *testing.T) {
 		t.Errorf("Resolve did not expand: %+v", got.Env)
 	}
 	// NoExpand: raw templates preserved.
-	got, err = resolve(cfg, []string{"p"}, Options{NoExpand: true})
+	got, err = resolveCfg(cfg, []string{"p"}, Options{NoExpand: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -674,7 +675,7 @@ func TestResolveHidesEnverVarsFromInterpolation(t *testing.T) {
 			"OWN":       "${ENVER_OWN}",
 		}},
 	}}
-	got, err := resolve(cfg, []string{"p"}, Options{})
+	got, err := resolveCfg(cfg, []string{"p"}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -702,7 +703,7 @@ func TestResolveExpansionSeesShellThroughUnset(t *testing.T) {
 	fenced := config.Config{Profiles: map[string]config.Profile{
 		"p": {Env: map[string]string{"DERIVED": "${TEST_TOKEN_SRC}"}, Unset: config.Unsets{"TEST_TOKEN_SRC"}},
 	}}
-	got, err := resolve(fenced, []string{"p"}, Options{})
+	got, err := resolveCfg(fenced, []string{"p"}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -843,7 +844,7 @@ func TestResolveRecovery(t *testing.T) {
 	h.prompt = func(prompt string) (string, error) { return pass, nil }
 	h.interactive = true
 
-	r, err := resolve(cfg, []string{"e"}, h.apply(Options{}))
+	r, err := resolveCfg(cfg, []string{"e"}, h.apply(Options{}))
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -879,7 +880,7 @@ func TestResolveRecoveryNotifiesKeyCache(t *testing.T) {
 	h.notices = func(msg string) { notices = append(notices, msg) }
 
 	h.prompt = func(string) (string, error) { return "wrong", nil }
-	if _, err := resolve(cfg, []string{"e"}, h.apply(Options{})); err == nil {
+	if _, err := resolveCfg(cfg, []string{"e"}, h.apply(Options{})); err == nil {
 		t.Fatal("a wrong passphrase must fail")
 	}
 	if len(notices) != 0 {
@@ -887,7 +888,7 @@ func TestResolveRecoveryNotifiesKeyCache(t *testing.T) {
 	}
 
 	h.prompt = func(string) (string, error) { return "hunter2", nil }
-	if _, err := resolve(cfg, []string{"e"}, h.apply(Options{})); err != nil {
+	if _, err := resolveCfg(cfg, []string{"e"}, h.apply(Options{})); err != nil {
 		t.Fatal(err)
 	}
 	want := "key cached at " + store.KeyPath() + " (mode 0600); delete it to forget the key"
@@ -911,7 +912,7 @@ func TestResolveRecoveryWrongPassphrase(t *testing.T) {
 	h.prompt = func(prompt string) (string, error) { return "wrong", nil }
 	h.interactive = true
 
-	if _, err := resolve(cfg, []string{"e"}, h.apply(Options{})); err == nil || !strings.Contains(err.Error(), "wrong passphrase") {
+	if _, err := resolveCfg(cfg, []string{"e"}, h.apply(Options{})); err == nil || !strings.Contains(err.Error(), "wrong passphrase") {
 		t.Fatalf("expected wrong-passphrase error, got: %v", err)
 	}
 }
@@ -930,7 +931,7 @@ func TestResolveRecoveryNonInteractive(t *testing.T) {
 	}}
 	h.interactive = false
 
-	if _, err := resolve(cfg, []string{"e"}, h.apply(Options{})); err == nil || !strings.Contains(err.Error(), "no key found") {
+	if _, err := resolveCfg(cfg, []string{"e"}, h.apply(Options{})); err == nil || !strings.Contains(err.Error(), "no key found") {
 		t.Fatalf("expected no-key-found error, got: %v", err)
 	}
 }
@@ -946,7 +947,7 @@ func TestResolveForeignEncFailsLoudly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := resolve(cfg, []string{"p"}, Options{}); err == nil || !strings.Contains(err.Error(), "unsupported encrypted value") {
+	if _, err := resolveCfg(cfg, []string{"p"}, Options{}); err == nil || !strings.Contains(err.Error(), "unsupported encrypted value") {
 		t.Fatalf("err = %v, want unsupported encrypted value", err)
 	}
 }
@@ -973,7 +974,7 @@ func TestResolveRecoveryUsesEmbeddedParams(t *testing.T) {
 	h.prompt = func(string) (string, error) { return "hunter2", nil }
 	h.interactive = true
 
-	r, err := resolve(cfg, []string{"p"}, h.apply(Options{}))
+	r, err := resolveCfg(cfg, []string{"p"}, h.apply(Options{}))
 	if err != nil {
 		t.Fatalf("recovery must derive with embedded params: %v", err)
 	}
@@ -1051,7 +1052,7 @@ func TestResolveRecoveryConflictingEras(t *testing.T) {
 	cfg := config.Config{Profiles: map[string]config.Profile{
 		"e": {Env: map[string]string{"A": encA, "B": encB}},
 	}}
-	if _, err := resolve(cfg, []string{"e"}, h.apply(Options{})); err == nil || !strings.Contains(err.Error(), "disagree") {
+	if _, err := resolveCfg(cfg, []string{"e"}, h.apply(Options{})); err == nil || !strings.Contains(err.Error(), "disagree") {
 		t.Fatalf("expected era-conflict error, got: %v", err)
 	}
 }
@@ -1066,7 +1067,7 @@ func TestChildSeesShellValueThroughUnset(t *testing.T) {
 		Env:   map[string]string{"OTHER": "x"},
 		Unset: config.Unsets{k},
 	}}}
-	r, err := resolve(cfg, []string{"p"}, Options{})
+	r, err := resolveCfg(cfg, []string{"p"}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1377,49 +1378,6 @@ func TestChildEnvForwardInvalidKeyFails(t *testing.T) {
 // TestLoadUnderViewIsSilent pins the loader's two promises: the advisories the
 // merged load already reported are not replayed, and the view itself carries
 // none, while the remote under the name shows through.
-func TestLoadUnderViewIsSilent(t *testing.T) {
-	h := &testHooks{}
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	rs := store.DefaultRemotes()
-	if err := os.MkdirAll(filepath.Join(dir, "enver"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "enver", "config.yaml"), []byte("remotes:\n  llm:\n    url: https://example.com/llm.yaml\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := config.WriteRemoteContent(rs, "llm", []byte("profiles:\n  ollama:\n    env:\n      MODEL: glm\n")); err != nil {
-		t.Fatal(err)
-	}
-	if err := config.WriteRemoteContent(rs, "stale", []byte("profiles:\n  base:\n    env:\n      K: v\n")); err != nil {
-		t.Fatal(err)
-	}
-	calls := 0
-	h.warn = func([]string) { calls++ }
-
-	merged, err := Load(h.apply(Options{}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if calls != 1 || len(merged.Warnings) == 0 {
-		t.Fatalf("control: the merged load must report the orphan content once, calls=%d warnings=%v", calls, merged.Warnings)
-	}
-
-	under, err := LoadUnderView(h.apply(Options{}), config.LayerLocal, "llm/ollama")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if calls != 1 {
-		t.Fatalf("the under-view load must not replay advisories, sink called %d times", calls)
-	}
-	if under.Warnings != nil {
-		t.Fatalf("the under-view must carry no advisories, got %v", under.Warnings)
-	}
-	if got := under.ProfileLayer["llm/ollama"]; got != "remote:llm" {
-		t.Fatalf("llm/ollama layer = %q, want remote:llm", got)
-	}
-}
-
 func TestWithProfileVarReplacesProfileValue(t *testing.T) {
 	in := map[string]string{"A": "1", "ENVER_PROFILE": "mine"}
 	out := withProfileVar(in, "a+b")
@@ -1468,4 +1426,11 @@ func (h *testHooks) keygen(o KeygenOptions) KeygenOptions {
 	full := h.apply(Options{})
 	o.Interactive, o.Prompt = full.Interactive, full.Prompt
 	return o
+}
+
+// resolveCfg resolves profiles of cfg, stood up as the one layer of a view,
+// through the read commands' decryption seam.
+func resolveCfg(cfg config.Config, profiles []string, opts Options) (config.Resolved, error) {
+	view := config.StackView{Stack: resolve.Stack{{Kind: resolve.Global, Doc: cfg.Model()}}}
+	return ResolveView(view, profiles, opts)
 }

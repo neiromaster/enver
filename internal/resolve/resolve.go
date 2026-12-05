@@ -164,19 +164,70 @@ func (s Stack) Own(name model.ProfileName) envmap.Map[model.EnvEntry] {
 func (s Stack) Without(kind LayerKind, name model.ProfileName) Stack {
 	out := slices.Clone(s)
 	for i, l := range out {
-		if l.Kind != kind {
-			continue
+		if l.Kind == kind {
+			out[i].Doc.Profiles = withoutProfile(l.Doc.Profiles, name)
 		}
-		if _, ok := l.Doc.Profiles[name]; !ok {
-			continue
+	}
+	return out
+}
+
+// Under returns the stack with name's copies left out of the topmost layer of
+// the given kind and of every layer above it — what an edit of that layer's
+// copy sits on, since a copy above it would only hide the edit. A stack with
+// no layer of that kind is returned whole. s is not modified.
+func (s Stack) Under(kind LayerKind, name model.ProfileName) Stack {
+	from := s.top(kind)
+	if from < 0 {
+		return slices.Clone(s)
+	}
+	out := slices.Clone(s)
+	for i := from; i < len(out); i++ {
+		out[i].Doc.Profiles = withoutProfile(out[i].Doc.Profiles, name)
+	}
+	return out
+}
+
+// WithCopy returns the stack with p as name's copy in the topmost layer of the
+// given kind, replacing any copy that layer holds. A stack with no layer of
+// that kind gains an empty one on top to hold the copy — the file a write
+// would create. s is not modified.
+func (s Stack) WithCopy(kind LayerKind, name model.ProfileName, p model.Profile) Stack {
+	out := slices.Clone(s)
+	at := out.top(kind)
+	if at < 0 {
+		out = append(out, Layer{Kind: kind})
+		at = len(out) - 1
+	}
+	profiles := make(map[model.ProfileName]model.Profile, len(out[at].Doc.Profiles)+1)
+	for n, q := range out[at].Doc.Profiles {
+		profiles[n] = q
+	}
+	profiles[name] = p
+	out[at].Doc.Profiles = profiles
+	return out
+}
+
+// top is the index of the topmost layer of the given kind, -1 when none.
+func (s Stack) top(kind LayerKind) int {
+	for i := len(s) - 1; i >= 0; i-- {
+		if s[i].Kind == kind {
+			return i
 		}
-		profiles := make(map[model.ProfileName]model.Profile, len(l.Doc.Profiles)-1)
-		for n, p := range l.Doc.Profiles {
-			if n != name {
-				profiles[n] = p
-			}
+	}
+	return -1
+}
+
+// withoutProfile returns profiles without name, sharing nothing with the input
+// when it has to drop something.
+func withoutProfile(profiles map[model.ProfileName]model.Profile, name model.ProfileName) map[model.ProfileName]model.Profile {
+	if _, ok := profiles[name]; !ok {
+		return profiles
+	}
+	out := make(map[model.ProfileName]model.Profile, len(profiles)-1)
+	for n, p := range profiles {
+		if n != name {
+			out[n] = p
 		}
-		out[i].Doc.Profiles = profiles
 	}
 	return out
 }

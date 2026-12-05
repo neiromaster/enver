@@ -11,14 +11,14 @@ import (
 
 // profileOptions builds the interactive profile picker options (sorted), with a
 // label that notes when a profile extends another. exclude is omitted.
-func profileOptions(cfg config.Config, exclude string) []ui.Option {
+func profileOptions(p picker, exclude string) []ui.Option {
 	var opts []ui.Option
-	for _, n := range cfg.ProfileNames() {
+	for _, n := range p.names {
 		if n == exclude {
 			continue
 		}
 		label := n
-		if e := cfg.Profiles[n].Extends; len(e) > 0 {
+		if e := p.extends(n); len(e) > 0 {
 			label = fmt.Sprintf("%s (extends → %s)", n, strings.Join(e, ", "))
 		}
 		opts = append(opts, ui.Option{Value: n, Label: label})
@@ -48,7 +48,7 @@ func seedOptions(seed config.Extends, opts []ui.Option) []ui.Option {
 
 // pickProfile prompts the user to choose a profile; returns "" on abort.
 func pickProfile(cfg config.Config, title, exclude string) (string, error) {
-	opts := profileOptions(cfg, exclude)
+	opts := profileOptions(pickerOf(cfg), exclude)
 	if len(opts) == 0 {
 		return "", nil
 	}

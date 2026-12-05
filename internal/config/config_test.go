@@ -1692,7 +1692,7 @@ func TestMarksForWritePrefersOwnEntry(t *testing.T) {
 		"base": {Env: map[string]string{"TOKEN": "a"}, Marked: map[string]bool{"TOKEN": true}},
 		"work": {Extends: Extends{"base"}, Env: map[string]string{"TOKEN": "b"}},
 	}}
-	if MarksForWrite(cfg, "work", []string{"TOKEN"})["TOKEN"] {
+	if viewOf(cfg).MarksForWrite("work", []string{"TOKEN"})["TOKEN"] {
 		t.Fatal("the profile's own unmarked entry must outrank the inherited mark")
 	}
 }
@@ -1702,7 +1702,7 @@ func TestMarksForWriteKeepsOwnMark(t *testing.T) {
 		"base": {Env: map[string]string{"TOKEN": "a"}},
 		"work": {Extends: Extends{"base"}, Env: map[string]string{"TOKEN": "b"}, Marked: map[string]bool{"TOKEN": true}},
 	}}
-	if !MarksForWrite(cfg, "work", []string{"TOKEN"})["TOKEN"] {
+	if !viewOf(cfg).MarksForWrite("work", []string{"TOKEN"})["TOKEN"] {
 		t.Fatal("the profile's own marked entry must answer true, no ancestor mark needed")
 	}
 }
@@ -1717,7 +1717,7 @@ func TestMarksForWriteFoldsCaseOnWindows(t *testing.T) {
 		"base": {Env: map[string]string{"TOKEN": "a"}},
 		"work": {Extends: Extends{"base"}, Env: map[string]string{"Token": "b"}, Marked: map[string]bool{"Token": true}},
 	}}
-	if !MarksForWrite(cfg, "work", []string{"token"})["token"] {
+	if !viewOf(cfg).MarksForWrite("work", []string{"token"})["token"] {
 		t.Fatal("a case-variant request must find the own marked entry on Windows")
 	}
 }
@@ -1727,7 +1727,7 @@ func TestMarksForWriteFallsBackToChain(t *testing.T) {
 		"base": {Env: map[string]string{"TOKEN": "a"}, Marked: map[string]bool{"TOKEN": true}},
 		"work": {Extends: Extends{"base"}},
 	}}
-	if !MarksForWrite(cfg, "work", []string{"TOKEN"})["TOKEN"] {
+	if !viewOf(cfg).MarksForWrite("work", []string{"TOKEN"})["TOKEN"] {
 		t.Fatal("a key the profile does not define must take the chain's mark")
 	}
 }
@@ -1742,12 +1742,12 @@ func TestMarksForWriteAnswersEveryKey(t *testing.T) {
 		"work": {Extends: Extends{"base"}},
 		"loop": {Extends: Extends{"loop"}},
 	}}
-	got := MarksForWrite(cfg, "work", []string{"TOKEN", "PLAIN"})
+	got := viewOf(cfg).MarksForWrite("work", []string{"TOKEN", "PLAIN"})
 	if !got["TOKEN"] || got["PLAIN"] {
 		t.Fatalf("marks = %#v, want TOKEN marked and PLAIN not", got)
 	}
 	for _, name := range []string{"loop", "absent"} {
-		if got := MarksForWrite(cfg, name, []string{"TOKEN"}); got == nil || got["TOKEN"] {
+		if got := viewOf(cfg).MarksForWrite(name, []string{"TOKEN"}); got == nil || got["TOKEN"] {
 			t.Fatalf("MarksForWrite(%q) = %#v, want a non-nil false answer", name, got)
 		}
 	}

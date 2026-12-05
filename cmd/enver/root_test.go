@@ -150,7 +150,7 @@ func TestNotFoundInTargetHintsRemotePatch(t *testing.T) {
 	en := newCLI()
 	_, merged := en.remoteWriteFixture(t, "profiles:\n  ollama:\n    env:\n      MODEL: llama\n")
 	const name = "llm/ollama"
-	if _, ok := merged.Profiles[name]; !ok {
+	if !merged.Has(name) {
 		t.Fatalf("fixture premise: %q must resolve through the remote projection (%v)", name, merged.ProfileNames())
 	}
 
@@ -210,47 +210,35 @@ func TestPatchRemoteForSeesTheRemoteUnderACopy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	view, err := underViewFor(en.wsOf(nil), merged, name, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	view := underViewFor(stageFor(en.wsOf(nil), merged), name, true)
 	if remote, err := patchRemoteFor(en.wsOf(nil), view, targetCfg, name, true); err != nil || remote != "llm" {
 		t.Fatalf("bootstrap: remote = %q err = %v, want llm", remote, err)
 	}
 
-	under, err := underLayers(en.wsOf(nil), merged)
-	if err != nil {
-		t.Fatal(err)
-	}
+	under := stageFor(en.wsOf(nil), merged)
 	if err := commitAdd(en.wsOf(nil), target, name, nil, []ui.EnvEntry{{Key: "MODEL", Value: "llama3"}}, under, targetCfg, false); err != nil {
 		t.Fatal(err)
 	}
-	merged, err = app.Load(en.wsOf(nil).Opts)
+	merged, err = app.LoadStack(en.wsOf(nil).Opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := merged.ProfileLayer[name]; got != config.LayerLocal {
+	if got := merged.Layer(name); got != config.LayerLocal {
 		t.Fatalf("control: the copy must own the name now, layer = %q", got)
 	}
 	targetCfg, err = config.LoadFile(target)
 	if err != nil {
 		t.Fatal(err)
 	}
-	view, err = underViewFor(en.wsOf(nil), merged, name, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := view.ProfileLayer[name]; got != "remote:llm" {
+	view = underViewFor(stageFor(en.wsOf(nil), merged), name, false)
+	if got := view.Layer(name); got != "remote:llm" {
 		t.Fatalf("under-view layer = %q, want remote:llm", got)
 	}
 	if remote, err := patchRemoteFor(en.wsOf(nil), view, targetCfg, name, false); err != nil || remote != "llm" {
 		t.Fatalf("steady: remote = %q err = %v, want llm", remote, err)
 	}
 
-	fresh, err := underViewFor(en.wsOf(nil), merged, "fresh", false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	fresh := underViewFor(stageFor(en.wsOf(nil), merged), "fresh", false)
 	if remote, err := patchRemoteFor(en.wsOf(nil), fresh, targetCfg, "fresh", false); err != nil || remote != "" {
 		t.Fatalf("a name nothing provides: remote = %q err = %v, want none", remote, err)
 	}
@@ -270,10 +258,7 @@ func TestPatchRemoteForRefusesOnlyABootstrap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	view, err := underViewFor(en.wsOf(nil), merged, name, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	view := underViewFor(stageFor(en.wsOf(nil), merged), name, true)
 	if _, err := patchRemoteFor(en.wsOf(nil), view, targetCfg, name, true); err == nil || !strings.Contains(err.Error(), "not declared by the global config") {
 		t.Fatalf("a bootstrap over a locally declared record must be refused, got %v", err)
 	}
@@ -285,14 +270,11 @@ func TestPatchRemoteForRefusesOnlyABootstrap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	merged, err = app.Load(en.wsOf(nil).Opts)
+	merged, err = app.LoadStack(en.wsOf(nil).Opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	view, err = underViewFor(en.wsOf(nil), merged, name, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	view = underViewFor(stageFor(en.wsOf(nil), merged), name, false)
 	if remote, err := patchRemoteFor(en.wsOf(nil), view, targetCfg, name, false); err != nil || remote != "" {
 		t.Fatalf("an existing global copy of an invisible record gets no base: remote = %q err = %v", remote, err)
 	}
@@ -308,17 +290,14 @@ func TestRemoteBackdropResolvesPatchedParents(t *testing.T) {
 	if err := os.WriteFile(store.LocalPath(), []byte("profiles:\n  llm/base:\n    env:\n      HOST: http://patched\n  llm/prod:\n    env:\n      MODEL: llama3\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	merged, err := app.Load(en.wsOf(nil).Opts)
+	merged, err := app.LoadStack(en.wsOf(nil).Opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := merged.ProfileLayer["llm/prod"]; got != config.LayerLocal {
+	if got := merged.Layer("llm/prod"); got != config.LayerLocal {
 		t.Fatalf("control: the copy must own llm/prod in the merged view, layer = %q", got)
 	}
-	view, err := underViewFor(en.wsOf(nil), merged, "llm/prod", false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	view := underViewFor(stageFor(en.wsOf(nil), merged), "llm/prod", false)
 	env, marked, warns := remoteBackdrop(en.wsOf(nil), view, "llm/prod")
 	if env["HOST"] != "http://patched" || env["MODEL"] != "glm" {
 		t.Fatalf("backdrop = %v, want the patched parent's HOST under the remote's MODEL, the copy dropped", env)

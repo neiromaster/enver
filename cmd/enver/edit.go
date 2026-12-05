@@ -13,7 +13,6 @@ import (
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/envname"
-	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
@@ -285,8 +284,8 @@ func nameSetsEqual(a, b []string) bool {
 // extends chain (parents only) contributes, so menuOptions and deleteVarOptions
 // can mark actual overrides. With a remote base, an own entry counts when it
 // hits a base key or a chain key. Nothing overridden yields nil.
-func overrideKeySet(cfg config.Config, s editState) map[string]bool {
-	out := chainOverrideKeys(cfg, s)
+func overrideKeySet(st stage, s editState) map[string]bool {
+	out := chainOverrideKeys(st, s)
 	if s.base == nil {
 		return out
 	}
@@ -301,28 +300,29 @@ func overrideKeySet(cfg config.Config, s editState) map[string]bool {
 	return out
 }
 
-// chainOverrideKeys is the extends-chain half of overrideKeySet: the own keys
-// the parent resolution contributes. The parent resolution blanks the profile's
-// own env and its working fences (declared and carried) — who contributes a key
-// says nothing about whether it is currently suppressed — so a shadowed key
-// still appears here, unlike inheritedForState, which excludes own keys and
-// honors unsets. A profile with no extends, or a pending extends that would
-// cycle, yields nil.
-func chainOverrideKeys(cfg config.Config, s editState) map[string]bool {
-	if len(s.extends) == 0 {
-		return nil
-	}
-	probe := probeConfig(cfg, s)
-	tp := probe.Profiles[s.name]
-	tp.Env = nil // resolve parents only
-	probe.Profiles[s.name] = stripWorkingFences(tp)
-	pr, err := probe.ResolveProfile(s.name)
-	if err != nil {
-		return nil
+// chainOverrideKeys is the stack half of overrideKeySet: the own keys that a
+// parent or a copy of the profile below the target contributes. The parents
+// resolve as a composition of their own, and the copies below count by the
+// values they set, so no unset — the working copy's or a lower copy's — hides a
+// contributor: who contributes a key says nothing about whether it is currently
+// suppressed, so a shadowed key still appears here, unlike inheritedForState,
+// which excludes own keys and honors unsets. A pending extends that would cycle
+// yields nil.
+func chainOverrideKeys(st stage, s editState) map[string]bool {
+	probe := st.view.Probe(st.target, s.name, config.Profile{Extends: s.extends})
+	contributed := st.under(s.name).OwnKeys(s.name)
+	if parents := probe.Parents(s.name); len(parents) > 0 {
+		pr, err := probe.Resolve(parents)
+		if err != nil {
+			return nil
+		}
+		for k := range pr.Env {
+			contributed = append(contributed, k)
+		}
 	}
 	out := make(map[string]bool, len(s.entries))
 	for _, e := range s.entries {
-		if envname.Has(pr.Env, e.Key) {
+		if envname.MatchesAny(contributed, e.Key) {
 			out[e.Key] = true
 		}
 	}
@@ -691,18 +691,18 @@ func applySecretsPick(s *editState, picked []string, inherited []ui.EnvEntry, co
 // secrets runs the Secrets picker. A cancel or a Back row abandons the session
 // without touching the working copy; only a confirmed selection stages marks,
 // and the Done commit is what writes them.
-func secrets(s *editState, inherited []ui.EnvEntry, cfg config.Config) {
+func secrets(s *editState, inherited []ui.EnvEntry, st stage) {
 	picked, confirmed, err := ui.MultiSelectChecked("Secrets", secretsOptions(*s, inherited), secretsChecked(*s))
 	if err != nil || !confirmed {
 		return
 	}
-	applySecretsPick(s, picked, inherited, resolvedComments(cfg, *s))
+	applySecretsPick(s, picked, inherited, resolvedComments(st, *s))
 }
 
 // resolvedComments returns the comments the working copy would resolve to, so a
 // value taken from an inherited row keeps the comment that explains it.
-func resolvedComments(cfg config.Config, s editState) map[string]string {
-	pr, err := probeConfig(cfg, s).ResolveProfile(s.name)
+func resolvedComments(st stage, s editState) map[string]string {
+	pr, err := st.resolveAs(s.name, workingCopy(s))
 	if err != nil {
 		return nil
 	}
@@ -799,7 +799,7 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 	if err := en.interactiveOnly("edit"); err != nil {
 		return err
 	}
-	cfg, err := app.Load(ws.Opts)
+	view, err := app.LoadStack(ws.Opts)
 	if err != nil {
 		return err
 	}
@@ -822,12 +822,10 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	pickerCfg := cfg
-	if ws.Global {
-		pickerCfg, err = config.LoadFile(store.GlobalPath(ws.ConfigPath))
-		if err != nil {
-			return err
-		}
+	st := stageFor(ws, view)
+	pick, err := pickerFor(ws, view)
+	if err != nil {
+		return err
 	}
 	prof, isDefault, ok, err := config.ReadProfile(path, name)
 	if err != nil {
@@ -837,21 +835,18 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 	// the base of the patch the session writes, so the menu opens on it exactly
 	// as add's collector does. Every other miss — a name the other user layer
 	// owns, or one nothing declares — stays notFoundInTarget's answer. Once the
-	// copy exists the under-view shows the remote under it, and the session opens
+	// copy exists the view under it shows the remote, and the session opens
 	// on that base again without the bootstrap's refusal — patchRemoteFor owns
 	// that refusal, so the block checks RemoteName only to tell a plain miss
 	// from a patch.
 	bootstrap := !ok
-	view, err := underViewFor(ws, cfg, name, bootstrap)
-	if err != nil {
-		return err
-	}
+	base := underViewFor(st, name, bootstrap)
 	if bootstrap {
-		if _, isRemote := config.RemoteName(view.ProfileLayer[name]); !isRemote {
+		if _, isRemote := config.RemoteName(base.Layer(name)); !isRemote {
 			return notFoundInTarget(ws, name, path, "edit")
 		}
 	}
-	patchRemote, err := patchRemoteFor(ws, view, targetCfg, name, bootstrap)
+	patchRemote, err := patchRemoteFor(ws, base, targetCfg, name, bootstrap)
 	if err != nil {
 		return err
 	}
@@ -868,7 +863,7 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 	}
 	s.bootstrap = bootstrap
 	if patchRemote != "" {
-		env, marked, warns := remoteBackdrop(ws, view, name)
+		env, marked, warns := remoteBackdrop(ws, base, name)
 		s.base = &patchBase{env: env, marked: marked}
 		if bootstrap {
 			fmt.Printf("  profile %q comes from remote %q; saving writes a patch copy here that overrides it per key\n", name, patchRemote)
@@ -880,8 +875,8 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 		}
 	}
 	for {
-		inherited := listedInheritedForState(cfg, s)
-		choice, err := ui.Select(editTitle(s), s.menuOptions(inherited, overrideKeySet(cfg, s)))
+		inherited := listedInheritedForState(st, s)
+		choice, err := ui.Select(editTitle(s), s.menuOptions(inherited, overrideKeySet(st, s)))
 		if err != nil {
 			exitErr, ask := menuErrorAction(err, s.dirty())
 			if exitErr != nil {
@@ -906,7 +901,7 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 					fmt.Fprintf(os.Stderr, "\n%v\n", cerr)
 					continue
 				}
-				if err := commitEdit(path, cfg, s, wasDefault, commitCrypter); err != nil {
+				if err := commitEdit(path, st, s, wasDefault, commitCrypter); err != nil {
 					fmt.Fprintf(os.Stderr, "\n%v\n", err)
 					continue
 				}
@@ -934,18 +929,18 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 				}
 				s.addEntry(entry, inherited)
 			case actionExtends:
-				opts := append(seedOptions(s.extends, profileOptions(pickerCfg, name)), pickerTail()...)
+				opts := append(seedOptions(s.extends, profileOptions(pick, name)), pickerTail()...)
 				picked, confirmed, err := ui.MultiSelectOrdered("Edit extends for "+name, opts, s.extends)
 				if err != nil || !confirmed {
 					continue
 				}
-				if err := applyExtendsPick(cfg, name, &s, picked); err != nil {
+				if err := applyExtendsPick(st, name, &s, picked); err != nil {
 					fmt.Fprintf(os.Stderr, "\n%v\n", err)
 				}
 			case actionDefault:
 				s.isDefault = !s.isDefault
 			case actionSecrets:
-				secrets(&s, inherited, cfg)
+				secrets(&s, inherited, st)
 			case actionDeleteVar:
 				if len(s.entries) == 0 {
 					fmt.Println("  no variables to delete")
@@ -954,7 +949,7 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 				seed := []string{}
 				for {
 					picked, confirmed, err := ui.MultiSelectChecked("Variables to delete",
-						deleteVarOptions(s, overrideKeySet(cfg, s)), seed)
+						deleteVarOptions(s, overrideKeySet(st, s)), seed)
 					if err != nil {
 						break // sub-abort → back to menu
 					}
@@ -992,7 +987,7 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 			case actionManageUnsets:
 				manageUnsets(&s, name, inherited)
 			case actionDeleteProfile:
-				if err := guardRemovable(cfg, name, "remove"); err != nil {
+				if err := guardRemovable(st.view, name, "remove"); err != nil {
 					fmt.Println(" ", err)
 					continue
 				}
@@ -1028,7 +1023,7 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 				fmt.Println("  " + cannotDecryptNote)
 				continue
 			}
-			edited, err := ui.EnvCard(overrideSeed(inherited, resolvedComments(cfg, s), key))
+			edited, err := ui.EnvCard(overrideSeed(inherited, resolvedComments(st, s), key))
 			if err != nil {
 				continue
 			}
@@ -1045,8 +1040,8 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 // result, rejecting a chain that would cycle before any state changes — the
 // same verdict commitValidate would give, surfaced while the menu is still
 // open instead of at Done.
-func applyExtendsPick(cfg config.Config, name string, s *editState, picked []string) error {
-	if err := extendsCycleError(cfg, name, picked); err != nil {
+func applyExtendsPick(st stage, name string, s *editState, picked []string) error {
+	if err := extendsCycleError(st, name, picked); err != nil {
 		return err
 	}
 	if len(picked) == 0 {
@@ -1064,11 +1059,11 @@ func applyExtendsPick(cfg config.Config, name string, s *editState, picked []str
 // toggled state. A value that must be sealed but cannot be — no key at all, or a
 // key without a salt — fails before the file is touched, since writing it as it
 // stands would put the secret on disk in the clear.
-func commitEdit(path string, cfg config.Config, s editState, wasDefault bool, crypter *valueCrypter) error {
+func commitEdit(path string, st stage, s editState, wasDefault bool, crypter *valueCrypter) error {
 	if s.deleteProfile {
 		return config.DeleteProfile(path, s.name)
 	}
-	if err := commitValidate(cfg, s); err != nil {
+	if err := commitValidate(st, s); err != nil {
 		return err
 	}
 	if keys := s.plaintextSecrets(); len(keys) > 0 {
@@ -1091,11 +1086,11 @@ func commitEdit(path string, cfg config.Config, s editState, wasDefault bool, cr
 // commitValidate checks that the working copy can be committed: the non-empty
 // invariant, and (when extends is set) that it would not form a cycle. It does
 // not touch the filesystem.
-func commitValidate(cfg config.Config, s editState) error {
+func commitValidate(st stage, s editState) error {
 	if err := s.canCommit(); err != nil {
 		return err
 	}
-	return extendsCycleError(cfg, s.name, s.extends)
+	return extendsCycleError(st, s.name, s.extends)
 }
 
 // valueCrypter is the key and KDF era a write seals values under. One value
@@ -1242,19 +1237,14 @@ func inheritedEntries(resolved map[string]string, marked map[string]bool, own ma
 	return out
 }
 
-// probeConfig returns a copy of cfg with profile s.name carrying the working
-// extends, working own env, and working marks, so resolution reflects
+// workingCopy is the copy the session would write — the working extends, own
+// env with its marks and comments, and unsets — so resolution reflects
 // uncommitted edits. Used by inheritedForState (values) and the override path
 // (comments) so both track the same working extends. Inherited rows take their
 // marks from the ancestors and own keys are dropped from that set, so the marks
 // carried here answer only a consumer reading own-key marks.
-func probeConfig(cfg config.Config, s editState) config.Config {
-	return probeWith(cfg, s.name, func(p *config.Profile) {
-		p.Extends = s.extends
-		p.Env = s.envMap()
-		p.Marked = s.markMap()
-		p.Unset = s.unset
-	})
+func workingCopy(s editState) config.Profile {
+	return config.Profile{Extends: s.extends, Unset: s.unset, Env: s.envMap(), Comments: s.commentsMap(), Marked: s.markMap()}
 }
 
 // inheritedForState resolves the profile as it would exist if the working copy
@@ -1265,16 +1255,16 @@ func probeConfig(cfg config.Config, s editState) config.Config {
 // inherited one) shows up immediately, without committing and re-entering the
 // editor. A pending extends that would form a cycle yields no inherited
 // entries; commitValidate reports the cycle at commit time.
-func inheritedForState(cfg config.Config, s editState) []ui.EnvEntry {
-	return inheritedViaProbe(cfg, s, true)
+func inheritedForState(st stage, s editState) []ui.EnvEntry {
+	return inheritedViaProbe(st, s, true)
 }
 
 // listedInheritedForState is the menu-listing variant: standing fences do not
 // remove entries here, so a suppressed key stays visible and selectable next to
 // its live siblings, with dimming carrying what used to be an omission. The
 // resolved view proper remains inheritedForState's business.
-func listedInheritedForState(cfg config.Config, s editState) []ui.EnvEntry {
-	return inheritedViaProbe(cfg, s, false)
+func listedInheritedForState(st stage, s editState) []ui.EnvEntry {
+	return inheritedViaProbe(st, s, false)
 }
 
 // inheritedViaProbe resolves the working-copy profile and returns its
@@ -1282,8 +1272,8 @@ func listedInheritedForState(cfg config.Config, s editState) []ui.EnvEntry {
 // unsets strip them from that set first. A session with a remote base lists the
 // base first and the working chain's keys the base lacks behind it, so a patch
 // copy that also extends a chain sees both.
-func inheritedViaProbe(cfg config.Config, s editState, honorFences bool) []ui.EnvEntry {
-	chain := inheritedFromChain(cfg, s, honorFences)
+func inheritedViaProbe(st stage, s editState, honorFences bool) []ui.EnvEntry {
+	chain := inheritedFromChain(st, s, honorFences)
 	if s.base == nil {
 		return chain
 	}
@@ -1294,12 +1284,12 @@ func inheritedViaProbe(cfg config.Config, s editState, honorFences bool) []ui.En
 // chains and returns its parent-contributed keys minus own ones; honorFences
 // decides whether declared unsets strip them from that set first. A failed
 // resolution yields nil.
-func inheritedFromChain(cfg config.Config, s editState, honorFences bool) []ui.EnvEntry {
-	probe := probeConfig(cfg, s)
+func inheritedFromChain(st stage, s editState, honorFences bool) []ui.EnvEntry {
+	p := workingCopy(s)
 	if !honorFences {
-		probe.Profiles[s.name] = stripWorkingFences(probe.Profiles[s.name])
+		p.Unset = nil
 	}
-	r, err := probe.ResolveProfile(s.name)
+	r, err := st.resolveAs(s.name, p)
 	if err != nil {
 		return nil
 	}

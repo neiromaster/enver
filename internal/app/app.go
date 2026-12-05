@@ -114,22 +114,6 @@ func loadMerged(opts Options, report bool) (config.Config, error) {
 	return cfg, err
 }
 
-// LoadUnderView loads the under-view of the write target through the loader's
-// own options: a FilePath targets the standalone fold, anything else the merged
-// one. It never reports advisories — the load that precedes it did — and
-// returns none for the same reason.
-func LoadUnderView(opts Options, dropFrom, name string) (config.Config, error) {
-	var cfg config.Config
-	var err error
-	if opts.FilePath != "" {
-		cfg, err = config.LoadStandaloneUnder(opts.FilePath, dropFrom, name)
-	} else {
-		cfg, err = config.LoadUnderView(opts.ConfigPath, !opts.NoLocal, dropFrom, name)
-	}
-	cfg.Warnings = nil
-	return cfg, err
-}
-
 // NoProfilesError is the first-run refusal for a config that declares neither
 // profiles nor remotes: nothing can resolve and nothing has been fetched, so
 // the remedy names both ways to create the first profile. A config with
@@ -174,12 +158,16 @@ func LoadStack(opts Options) (config.StackView, error) {
 	return view, err
 }
 
-// ResolveConfig resolves profiles against an already-loaded config through the
+// ResolveView resolves profiles against an already-loaded view through the
 // same decryption and degradation seam the read commands use. It exists for a
-// caller holding a merged view that must not load a second time — a second load
-// would replay the load advisories and re-read the layers mid-command.
-func ResolveConfig(cfg config.Config, profiles []string, opts Options) (config.Resolved, error) {
-	return resolve(cfg, profiles, opts)
+// caller holding a view that must not load a second time — a second load would
+// replay the load advisories and re-read the layers mid-command.
+func ResolveView(view config.StackView, profiles []string, opts Options) (config.Resolved, error) {
+	r, err := view.Resolve(profiles)
+	if err != nil {
+		return config.Resolved{}, err
+	}
+	return finish(r, opts)
 }
 
 // Chdir changes to dir when non-empty. Wired into PersistentPreRunE and the
@@ -191,23 +179,14 @@ func Chdir(dir string) error {
 	return os.Chdir(dir)
 }
 
-// resolve walks the profile's extends chain, transparently decrypts any
-// enc:v3: values, and expands $VAR interpolation unless opts.NoExpand. A key
-// is required only when encrypted values are present, and then only a missing
-// key is forgivable: with opts.TolerateMissingKey the ciphertext stays in place
-// and each such key is reported in Undecryptable. A present key that cannot
-// read a value a remote supplied degrades the same way under
-// opts.TolerateRemoteWrongKey and refuses the profile otherwise; one that cannot
-// read a user-layer value is always an error. Comments ride through untouched.
-func resolve(cfg config.Config, profiles []string, opts Options) (config.Resolved, error) {
-	r, err := cfg.ResolveProfiles(profiles)
-	if err != nil {
-		return config.Resolved{}, err
-	}
-	return finish(r, opts)
-}
-
-// finish decrypts and interpolates a resolved profile; see resolve.
+// finish decrypts any enc:v3: values of a resolved profile and expands $VAR
+// interpolation unless opts.NoExpand. A key is required only when encrypted
+// values are present, and then only a missing key is forgivable: with
+// opts.TolerateMissingKey the ciphertext stays in place and each such key is
+// reported in Undecryptable. A present key that cannot read a value a remote
+// supplied degrades the same way under opts.TolerateRemoteWrongKey and refuses
+// the profile otherwise; one that cannot read a user-layer value is always an
+// error. Comments ride through untouched.
 func finish(r config.Resolved, opts Options) (config.Resolved, error) {
 	// Record ciphertext before decryption overwrites it: masking and the
 	// plaintext-secret warning both key off how a value sits at rest.
