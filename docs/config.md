@@ -224,6 +224,9 @@ profiles:
       PATH: "/opt/tools:$PATH"   # /opt/tools, then the PATH you started from
 ```
 
+On Windows, where `PATH` lists directories separated by `;`:
+`PATH: 'C:\tools;$PATH'`.
+
 The braced forms see the shell's value the same way: `${PATH:-/usr/bin}`
 falls back only when the shell sets no `PATH`. Only the value's own name
 works like that. A reference loop through other keys is still a cycle and
