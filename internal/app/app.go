@@ -476,8 +476,8 @@ func MatchingProfiles(opts Options, toComplete string) []string {
 // own name: those commands still refuse a name only another layer owns. The
 // load stays silent, exactly as MatchingProfiles does.
 func MatchingRemoteProfiles(opts Options, toComplete string) []string {
-	return matchingProfiles(opts, toComplete, func(cfg config.Config, name string) bool {
-		return config.IsRemoteLayer(cfg.ProfileLayer[name])
+	return matchingProfiles(opts, toComplete, func(view config.StackView, name string) bool {
+		return config.IsRemoteLayer(view.Layer(name))
 	})
 }
 
@@ -487,25 +487,25 @@ func MatchingRemoteProfiles(opts Options, toComplete string) []string {
 // still projected by the merged view — the other layer's record is what puts it
 // there — so only the target comparison separates the two.
 func MatchingRemoteProfilesForTarget(opts Options, toComplete string, target config.Config) []string {
-	return matchingProfiles(opts, toComplete, func(cfg config.Config, name string) bool {
-		return config.IsRemoteLayer(cfg.ProfileLayer[name]) && config.RemoteRecordVisible(cfg, target, name)
+	return matchingProfiles(opts, toComplete, func(view config.StackView, name string) bool {
+		return config.IsRemoteLayer(view.Layer(name)) && view.RecordVisible(target, name)
 	})
 }
 
 // matchingProfiles is the one candidate scan both completion variants share;
 // keep decides which merged names are eligible, and nil admits every one.
-func matchingProfiles(opts Options, toComplete string, keep func(config.Config, string) bool) []string {
-	cfg, err := loadMerged(opts, false)
+func matchingProfiles(opts Options, toComplete string, keep func(config.StackView, string) bool) []string {
+	view, err := config.LoadStack(opts.ConfigPath, !opts.NoLocal, opts.FilePath)
 	if err != nil {
 		return nil
 	}
-	names := cfg.ProfileNames()
+	names := view.ProfileNames()
 	out := make([]string, 0, len(names))
 	for _, n := range names {
 		if !strings.HasPrefix(n, toComplete) {
 			continue
 		}
-		if keep != nil && !keep(cfg, n) {
+		if keep != nil && !keep(view, n) {
 			continue
 		}
 		out = append(out, n)

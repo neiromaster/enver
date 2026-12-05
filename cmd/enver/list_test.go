@@ -79,13 +79,18 @@ func TestDoListVarsColumn(t *testing.T) {
 func writeFencedConfig(t *testing.T) string {
 	t.Helper()
 	path := writeTempConfig(t, "base", map[string]string{"X": "1"}, nil, false)
-	if err := config.UpsertProfile(path, "fenced", config.Profile{Env: map[string]string{"A": "1"}, Unset: config.Unsets{"A"}}, false, false); err != nil {
+	// A copy may not set and unset one key, so the fenced key comes from a
+	// parent and the profile's own unset hides it.
+	if err := config.UpsertProfile(path, "src", config.Profile{Env: map[string]string{"A": "1"}}, false, false); err != nil {
+		t.Fatalf("upsert src: %v", err)
+	}
+	if err := config.UpsertProfile(path, "fenced", config.Profile{Extends: config.Extends{"src"}, Unset: config.Unsets{"A"}}, false, false); err != nil {
 		t.Fatalf("upsert fenced: %v", err)
 	}
 	if err := config.UpsertProfile(path, "bare", config.Profile{}, false, false); err != nil {
 		t.Fatalf("upsert bare: %v", err)
 	}
-	if err := config.UpsertProfile(path, "fencedext", config.Profile{Extends: config.Extends{"bare"}, Env: map[string]string{"A": "1"}, Unset: config.Unsets{"A"}}, false, false); err != nil {
+	if err := config.UpsertProfile(path, "fencedext", config.Profile{Extends: config.Extends{"bare", "src"}, Unset: config.Unsets{"A"}}, false, false); err != nil {
 		t.Fatalf("upsert fencedext: %v", err)
 	}
 	return path
@@ -110,7 +115,7 @@ func TestDoListVarsColumnExcludesUnsetFenced(t *testing.T) {
 	}
 	cases := []struct{ profile, want string }{
 		{"base", "1"},
-		{"fenced", "0"},
+		{"fenced", "0 (→0)"},
 		{"fencedext", "0 (→0)"},
 	}
 	for _, c := range cases {

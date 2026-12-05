@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/remote/project"
@@ -241,4 +242,44 @@ func layerLabel(src resolve.Source) string {
 		return LayerFile
 	}
 	return LayerGlobal
+}
+
+// Layer is the provenance label of name's topmost copy — the layer a reader
+// sees the profile come from — or "" when no layer defines it.
+func (v StackView) Layer(name string) string {
+	copies := v.Stack.Copies(model.ProfileName(name))
+	if len(copies) == 0 {
+		return ""
+	}
+	return layerLabel(resolve.Source{Layer: copies[0].Kind, Record: copies[0].Record})
+}
+
+// RecordVisible reports whether target declares the record a remote-projected
+// name resolves through, exactly as the view does; see RemoteRecordVisible.
+func (v StackView) RecordVisible(target Config, name string) bool {
+	record, ok := RemoteName(v.Layer(name))
+	if !ok {
+		return true
+	}
+	top, _, _ := strings.Cut(record, "/")
+	effective, ok := v.Records()[top]
+	if !ok {
+		return false
+	}
+	declared, ok := target.Remotes[top]
+	return ok && declared == effective
+}
+
+// Parents returns the parents name resolves through, as names.
+func (v StackView) Parents(name string) []string {
+	var out []string
+	for _, p := range v.Stack.Parents(model.ProfileName(name)) {
+		out = append(out, string(p))
+	}
+	return out
+}
+
+// OwnVars counts the variables name sets itself, after its copies' unsets.
+func (v StackView) OwnVars(name string) int {
+	return v.Stack.Own(model.ProfileName(name)).Len()
 }

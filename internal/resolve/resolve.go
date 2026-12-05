@@ -131,6 +131,33 @@ func (s Stack) Copies(name model.ProfileName) []Layer {
 	return out
 }
 
+// Parents returns the parents name resolves through: the extends of every
+// copy from the bottom layer up, a repeated name keeping its topmost place.
+func (s Stack) Parents(name model.ProfileName) []model.ProfileName {
+	r := resolver{stack: s}
+	return parents(r.copies(name))
+}
+
+// Own returns the variables name sets itself: the keys whose first mention
+// among its copies, from the top layer down, is a value rather than an unset.
+func (s Stack) Own(name model.ProfileName) envmap.Map[model.EnvEntry] {
+	var own envmap.Map[model.EnvEntry]
+	var decided envmap.Map[struct{}]
+	for _, l := range s.Copies(name) {
+		p := l.Doc.Profiles[name]
+		for k, e := range p.Env.All() {
+			if !decided.Has(k) {
+				decided.Set(k, struct{}{})
+				own.Set(k, e)
+			}
+		}
+		for _, u := range p.Unset {
+			decided.Set(u, struct{}{})
+		}
+	}
+	return own
+}
+
 // Without returns the stack with the copy of name in every layer of the given
 // kind left out, as if those layers did not declare it — the view underneath a
 // copy, for showing what an edit of that copy overrides. s is not modified.
