@@ -503,8 +503,11 @@ func remoteFixture(t *testing.T, content, userBody string) string {
 // display paths work and report it per key while the exec path refuses loudly.
 func TestRemoteWrongKeyDegrades(t *testing.T) {
 	t.Setenv("ENVER_KEY", "")
-	content := fmt.Sprintf("profiles:\n  app:\n    env:\n      REMOTE_TOKEN: %s\n      PLAIN: remote-value\n      AUTH: 'Bearer $REMOTE_TOKEN'\n", encV3(t, "author-secret"))
-	cfgPath := remoteFixture(t, content, "")
+	content := fmt.Sprintf("profiles:\n  app:\n    env:\n      REMOTE_TOKEN: %s\n      PLAIN: remote-value\n", encV3(t, "author-secret"))
+	// The value interpolating the unreadable key lives in the user's patch: a
+	// remote value may not refer to an encrypted key at all, while the user's
+	// own values may.
+	cfgPath := remoteFixture(t, content, "profiles:\n  llm/app:\n    env:\n      AUTH: 'Bearer $REMOTE_TOKEN'\n")
 	const profile = "llm/app"
 	keyPath := wrongKeyFile(t)
 
@@ -687,9 +690,12 @@ func TestResolveHidesEnverVarsFromInterpolation(t *testing.T) {
 
 	// Unreadable ciphertext elsewhere in the profile takes the other
 	// expansion path; it must hide the same variables.
-	out := expandReadable(map[string]string{"K": "a${ENVER_KEY}b", "H": "${HOME}", "S": "enc:v3:x"}, map[string]bool{"S": true})
-	if out["K"] != "ab" || out["H"] != "/home/u" || out["S"] != "enc:v3:x" {
-		t.Errorf("expandReadable = %v", out)
+	r, err := expand(config.Resolved{Env: map[string]string{"K": "a${ENVER_KEY}b", "H": "${HOME}", "S": "enc:v3:x"}}, map[string]bool{"S": true}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := r.Env; out["K"] != "ab" || out["H"] != "/home/u" || out["S"] != "enc:v3:x" {
+		t.Errorf("expand = %v", out)
 	}
 }
 

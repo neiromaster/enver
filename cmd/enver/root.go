@@ -148,8 +148,17 @@ func (en *cli) main() {
 		os.Exit(ce.code)
 	}
 	fmt.Fprintf(os.Stderr, "enver: %s\n", withHintFlags(err.Error(), flags))
+	var pe *config.PolicyError
+	if errors.As(err, &pe) {
+		os.Exit(policyExitCode)
+	}
 	os.Exit(1)
 }
+
+// policyExitCode is the exit status of a profile refused because a remote's
+// value breaks the rules for pulled content, so a script can tell it from an
+// ordinary failure.
+const policyExitCode = 3
 
 // flagsFromGlobals copies the parsed root flags. It is the one reader of
 // globalFlags: everything else takes the Workspace built from it.

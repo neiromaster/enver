@@ -64,11 +64,30 @@ func Seal(view StackView, header []string) ([]byte, error) {
 
 // sealedProfile is name's one copy for a sealed document. A profile the view
 // cannot resolve is refused: the sealed file would only carry the breakage.
+//
+// The sealed file loads as the user's own layer, where interpolation reads
+// the process environment and every key. So a value a remote supplied is
+// judged and expanded here by the remote rules, and stored with each $
+// doubled: it reads back as exactly what it resolved to, and a refused
+// remote value refuses the seal.
 func sealedProfile(view StackView, name string) (Profile, error) {
-	if _, err := view.Resolve([]string{name}); err != nil {
+	r, err := view.Resolve([]string{name})
+	if err != nil {
+		return Profile{}, fmt.Errorf("sealing profile %q: %w", name, err)
+	}
+	if err := view.CheckRemoteKeys(r); err != nil {
+		return Profile{}, fmt.Errorf("sealing profile %q: %w", name, err)
+	}
+	expanded, err := ExpandResolved(r, nil)
+	if err != nil {
 		return Profile{}, fmt.Errorf("sealing profile %q: %w", name, err)
 	}
 	p := profileFromModel(view.Stack.Flatten(model.ProfileName(name)))
+	for k := range p.Env {
+		if _, remote := remoteLayerOf(r.Sources, k); remote {
+			p.Env[k] = strings.ReplaceAll(expanded[k], "$", "$$")
+		}
+	}
 	if err := checkProfileEnvNames(name, p); err != nil {
 		return Profile{}, err
 	}

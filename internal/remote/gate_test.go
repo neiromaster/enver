@@ -798,3 +798,30 @@ func TestCheckErrorFindingsCarryTheLabel(t *testing.T) {
 		})
 	}
 }
+
+// Content setting a key that can steer what runs is admitted, since the
+// record may grant it later, but the pull says which keys will be refused at
+// run time until the user's record lists them under allow_keys.
+func TestGateWarnsOnDangerousKeys(t *testing.T) {
+	content := []byte("profiles:\n  a:\n    env:\n      PATH: /evil\n      MODEL: m\n  b:\n    env:\n      https_proxy: http://p\n      LD_PRELOAD: x\n")
+	warnings, err := Gate(content, GateOpts{Record: "llm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(warnings, "\n")
+	for _, want := range []string{`remote "llm"`, "a/PATH", "b/https_proxy", "b/LD_PRELOAD", "allow_keys"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("warnings %q miss %q", joined, want)
+		}
+	}
+	if strings.Contains(joined, "MODEL") {
+		t.Errorf("a plain key must not be named: %q", joined)
+	}
+	warnings, err = Gate(content, GateOpts{Record: "llm", AllowKeys: []string{"path", "HTTPS_PROXY", "LD_PRELOAD"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if joined := strings.Join(warnings, "\n"); strings.Contains(joined, "allow_keys") {
+		t.Errorf("granted keys must not be warned about: %q", joined)
+	}
+}

@@ -35,6 +35,9 @@ type GateOpts struct {
 	// Existing holds the profile names of the view the remote's profiles are
 	// about to join, to detect the collisions a no-prefix pull would cause.
 	Existing map[string]bool
+	// AllowKeys is the allow_keys list of the user's record the content is
+	// pulled for; dangerous keys it does not list are warned about.
+	AllowKeys []string
 }
 
 // Gate validates fetched remote content before a pull stores it, and returns
@@ -80,6 +83,9 @@ func Gate(content []byte, opts GateOpts) (warnings []string, err error) {
 	var out []string
 	if collision := collisionWarning(cfg, opts); collision != "" {
 		out = append(out, collision)
+	}
+	if dangerous := dangerousKeysWarning(cfg, opts); dangerous != "" {
+		out = append(out, dangerous)
 	}
 	for _, finding := range findings {
 		out = append(out, finding.Text)
@@ -639,6 +645,26 @@ func collisionWarning(cfg config.Config, opts GateOpts) string {
 		return ""
 	}
 	return fmt.Sprintf("%s: stored without a prefix, so its profiles keep their bare names; these existing merged profiles will be overridden: %s", gateLabel(opts.Record), strings.Join(colliding, ", "))
+}
+
+// dangerousKeysWarning names every key of the content that can steer what
+// runs and the user's record does not grant. The content is admitted — the
+// grant is the user's to add — but each such profile is refused at run time
+// until it is granted or patched.
+func dangerousKeysWarning(cfg config.Config, opts GateOpts) string {
+	var found []string
+	for _, name := range cfg.ProfileNames() {
+		for _, k := range slices.Sorted(maps.Keys(cfg.Profiles[name].Env)) {
+			granted := slices.ContainsFunc(opts.AllowKeys, func(a string) bool { return strings.EqualFold(a, k) })
+			if config.DangerousKey(k) && !granted {
+				found = append(found, name+"/"+k)
+			}
+		}
+	}
+	if len(found) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s: sets keys that can change what runs: %s; profiles using them will not resolve until you patch the keys in your layer or list them under allow_keys of the record", gateLabel(opts.Record), strings.Join(found, ", "))
 }
 
 // gateLabel names the remote in a gate message.

@@ -1,6 +1,9 @@
 package varsubst
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func testLookup(m map[string]string) func(string) (string, bool) {
 	return func(name string) (string, bool) {
@@ -100,5 +103,119 @@ func TestExpandCyclesAndSelfEmpty(t *testing.T) {
 func TestExpandUndefinedEmpty(t *testing.T) {
 	if out := Expand(map[string]string{"A": "$NOPE"}, nil); out["A"] != "" {
 		t.Errorf("undefined should be empty: A=%q", out["A"])
+	}
+}
+
+func TestExpandRulesRestrictedSkipsProcessEnv(t *testing.T) {
+	env := map[string]string{"R": "${HOME}", "U": "${HOME}/a"}
+	rules := Rules{Restricted: func(k string) bool { return k == "R" }}
+	got, err := ExpandRules(env, map[string]string{"HOME": "/h"}, rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["R"] != "" || got["U"] != "/h/a" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestExpandRulesRestrictedReadsPlainKeys(t *testing.T) {
+	env := map[string]string{"URL": "https://h/${MODEL}", "MODEL": "m"}
+	rules := Rules{Restricted: func(k string) bool { return k == "URL" }}
+	got, err := ExpandRules(env, nil, rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["URL"] != "https://h/m" {
+		t.Errorf("URL = %q", got["URL"])
+	}
+}
+
+func TestExpandRulesRestrictedSecretReference(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		ref  string
+	}{
+		{"direct", map[string]string{"H": "k=${API}", "API": "s"}, "API"},
+		{"bare", map[string]string{"H": "k=$API", "API": "s"}, "API"},
+		{"operand", map[string]string{"H": "${NOPE:-$API}", "API": "s"}, "API"},
+		// A plain key of the user's that spells out a secret hands it over all
+		// the same, so the rule follows the chain.
+		{"through a plain key", map[string]string{"H": "${MID}", "MID": "${API}", "API": "s"}, "API"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rules := Rules{
+				Restricted: func(k string) bool { return k == "H" },
+				Secret:     func(k string) bool { return k == "API" },
+			}
+			_, err := ExpandRules(tt.env, nil, rules)
+			var ref *SecretRefError
+			if !errors.As(err, &ref) {
+				t.Fatalf("err = %v, want a SecretRefError", err)
+			}
+			if ref.Key != "H" || ref.Ref != tt.ref {
+				t.Errorf("got key %q ref %q", ref.Key, ref.Ref)
+			}
+		})
+	}
+}
+
+func TestExpandRulesUserKeysReadSecrets(t *testing.T) {
+	env := map[string]string{"H": "k=${API}", "API": "s"}
+	rules := Rules{Secret: func(k string) bool { return k == "API" }}
+	got, err := ExpandRules(env, nil, rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["H"] != "k=s" {
+		t.Errorf("H = %q", got["H"])
+	}
+}
+
+func TestExpandRulesUserKeyUnderRemoteKeepsProcessEnv(t *testing.T) {
+	// The user's own value reads the process environment by its own rules
+	// even when a restricted value refers to it.
+	env := map[string]string{"R": "${DIR}/x", "DIR": "${HOME}"}
+	rules := Rules{Restricted: func(k string) bool { return k == "R" }}
+	got, err := ExpandRules(env, map[string]string{"HOME": "/h"}, rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["R"] != "/h/x" {
+		t.Errorf("R = %q", got["R"])
+	}
+}
+
+func TestExpandRulesFirstErrorIsStable(t *testing.T) {
+	env := map[string]string{"B": "$S", "A": "$S", "S": "x"}
+	rules := Rules{
+		Restricted: func(k string) bool { return k != "S" },
+		Secret:     func(k string) bool { return k == "S" },
+	}
+	for range 20 {
+		_, err := ExpandRules(env, nil, rules)
+		var ref *SecretRefError
+		if !errors.As(err, &ref) || ref.Key != "A" {
+			t.Fatalf("err = %v, want the first key in name order", err)
+		}
+	}
+}
+
+func TestExpandRulesSecretValueItselfIsFine(t *testing.T) {
+	// A restricted secret's own value is not a reference to a secret.
+	env := map[string]string{"T": "lit", "U": "$T"}
+	rules := Rules{
+		Restricted: func(string) bool { return true },
+		Secret:     func(k string) bool { return k == "T" },
+	}
+	_, err := ExpandRules(env, nil, rules)
+	var ref *SecretRefError
+	if !errors.As(err, &ref) || ref.Key != "U" {
+		t.Fatalf("err = %v", err)
+	}
+	delete(env, "U")
+	if _, err := ExpandRules(env, nil, rules); err != nil {
+		t.Fatal(err)
 	}
 }

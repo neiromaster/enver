@@ -28,6 +28,9 @@ const (
 	KindMarkedEmpty     IssueKind = "marked-empty"
 	KindDanglingDefault IssueKind = "dangling-default"
 	KindReadableSecrets IssueKind = "readable-secrets"
+	// KindRemotePolicy is a profile that does not resolve because a remote
+	// value breaks the rules for pulled content; Detail is the refusal.
+	KindRemotePolicy IssueKind = "remote-policy"
 )
 
 // detailURLCredentials grades a plaintext-secret issue as a URL credential
@@ -106,6 +109,8 @@ func (i Issue) Reason() string {
 		return fmt.Sprintf("%q is marked secret but stored in plaintext", i.Target)
 	case KindMarkedEmpty:
 		return "marked for publication but declares neither profiles nor remotes"
+	case KindRemotePolicy:
+		return i.Detail
 	case KindDanglingDefault:
 		return fmt.Sprintf("default %q names no profile", i.Target)
 	case KindReadableSecrets:
@@ -254,6 +259,7 @@ func (v StackView) Validate() []Issue {
 				issues = append(issues, Issue{Profile: n, Kind: KindCycle, Severity: SeverityError, Detail: err.Error()})
 			}
 		}
+		issues = append(issues, v.remotePolicyIssues(n)...)
 		issues = append(issues, v.parentOrderIssues(name)...)
 		issues = append(issues, v.unsetHidesHigherIssues(name)...)
 		flat.Profiles[n] = profileFromModel(v.Stack.Flatten(name))
@@ -261,6 +267,23 @@ func (v StackView) Validate() []Issue {
 	own = ValidateOwn(flat)
 	defaults := ValidateDefault(Config{Default: v.Default(), Profiles: flat.Profiles, Remotes: v.Records()})
 	return slices.Concat(issues, own, defaults)
+}
+
+// remotePolicyIssues reports the refusal name would meet at run time when a
+// remote value breaks the rules for pulled content. The process environment
+// plays no part in the verdict, so none is consulted.
+func (v StackView) remotePolicyIssues(name string) []Issue {
+	r, err := v.Resolve([]string{name})
+	if err != nil {
+		return nil
+	}
+	if err = v.CheckRemoteKeys(r); err == nil {
+		_, err = ExpandResolved(r, nil)
+	}
+	if err == nil {
+		return nil
+	}
+	return []Issue{{Profile: name, Kind: KindRemotePolicy, Severity: SeverityWarning, Detail: err.Error()}}
 }
 
 // Validate audits one decoded file as a view of its own; see StackView.Validate.

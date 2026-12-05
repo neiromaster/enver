@@ -39,12 +39,18 @@ func MergedEnv(osEnv, profileEnv map[string]string) []string {
 	return res
 }
 
-// Run execs cmdArgs with the given environment, wiring stdio through. name is
-// the invocation label ("enver x") used to prefix stderr messages.
-// profile is shown in the terminal title until the child sends its own. It
-// returns the child's exit code (127 if the command is not found).
-func Run(cmdArgs []string, env []string, name, profile string) int {
-	path, err := lookPathEnv(cmdArgs[0], env)
+// Run execs cmdArgs with the given environment, wiring stdio through.
+// cmdArgs[0] is looked up by the PATH lookup carries, or by env's when lookup
+// is nil: the child always gets env, but who chose its PATH decides whether
+// that PATH may also pick the program. name is the invocation label ("enver
+// x") used to prefix stderr messages. profile is shown in the terminal title
+// until the child sends its own. It returns the child's exit code (127 if the
+// command is not found).
+func Run(cmdArgs, env, lookup []string, name, profile string) int {
+	if lookup == nil {
+		lookup = env
+	}
+	path, err := lookPathEnv(cmdArgs[0], lookup)
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, exec.ErrDot) {
 			fmt.Fprintf(os.Stderr, "%s: command not found: %s\n", name, cmdArgs[0])

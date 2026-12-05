@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/remote/project"
 	"github.com/neiromaster/enver/internal/remote/source"
 	"github.com/neiromaster/enver/internal/store"
@@ -29,6 +30,25 @@ type RemoteRecord struct {
 	// re-pull that guessed from flags would silently rewrite what profiles
 	// resolve to.
 	NoPrefix bool `yaml:"no_prefix,omitempty"`
+	// AllowKeys lists the dangerous keys the user lets this record's content
+	// set (see DangerousKey). Only a record in the user's own files counts:
+	// one a remote's content declares cannot grant itself anything.
+	AllowKeys []string `yaml:"allow_keys,omitempty"`
+}
+
+// Equal reports whether two records are the same declaration, field by field.
+func (r RemoteRecord) Equal(o RemoteRecord) bool {
+	return r.URL == o.URL && r.Ref == o.Ref && r.NoPrefix == o.NoPrefix && slices.Equal(r.AllowKeys, o.AllowKeys)
+}
+
+// recordFromModel converts a decoded record.
+func recordFromModel(r model.Record) RemoteRecord {
+	return RemoteRecord{URL: r.URL, Ref: r.Ref, NoPrefix: r.NoPrefix, AllowKeys: r.AllowKeys}
+}
+
+// toModel converts the record to its decoded form.
+func (r RemoteRecord) toModel() model.Record {
+	return model.Record{URL: r.URL, Ref: r.Ref, NoPrefix: r.NoPrefix, AllowKeys: r.AllowKeys}
 }
 
 // recordNameRe matches a single-level record name: the name becomes a profile

@@ -24,6 +24,26 @@
   `enver validate` warns `layer-semantics-changed` for each profile the first
   three points affect, and `enver pull` refuses remote content with a copy
   that sets and unsets one key.
+- **Breaking:** values from remote content are held to stricter rules, and a
+  profile that breaks them does not resolve — `x`, `show`, `export`, `dotenv`
+  and `seal` exit with code 3:
+  - `$VAR` in a remote value no longer reads the shell: remote
+    `X: "${HOME}"` now gives an empty string. Set the value in your own layer
+    to keep it;
+  - a remote value may refer only to keys that are not secrets (not
+    `~`-marked, not encrypted): `remote value of H (remote:llm) references
+    secret API; patch H in your layer`. Patch the key in your layer;
+  - a remote value of a key that can change what runs (`PATH`, `NODE_OPTIONS`,
+    `LD_*`, `*_PROXY` and the others listed in `docs/remotes.md`) is refused
+    unless your record lists it under the new `allow_keys:` field, or you patch
+    the key yourself;
+  - a `PATH` from remote content still reaches the child, but the command is
+    looked up by the `PATH` enver was started with.
+  `enver pull` warns about such keys in the content it stores, and
+  `enver validate` reports the profiles that would be refused.
+- **Changed:** `enver seal` resolves values from remote content by the remote
+  rules and stores them with `$` escaped, so the sealed file reads back exactly
+  what the remote value resolved to.
 - **Changed:** an `extends` cycle error names the whole loop
   (`extends cycle: a -> b -> a`).
 - **Changed:** `enver seal` writes each profile as one copy that stands for

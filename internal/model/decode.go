@@ -74,6 +74,8 @@ type rawRecord struct {
 	URL      string `yaml:"url"`
 	Ref      string `yaml:"ref"`
 	NoPrefix bool   `yaml:"no_prefix"`
+	// AllowKeys lists the dangerous keys the record's content may set.
+	AllowKeys []string `yaml:"allow_keys"`
 }
 
 func checkProfile(name string, p Profile, published bool) error {

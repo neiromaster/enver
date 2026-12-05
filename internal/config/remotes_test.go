@@ -28,10 +28,10 @@ func TestRemotesRecordsFoldByName(t *testing.T) {
 		"llm": {URL: "https://example.com/llm.yaml"},
 	}}
 	got := stackOfConfigs(base, over).Records()
-	if r := got["llm"]; r != (RemoteRecord{URL: "https://example.com/llm.yaml"}) {
+	if r := got["llm"]; !r.Equal(RemoteRecord{URL: "https://example.com/llm.yaml"}) {
 		t.Fatalf("llm = %+v, want the local record whole, no inherited ref or prefix mode", r)
 	}
-	if r := got["legacy"]; r != (RemoteRecord{URL: "https://example.com/old.yaml"}) {
+	if r := got["legacy"]; !r.Equal(RemoteRecord{URL: "https://example.com/old.yaml"}) {
 		t.Fatalf("legacy = %+v, want the global-only record kept", r)
 	}
 	if r := stackOfConfigs(Config{}, Config{}).Records(); len(r) != 0 {
@@ -108,13 +108,13 @@ func TestRemotesYAMLParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := cfg.Remotes["llm"]; r != (RemoteRecord{URL: "github:someone/llm-profiles", Ref: "v2"}) {
+	if r := cfg.Remotes["llm"]; !r.Equal(RemoteRecord{URL: "github:someone/llm-profiles", Ref: "v2"}) {
 		t.Fatalf("llm = %+v, want url and ref", r)
 	}
-	if r := cfg.Remotes["bare"]; r != (RemoteRecord{URL: "https://example.com/team.yaml", NoPrefix: true}) {
+	if r := cfg.Remotes["bare"]; !r.Equal(RemoteRecord{URL: "https://example.com/team.yaml", NoPrefix: true}) {
 		t.Fatalf("bare = %+v, want the pull mode persisted", r)
 	}
-	if r := cfg.Remotes["plain"]; r != (RemoteRecord{URL: "https://example.com/profiles.yaml"}) {
+	if r := cfg.Remotes["plain"]; !r.Equal(RemoteRecord{URL: "https://example.com/profiles.yaml"}) {
 		t.Fatalf("plain = %+v, want url with an empty ref", r)
 	}
 }

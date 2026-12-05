@@ -43,12 +43,14 @@ type Profile struct {
 	Requires    []Requirement
 }
 
-// Record is a remote record: where the content comes from, which ref, and
-// whether its profiles keep their bare upstream names.
+// Record is a remote record: where the content comes from, which ref,
+// whether its profiles keep their bare upstream names, and which dangerous
+// keys its content may set.
 type Record struct {
-	URL      string
-	Ref      string
-	NoPrefix bool
+	URL       string
+	Ref       string
+	NoPrefix  bool
+	AllowKeys []string
 }
 
 // Document is one decoded config file.

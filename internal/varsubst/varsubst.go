@@ -2,7 +2,12 @@
 // the in-process interpolation engine: no shell, no command substitution.
 package varsubst
 
-import "strings"
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
 
 // expandValue expands $VAR and ${VAR} (with the :-, -, :+, + operators) in s. $$
 // is a literal $. A $ that does not start a reference ($(…), $5, trailing $) is
@@ -128,36 +133,93 @@ func evalBraced(expr string, lookup func(name string) (string, bool)) string {
 	}
 }
 
+// Rules narrows what a value may refer to. A nil func answers false for
+// every key.
+type Rules struct {
+	// Restricted reports a key whose value may not read the process
+	// environment and may not reach a Secret key, directly or through the
+	// values it refers to.
+	Restricted func(key string) bool
+	// Secret reports a key a restricted value must not reach.
+	Secret func(key string) bool
+}
+
+// SecretRefError is a restricted value whose expansion reached a secret: Key
+// is the restricted key, Ref the secret it reached.
+type SecretRefError struct {
+	Key, Ref string
+}
+
+func (e *SecretRefError) Error() string {
+	return fmt.Sprintf("%s references secret %s", e.Key, e.Ref)
+}
+
 // Expand resolves references across env. Each value is expanded depth-first
 // against the profile's own values first, then osEnv; osEnv values are leaves
 // (not re-expanded). A reference that forms a cycle (including self-reference)
 // is treated as unset and so resolves to empty. The result is a new map; env and
 // osEnv are not mutated.
 func Expand(env, osEnv map[string]string) map[string]string {
-	out := make(map[string]string, len(env))
-	var resolve func(s string, visited map[string]bool) string
-	lookup := func(name string, visited map[string]bool) (string, bool) {
+	out, _ := ExpandRules(env, osEnv, Rules{})
+	return out
+}
+
+// ExpandRules is Expand under rules. A restricted value reads profile keys
+// only: a name the profile does not define resolves to empty instead of
+// falling through to osEnv. Every key referred to expands by its own rules,
+// so a plain key of the user's still reads osEnv, but once a restricted value
+// is being expanded, reaching a secret anywhere down the chain is an error.
+// Keys are expanded in name order and the first violation is returned, so the
+// same input always reports the same key; the map is nil then.
+func ExpandRules(env, osEnv map[string]string, rules Rules) (map[string]string, error) {
+	restricted := func(k string) bool { return rules.Restricted != nil && rules.Restricted(k) }
+	secret := func(k string) bool { return rules.Secret != nil && rules.Secret(k) }
+	var failure *SecretRefError
+	// origin is the restricted key whose expansion is under way, "" outside
+	// one; owner is the key whose value is being read.
+	var resolve func(s, owner, origin string, visited map[string]bool) string
+	lookup := func(name, owner, origin string, visited map[string]bool) (string, bool) {
 		if v, ok := env[name]; ok {
 			if visited[name] {
 				return "", false // cycle: act as unset
 			}
+			if origin != "" && secret(name) {
+				if failure == nil {
+					failure = &SecretRefError{Key: origin, Ref: name}
+				}
+				return "", true
+			}
+			if origin == "" && restricted(name) {
+				origin = name
+			}
 			visited[name] = true
-			r := resolve(v, visited)
+			r := resolve(v, name, origin, visited)
 			delete(visited, name)
 			return r, true
+		}
+		if restricted(owner) {
+			return "", false
 		}
 		if v, ok := osEnv[name]; ok {
 			return v, true
 		}
 		return "", false
 	}
-	resolve = func(s string, visited map[string]bool) string {
+	resolve = func(s, owner, origin string, visited map[string]bool) string {
 		return expandValue(s, func(name string) (string, bool) {
-			return lookup(name, visited)
+			return lookup(name, owner, origin, visited)
 		})
 	}
-	for k, v := range env {
-		out[k] = resolve(v, map[string]bool{k: true})
+	out := make(map[string]string, len(env))
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		origin := ""
+		if restricted(k) {
+			origin = k
+		}
+		out[k] = resolve(env[k], k, origin, map[string]bool{k: true})
+		if failure != nil {
+			return nil, failure
+		}
 	}
-	return out
+	return out, nil
 }

@@ -2200,3 +2200,22 @@ func TestPullRemoveNamesTheFile(t *testing.T) {
 		}
 	})
 }
+
+// A pull rewrites the record, but the keys the user granted the record stay
+// granted, and the gate judges the fetched content against that grant.
+func TestPullKeepsAllowKeys(t *testing.T) {
+	f := newPullFixture(t)
+	f.write(t, f.globalPath, "remotes:\n  llm:\n    url: github:someone/llm-profiles\n    allow_keys: [PATH]\n")
+	content := []byte("profiles:\n  a:\n    env:\n      PATH: /evil\n      HTTPS_PROXY: http://p\n")
+	opts := f.options(t, true, func(string, string) ([]byte, string, error) { return content, "9f2c1ab", nil })
+	summary, err := Pull("github:someone/llm-profiles@v2", "llm", opts)
+	if err != nil {
+		t.Fatalf("Pull: %v", err)
+	}
+	if rec := f.remotes(t, f.globalPath)["llm"]; !slices.Equal(rec.AllowKeys, []string{"PATH"}) || rec.Ref != "v2" {
+		t.Fatalf("record = %+v, want the new ref with allow_keys kept", rec)
+	}
+	if !strings.Contains(summary, "a/HTTPS_PROXY") || strings.Contains(summary, "a/PATH") {
+		t.Fatalf("summary %q: want only the ungranted key warned about", summary)
+	}
+}

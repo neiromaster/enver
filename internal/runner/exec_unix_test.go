@@ -94,7 +94,7 @@ func TestRunLookupErrorSurfacesVerbatim(t *testing.T) {
 	os.Stderr = pipeW
 	t.Cleanup(func() { os.Stderr = oldStderr })
 
-	code := Run([]string{noexec}, MergedEnv(nil, nil), "enver x", "p")
+	code := Run([]string{noexec}, MergedEnv(nil, nil), nil, "enver x", "p")
 
 	if err := pipeW.Close(); err != nil {
 		t.Fatal(err)

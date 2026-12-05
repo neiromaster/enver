@@ -16,7 +16,6 @@ import (
 	"github.com/neiromaster/enver/internal/keys"
 	"github.com/neiromaster/enver/internal/runner"
 	"github.com/neiromaster/enver/internal/store"
-	"github.com/neiromaster/enver/internal/varsubst"
 )
 
 // Options carries the flags shared by the enver commands.
@@ -117,11 +116,7 @@ func ResolveProfiles(opts Options, profiles []string) (string, config.Resolved, 
 	if err != nil {
 		return "", config.Resolved{}, err
 	}
-	r, err := view.Resolve(profiles)
-	if err != nil {
-		return "", config.Resolved{}, err
-	}
-	r, err = finish(r, opts)
+	r, err := ResolveView(view, profiles, opts)
 	return strings.Join(profiles, "+"), r, err
 }
 
@@ -142,6 +137,9 @@ func LoadStack(opts Options) (config.StackView, error) {
 func ResolveView(view config.StackView, profiles []string, opts Options) (config.Resolved, error) {
 	r, err := view.Resolve(profiles)
 	if err != nil {
+		return config.Resolved{}, err
+	}
+	if err := view.CheckRemoteKeys(r); err != nil {
 		return config.Resolved{}, err
 	}
 	return finish(r, opts)
@@ -179,10 +177,7 @@ func finish(r config.Resolved, opts Options) (config.Resolved, error) {
 		return config.Resolved{}, crypto.ForeignEncError(prefix)
 	}
 	if !hasEncrypted(r.Env) {
-		if !opts.NoExpand {
-			r.Env = varsubst.Expand(r.Env, interpolationEnv())
-		}
-		return r, nil
+		return expand(r, nil, opts)
 	}
 	key, _, err := ResolveKeyOrPrompt(opts, func() ([]byte, crypto.Argon2Params, string, error) {
 		return firstSaltAndSample(r.Env)
@@ -200,10 +195,7 @@ func finish(r config.Resolved, opts Options) (config.Resolved, error) {
 		for k := range r.Encrypted {
 			r.Undecryptable[k] = noKeyReason
 		}
-		if !opts.NoExpand {
-			r.Env = expandReadable(r.Env, r.Encrypted)
-		}
-		return r, nil
+		return expand(r, r.Encrypted, opts)
 	}
 	// A value a remote supplied is ciphertext its author may have written for a
 	// key nobody here holds, so a failure there costs only that key; a user-layer
@@ -235,15 +227,9 @@ func finish(r config.Resolved, opts Options) (config.Resolved, error) {
 			r.Undecryptable[k] = wrongKeyReason
 			unread[k] = true
 		}
-		if !opts.NoExpand {
-			r.Env = expandReadable(r.Env, unread)
-		}
-		return r, nil
+		return expand(r, unread, opts)
 	}
-	if !opts.NoExpand {
-		r.Env = varsubst.Expand(r.Env, interpolationEnv())
-	}
-	return r, nil
+	return expand(r, nil, opts)
 }
 
 // remoteSourced reports whether k's winning entry came from a remote's content,
@@ -293,7 +279,13 @@ func Run(args []string, dashAt int, opts Options) error {
 	if notice != "" {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", opts.Name, notice)
 	}
-	if code := runner.Run(cmdArgs, env, opts.Name, label); code != 0 {
+	// A PATH from remote content reaches the child, but the program itself is
+	// found by the PATH enver was started with.
+	var lookup []string
+	if remoteSourced(r.Sources, "PATH") {
+		lookup = os.Environ()
+	}
+	if code := runner.Run(cmdArgs, env, lookup, opts.Name, label); code != 0 {
 		os.Exit(code)
 	}
 	return nil
@@ -487,27 +479,37 @@ func foreignEncPrefix(env map[string]string) string {
 	return ""
 }
 
-// expandReadable expands the values a key could read and restores the
-// unreadable ciphertext exactly as it sits at rest. Each unreadable key is
-// seeded empty so a plaintext value depending on it resolves to nothing instead
-// of borrowing the process environment's same-named variable: the profile's own
-// entry wins, unreadable or not.
-func expandReadable(env map[string]string, unreadable map[string]bool) map[string]string {
-	seed := make(map[string]string, len(env))
-	for k, v := range env {
+// expand resolves $VAR interpolation in r.Env unless opts.NoExpand, each
+// value by its layer's rules (see config.ExpandResolved). The unreadable keys
+// keep their ciphertext exactly as it sits at rest; each is seeded empty for
+// the expansion so a plaintext value depending on it resolves to nothing
+// instead of borrowing the process environment's same-named variable: the
+// profile's own entry wins, unreadable or not.
+func expand(r config.Resolved, unreadable map[string]bool, opts Options) (config.Resolved, error) {
+	if opts.NoExpand {
+		return r, nil
+	}
+	raw := r.Env
+	seeded := r
+	seeded.Env = make(map[string]string, len(raw))
+	for k, v := range raw {
 		if unreadable[k] {
 			v = ""
 		}
-		seed[k] = v
+		seeded.Env[k] = v
 	}
-	out := varsubst.Expand(seed, interpolationEnv())
+	out, err := config.ExpandResolved(seeded, interpolationEnv())
+	if err != nil {
+		return config.Resolved{}, err
+	}
 	for k := range unreadable {
-		out[k] = env[k]
+		out[k] = raw[k]
 	}
-	return out
+	r.Env = out
+	return r, nil
 }
 
-// osEnvMap snapshots the process environment as a map for varsubst.Expand and
+// osEnvMap snapshots the process environment as a map for interpolation and
 // runner.MergedEnv.
 func osEnvMap() map[string]string {
 	m := make(map[string]string)
