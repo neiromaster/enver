@@ -1028,7 +1028,7 @@ remotes:
 func TestPullHintVerbatimPaths(t *testing.T) {
 	cfg := Config{Remotes: map[string]RemoteRecord{"llm": {URL: "https://example.com/llm.yaml"}}}
 	want := "remote \"llm\" is declared but its content is not pulled, so run `enver pull llm` to fetch it"
-	if got := cfg.pullHint("llm/base"); got != want {
+	if got := pullHint(cfg.Remotes, cfg.Store, "llm/base"); got != want {
 		t.Fatalf("pullHint(llm/base) = %q, want %q", got, want)
 	}
 }

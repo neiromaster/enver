@@ -638,6 +638,19 @@ func TestCheckReportsEveryError(t *testing.T) {
 	}
 }
 
+// TestGateRefusesSetAndUnset pins that content the loader would refuse never
+// lands: one copy that sets and unsets a key fails the pull and the file check
+// alike, naming the profile and the key.
+func TestGateRefusesSetAndUnset(t *testing.T) {
+	content := []byte("profiles:\n  dev:\n    env:\n      K: v\n    unset: [K]\n")
+	if _, err := Gate(content, GateOpts{Record: "llm"}); err == nil || !strings.Contains(err.Error(), `profile "dev" both sets and unsets "K"`) {
+		t.Fatalf("Gate = %v, want the set-and-unset refusal", err)
+	}
+	if _, findings, err := Check(content, Local, ""); err != nil || !gateFinding(findings, config.SeverityError, "both sets and unsets") {
+		t.Fatalf("Check = %v, %+v, want a set-and-unset error", err, findings)
+	}
+}
+
 // The pull refuses an extends target naming a declared no-prefix record one
 // stage later, so Gate stays silent on the shape; validate's publish mode
 // names it through NoPrefixExtendsFindings instead.

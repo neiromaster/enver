@@ -4,10 +4,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/store"
 )
 
@@ -186,33 +189,25 @@ func TestValidateGlobalIsolated(t *testing.T) {
 	}
 }
 
-// TestValidateCrossLayerFenceIsNotContradictory pins the layer rule: a local
-// unset fencing a global definition is the documented pattern; only a
-// definition and unset from the same layer contradict one file's profile.
-func TestValidateCrossLayerFenceIsNotContradictory(t *testing.T) {
+// TestValidateCrossLayerUnsetIsSilent pins the layer rule: a local unset
+// stripping a global definition is the documented pattern and draws no
+// finding; only one copy that sets and unsets a key is refused.
+func TestValidateCrossLayerUnsetIsSilent(t *testing.T) {
 	global := Config{Profiles: map[string]Profile{"p": {
 		Env: map[string]string{"A": "from-global", "B": "keep"},
 	}}}
 	local := Config{Profiles: map[string]Profile{"p": {Unset: []string{"A"}}}}
-	for _, is := range Validate(Merge(global, local, LayerGlobal, LayerLocal)) {
+	for _, is := range stackOfConfigs(global, local).Validate() {
 		if is.Profile == "p" {
-			t.Errorf("cross-layer fence reported as %s, want silence:\n%v", is.Kind, is)
+			t.Errorf("cross-layer unset reported as %s, want silence:\n%v", is.Kind, is)
 		}
 	}
 
-	// Same-layer pairs still warn: single file first…
-	sameFile := Config{Profiles: map[string]Profile{"p": {
+	sameCopy := Config{Profiles: map[string]Profile{"p": {
 		Env: map[string]string{"A": "1"}, Unset: []string{"A"},
 	}}}
-	if !hasIssue(Validate(sameFile), "contradictory-unset") {
-		t.Error("same-profile define+unset must stay a contradictory-unset warning")
-	}
-	// …and a local layer that both defines and unsets the key.
-	localBoth := Config{Profiles: map[string]Profile{"p": {
-		Env: map[string]string{"A": "local"}, Unset: []string{"A"},
-	}}}
-	if !hasIssue(Validate(Merge(global, localBoth, LayerGlobal, LayerLocal)), "contradictory-unset") {
-		t.Error("a local define+unset pair must stay a contradictory-unset warning")
+	if !hasIssue(SetAndUnset(sameCopy), KindLayerSemantics) {
+		t.Error("one copy that sets and unsets a key must be reported")
 	}
 }
 
@@ -221,13 +216,12 @@ func TestValidateOwn(t *testing.T) {
 		"empty":  {},
 		"plain":  {Env: map[string]string{"K": "v"}},
 		"marked": {Env: map[string]string{"S": "x"}, Marked: map[string]bool{"S": true}},
-		"fence":  {Env: map[string]string{"K": "v"}, Unset: []string{"K"}},
 	}}
 	kinds := map[string]IssueKind{}
 	for _, is := range ValidateOwn(cfg) {
 		kinds[is.Profile] = is.Kind
 	}
-	for p, want := range map[string]IssueKind{"empty": KindEmpty, "marked": KindPlaintextSecret, "fence": KindContradictoryUnset} {
+	for p, want := range map[string]IssueKind{"empty": KindEmpty, "marked": KindPlaintextSecret} {
 		if kinds[p] != want {
 			t.Errorf("%s = %s, want %s", p, kinds[p], want)
 		}
@@ -498,8 +492,9 @@ func TestProfileNotFoundPullHint(t *testing.T) {
 }
 
 // TestValidateUnsetLayerMatrix pins every layer × direction cell of the
-// unset rules in one table: what the merged view reports, and what the
-// isolated global file reports (enver validate runs both passes).
+// unset rules in one table: what the view of both files reports, and which
+// file the loader refuses because one copy sets and unsets the key (enver
+// validate explains that refusal from a lenient read of each file).
 func TestValidateUnsetLayerMatrix(t *testing.T) {
 	const k = "TOKEN"
 	prof := func(env, unset bool) Profile {
@@ -517,47 +512,52 @@ func TestValidateUnsetLayerMatrix(t *testing.T) {
 		gEnv, gUnset bool
 		lEnv, lUnset bool
 		wantMerged   []string
-		wantIsolated []string
+		wantRefused  string
 	}{
 		{name: "local override of a live global key", gEnv: true, lEnv: true},
 		{name: "local unset strips a global key (the feature)", gEnv: true, lUnset: true},
 		{name: "local definition survives a global-layer unset (closest wins)", gUnset: true, lEnv: true},
-		// Consumption at the fold applies a same-layer fence to its own copy, so
-		// the merged view collapses to empty; validatecmd still surfaces the raw
-		// contradiction through its ValidateGlobal pass.
-		{name: "global defines and unsets its own key", gEnv: true, gUnset: true,
-			wantMerged:   []string{"empty:"},
-			wantIsolated: []string{"contradictory-unset:TOKEN"}},
-		{name: "local defines and unsets its own key", lEnv: true, lUnset: true,
-			wantMerged:   []string{"contradictory-unset:TOKEN"},
-			wantIsolated: []string{"empty:"}},
-		{name: "local unset launders a global contradiction in the merged view", gEnv: true, gUnset: true, lUnset: true,
-			wantIsolated: []string{"contradictory-unset:TOKEN"}},
-		{name: "local define and unset beside a global fence", gUnset: true, lEnv: true, lUnset: true,
-			wantMerged: []string{"contradictory-unset:TOKEN"}},
+		{name: "global defines and unsets its own key", gEnv: true, gUnset: true, wantRefused: "global"},
+		{name: "local defines and unsets its own key", lEnv: true, lUnset: true, wantRefused: "local"},
+		{name: "a local unset does not hide a global contradiction", gEnv: true, gUnset: true, lUnset: true, wantRefused: "global"},
+		{name: "local define and unset beside a global unset", gUnset: true, lEnv: true, lUnset: true, wantRefused: "local"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			global := Config{Profiles: map[string]Profile{"dev": prof(tc.gEnv, tc.gUnset)}}
 			local := Config{Profiles: map[string]Profile{"dev": prof(tc.lEnv, tc.lUnset)}}
-			collect := func(cfg Config) []string {
-				var got []string
-				for _, is := range Validate(cfg) {
-					got = append(got, string(is.Kind)+":"+is.Target)
-				}
-				return got
-			}
-			isolated := collect(global)
-			check := func(got, want []string) {
-				t.Helper()
-				if !reflect.DeepEqual(got, want) {
-					t.Fatalf("issues = %v, want %v", got, want)
+			refused := ""
+			for label, cfg := range map[string]Config{"global": global, "local": local} {
+				for _, is := range SetAndUnset(cfg) {
+					if is.Target != k || is.Detail != DetailSetAndUnset {
+						t.Fatalf("%s: finding = %+v, want set-and-unset of %s", label, is, k)
+					}
+					refused = label
 				}
 			}
-			check(collect(Merge(global, local, LayerGlobal, LayerLocal)), tc.wantMerged)
-			check(isolated, tc.wantIsolated)
+			if refused != tc.wantRefused {
+				t.Fatalf("refused file = %q, want %q", refused, tc.wantRefused)
+			}
+			if refused != "" {
+				return
+			}
+			var got []string
+			for _, is := range stackOfConfigs(global, local).Validate() {
+				got = append(got, string(is.Kind)+":"+is.Target)
+			}
+			if !reflect.DeepEqual(got, tc.wantMerged) {
+				t.Fatalf("issues = %v, want %v", got, tc.wantMerged)
+			}
 		})
 	}
+}
+
+// stackOfConfigs is the view of a global file under a local one.
+func stackOfConfigs(global, local Config) StackView {
+	return StackView{Stack: resolve.Stack{
+		{Kind: resolve.Global, Doc: global.Model()},
+		{Kind: resolve.Local, Doc: local.Model()},
+	}}
 }
 
 // TestValidateUnsetChainMatrix pins the extends-chain direction of the same
@@ -584,5 +584,116 @@ func TestValidateUnsetChainMatrix(t *testing.T) {
 		if is.Profile == "child" {
 			t.Fatalf("child redefinition overriding an ancestor unset is the feature, reported as %+v", is)
 		}
+	}
+}
+
+// layer is one document of a hand-built stack, decoded the way the loader
+// reads it.
+func layer(t *testing.T, kind resolve.LayerKind, record, src string) resolve.Layer {
+	t.Helper()
+	doc, err := model.Decode([]byte(src), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolve.Layer{Kind: kind, Record: record, Doc: doc}
+}
+
+func layerSemantics(issues []Issue) []string {
+	var out []string
+	for _, is := range issues {
+		if is.Kind == KindLayerSemantics {
+			out = append(out, is.Profile+":"+is.Detail+":"+is.Target)
+		}
+	}
+	return out
+}
+
+// TestValidateParentOrderChanged pins the migration warning for parents
+// several copies list: the parent now keeps its topmost copy's place, so the
+// copies' combined order can differ from what older releases resolved. A
+// parent only one copy lists draws nothing.
+func TestValidateParentOrderChanged(t *testing.T) {
+	view := StackView{Stack: resolve.Stack{
+		layer(t, resolve.Global, "", "profiles:\n  a: {env: {K: a}}\n  b: {env: {K: b}}\n  c: {env: {J: c}}\n  dev: {extends: [a, b]}\n"),
+		layer(t, resolve.Local, "", "profiles:\n  dev: {extends: [a, c]}\n"),
+	}}
+	if got, want := layerSemantics(view.Validate()), []string{"dev:parent-order:a"}; !slices.Equal(got, want) {
+		t.Fatalf("findings = %v, want %v", got, want)
+	}
+	is := view.parentOrderIssues("dev")[0]
+	if want := `dev: several copies extend "a"; it now keeps the place the topmost copy gives it, which can change which parent's value wins`; is.String() != want {
+		t.Fatalf("text = %q, want %q", is.String(), want)
+	}
+
+	single := StackView{Stack: resolve.Stack{
+		layer(t, resolve.Global, "", "profiles:\n  a: {env: {K: a}}\n  dev: {extends: a}\n"),
+		layer(t, resolve.Local, "", "profiles:\n  dev: {env: {J: l}}\n"),
+	}}
+	if got := layerSemantics(single.Validate()); len(got) != 0 {
+		t.Fatalf("one copy listing the parent drew %v", got)
+	}
+}
+
+// TestValidateUnsetHidesHigher pins the migration warning for an unset that
+// now also hides a value a parent brings from a higher layer: in the user
+// layers, and with a remote author's unset under a user's patch. An unset
+// whose hidden value comes from its own layer or below resolved the same in
+// older releases and draws nothing; neither does an unset a higher copy
+// already overrides.
+func TestValidateUnsetHidesHigher(t *testing.T) {
+	user := StackView{Stack: resolve.Stack{
+		layer(t, resolve.Global, "", "profiles:\n  p1: {unset: [A]}\n"),
+		layer(t, resolve.Local, "", "profiles:\n  p0: {env: {A: l}}\n  p1: {extends: [p0]}\n"),
+	}}
+	got := user.unsetHidesHigherIssues("p1")
+	if len(got) != 1 {
+		t.Fatalf("findings = %+v, want one", got)
+	}
+	if want := `p1: the global copy's unset of "A" now also hides the value p0 (local) brings from a higher layer; set "A" in the topmost copy to keep it`; got[0].String() != want {
+		t.Fatalf("text = %q, want %q", got[0].String(), want)
+	}
+	if got := layerSemantics(user.Validate()); !slices.Equal(got, []string{"p1:unset-hides-higher:A"}) {
+		t.Fatalf("Validate findings = %v", got)
+	}
+
+	remote := StackView{Stack: resolve.Stack{
+		layer(t, resolve.Remote, "llm", "profiles:\n  llm/dev: {unset: [K]}\n"),
+		layer(t, resolve.Global, "", "profiles:\n  llm/dev: {extends: [mine]}\n  mine: {env: {K: g}}\n"),
+	}}
+	if got := layerSemantics(remote.Validate()); !slices.Equal(got, []string{"llm/dev:unset-hides-higher:K"}) {
+		t.Fatalf("remote findings = %v", got)
+	}
+
+	for name, view := range map[string]StackView{
+		"parent in the unset's own layer": {Stack: resolve.Stack{
+			layer(t, resolve.Global, "", "profiles:\n  base: {env: {K: b}}\n  dev: {extends: base, unset: [K]}\n"),
+		}},
+		"parent below the unset": {Stack: resolve.Stack{
+			layer(t, resolve.Global, "", "profiles:\n  base: {env: {K: b}}\n  dev: {extends: base}\n"),
+			layer(t, resolve.Local, "", "profiles:\n  dev: {unset: [K]}\n"),
+		}},
+		"a higher copy sets the key": {Stack: resolve.Stack{
+			layer(t, resolve.Global, "", "profiles:\n  dev: {unset: [K]}\n"),
+			layer(t, resolve.Local, "", "profiles:\n  base: {env: {K: l}}\n  dev: {extends: base, env: {K: mine}}\n"),
+		}},
+	} {
+		if got := layerSemantics(view.Validate()); len(got) != 0 {
+			t.Errorf("%s: drew %v, want nothing", name, got)
+		}
+	}
+}
+
+// TestMarkedPlaintextNamesTheDecidingLayer pins where a marked plaintext value
+// is attributed: the copy whose mention of the key decides, so the encrypt
+// hint names the file that really holds the value.
+func TestMarkedPlaintextNamesTheDecidingLayer(t *testing.T) {
+	view := StackView{Stack: resolve.Stack{
+		layer(t, resolve.Global, "", "profiles:\n  dev: {env: {~TOKEN: g, ~OLD: g}}\n"),
+		layer(t, resolve.Local, "", "profiles:\n  dev: {env: {~TOKEN: l}, unset: [OLD]}\n"),
+	}}
+	got := view.MarkedPlaintext()
+	want := []MarkedValue{{Profile: "dev", Key: "TOKEN", Layer: LayerLocal}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("MarkedPlaintext = %+v, want %+v", got, want)
 	}
 }

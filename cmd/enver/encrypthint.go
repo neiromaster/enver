@@ -55,10 +55,10 @@ func keyAvailable(ws *workspace.Workspace) bool {
 
 // markedPlaintextHint is encryptHint for a whole merged config: every marked
 // plaintext value of every profile, attributed to the file that holds it.
-func markedPlaintextHint(ws *workspace.Workspace, cfg config.Config) string {
+func markedPlaintextHint(ws *workspace.Workspace, view config.StackView) string {
 	marked := map[string]bool{}
 	sources := map[string]config.Source{}
-	for _, v := range config.MarkedPlaintext(cfg) {
+	for _, v := range view.MarkedPlaintext() {
 		id := v.Profile + "\x00" + v.Key
 		marked[id] = true
 		sources[id] = config.Source{Profile: v.Profile, Layer: v.Layer}
