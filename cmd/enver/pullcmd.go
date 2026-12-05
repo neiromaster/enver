@@ -91,7 +91,7 @@ closest declaration.`,
 				return err
 			}
 			if summary == "" {
-				if len(opts.Merged.Remotes) == 0 {
+				if len(opts.View.Records()) == 0 {
 					return en.printRemoteStatuses(ws, cmd.OutOrStdout(), nil)
 				}
 				return aborted(cmd.OutOrStdout())
@@ -128,12 +128,12 @@ func (en *cli) dispatchPull(ws *workspace.Workspace, opts app.PullOptions, args 
 	return app.PullUpdate(raw, opts)
 }
 
-// pullOptions assembles the run: the merged view the gate judges against, the
+// pullOptions assembles the run: the view the gate judges against, the
 // two user layers with the write target first, and the injected seams. Under
 // --file the file is the whole config, so it is the target, there is no other
 // layer, and the messages name the file.
 func (en *cli) pullOptions(ws *workspace.Workspace) (app.PullOptions, error) {
-	merged, err := app.Load(ws.Opts)
+	view, err := app.LoadStack(ws.Opts)
 	if err != nil {
 		return app.PullOptions{}, err
 	}
@@ -151,7 +151,7 @@ func (en *cli) pullOptions(ws *workspace.Workspace) (app.PullOptions, error) {
 		TargetLabel:    label,
 		NoPrefix:       en.pullNoPrefix,
 		Force:          en.pullForce,
-		Merged:         merged,
+		View:           view,
 		Fetch:          en.pullFetch,
 		GistHead:       en.pullGistHead,
 		Confirm:        ui.Confirm,
@@ -174,10 +174,10 @@ func (en *cli) pullOptions(ws *workspace.Workspace) (app.PullOptions, error) {
 	return opts, nil
 }
 
-// completePull offers the record names the active view registers: the merged
-// config by default, the standalone file under --file. It loads the config
-// directly rather than through app.Load so no load-time warning can leak
-// into a shell's completion output.
+// completePull offers the record names the active view registers: the user
+// files by default, the one file under --file. It loads the view directly
+// rather than through app.LoadStack so no load-time warning can leak into a
+// shell's completion output.
 func (en *cli) completePull(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	if len(args) > 0 {
 		return nil, cobra.ShellCompDirectiveDefault
@@ -185,20 +185,15 @@ func (en *cli) completePull(cmd *cobra.Command, args []string, toComplete string
 	if err := en.attachWorkspace(cmd); err != nil {
 		return nil, cobra.ShellCompDirectiveError
 	}
-	var cfg config.Config
-	var err error
-	if file, _ := cmd.Flags().GetString("file"); file != "" {
-		cfg, err = config.LoadStandalone(file)
-	} else {
-		cfgPath, _ := cmd.Flags().GetString("config")
-		noLocal, _ := cmd.Flags().GetBool("no-local")
-		cfg, err = config.LoadMerged(cfgPath, !noLocal)
-	}
+	file, _ := cmd.Flags().GetString("file")
+	cfgPath, _ := cmd.Flags().GetString("config")
+	noLocal, _ := cmd.Flags().GetBool("no-local")
+	view, err := config.LoadStack(cfgPath, !noLocal, file)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveError
 	}
 	var out []string
-	for _, name := range slices.Sorted(maps.Keys(cfg.Remotes)) {
+	for _, name := range slices.Sorted(maps.Keys(view.Records())) {
 		if strings.HasPrefix(name, toComplete) {
 			out = append(out, name)
 		}

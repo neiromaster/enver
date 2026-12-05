@@ -32,10 +32,9 @@ type GateOpts struct {
 	// NoPrefix mirrors the pull mode. A bare-name pull lands in the user's own
 	// namespace, so only it raises the collision warning.
 	NoPrefix bool
-	// Merged is the view the remote's profiles are about to join. The gate reads
-	// only its profile names, to detect the collisions a no-prefix pull would
-	// cause.
-	Merged config.Config
+	// Existing holds the profile names of the view the remote's profiles are
+	// about to join, to detect the collisions a no-prefix pull would cause.
+	Existing map[string]bool
 }
 
 // Gate validates fetched remote content before a pull stores it, and returns
@@ -621,7 +620,7 @@ func collisionWarning(cfg config.Config, opts GateOpts) string {
 	}
 	var colliding []string
 	for _, name := range cfg.ProfileNames() {
-		if _, ok := opts.Merged.Profiles[name]; ok {
+		if opts.Existing[name] {
 			colliding = append(colliding, quoteName(name))
 		}
 	}

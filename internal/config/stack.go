@@ -436,3 +436,31 @@ func (v StackView) MarksForWrite(profile string, keys []string) map[string]bool 
 	}
 	return out
 }
+
+// profileFromModel converts a document-model profile back to the shape the
+// writers take.
+func profileFromModel(p model.Profile) Profile {
+	out := Profile{Unset: slices.Clone(p.Unset)}
+	for _, n := range p.Extends {
+		out.Extends = append(out.Extends, string(n))
+	}
+	for k, e := range p.Env.All() {
+		if out.Env == nil {
+			out.Env = map[string]string{}
+		}
+		out.Env[k] = e.Value
+		if e.Comment != "" {
+			if out.Comments == nil {
+				out.Comments = map[string]string{}
+			}
+			out.Comments[k] = e.Comment
+		}
+		if e.Marked {
+			if out.Marked == nil {
+				out.Marked = map[string]bool{}
+			}
+			out.Marked[k] = true
+		}
+	}
+	return out
+}

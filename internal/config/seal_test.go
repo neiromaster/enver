@@ -30,8 +30,8 @@ remotes:
     url: https://example.invalid/extra.yaml
 `
 
-// llmFence has base fence REGION, which common defines: a file patch that
-// takes the name over turns that fence into a carried one.
+// llmFence has base unset REGION, which common defines: a file patch of base
+// sits over that unset as a higher copy.
 const llmFence = `profiles:
   common:
     env:
@@ -48,8 +48,9 @@ remotes:
 `
 
 // sealRoundTrip loads source beside a store, seals it, and loads the sealed
-// file the way every read command would.
-func sealRoundTrip(t *testing.T, source string, storeFiles map[string]string) (Config, Config) {
+// file the way every read command would. The sealed file comes back as a view
+// and as the decoded file, for the checks that read it alone.
+func sealRoundTrip(t *testing.T, source string, storeFiles map[string]string) (StackView, StackView, Config) {
 	t.Helper()
 	dir := t.TempDir()
 	src := filepath.Join(dir, "team.yaml")
@@ -65,7 +66,7 @@ func sealRoundTrip(t *testing.T, source string, storeFiles map[string]string) (C
 			t.Fatal(err)
 		}
 	}
-	before, err := LoadStandalone(src)
+	before, err := LoadStack("", false, src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,30 +78,34 @@ func sealRoundTrip(t *testing.T, source string, storeFiles map[string]string) (C
 	if err := os.WriteFile(sealed, out, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	after, err := LoadStandalone(sealed)
+	after, err := LoadStack("", false, sealed)
 	if err != nil {
 		t.Fatalf("sealed file must load: %v\n%s", err, out)
 	}
-	return before, after
+	file, err := LoadFile(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return before, after, file
 }
 
 // assertSealEquivalent holds the load-bearing invariant: every profile of the
 // source view resolves the same from the sealed file. Layers may collapse to
 // file, so Sources are not compared; Unsets on key set and declaring profile.
-func assertSealEquivalent(t *testing.T, before, after Config) {
+func assertSealEquivalent(t *testing.T, before, after StackView) {
 	t.Helper()
 	if !slices.Equal(before.ProfileNames(), after.ProfileNames()) {
 		t.Fatalf("profile names: source %v, sealed %v", before.ProfileNames(), after.ProfileNames())
 	}
-	if before.Default != after.Default {
-		t.Fatalf("default: source %q, sealed %q", before.Default, after.Default)
+	if before.Default() != after.Default() {
+		t.Fatalf("default: source %q, sealed %q", before.Default(), after.Default())
 	}
 	for _, name := range before.ProfileNames() {
-		want, err := before.ResolveProfile(name)
+		want, err := before.Resolve([]string{name})
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := after.ResolveProfile(name)
+		got, err := after.Resolve([]string{name})
 		if err != nil {
 			t.Fatalf("sealed %s: %v", name, err)
 		}
@@ -182,7 +187,7 @@ profiles:
 `,
 	},
 	{
-		name: "carried fence that bites", llm: llmFence, strictOK: true,
+		name: "a lower copy's unset that bites", llm: llmFence, strictOK: true,
 		wantUnset: map[string][]string{"llm/base": {"REGION"}},
 		source: `remotes:
   llm:
@@ -194,7 +199,7 @@ profiles:
 `,
 	},
 	{
-		name: "carried fence resurrected by an own entry", llm: llmFence, strictOK: true,
+		name: "a lower copy's unset under an own value", llm: llmFence, strictOK: true,
 		source: `remotes:
   llm:
     url: https://example.invalid/llm.yaml
@@ -205,7 +210,7 @@ profiles:
 `,
 	},
 	{
-		name: "carried fence silenced by a closer mention", llm: llmFence, strictOK: true,
+		name: "a lower copy's unset over a parent's value", llm: llmFence, strictOK: true,
 		source: `remotes:
   llm:
     url: https://example.invalid/llm.yaml
@@ -246,7 +251,7 @@ func TestSealNamesTheSealedProfileInDanglingExtends(t *testing.T) {
 	cfg := Config{Profiles: map[string]Profile{
 		"team/prod": {Extends: []string{"missing"}},
 	}}
-	_, err := Seal(cfg, nil)
+	_, err := Seal(viewOf(cfg), nil)
 	if err == nil || !strings.Contains(err.Error(), `sealing profile "team/prod": profile "missing" not found`) {
 		t.Fatalf("err = %v, want the dangling extends naming the sealed profile", err)
 	}
@@ -255,25 +260,29 @@ func TestSealNamesTheSealedProfileInDanglingExtends(t *testing.T) {
 func TestSealResolvesIdentically(t *testing.T) {
 	for _, c := range sealCases {
 		t.Run(c.name, func(t *testing.T) {
-			before, after := sealRoundTrip(t, c.source, map[string]string{"llm": c.llm, "llm/extra": sealExtra})
+			before, after, sealed := sealRoundTrip(t, c.source, map[string]string{"llm": c.llm, "llm/extra": sealExtra})
 			assertSealEquivalent(t, before, after)
-			if got, want := issueKeys(ValidateOwn(after)), issueKeys(ValidateOwn(before)); !slices.Equal(got, want) {
+			source, err := LoadStandalone(before.Stack[len(before.Stack)-1].Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := issueKeys(ValidateOwn(sealed)), issueKeys(ValidateOwn(source)); !slices.Equal(got, want) {
 				t.Fatalf("sealed findings %v differ from the source's %v", got, want)
 			}
-			for _, is := range ValidateOwn(after) {
+			for _, is := range ValidateOwn(sealed) {
 				if is.Kind == KindContradictoryUnset {
 					t.Fatalf("the sealed file contradicts itself: %v", is)
 				}
 			}
-			if c.strictOK && len(ValidateOwn(after)) != 0 {
-				t.Fatalf("a clean source must seal clean: %v", ValidateOwn(after))
+			if c.strictOK && len(ValidateOwn(sealed)) != 0 {
+				t.Fatalf("a clean source must seal clean: %v", ValidateOwn(sealed))
 			}
 			for name, want := range c.wantUnset {
-				if got := []string(after.Profiles[name].Unset); !slices.Equal(got, want) {
+				if got := []string(sealed.Profiles[name].Unset); !slices.Equal(got, want) {
 					t.Errorf("%s: sealed unset = %q, want %q", name, got, want)
 				}
 				for _, k := range want {
-					if envname.Has(after.Profiles[name].Env, k) {
+					if envname.Has(sealed.Profiles[name].Env, k) {
 						t.Errorf("%s: sealed env still defines fenced %s", name, k)
 					}
 				}
@@ -283,7 +292,7 @@ func TestSealResolvesIdentically(t *testing.T) {
 }
 
 func TestSealIsDeterministicAndPlain(t *testing.T) {
-	before, _ := sealRoundTrip(t, "publish: true\nremotes:\n  llm:\n    url: https://example.invalid/llm.yaml\nprofiles:\n  team/base:\n    env:\n      K: v\n", map[string]string{"llm": "profiles:\n  base:\n    env:\n      OTHER: keep\n"})
+	before, _, _ := sealRoundTrip(t, "publish: true\nremotes:\n  llm:\n    url: https://example.invalid/llm.yaml\nprofiles:\n  team/base:\n    env:\n      K: v\n", map[string]string{"llm": "profiles:\n  base:\n    env:\n      OTHER: keep\n"})
 	header := []string{
 		"sealed from team.yaml",
 		"llm: https://example.invalid/llm.yaml (commit abc123)",

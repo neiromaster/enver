@@ -43,7 +43,7 @@ func TestRemoteStatuses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cfg, err := config.LoadMerged("", true)
+	cfg, err := config.LoadStack("", true, "")
 	if err != nil {
 		t.Fatalf("LoadMerged: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestRemoteStatusesReadOnly(t *testing.T) {
 	}
 	before := snapshot(t)
 
-	cfg, err := config.LoadMerged("", true)
+	cfg, err := config.LoadStack("", true, "")
 	if err != nil {
 		t.Fatalf("LoadMerged: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestRemoteStatusesTree(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cfg, err := config.LoadMerged("", true)
+	cfg, err := config.LoadStack("", true, "")
 	if err != nil {
 		t.Fatalf("LoadMerged: %v", err)
 	}
@@ -203,7 +203,7 @@ func TestRemoteStatusesTree(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		cfg, err := config.LoadMerged("", true)
+		cfg, err := config.LoadStack("", true, "")
 		if err != nil {
 			t.Fatalf("LoadMerged: %v", err)
 		}

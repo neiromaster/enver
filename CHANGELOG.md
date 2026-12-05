@@ -23,6 +23,9 @@
     content and files marked `publish: true` allow at most one `/`.
 - **Changed:** an `extends` cycle error names the whole loop
   (`extends cycle: a -> b -> a`).
+- **Changed:** `enver seal` writes each profile as one copy that stands for
+  all its copies under the rule above: the parents of every copy, and each
+  key's first mention from the top layer down, a value or an `unset`.
 - **Changed:** `enver edit` no longer saves a profile that both sets and
   unsets a key. Adding or redefining a variable lifts the profile's own
   `unset` of it, with a note; unsetting a variable the profile defines asks
