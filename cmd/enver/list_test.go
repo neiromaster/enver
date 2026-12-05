@@ -136,7 +136,7 @@ func TestListEmptyTextHintsCreation(t *testing.T) {
 		t.Fatalf("doList: %v", err)
 	}
 	got := out.String()
-	for _, want := range []string{"(no profiles defined)", "enver add", "enver import <file> <profile>"} {
+	for _, want := range []string{"(no profiles defined)", "enver add", hint(wsOf(nil), "import", "<file>", "<profile>")} {
 		if !strings.Contains(got, want) {
 			t.Errorf("output %q misses %q", got, want)
 		}

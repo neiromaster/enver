@@ -28,9 +28,6 @@ func newSealFixture(t *testing.T, source string) *sealFixture {
 	if err := os.WriteFile(source0, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	oldFlags := config.HintFlags
-	config.HintFlags = "--file team.yaml"
-	t.Cleanup(func() { config.HintFlags = oldFlags })
 	return &sealFixture{dir: dir, source: source0, opts: Options{FilePath: source0}}
 }
 
@@ -46,7 +43,7 @@ const sealLLM = "profiles:\n  base:\n    env:\n      OTHER: keep\n"
 func TestSealRefusesUnpulledRecord(t *testing.T) {
 	f := newSealFixture(t, "remotes:\n  llm:\n    url: https://example.invalid/llm.yaml\nprofiles:\n  team/base:\n    env:\n      K: v\n")
 	_, err := Seal(f.opts, filepath.Join(f.dir, "sealed.yaml"), false)
-	if err == nil || !strings.Contains(err.Error(), `no pulled content for "llm"`) || !strings.Contains(err.Error(), "enver pull --file team.yaml") {
+	if err == nil || !strings.Contains(err.Error(), `no pulled content for "llm"`) || !strings.Contains(err.Error(), "`enver pull`") {
 		t.Fatalf("err = %v, want the unpulled refusal naming the pull", err)
 	}
 	f.store(t, "llm", sealLLM)

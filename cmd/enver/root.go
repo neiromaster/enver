@@ -125,29 +125,36 @@ var loadWarningsOut io.Writer = os.Stderr
 // the process to the child reports them the same way, and none of them needs its
 // own copy of the wiring.
 func renderLoadWarnings(warnings []string) {
+	flags := hintFlags()
 	for _, warning := range warnings {
-		_, _ = fmt.Fprintf(loadWarningsOut, "warning: %s\n", warning)
+		_, _ = fmt.Fprintf(loadWarningsOut, "warning: %s\n", withHintFlags(warning, flags))
 	}
 }
 
 // renderNotice prints a one-line note from app on stderr (loadWarningsOut),
 // prefixed like the CLI's own errors.
 func renderNotice(msg string) {
-	_, _ = fmt.Fprintf(loadWarningsOut, "enver: %s\n", msg)
+	_, _ = fmt.Fprintf(loadWarningsOut, "enver: %s\n", withHintFlags(msg, hintFlags()))
 }
 
 func main() {
-	if err := rootCmd.Execute(); err != nil {
-		var ce *codedError
-		if errors.As(err, &ce) {
-			if !ce.silent {
-				fmt.Fprintf(os.Stderr, "enver: %v\n", ce.err)
-			}
-			os.Exit(ce.code)
-		}
-		fmt.Fprintf(os.Stderr, "enver: %v\n", err)
-		os.Exit(1)
+	c, err := rootCmd.ExecuteC()
+	if err == nil {
+		return
 	}
+	flags := ""
+	if c != nil {
+		flags = hintFlagsFor(wsOf(c))
+	}
+	var ce *codedError
+	if errors.As(err, &ce) {
+		if !ce.silent {
+			fmt.Fprintf(os.Stderr, "enver: %s\n", withHintFlags(ce.err.Error(), flags))
+		}
+		os.Exit(ce.code)
+	}
+	fmt.Fprintf(os.Stderr, "enver: %s\n", withHintFlags(err.Error(), flags))
+	os.Exit(1)
 }
 
 // flagsFromGlobals copies the parsed root flags. It is the one reader of
@@ -168,12 +175,7 @@ func flagsFromGlobals() workspace.Flags {
 // returns the session the command runs in. PersistentPreRunE and the
 // completion functions, which bypass it, both come through here.
 func buildWorkspace() (*workspace.Workspace, error) {
-	ws, err := workspace.New(flagsFromGlobals())
-	if err != nil {
-		return nil, err
-	}
-	config.HintFlags = hintFlagsFor(ws)
-	return ws, nil
+	return workspace.New(flagsFromGlobals())
 }
 
 // wsOf returns the workspace PersistentPreRunE put on cmd's context. A
@@ -234,7 +236,7 @@ func requireReadableFile(cmd *cobra.Command, ws *workspace.Workspace) error {
 		return nil
 	}
 	if _, err := os.Stat(ws.File); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("config file %s does not exist; create it with `%s`", ws.File, config.HintCommand("add"))
+		return fmt.Errorf("config file %s does not exist; create it with `%s`", ws.File, hint(ws, "add"))
 	}
 	return nil
 }
@@ -441,7 +443,7 @@ func notFoundInTarget(ws *workspace.Workspace, name, target, verb string) error 
 func remoteOnlyRefusal(ws *workspace.Workspace, name, remote, verb string) error {
 	switch verb {
 	case "remove", "rename", "duplicate":
-		return fmt.Errorf("profile %q comes from remote %q and has no copy here; remove the remote content with `%s`", name, remote, config.PullCommand("--rm", topRecord(remote)))
+		return fmt.Errorf("profile %q comes from remote %q and has no copy here; remove the remote content with `%s`", name, remote, hint(ws, "pull", "--rm", topRecord(remote)))
 	}
 	return fmt.Errorf("profile %q comes from remote %q and has no copy here; add a patch copy first (`%s`)", name, remote, addCommandLine(ws, name))
 }
@@ -459,9 +461,9 @@ func topRecord(record string) string {
 // argument, since cobra accepts persistent flags in any position.
 func addCommandLine(ws *workspace.Workspace, name string) string {
 	if ws.Global {
-		return config.HintCommand("add", "-g", name)
+		return hint(ws, "add", "-g", name)
 	}
-	return config.HintCommand("add", name)
+	return hint(ws, "add", name)
 }
 
 func targetProfiles(cmd *cobra.Command, toComplete string) []string {

@@ -93,25 +93,25 @@ closest declaration.`,
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprint(cmd.OutOrStdout(), summary)
+			_, err = fmt.Fprint(cmd.OutOrStdout(), withHintFlags(summary, hintFlagsFor(ws)))
 			return err
 		}
 		opts, err := pullOptions(ws)
 		if err != nil {
 			return err
 		}
-		summary, err := dispatchPull(opts, args)
+		summary, err := dispatchPull(ws, opts, args)
 		if err != nil {
-			_, _ = fmt.Fprint(cmd.OutOrStdout(), summary)
+			_, _ = fmt.Fprint(cmd.OutOrStdout(), withHintFlags(summary, hintFlagsFor(ws)))
 			return err
 		}
 		if summary == "" {
 			if len(opts.Merged.Remotes) == 0 {
-				return printRemoteStatuses(cmd.OutOrStdout(), nil)
+				return printRemoteStatuses(ws, cmd.OutOrStdout(), nil)
 			}
 			return aborted(cmd.OutOrStdout())
 		}
-		_, err = fmt.Fprint(cmd.OutOrStdout(), summary)
+		_, err = fmt.Fprint(cmd.OutOrStdout(), withHintFlags(summary, hintFlagsFor(ws)))
 		return err
 	},
 }
@@ -119,10 +119,10 @@ closest declaration.`,
 // runPull dispatches on the argument: nothing pulls every registered remote, a
 // record name re-fetches that one, and anything else is a source to register
 // under --as.
-func dispatchPull(opts app.PullOptions, args []string) (string, error) {
+func dispatchPull(ws *workspace.Workspace, opts app.PullOptions, args []string) (string, error) {
 	if len(args) == 0 {
 		if pullAs != "" {
-			return "", fmt.Errorf("--as names the record for a source; run %s", config.PullCommand("<source>", "--as", "<name>"))
+			return "", fmt.Errorf("--as names the record for a source; run %s", hint(ws, "pull", "<source>", "--as", "<name>"))
 		}
 		return app.PullAll(opts)
 	}

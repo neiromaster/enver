@@ -145,7 +145,6 @@ func TestCompletionAppliesChdir(t *testing.T) {
 // one. A name no layer provides keeps the plain miss.
 func TestNotFoundInTargetHintsRemotePatch(t *testing.T) {
 	_, merged := remoteWriteFixture(t, "profiles:\n  ollama:\n    env:\n      MODEL: llama\n")
-	config.HintFlags = ""
 	const name = "llm/ollama"
 	if _, ok := merged.Profiles[name]; !ok {
 		t.Fatalf("fixture premise: %q must resolve through the remote projection (%v)", name, merged.ProfileNames())
@@ -155,7 +154,7 @@ func TestNotFoundInTargetHintsRemotePatch(t *testing.T) {
 	if err == nil {
 		t.Fatal("a remote-only name must not resolve in the write target")
 	}
-	for _, want := range []string{`remote "llm"`, "add a patch copy first", "enver add " + name} {
+	for _, want := range []string{`remote "llm"`, "add a patch copy first", hint(wsOf(nil), "add", name)} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error = %q, want it to carry %q", err, want)
 		}
@@ -169,7 +168,7 @@ func TestNotFoundInTargetHintsRemotePatch(t *testing.T) {
 	// flag the refused write carried.
 	globalFlags.global = true
 	err = notFoundInTarget(wsOf(nil), name, store.GlobalPath(globalFlags.configPath), "default")
-	if err == nil || !strings.Contains(err.Error(), "enver add -g "+name) {
+	if err == nil || !strings.Contains(err.Error(), hint(wsOf(nil), "add", "-g", name)) {
 		t.Fatalf("a global-scope miss must hint the scoped patch copy, got %v", err)
 	}
 }

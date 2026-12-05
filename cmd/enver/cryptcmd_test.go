@@ -483,7 +483,7 @@ func TestCryptRefusesRemoteOnly(t *testing.T) {
 			if err == nil {
 				t.Fatalf("%s on a remote-only name must refuse", tt.verb)
 			}
-			for _, want := range []string{`remote "llm"`, "add a patch copy first", "enver add " + name} {
+			for _, want := range []string{`remote "llm"`, "add a patch copy first", hint(wsOf(nil), "add", name)} {
 				if !strings.Contains(err.Error(), want) {
 					t.Fatalf("error = %q, want it to carry %q", err, want)
 				}

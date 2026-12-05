@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"github.com/neiromaster/enver/internal/workspace"
 	"io"
 	"os"
 	"strings"
@@ -58,7 +59,7 @@ keys alias, cannot be rewritten in place and is refused.`,
 		case publishClear:
 			return runPublishClear(cmd.OutOrStdout(), path)
 		case publishSet:
-			return runPublishSet(cmd.OutOrStdout(), path)
+			return runPublishSet(ws, hintWriter{cmd.OutOrStdout(), hintFlagsFor(ws)}, path)
 		}
 		return runPublishShow(cmd.OutOrStdout(), path)
 	},
@@ -121,7 +122,7 @@ func runPublishClear(w io.Writer, path string) error {
 // runPublishSet marks the file after a soft check of the candidate bytes: the
 // file is written only when the check reports no error, and warnings are
 // followed by the validate line that re-checks them once they are fixed.
-func runPublishSet(w io.Writer, path string) error {
+func runPublishSet(ws *workspace.Workspace, w io.Writer, path string) error {
 	if _, err := config.PublishState(path); err != nil {
 		return err
 	}
@@ -147,7 +148,7 @@ func runPublishSet(w io.Writer, path string) error {
 		return err
 	}
 	if warned {
-		_, err := fmt.Fprintf(w, "fix the warnings, then run: %s\n", config.HintCommand("validate"))
+		_, err := fmt.Fprintf(w, "fix the warnings, then run: %s\n", hint(ws, "validate"))
 		return err
 	}
 	return nil

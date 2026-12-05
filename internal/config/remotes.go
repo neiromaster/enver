@@ -103,28 +103,20 @@ type RemoteState struct {
 	PulledAt time.Time `yaml:"pulled-at"`
 }
 
-// HintFlags holds the flag text every command-line hint carries after
-// `enver <verb>`: whichever of the --chdir, --config and --file flags is set,
-// and empty when none is. The CLI sets it once per process, so a hint suggests
-// the same view the user is in.
-var HintFlags string
-
-// HintCommand renders the command line a hint shows: the flag text right after
-// the verb, so the suggested line reproduces the invocation the hint came from,
-// then the arguments the hint names.
+// HintCommand renders the enver command line a hint suggests: the verb and
+// the arguments, with no flags. Hints always appear in backquotes, and the
+// CLI inserts the invocation's own --chdir, --config and --file flags after
+// the verb when it prints them, so the suggestion reproduces the view the
+// user is in. Neither config nor app knows those flags.
 func HintCommand(verb string, args ...string) string {
 	line := "enver " + verb
-	if HintFlags != "" {
-		line += " " + HintFlags
-	}
 	if len(args) > 0 {
 		line += " " + strings.Join(args, " ")
 	}
 	return line
 }
 
-// PullCommand renders the pull line a hint shows: HintCommand for the pull
-// verb, which is the verb all ten hint sites spell.
+// PullCommand is HintCommand for the pull verb.
 func PullCommand(args ...string) string {
 	return HintCommand("pull", args...)
 }

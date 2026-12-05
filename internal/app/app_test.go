@@ -141,9 +141,6 @@ func TestResolveProfilesDanglingDefaultOnEmptyConfig(t *testing.T) {
 // and an unnamed request keeps the plain no-profile error.
 func TestResolveProfilesRecordsOnlyKeepsPullHint(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	prevFlags := config.HintFlags
-	config.HintFlags = ""
-	t.Cleanup(func() { config.HintFlags = prevFlags })
 
 	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
 	body := "remotes:\n  other:\n    url: https://example.com/other.yaml\n"

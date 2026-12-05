@@ -122,8 +122,8 @@ var importCmd = &cobra.Command{
 			return err
 		}
 		if summary != "" {
-			fmt.Print(summary)
-			return nil
+			_, err := fmt.Fprint(cmd.OutOrStdout(), withHintFlags(summary, hintFlagsFor(ws)))
+			return err
 		}
 		return aborted(cmd.OutOrStdout())
 	},

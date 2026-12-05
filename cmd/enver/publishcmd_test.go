@@ -17,7 +17,6 @@ import (
 func runPublish(t *testing.T, file string, set, clear bool) (string, error) {
 	t.Helper()
 	resetFile(t, file)
-	config.HintFlags = hintFlags()
 	prevSet, prevClear := publishSet, publishClear
 	publishSet, publishClear = set, clear
 	t.Cleanup(func() { publishSet, publishClear = prevSet, prevClear })

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/neiromaster/enver/internal/config"
@@ -35,6 +36,9 @@ type KeygenOptions struct {
 	Force   bool
 	Scan    func() (CryptScan, error)
 	Confirm func(msg string, def bool) (bool, error)
+	// Stderr receives the overwrite warning; nil means os.Stderr. The CLI
+	// passes its own stream so the warning's hint carries its flags.
+	Stderr io.Writer
 }
 
 // Keygen writes the key cache to opts.Path: a random key under Random, else
@@ -63,7 +67,11 @@ func Keygen(opts KeygenOptions) error {
 			return err
 		}
 		if risk {
-			fmt.Fprintf(os.Stderr, "warning: overwriting the key makes existing encrypted values unreadable; run `%s` with the old key first to migrate\n", config.HintCommand("decrypt"))
+			stderr := opts.Stderr
+			if stderr == nil {
+				stderr = os.Stderr
+			}
+			_, _ = fmt.Fprintf(stderr, "warning: overwriting the key makes existing encrypted values unreadable; run `%s` with the old key first to migrate\n", config.HintCommand("decrypt"))
 		}
 		return store.GenerateKey(opts.Path, opts.Force)
 	}

@@ -256,8 +256,10 @@ func TestUnpulledRemoteReferenceNamesPull(t *testing.T) {
 		// The suggested pull reproduces this invocation's relocation flags, so
 		// running it reads the same config file the show did.
 		pull := "enver pull --chdir " + hintPath(dir) + " --config " + hintPath(cfgPath) + " other"
+		// main renders the hint with the invocation's flags; do the same here.
+		msg := withHintFlags(err.Error(), hintFlags())
 		for _, want := range []string{`profile "other/base" not found`, `remote "other"`, "so run `" + pull + "` to fetch it"} {
-			if !strings.Contains(err.Error(), want) {
+			if !strings.Contains(msg, want) {
 				t.Errorf("%v error misses %q: %v", args, want, err)
 			}
 		}

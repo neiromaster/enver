@@ -31,6 +31,7 @@ var keygenCmd = &cobra.Command{
 			Force:   force,
 			Scan:    func() (app.CryptScan, error) { return scanCryptForApp(ws) },
 			Confirm: uiConfirm,
+			Stderr:  hintWriter{cmd.ErrOrStderr(), hintFlagsFor(ws)},
 		})
 		if errors.Is(err, app.ErrAborted) {
 			return aborted(cmd.OutOrStdout())
@@ -42,7 +43,7 @@ var keygenCmd = &cobra.Command{
 		if keygenRandom {
 			fmt.Println("Keep this file private. Commit encrypted configs, never the key.")
 		} else {
-			fmt.Printf("Recovery: on a new machine, run `%s` and enter your passphrase when prompted.\n", config.HintCommand("x", "<profile>", "--", "<command>"))
+			fmt.Printf("Recovery: on a new machine, run `%s` and enter your passphrase when prompted.\n", hint(ws, "x", "<profile>", "--", "<command>"))
 		}
 		return nil
 	},
