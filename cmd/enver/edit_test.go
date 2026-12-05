@@ -584,12 +584,33 @@ func TestOverrideKeySetIgnoresWorkingFences(t *testing.T) {
 	}
 }
 
-func TestSettleDefineFenceLiftsOnDecline(t *testing.T) {
+// TestLiftDefineFence pins that defining a key drops the copy's own unset of
+// it, since one copy cannot both set and unset a key, and leaves the rest of
+// the list alone.
+func TestLiftDefineFence(t *testing.T) {
 	s := plainState(t, "p",
 		config.Profile{Env: map[string]string{"A": "1"}, Unset: config.Unsets{"X", "FKEY"}}, nil, false)
-	settleDefineFence(&s, "PLAIN")
+	liftDefineFence(&s, "PLAIN")
 	if !nameSetsEqual(s.unset, config.Unsets{"X", "FKEY"}) {
-		t.Fatalf("unfenced define touched the list: %v", s.unset)
+		t.Fatalf("an unfenced define touched the list: %v", s.unset)
+	}
+	liftDefineFence(&s, "FKEY")
+	if !nameSetsEqual(s.unset, config.Unsets{"X"}) {
+		t.Fatalf("defining FKEY must lift its unset: %v", s.unset)
+	}
+}
+
+// TestCommitValidateRefusesSetAndUnset pins the last line before the write: a
+// copy that sets and unsets one key would not load again, so it is refused.
+func TestCommitValidateRefusesSetAndUnset(t *testing.T) {
+	s := plainState(t, "p", config.Profile{Env: map[string]string{"A": "1"}}, nil, false)
+	s.unset = config.Unsets{"A"}
+	if err := commitValidate(stageOf(config.Config{}), s); err == nil || !strings.Contains(err.Error(), `both sets and unsets "A"`) {
+		t.Fatalf("commitValidate = %v, want the set-and-unset refusal", err)
+	}
+	s.unset = config.Unsets{"B"}
+	if err := commitValidate(stageOf(config.Config{}), s); err != nil {
+		t.Fatalf("an unset of another key is fine: %v", err)
 	}
 }
 
@@ -1182,7 +1203,7 @@ func TestEditOverrideResealsInheritedCiphertext(t *testing.T) {
 
 	edited := overrideSeed(inherited, nil, "REMOTE_DATA")
 	edited.Value = "mine" // the user types a replacement over the sealed row
-	settleDefineFence(&s, edited.Key)
+	liftDefineFence(&s, edited.Key)
 	s.upsert(edited)
 	if keys := s.plaintextSecrets(); !slices.Equal(keys, []string{"REMOTE_DATA"}) {
 		t.Fatalf("fixture premise broken: the typed value is what has to be sealed, got %q", keys)
