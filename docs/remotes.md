@@ -324,8 +324,9 @@ remote value can do; the rules apply to each key by the layer its winning
 value came from, so a key you patch in your own layer is yours again.
 
 - **No process environment.** `$VAR` in a remote value sees the profile's own
-  keys only: `${HOME}` in remote content expands to an empty string. Your own
-  values keep reading the shell.
+  keys only: `${HOME}` in remote content expands to an empty string. That
+  includes the value's own name: remote `V: "x$V"` expands to `x`, never to
+  the `V` of your shell. Your own values keep reading the shell.
 - **No secrets.** A remote value may refer to a key of the final profile only
   when that key is not a secret — not `~`-marked and not encrypted at rest,
   whichever layer set it. Otherwise the profile does not resolve, and enver

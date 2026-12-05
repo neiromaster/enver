@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Changed:** a value that references its own key now starts from the
+  shell's value of that name: `PATH: "/opt/tools:$PATH"` gives
+  `/opt/tools:<your PATH>`. It used to expand to an empty string, as a
+  reference loop does. Loops through other keys are unchanged, and a value
+  from remote content still reads no shell variable, its own name included.
 - **Breaking:** encrypted values are now written as `enc:v4`, bound to the
   name of the key they sit under (as the file spells it, without `~`).
   Ciphertext copied into another key no longer decrypts: enver exits with
