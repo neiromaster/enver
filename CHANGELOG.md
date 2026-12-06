@@ -127,6 +127,13 @@
   the global copy's keys as inherited rows, and secret marks come from them
   too. A `--global` copy still ignores remote content whose record only the
   local file declares.
+- Infra: the Release workflow gives each job only the permission it needs,
+  tests and builds without a cache shared with other runs, and publishes the
+  npm packages through the repository's `npm` environment. Publishing the npm
+  packages again by hand takes them from the released tag, not from the branch
+  the run starts on. goreleaser is pinned to one exact release, CI audits its
+  own workflows, and Dependabot waits a week before picking up a new
+  dependency release.
 
 ## v0.19.0 - 2026-12-05
 

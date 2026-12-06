@@ -3,12 +3,16 @@
 # Commits use the chore(deps) prefix, which goreleaser's changelog excludes.
 version: 2
 
+# Every updater waits a week after a release comes out before picking it up:
+# a compromised release is usually pulled back within days.
 updates:
   - package-ecosystem: gomod
     directory: /
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: chore(deps)
     groups:
@@ -23,6 +27,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: chore(deps)
     groups:
@@ -37,6 +43,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: chore(deps)
     groups:
