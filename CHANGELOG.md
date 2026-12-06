@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.20.0 - 2026-12-07
+
 - **Breaking:** this release changes how layered profiles resolve, which
   files enver reads, and how values are encrypted. Values an earlier release
   encrypted (`enc:v3`) are no longer readable, and no command rewrites them

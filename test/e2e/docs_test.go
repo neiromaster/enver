@@ -90,37 +90,37 @@ func TestDocsReconciled(t *testing.T) {
 	}
 }
 
-// TestChangelogMigrationSteps keeps the upgrade path of the unreleased
-// breaking changes in one place: the first entry names the commands to run,
-// and decrypt comes before the upgrade, since no command of this release
-// reads what earlier releases encrypted.
+// TestChangelogMigrationSteps keeps the upgrade path of the v0.20.0 breaking
+// changes in one place: its first entry names the commands to run, and decrypt
+// comes before the upgrade, since no command of that release reads what earlier
+// releases encrypted.
 func TestChangelogMigrationSteps(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(repoRoot(), "CHANGELOG.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, unreleased, ok := strings.Cut(strings.ReplaceAll(string(data), "\r\n", "\n"), "## Unreleased\n")
+	_, section, ok := strings.Cut(strings.ReplaceAll(string(data), "\r\n", "\n"), "## v0.20.0 ")
 	if !ok {
-		t.Fatal("CHANGELOG.md has no Unreleased section")
+		t.Fatal("CHANGELOG.md has no v0.20.0 section")
 	}
-	if i := strings.Index(unreleased, "\n## "); i >= 0 {
-		unreleased = unreleased[:i]
+	if i := strings.Index(section, "\n## "); i >= 0 {
+		section = section[:i]
 	}
-	_, entries, _ := strings.Cut(unreleased, "\n- ")
+	_, entries, _ := strings.Cut(section, "\n- ")
 	first, _, _ := strings.Cut(entries, "\n- ")
 	for _, want := range []string{"**Breaking:**", "enver decrypt", "enver validate", "enver allow", "enver encrypt"} {
 		if !strings.Contains(first, want) {
-			t.Errorf("the first Unreleased entry lacks %q:\n%s", want, first)
+			t.Errorf("the first v0.20.0 entry lacks %q:\n%s", want, first)
 		}
 	}
 	// No command rewrites the old values in place, because none exists; and
 	// decrypt comes first, named for the format it saves.
 	if strings.Contains(first, "--upgrade") {
-		t.Errorf("the first Unreleased entry must not offer an in-place upgrade:\n%s", first)
+		t.Errorf("the first v0.20.0 entry must not offer an in-place upgrade:\n%s", first)
 	}
 	_, afterDecrypt, _ := strings.Cut(first, "enver decrypt")
 	if !strings.Contains(afterDecrypt, "before") || !strings.Contains(first, "enc:v3") {
-		t.Errorf("the first Unreleased entry must say decrypt runs before upgrading, and name the format it saves:\n%s", first)
+		t.Errorf("the first v0.20.0 entry must say decrypt runs before upgrading, and name the format it saves:\n%s", first)
 	}
 }
 
