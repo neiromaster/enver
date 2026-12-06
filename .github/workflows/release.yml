@@ -12,13 +12,13 @@ on:
   workflow_dispatch:
     inputs:
       npm_version:
-        description: "Version to publish to npm, e.g. 0.9.4 (no v prefix)"
+        description: "Released version to publish to npm, e.g. 0.19.0 (no v prefix)"
         required: true
         type: string
 
-permissions:
-  contents: write
-  id-token: write
+# Each job asks for exactly what it needs (see the `permissions` keys below):
+# no token scope is handed to a job that can do without it.
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -28,13 +28,19 @@ jobs:
   test:
     if: github.event_name == 'push'
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          # No build cache is shared with other runs: everything a release
+          # is tested and built from was prepared in this run.
+          cache: false
 
       - run: go test -race ./...
 
@@ -42,22 +48,29 @@ jobs:
     needs: test
     if: github.event_name == 'push'
     runs-on: ubuntu-26.04
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          # No build cache is shared with other runs: everything a release
+          # is tested and built from was prepared in this run.
+          cache: false
 
       - name: Generate shell completions
         run: bash scripts/generate-completions.sh
 
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: "~> v2"
+          # One exact release, bumped by hand: Dependabot tracks the action,
+          # not the tool version it installs.
+          version: v2.20.4
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -73,15 +86,57 @@ jobs:
     # reaches npm; the explicit guard keeps a failed release from publishing.
     if: always() && (github.event_name == 'workflow_dispatch' || needs.release.result == 'success')
     runs-on: ubuntu-26.04
+    # The npm trusted publisher is bound to this environment, so the token
+    # that lets a job publish is issued to this job and no other.
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # The version arrives through an environment variable and is checked
+      # before anything uses it: a mistyped value fails here, with the text
+      # that was typed, and can turn into neither a command nor a ref.
+      - name: Resolve the version
+        id: version
+        env:
+          VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.npm_version || github.ref_name }}
+        run: |
+          version="${VERSION#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::not a released version: ${VERSION}"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      # The packages are cut from the tag itself, not from the branch the
+      # dispatch was started on, so npm receives what the release was built
+      # from. A tag without a published release has no assets to package.
+      - name: Check the tag has a published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.version.outputs.version }}
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null; then
+            echo "::error::no published release for tag ${TAG}"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A fully qualified ref: a branch that happens to carry the tag's
+          # name cannot stand in for the tag.
+          ref: refs/tags/v${{ steps.version.outputs.version }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
+          # The publish step installs no dependencies, so there is nothing to
+          # cache here.
+          package-manager-cache: false
 
       - name: Publish to npm
         env:
-          VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.npm_version || github.ref_name }}
-        run: bash scripts/publish-npm.sh "${VERSION#v}"
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash scripts/publish-npm.sh "$VERSION"

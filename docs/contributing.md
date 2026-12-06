@@ -35,7 +35,11 @@ release tooling treats it as the main module.
 a cobra or command-tree change would alter it.
 
 CI also runs `gofmt`, `golangci-lint`, and `go mod tidy` checks, so
-unformatted or untidy code won't merge.
+unformatted or untidy code won't merge. It audits its own workflows and the
+Dependabot config with [zizmor](https://docs.zizmor.sh/) as well: a workflow
+change that widens a token's scope, runs unpinned code, or loses the version
+comment next to a pinned action fails the lint job. Keep that comment exact
+(`# v7.0.1`, not `# v7`) — Dependabot reads it to update the pin.
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
 
@@ -46,3 +50,10 @@ new version with its date and start a fresh empty `Unreleased` above it —
 the section is never cut automatically. Then tag `vX.Y.Z` and push the tag;
 the Release workflow runs the tests first, then publishes the GitHub
 release, the Homebrew cask, and the npm packages.
+
+The npm job publishes through the `npm` repository environment, which the
+npm trusted publisher is bound to, so it runs from `v*` tags and from `main`
+only. To publish the npm packages again for a tag that is already released —
+after a failed publish, for example — run the Release workflow by hand from
+`main` with that version: the packages are cut from the tag, never from the
+branch the run starts on.
