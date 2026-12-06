@@ -259,6 +259,11 @@ func checkFileVerdict(path string, data []byte, strict bool) fileVerdict {
 			emit(f.Severity, f.Text)
 		}
 		for _, is := range config.ValidateOwn(cfg) {
+			// A value this build cannot read was refused above, in the words
+			// the pull uses for the same file.
+			if is.Kind == config.KindUnreadableValue {
+				continue
+			}
 			emit(config.SeverityWarning, is.String())
 		}
 		for _, is := range config.ValidateFileAccess(path, "", cfg) {

@@ -31,6 +31,10 @@ const (
 	// KindRemotePolicy is a profile that does not resolve because a remote
 	// value breaks the rules for pulled content; Detail is the refusal.
 	KindRemotePolicy IssueKind = "remote-policy"
+	// KindUnreadableValue is a value in a format this build cannot read. No
+	// key opens it, so the profile does not load; Detail is the refusal and
+	// the advice for that format.
+	KindUnreadableValue IssueKind = "unreadable-value"
 )
 
 // detailURLCredentials grades a plaintext-secret issue as a URL credential
@@ -111,6 +115,8 @@ func (i Issue) Reason() string {
 		return "marked for publication but declares neither profiles nor remotes"
 	case KindRemotePolicy:
 		return i.Detail
+	case KindUnreadableValue:
+		return fmt.Sprintf("%q: %s", i.Target, i.Detail)
 	case KindDanglingDefault:
 		return fmt.Sprintf("default %q names no profile", i.Target)
 	case KindReadableSecrets:
@@ -120,8 +126,11 @@ func (i Issue) Reason() string {
 }
 
 // ValidateOwn reports the health findings that concern one file's own
-// declarations: an empty profile, and a ~-marked key or a URL credential
-// stored in plaintext. It names no extends relations, so a file that legitimately extends
+// declarations: an empty profile, a ~-marked key or a URL credential stored
+// in plaintext, and a value in a format this build cannot read. Such a value
+// is neither plaintext nor ciphertext here — an error, since no key opens
+// it, and never a hint to encrypt, which would refuse the same value. It
+// names no extends relations, so a file that legitimately extends
 // into a record it declares can be checked with it alone; Validate adds the
 // dangling and cycle rules the merged view needs.
 func ValidateOwn(cfg Config) []Issue {
@@ -132,6 +141,10 @@ func ValidateOwn(cfg Config) []Issue {
 			issues = append(issues, Issue{Profile: n, Kind: KindEmpty, Severity: SeverityWarning})
 		}
 		for _, k := range slices.Sorted(maps.Keys(p.Env)) {
+			if prefix := crypto.ForeignEncPrefix(p.Env[k]); prefix != "" {
+				issues = append(issues, Issue{Profile: n, Kind: KindUnreadableValue, Severity: SeverityError, Target: k, Detail: crypto.ForeignEncError(prefix).Error()})
+				continue
+			}
 			if crypto.IsEncrypted(p.Env[k]) {
 				continue
 			}
@@ -152,6 +165,8 @@ func ValidateOwn(cfg Config) []Issue {
 // ValidateFileAccess reports a config file that users other than its owner
 // can read while it holds ~-marked values in plaintext. enver creates its
 // files private, but one written by an older version or by hand may not be.
+// A value in a format this build cannot read is ciphertext all the same, and
+// does not count.
 // label names the file in the report ("global", "local", or "" for a named
 // file). Never reported on Windows, where mode bits say nothing about access.
 func ValidateFileAccess(path, label string, cfg Config) []Issue {
@@ -166,7 +181,8 @@ func hasMarkedPlaintext(cfg Config) bool {
 	for _, n := range cfg.ProfileNames() {
 		p := cfg.Profiles[n]
 		for k, v := range p.Env {
-			if p.Marked[k] && !crypto.IsEncrypted(v) {
+			// A value this build cannot read is ciphertext, not plaintext.
+			if p.Marked[k] && !crypto.IsEncrypted(v) && crypto.ForeignEncPrefix(v) == "" {
 				return true
 			}
 		}
@@ -177,7 +193,9 @@ func hasMarkedPlaintext(cfg Config) bool {
 // MarkedPlaintext lists the ~-marked values the view resolves in plaintext,
 // each with the layer whose file carries it, so a caller can say which file
 // to encrypt. A value counts where it decides: the first mention of its key
-// among a profile's copies, from the top layer down.
+// among a profile's copies, from the top layer down. A value in a format
+// this build cannot read is left out: encrypt refuses it, so the advice to
+// encrypt would only send the user into that refusal.
 func (v StackView) MarkedPlaintext() []MarkedValue {
 	var out []MarkedValue
 	for _, n := range v.ProfileNames() {
@@ -189,7 +207,7 @@ func (v StackView) MarkedPlaintext() []MarkedValue {
 					continue
 				}
 				decided.Set(k, struct{}{})
-				if e, _ := p.Env.Get(k); e.Marked && !crypto.IsEncrypted(e.Value) {
+				if e, _ := p.Env.Get(k); e.Marked && !crypto.IsEncrypted(e.Value) && crypto.ForeignEncPrefix(e.Value) == "" {
 					out = append(out, MarkedValue{Profile: n, Key: k, Layer: layerLabel(resolve.Source{Layer: l.Kind, Record: l.Record})})
 				}
 			}
@@ -240,8 +258,9 @@ func (c Config) remoteProjected(name string) bool {
 }
 
 // Validate audits the view for dangling extends, cycles, no-op profiles,
-// marked secrets still stored in plaintext, a default naming no profile, and
-// the configurations whose resolution changed with the current layer rule.
+// marked secrets still stored in plaintext, values in a format this build
+// cannot read, a default naming no profile, and the configurations whose
+// resolution changed with the current layer rule.
 // Each profile is judged as it resolves: its copies taken together.
 func (v StackView) Validate() []Issue {
 	var issues, own []Issue

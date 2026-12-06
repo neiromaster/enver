@@ -79,7 +79,7 @@ func TestShouldMask(t *testing.T) {
 	if !ShouldMask("/home/anna", true, false) {
 		t.Fatal("marked masks")
 	}
-	if !ShouldMask("enc:v3:abc", false, true) {
+	if !ShouldMask("enc:v4:abc", false, true) {
 		t.Fatal("encrypted at rest masks")
 	}
 	if ShouldMask("ghp_x", false, false) {

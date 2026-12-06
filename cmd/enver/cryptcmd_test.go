@@ -123,35 +123,46 @@ func TestKeygenRandomIgnoresBrokenConfigs(t *testing.T) {
 }
 
 func TestKeygenForceRejectsForeignEnc(t *testing.T) {
-	en := newCLI()
 	// A forced overwrite cannot judge what it would strand while configs hold
-	// values this build cannot read, so the risk-gating scan rejects them.
-	dir := chdirTemp(t)
-	en.saveGlobalFlags(t)
-	en.globalFlags.configPath = filepath.Join(dir, "global.yaml")
-	en.globalFlags.keyPath = filepath.Join(dir, "key")
-	prev := en.keygenRandom
-	en.keygenRandom = true
-	t.Cleanup(func() { en.keygenRandom = prev })
+	// values this build cannot read, so the risk-gating scan rejects them. A
+	// value in the retired format counts: it was every encrypted value until
+	// the current format, and the new key could never read it.
+	for name, value := range map[string]string{
+		"an older format":    "enc:v2:YWJj",
+		"the retired format": retiredV3,
+	} {
+		en := newCLI()
+		dir := chdirTemp(t)
+		en.saveGlobalFlags(t)
+		en.globalFlags.configPath = filepath.Join(dir, "global.yaml")
+		en.globalFlags.keyPath = filepath.Join(dir, "key")
+		prev := en.keygenRandom
+		en.keygenRandom = true
+		t.Cleanup(func() { en.keygenRandom = prev })
 
-	if err := store.GenerateKey(en.globalFlags.keyPath, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := en.keygenCmd.Flags().Set("force", "true"); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = en.keygenCmd.Flags().Set("force", "false") })
+		if err := store.GenerateKey(en.globalFlags.keyPath, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := en.keygenCmd.Flags().Set("force", "true"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = en.keygenCmd.Flags().Set("force", "false") })
 
-	global := store.GlobalPath(en.globalFlags.configPath)
-	cfgContent := "profiles:\n  p:\n    env:\n      TOKEN: enc:v2:YWJj\n"
-	if err := os.WriteFile(global, []byte(cfgContent), 0o644); err != nil {
-		t.Fatal(err)
-	}
+		global := store.GlobalPath(en.globalFlags.configPath)
+		cfgContent := "profiles:\n  p:\n    env:\n      TOKEN: " + value + "\n"
+		if err := os.WriteFile(global, []byte(cfgContent), 0o644); err != nil {
+			t.Fatal(err)
+		}
 
-	if err := en.keygenCmd.RunE(en.keygenCmd, nil); err == nil || !strings.Contains(err.Error(), "unsupported encrypted value") {
-		t.Fatalf("forced keygen must reject config with foreign enc: values, got: %v", err)
+		if err := en.keygenCmd.RunE(en.keygenCmd, nil); err == nil || !strings.Contains(err.Error(), "unsupported encrypted value") {
+			t.Fatalf("%s: forced keygen must reject config with values this build cannot read, got: %v", name, err)
+		}
 	}
 }
+
+// retiredV3 is a well-formed value in the format releases before enc:v4 wrote,
+// which binds no key name: what a config encrypted until then still holds.
+const retiredV3 = "enc:v3:argon2id:1:8:1:MDEyMzQ1Njc4OWFiY2RlZgAAAAAAAAAAAAAAAH2P1qzQWBVc8e0kGquSH9SP1VpTdBQ="
 
 func TestKeygenForceRejectsCorruptConfig(t *testing.T) {
 	en := newCLI()

@@ -2,9 +2,9 @@
 // argon2id-derived keys and AES-256-GCM. The value header carries its own
 // KDF parameters, bounded at parse time so a hostile config cannot inflate
 // the derivation cost. An enc:v4 value is bound to the name of the key it is
-// written under, so its ciphertext moved under another key does not decrypt;
-// enc:v3 values, which carry no such binding, are still read. Config readers
-// decrypt transparently; the master key file is created and written here.
+// written under, so its ciphertext moved under another key does not decrypt.
+// Values in any earlier format are refused, never read. Config readers decrypt
+// transparently; the master key file is created and written here.
 package crypto
 
 import (
@@ -22,10 +22,13 @@ import (
 	"golang.org/x/crypto/argon2"
 )
 
-const (
-	prefixV3 = "enc:v3:"
-	prefixV4 = "enc:v4:"
-)
+// prefixV4 starts every encrypted value this build reads and writes.
+const prefixV4 = "enc:v4:"
+
+// retiredPrefixV3 starts a value in the format releases before enc:v4 wrote:
+// well-formed, and bound to no key name. It gets its own advice, since the
+// way back from it differs from the way back from the older formats.
+const retiredPrefixV3 = "enc:v3:"
 
 // aadPrefix starts the additional authenticated data of an enc:v4 value; the
 // key name follows it.
@@ -88,16 +91,12 @@ func EncodeKey(key []byte) string {
 	return base64.StdEncoding.EncodeToString(key)
 }
 
-// IsEncrypted reports whether v is an encrypted value this build reads:
-// enc:v4, or the older enc:v3.
+// IsEncrypted reports whether v is an encrypted value this build reads and
+// writes: enc:v4. A value in an earlier format is not encrypted, as far as
+// this build is concerned: it is a value this build cannot read
+// (ForeignEncPrefix).
 func IsEncrypted(v string) bool {
-	return strings.HasPrefix(v, prefixV4) || strings.HasPrefix(v, prefixV3)
-}
-
-// IsLegacy reports whether v is an enc:v3 value: readable, but not bound to
-// its key name, so `enver encrypt --upgrade` rewrites it as enc:v4.
-func IsLegacy(v string) bool {
-	return strings.HasPrefix(v, prefixV3)
+	return strings.HasPrefix(v, prefixV4)
 }
 
 // aad is the additional authenticated data binding an enc:v4 value to name:
@@ -162,22 +161,10 @@ func checkParams(p Argon2Params) error {
 	return nil
 }
 
-// versionPrefix returns the prefix of an encrypted value this build reads,
-// or "" for anything else.
-func versionPrefix(v string) string {
-	switch {
-	case strings.HasPrefix(v, prefixV4):
-		return prefixV4
-	case strings.HasPrefix(v, prefixV3):
-		return prefixV3
-	}
-	return ""
-}
-
 // parseHeader splits an encrypted value into its KDF parameters and base64
-// payload. enc:v3 and enc:v4 share the header layout.
+// payload.
 func parseHeader(v string) (Argon2Params, string, error) {
-	rest := strings.TrimPrefix(v, versionPrefix(v))
+	rest := strings.TrimPrefix(v, prefixV4)
 	parts := strings.SplitN(rest, ":", 5)
 	if len(parts) != 5 {
 		return Argon2Params{}, "", errors.New("malformed encrypted value header: want argon2id:<t>:<m>:<p>:<payload>")
@@ -204,29 +191,25 @@ func parseHeader(v string) (Argon2Params, string, error) {
 	return p, parts[4], nil
 }
 
-// DecryptError is a value the key in play does not open: a wrong key, or,
-// for an enc:v4 value, ciphertext written under another key name. The CLI
-// gives it its own exit status.
+// DecryptError is a value the key in play does not open: a wrong key, or
+// ciphertext written under another key name. The CLI gives it its own exit
+// status. A value in a format this build cannot read is never a DecryptError:
+// no key would open it.
 type DecryptError struct {
-	legacy bool
-	err    error
+	err error
 }
 
 func (e *DecryptError) Error() string {
-	if e.legacy {
-		return fmt.Sprintf("decryption failed (wrong key?): %v", e.err)
-	}
 	return fmt.Sprintf("decryption failed: wrong key, or the value was encrypted for a different key name (%v)", e.err)
 }
 
 func (e *DecryptError) Unwrap() error { return e.err }
 
-// DecryptValue reverses EncryptValue for the value of key name, and reads an
-// enc:v3 value, which is bound to no name. Returns an error if v is not an
-// encrypted value or the key, name, or payload do not match.
+// DecryptValue reverses EncryptValue for the value of key name. Returns an
+// error if v is not an encrypted value or the key, name, or payload do not
+// match.
 func DecryptValue(v, name string, key []byte) (string, error) {
-	prefix := versionPrefix(v)
-	if prefix == "" {
+	if !IsEncrypted(v) {
 		return "", errors.New("value is not encrypted")
 	}
 	_, payload, err := parseHeader(v)
@@ -245,34 +228,12 @@ func DecryptValue(v, name string, key []byte) (string, error) {
 	if len(raw) < saltSize+ns+gcm.Overhead() {
 		return "", errors.New("ciphertext too short")
 	}
-	var data []byte
-	if prefix == prefixV4 {
-		data = aad(name)
-	}
 	nonce, sealed := raw[saltSize:saltSize+ns], raw[saltSize+ns:]
-	plain, err := gcm.Open(nil, nonce, sealed, data)
+	plain, err := gcm.Open(nil, nonce, sealed, aad(name))
 	if err != nil {
-		return "", &DecryptError{legacy: prefix == prefixV3, err: err}
+		return "", &DecryptError{err: err}
 	}
 	return string(plain), nil
-}
-
-// Upgrade rewrites the enc:v3 value of key name as enc:v4 under the same key,
-// salt, and KDF parameters, so passphrase recovery keeps working. Any other
-// value is returned as it is.
-func Upgrade(v, name string, key []byte) (string, error) {
-	if !IsLegacy(v) {
-		return v, nil
-	}
-	salt, p, err := SaltFromValue(v)
-	if err != nil {
-		return "", err
-	}
-	plain, err := DecryptValue(v, name, key)
-	if err != nil {
-		return "", err
-	}
-	return EncryptValue(plain, name, key, salt, p)
 }
 
 // DeriveKey derives a 32-byte AES key from a passphrase and salt with the
@@ -287,7 +248,7 @@ func DeriveKey(passphrase string, salt []byte, p Argon2Params) ([]byte, error) {
 // SaltFromValue extracts the salt and KDF parameters from an encrypted value.
 // Errors for other values.
 func SaltFromValue(v string) ([]byte, Argon2Params, error) {
-	if versionPrefix(v) == "" {
+	if !IsEncrypted(v) {
 		return nil, Argon2Params{}, errors.New("value is not encrypted")
 	}
 	p, payload, err := parseHeader(v)
@@ -430,10 +391,10 @@ func ParseKeyCache(data []byte) (KeyCache, error) {
 }
 
 // ForeignEncPrefix returns the enc-family prefix of a value this build cannot
-// handle (for example "enc:v2:"), or "" when v is a value this build reads or
-// not enc-family. enver owns the "enc:" namespace in configs.
+// handle (for example "enc:v2:" or "enc:v3:"), or "" when v is a value this
+// build reads or not enc-family. enver owns the "enc:" namespace in configs.
 func ForeignEncPrefix(v string) string {
-	if !strings.HasPrefix(v, "enc:") || versionPrefix(v) != "" {
+	if !strings.HasPrefix(v, "enc:") || IsEncrypted(v) {
 		return ""
 	}
 	if i := strings.IndexByte(v[4:], ':'); i >= 0 {
@@ -444,8 +405,15 @@ func ForeignEncPrefix(v string) string {
 	return boundEcho(v)
 }
 
-// ForeignEncError describes an enc-family value this build cannot read.
+// ForeignEncError describes an enc-family value this build cannot read. The
+// enc:v3 format gets its own advice: a release that reads it cannot write
+// enc:v4, so "a compatible version" would send the reader in a circle. The
+// two steps that work are decrypting with a release that reads the value,
+// then encrypting with this one.
 func ForeignEncError(prefix string) error {
+	if prefix == retiredPrefixV3 {
+		return fmt.Errorf("unsupported encrypted value %q; this enver version no longer reads enc:v3 — run `enver decrypt` with an earlier release, then `enver encrypt` with this one", prefix)
+	}
 	return fmt.Errorf("unsupported encrypted value %q; this enver build cannot read it — re-encrypt with a compatible version", prefix)
 }
 

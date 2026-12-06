@@ -341,13 +341,13 @@ func TestFirstSaltAndSample(t *testing.T) {
 	if err != nil || gotSalt != nil || gotSample != (crypto.Sample{}) {
 		t.Fatalf("plain config: salt=%v sample=%q err=%v, want none", gotSalt, gotSample, err)
 	}
-	// One v3 value.
+	// One encrypted value.
 	if err := os.WriteFile(path, []byte("profiles:\n  p:\n    env:\n      A: \""+enc+"\"\n"), 0o600); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	gotSalt, _, gotSample, err = FirstSaltAndSample(path)
 	if err != nil || string(gotSalt) != string(salt) || gotSample != (crypto.Sample{Name: "A", Value: enc}) {
-		t.Fatalf("v3 config: salt=%q sample=%q err=%v, want %q/%q", gotSalt, gotSample, err, salt, enc)
+		t.Fatalf("encrypted config: salt=%q sample=%q err=%v, want %q/%q", gotSalt, gotSample, err, salt, enc)
 	}
 	// Missing file reads as an empty config: no salt, no error.
 	gotSalt, _, gotSample, err = FirstSaltAndSample(filepath.Join(dir, "nope.yaml"))
@@ -499,19 +499,19 @@ func TestEncryptDecryptFileForeignEncAnyProfile(t *testing.T) {
 	}
 }
 
-func TestEncryptFileMalformedEncV3Fails(t *testing.T) {
-	// A truncated enc:v3 value must not ride the idempotence branch: encrypt
+func TestEncryptFileMalformedEncValueFails(t *testing.T) {
+	// A truncated encrypted value must not ride the idempotence branch: encrypt
 	// reports the parse error instead of a silent success that leaves the file
 	// broken for the next resolve.
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(path, []byte("profiles:\n  p:\n    env:\n      TOKEN: \"enc:v3:\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("profiles:\n  p:\n    env:\n      TOKEN: \"enc:v4:\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	key := make([]byte, 32)
 	salt := []byte("0123456789abcdef")
 	if _, err := EncryptFile(path, key, salt, "", true); err == nil || !strings.Contains(err.Error(), "malformed encrypted value header") {
-		t.Fatalf("EncryptFile must reject malformed enc:v3 value, got: %v", err)
+		t.Fatalf("EncryptFile must reject a malformed encrypted value, got: %v", err)
 	}
 }
 
@@ -582,7 +582,7 @@ func TestUpsertKeepsMarkOnPlainRewrite(t *testing.T) {
 	// instead of adding a plain sibling the decoder would reject as a duplicate.
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(path, []byte("profiles:\n  work:\n    env:\n      ~GH_TOKEN: enc:v3:x\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("profiles:\n  work:\n    env:\n      ~GH_TOKEN: enc:v4:x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := UpsertProfile(path, "work", Profile{Env: map[string]string{"GH_TOKEN": "y"}}, false, false); err != nil {
@@ -604,7 +604,7 @@ func TestUpsertKeepsMarkOnPlainRewrite(t *testing.T) {
 func TestUpsertNeverAppendsPlainSibling(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(path, []byte("profiles:\n  work:\n    env:\n      ~GH_TOKEN: enc:v3:x\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("profiles:\n  work:\n    env:\n      ~GH_TOKEN: enc:v4:x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := UpsertProfile(path, "work", Profile{Env: map[string]string{"GH_TOKEN": "y"}}, false, false); err != nil {

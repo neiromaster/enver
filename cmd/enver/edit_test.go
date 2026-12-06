@@ -201,8 +201,8 @@ func TestMenuOptionsMasksMarkedValue(t *testing.T) {
 // the menu's display policy: resolution never decrypts, so a remote profile's
 // sealed value reaches the listing as ciphertext under a name and a mark that
 // say nothing about secrecy. The row must mask it the way an own encrypted row
-// masks instead of printing enc:v3: text, and a readable inherited sibling must
-// stay visible.
+// masks instead of printing the ciphertext, and a readable inherited sibling
+// must stay visible.
 func TestMenuOptionsMasksInheritedRemoteCiphertext(t *testing.T) {
 	sealed := sealedValue(t, "REMOTE_DATA", "author-secret")
 	remote, err := config.Project(config.Config{Profiles: map[string]config.Profile{

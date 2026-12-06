@@ -91,7 +91,9 @@ func TestDocsReconciled(t *testing.T) {
 }
 
 // TestChangelogMigrationSteps keeps the upgrade path of the unreleased
-// breaking changes in one place: the first entry names the three commands.
+// breaking changes in one place: the first entry names the commands to run,
+// and decrypt comes before the upgrade, since no command of this release
+// reads what earlier releases encrypted.
 func TestChangelogMigrationSteps(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(repoRoot(), "CHANGELOG.md"))
 	if err != nil {
@@ -106,10 +108,19 @@ func TestChangelogMigrationSteps(t *testing.T) {
 	}
 	_, entries, _ := strings.Cut(unreleased, "\n- ")
 	first, _, _ := strings.Cut(entries, "\n- ")
-	for _, want := range []string{"**Breaking:**", "enver validate", "enver allow", "enver encrypt --upgrade"} {
+	for _, want := range []string{"**Breaking:**", "enver decrypt", "enver validate", "enver allow", "enver encrypt"} {
 		if !strings.Contains(first, want) {
 			t.Errorf("the first Unreleased entry lacks %q:\n%s", want, first)
 		}
+	}
+	// No command rewrites the old values in place, because none exists; and
+	// decrypt comes first, named for the format it saves.
+	if strings.Contains(first, "--upgrade") {
+		t.Errorf("the first Unreleased entry must not offer an in-place upgrade:\n%s", first)
+	}
+	_, afterDecrypt, _ := strings.Cut(first, "enver decrypt")
+	if !strings.Contains(afterDecrypt, "before") || !strings.Contains(first, "enc:v3") {
+		t.Errorf("the first Unreleased entry must say decrypt runs before upgrading, and name the format it saves:\n%s", first)
 	}
 }
 

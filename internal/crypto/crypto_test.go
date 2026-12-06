@@ -118,23 +118,20 @@ func TestSaltFromValueReturnsParams(t *testing.T) {
 	}
 }
 
-func TestParseV3Errors(t *testing.T) {
+func TestParseHeaderErrors(t *testing.T) {
 	cases := []string{
-		"enc:v3:scrypt:3:65536:4:AAAA",     // unknown KDF
-		"enc:v3:argon2id:x:65536:4:AAAA",   // non-numeric t
-		"enc:v3:argon2id:0:65536:4:AAAA",   // t = 0
-		"enc:v3:argon2id:3:8:4:AAAA",       // m < 8*p
-		"enc:v3:argon2id:3:65536:0:AAAA",   // p = 0
-		"enc:v3:argon2id:3:65536:4",        // no payload segment
-		"enc:v3:argon2id:33:65536:4:AAAA",  // t too big (t > 32)
-		"enc:v3:argon2id:3:65536:33:AAAA",  // p too big (p > 32)
-		"enc:v3:argon2id:3:1048577:4:AAAA", // m too big (m > 1 GiB)
+		"enc:v4:scrypt:3:65536:4:AAAA",     // unknown KDF
+		"enc:v4:argon2id:x:65536:4:AAAA",   // non-numeric t
+		"enc:v4:argon2id:0:65536:4:AAAA",   // t = 0
+		"enc:v4:argon2id:3:8:4:AAAA",       // m < 8*p
+		"enc:v4:argon2id:3:65536:0:AAAA",   // p = 0
+		"enc:v4:argon2id:3:65536:4",        // no payload segment
+		"enc:v4:argon2id:33:65536:4:AAAA",  // t too big (t > 32)
+		"enc:v4:argon2id:3:65536:33:AAAA",  // p too big (p > 32)
+		"enc:v4:argon2id:3:1048577:4:AAAA", // m too big (m > 1 GiB)
 		// t and m each within their caps but t*m above the cost bound.
-		"enc:v3:argon2id:32:1048576:4:AAAA",
-		// The v4 header shares the bounds.
+		"enc:v4:argon2id:32:1048576:4:AAAA",
 		"enc:v4:argon2id:99:65536:4:AAAA",
-		"enc:v4:argon2id:3:65536:0:AAAA",
-		"enc:v4:argon2id:3:65536:4",
 	}
 	for _, v := range cases {
 		if _, _, err := SaltFromValue(v); err == nil {
@@ -143,13 +140,13 @@ func TestParseV3Errors(t *testing.T) {
 	}
 }
 
-func TestParseV3AcceptsBoundedCost(t *testing.T) {
+func TestParseHeaderAcceptsBoundedCost(t *testing.T) {
 	// t*m exactly at the bound parses: the caps bound what a committed config
 	// can make recovery pay per attempt, not what a legitimate params upgrade
 	// may carry.
-	p, _, err := parseHeader("enc:v3:argon2id:16:196608:4:AAAA")
+	p, _, err := parseHeader("enc:v4:argon2id:16:196608:4:AAAA")
 	if err != nil {
-		t.Fatalf("parseV3: %v", err)
+		t.Fatalf("parseHeader: %v", err)
 	}
 	if p.Time != 16 || p.Memory != 196608 {
 		t.Fatalf("params = %+v", p)
@@ -158,9 +155,10 @@ func TestParseV3AcceptsBoundedCost(t *testing.T) {
 
 func TestCurrentParamsWithinCaps(t *testing.T) {
 	// What enver writes it must read: CurrentParams has to satisfy the same
-	// bounds parseV3 enforces, or every new value is unreadable by construction.
+	// bounds parseHeader enforces, or every new value is unreadable by
+	// construction.
 	if err := checkParams(CurrentParams); err != nil {
-		t.Fatalf("CurrentParams rejected by the enc:v3 bounds: %v", err)
+		t.Fatalf("CurrentParams rejected by the header bounds: %v", err)
 	}
 }
 
@@ -232,10 +230,10 @@ func TestSaltScan(t *testing.T) {
 		}
 	}
 
-	for _, v := range []string{"enc:v2:YWJj", "enc:v3:"} {
+	for _, v := range []string{"enc:v2:YWJj", "enc:v3:", sealV3(t, "s", make([]byte, keySize), make([]byte, saltSize), Argon2Params{3, 65536, 4})} {
 		var s SaltScan
 		if err := s.Add("K", v); err == nil {
-			t.Fatalf("Add(%q) must be an error", v)
+			t.Fatalf("Add(%.24s) must be an error: a value this build cannot read", v)
 		}
 	}
 }
@@ -265,6 +263,9 @@ func TestCheckReadable(t *testing.T) {
 	if err := CheckReadable("enc:v2:YWJj"); err == nil || !strings.Contains(err.Error(), "unsupported encrypted value") {
 		t.Errorf("CheckReadable(enc:v2) = %v, want unsupported encrypted value", err)
 	}
+	if err := CheckReadable(sealV3(t, "s", key, salt, Argon2Params{3, 65536, 4})); err == nil || !strings.Contains(err.Error(), "unsupported encrypted value") {
+		t.Errorf("CheckReadable(enc:v3) = %v, want unsupported encrypted value", err)
+	}
 }
 
 func TestIsEncrypted(t *testing.T) {
@@ -277,11 +278,11 @@ func TestIsEncrypted(t *testing.T) {
 	if IsEncrypted("enc:v2:YWJj") {
 		t.Fatal("enc:v2: is a dropped format and must not be reported as encrypted")
 	}
-	if !IsEncrypted("enc:v3:argon2id:3:65536:4:" + base64.StdEncoding.EncodeToString(make([]byte, 44))) {
-		t.Fatal("enc:v3: value must be recognized as encrypted")
+	if IsEncrypted("enc:v3:argon2id:3:65536:4:" + base64.StdEncoding.EncodeToString(make([]byte, 44))) {
+		t.Fatal("enc:v3: is a dropped format and must not be reported as encrypted")
 	}
-	if v := "enc:v4:argon2id:3:65536:4:" + base64.StdEncoding.EncodeToString(make([]byte, 44)); !IsEncrypted(v) || IsLegacy(v) {
-		t.Fatal("enc:v4: value must be recognized as encrypted and current")
+	if v := "enc:v4:argon2id:3:262144:4:" + base64.StdEncoding.EncodeToString(make([]byte, 16+12+16)); !IsEncrypted(v) {
+		t.Fatal("enc:v4: value must be recognized as encrypted")
 	}
 }
 
@@ -322,21 +323,31 @@ func TestDeriveKeyDeterministic(t *testing.T) {
 	}
 }
 
-// TestLegacyV3StillDecrypts: enc:v3 values carry no key name, so they read
-// under any name until they are upgraded.
-func TestLegacyV3StillDecrypts(t *testing.T) {
+// TestRetiredV3IsNotRead: enc:v3 values bound no key name, and no release
+// reads them any more. Under the key that sealed them they are still refused,
+// and the refusal is not a key problem, so it never asks for another key.
+func TestRetiredV3IsNotRead(t *testing.T) {
 	salt := make([]byte, 16)
 	key := make([]byte, keySize)
-	enc := encryptV3(t, "secret", key, salt, Argon2Params{3, 65536, 4})
-	if !IsEncrypted(enc) || !IsLegacy(enc) {
-		t.Fatalf("an enc:v3 value must read as encrypted and legacy: %q", enc)
+	enc := sealV3(t, "secret", key, salt, Argon2Params{3, 65536, 4})
+	if IsEncrypted(enc) {
+		t.Fatal("an enc:v3 value must not read as encrypted")
 	}
-	plain, err := DecryptValue(enc, "ANY_NAME", key)
-	if err != nil {
-		t.Fatalf("decrypt: %v", err)
+	if p := ForeignEncPrefix(enc); p != "enc:v3:" {
+		t.Fatalf("ForeignEncPrefix = %q, want %q", p, "enc:v3:")
 	}
-	if plain != "secret" {
-		t.Fatalf("plain = %q, want secret", plain)
+	for _, name := range []string{"K", "ANY_NAME"} {
+		plain, err := DecryptValue(enc, name, key)
+		if err == nil {
+			t.Fatalf("an enc:v3 value decrypted under %s to %q", name, plain)
+		}
+		var de *DecryptError
+		if errors.As(err, &de) {
+			t.Fatalf("a retired value is unreadable for every key, not a wrong-key failure: %v", err)
+		}
+	}
+	if _, _, err := SaltFromValue(enc); err == nil {
+		t.Fatal("SaltFromValue on a v3 value must error")
 	}
 }
 
@@ -429,7 +440,7 @@ func TestForeignEncPrefix(t *testing.T) {
 	cases := map[string]string{
 		"enc:v2:AAAA":                    "enc:v2:",
 		"enc:v1:AAAA":                    "enc:v1:",
-		"enc:v3:argon2id:3:65536:4:AAAA": "",
+		"enc:v3:argon2id:3:65536:4:AAAA": "enc:v3:",
 		"enc:v4:argon2id:3:65536:4:AAAA": "",
 		"enc:v5:AAAA":                    "enc:v5:",
 		"plaintext":                      "",
@@ -461,11 +472,29 @@ func TestForeignEncError(t *testing.T) {
 	}
 }
 
-func TestParseV3ErrorEchoBounded(t *testing.T) {
+// TestForeignEncErrorNamesTheRetiredFormatStep: a release that reads enc:v3
+// cannot write enc:v4, so "re-encrypt with a compatible version" would send
+// the reader in a circle. The enc:v3 refusal names the two steps that work.
+func TestForeignEncErrorNamesTheRetiredFormatStep(t *testing.T) {
+	err := ForeignEncError("enc:v3:")
+	if err == nil {
+		t.Fatal("ForeignEncError(enc:v3:) = nil")
+	}
+	for _, want := range []string{`unsupported encrypted value "enc:v3:"`, "no longer reads enc:v3", "`enver decrypt` with an earlier release", "`enver encrypt`"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %q, want it to contain %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "compatible version") {
+		t.Errorf("err = %q, must not point at a version that cannot write the current format", err)
+	}
+}
+
+func TestParseHeaderErrorEchoBounded(t *testing.T) {
 	// Test that attacker-controlled segments in malformed values don't leak
 	// unbounded into error messages.
 	longJunk := strings.Repeat("X", 40) // 40 chars, longer than the 16-byte bound
-	malformed := fmt.Sprintf("enc:v3:argon2id:%s:65536:4:AAAA", longJunk)
+	malformed := fmt.Sprintf("enc:v4:argon2id:%s:65536:4:AAAA", longJunk)
 	_, _, err := parseHeader(malformed)
 	if err == nil {
 		t.Fatal("malformed value with long t field should error")
@@ -499,9 +528,10 @@ func TestEncodeKeyRoundTrip(t *testing.T) {
 	}
 }
 
-// encryptV3 writes a value in the older format, which binds no key name: the
-// build reads it but no longer writes it.
-func encryptV3(t *testing.T, plain string, key, salt []byte, p Argon2Params) string {
+// sealV3 writes a value in the retired format: the header this build writes,
+// under the prefix enc:v3:, with no key name bound. Only tests use it, to
+// check that such a value is refused.
+func sealV3(t *testing.T, plain string, key, salt []byte, p Argon2Params) string {
 	t.Helper()
 	gcm, err := newGCM(key)
 	if err != nil {
@@ -510,7 +540,7 @@ func encryptV3(t *testing.T, plain string, key, salt []byte, p Argon2Params) str
 	nonce := make([]byte, gcm.NonceSize())
 	sealed := gcm.Seal(nil, nonce, []byte(plain), nil)
 	payload := append(append(append([]byte{}, salt...), nonce...), sealed...)
-	return fmt.Sprintf("%sargon2id:%d:%d:%d:%s", prefixV3, p.Time, p.Memory, p.Threads, base64.StdEncoding.EncodeToString(payload))
+	return fmt.Sprintf("enc:v3:argon2id:%d:%d:%d:%s", p.Time, p.Memory, p.Threads, base64.StdEncoding.EncodeToString(payload))
 }
 
 func TestValueIsBoundToItsKeyName(t *testing.T) {
@@ -558,42 +588,16 @@ func TestWrongKeyIsADecryptError(t *testing.T) {
 	key, other := make([]byte, keySize), make([]byte, keySize)
 	other[0] = 1
 	salt := make([]byte, saltSize)
-	for _, enc := range []string{
-		encryptV3(t, "s", key, salt, Argon2Params{3, 65536, 4}),
-		mustEncrypt(t, "s", "K", key, salt),
-	} {
-		_, err := DecryptValue(enc, "K", other)
-		var de *DecryptError
-		if !errors.As(err, &de) {
-			t.Fatalf("wrong key on %.7s: %v, want a DecryptError", enc, err)
-		}
+	// A value of the retired format is refused under its own key as well: the
+	// failure is the format, not the key, so it must not pose as one.
+	enc := mustEncrypt(t, "s", "K", key, salt)
+	_, err := DecryptValue(enc, "K", other)
+	var de *DecryptError
+	if !errors.As(err, &de) {
+		t.Fatalf("wrong key: %v, want a DecryptError", err)
 	}
-}
-
-func TestUpgrade(t *testing.T) {
-	key := make([]byte, keySize)
-	salt := []byte("0123456789abcdef")
-	p := Argon2Params{3, 65536, 4}
-	old := encryptV3(t, "secret", key, salt, p)
-	up, err := Upgrade(old, "~K", key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if IsLegacy(up) || !IsEncrypted(up) {
-		t.Fatalf("upgraded value = %.7s, want enc:v4", up)
-	}
-	gotSalt, gotP, err := SaltFromValue(up)
-	if err != nil || !bytes.Equal(gotSalt, salt) || gotP != p {
-		t.Fatalf("an upgrade keeps the salt and parameters: %x %+v %v", gotSalt, gotP, err)
-	}
-	if got, err := DecryptValue(up, "K", key); err != nil || got != "secret" {
-		t.Fatalf("decrypt upgraded = %q, %v", got, err)
-	}
-	if same, err := Upgrade(up, "K", key); err != nil || same != up {
-		t.Fatalf("a current value is left as it is: %v", err)
-	}
-	if _, err := Upgrade(old, "K", make([]byte, 5)); err == nil {
-		t.Fatal("an upgrade with a bad key must fail")
+	if plain, err := DecryptValue(sealV3(t, "s", key, salt, Argon2Params{3, 65536, 4}), "K", key); err == nil {
+		t.Fatalf("a retired value decrypted to %q", plain)
 	}
 }
 

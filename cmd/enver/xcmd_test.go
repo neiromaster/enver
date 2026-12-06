@@ -12,7 +12,7 @@ import (
 )
 
 // TestXNonInteractiveNoKeyFailsLoudly pins the runner recovery behavior: with
-// an encrypted (enc:v3) config and no key source, `enver x` must fail loudly
+// an encrypted config and no key source, `enver x` must fail loudly
 // instead of prompting or hanging. The recovery inside app.ResolveKeyOrPrompt
 // gates on interactive (bound at init), so pin the func vars directly.
 func TestXNonInteractiveNoKeyFailsLoudly(t *testing.T) {

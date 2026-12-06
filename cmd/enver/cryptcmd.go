@@ -92,9 +92,6 @@ func (en *cli) newEncryptCmd() *cobra.Command {
 			if len(args) > 0 {
 				profile = args[0]
 			}
-			if upgrade, _ := cmd.Flags().GetBool("upgrade"); upgrade {
-				return runUpgrade(ws, profile)
-			}
 			ws, err := en.target(ws, profile)
 			if err != nil {
 				return err
@@ -118,23 +115,6 @@ func (en *cli) newEncryptCmd() *cobra.Command {
 			return nil
 		},
 	}
-}
-
-// runUpgrade is encrypt --upgrade: every enc:v3 value in the configs the
-// session loads is rewritten as enc:v4, bound to its key name.
-func runUpgrade(ws *workspace.Workspace, profile string) error {
-	done, err := app.Upgrade(ws.Opts, profile)
-	if err != nil {
-		return err
-	}
-	if len(done) == 0 {
-		fmt.Println("no enc:v3 values found")
-		return nil
-	}
-	for _, u := range done {
-		fmt.Printf("✓ upgraded %d value(s) in %s\n", u.Count, displayPath(u.Path))
-	}
-	return nil
 }
 
 func (en *cli) newDecryptCmd() *cobra.Command {
@@ -218,6 +198,4 @@ func (en *cli) initCryptcmd() {
 	en.keygenCmd.Flags().BoolVar(&en.keygenForce, "force", false, "overwrite an existing key")
 	en.keygenCmd.Flags().BoolVar(&en.keygenRandom, "random", false, "generate a random key instead of deriving from a passphrase")
 	en.encryptCmd.Flags().Bool("all", false, "encrypt every value, not just secret candidates")
-	en.encryptCmd.Flags().Bool("upgrade", false, "rewrite enc:v3 values as enc:v4 in every config you own")
-	en.encryptCmd.MarkFlagsMutuallyExclusive("all", "upgrade")
 }

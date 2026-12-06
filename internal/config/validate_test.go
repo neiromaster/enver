@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -143,7 +144,7 @@ func TestValidateOwnPlaintextURLCredential(t *testing.T) {
 		t.Fatalf("issue = %q, want %q", got.String(), want)
 	}
 	sealed := Config{Profiles: map[string]Profile{
-		"work": {Env: map[string]string{"DATABASE_URL": "enc:v3:AAAA"}},
+		"work": {Env: map[string]string{"DATABASE_URL": "enc:v4:AAAA"}},
 	}}
 	for _, is := range ValidateOwn(sealed) {
 		if is.Kind == KindPlaintextSecret {
@@ -690,6 +691,76 @@ func TestMarkedPlaintextNamesTheDecidingLayer(t *testing.T) {
 	}}
 	got := view.MarkedPlaintext()
 	want := []MarkedValue{{Profile: "dev", Key: "TOKEN", Layer: LayerLocal}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("MarkedPlaintext = %+v, want %+v", got, want)
+	}
+}
+
+// TestValidateNamesValuesThisBuildCannotRead: a value in a format this build
+// cannot read is neither plaintext nor ciphertext to it. It is an error — no
+// key opens it, so the profile does not load — under the ~ mark as without
+// it, and the finding carries the advice for that format instead of the
+// encrypt hint, which this build cannot carry out.
+func TestValidateNamesValuesThisBuildCannotRead(t *testing.T) {
+	for name, tc := range map[string]struct{ value, advice string }{
+		"the retired format": {retiredV3, `unsupported encrypted value "enc:v3:"; this enver version no longer reads enc:v3 — run ` + "`enver decrypt`" + ` with an earlier release, then ` + "`enver encrypt`" + ` with this one`},
+		"an older format":    {"enc:v2:YWJj", `unsupported encrypted value "enc:v2:"; this enver build cannot read it — re-encrypt with a compatible version`},
+	} {
+		for _, marked := range []bool{false, true} {
+			profile := Profile{Env: map[string]string{"K": tc.value}}
+			if marked {
+				profile.Marked = map[string]bool{"K": true}
+			}
+			issues := Validate(Config{Profiles: map[string]Profile{"work": profile}})
+			if len(issues) != 1 {
+				t.Fatalf("%s, marked %t: issues = %+v, want exactly one unreadable-value error", name, marked, issues)
+			}
+			got := issues[0]
+			if got.Kind != KindUnreadableValue || got.Severity != SeverityError || got.Target != "K" {
+				t.Fatalf("%s, marked %t: issue = %+v, want an unreadable-value error for K", name, marked, got)
+			}
+			if want := `work: "K": ` + tc.advice; got.String() != want {
+				t.Errorf("%s, marked %t: issue text = %q, want %q", name, marked, got.String(), want)
+			}
+		}
+	}
+}
+
+// TestValidateReadableSecretsIgnoresUnreadableCiphertext: the file-mode
+// warning is about plaintext others can read. A value no build can read here
+// is ciphertext still, so it never triggers it.
+func TestValidateReadableSecretsIgnoresUnreadableCiphertext(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mode bits say nothing about access on Windows")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte("profiles: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Profiles: map[string]Profile{
+		"p": {Env: map[string]string{"K": retiredV3}, Marked: map[string]bool{"K": true}},
+	}}
+	if issues := ValidateFileAccess(path, "global", cfg); len(issues) != 0 {
+		t.Fatalf("issues = %+v, want none: unreadable ciphertext is not plaintext", issues)
+	}
+	cfg.Profiles["p"].Env["PLAIN"] = "x"
+	cfg.Profiles["p"].Marked["PLAIN"] = true
+	if issues := ValidateFileAccess(path, "global", cfg); len(issues) != 1 || issues[0].Kind != KindReadableSecrets {
+		t.Fatalf("issues = %+v, want the readable-secrets warning once a marked plaintext value sits in the file", issues)
+	}
+}
+
+// TestMarkedPlaintextSkipsUnreadableCiphertext: the encrypt hint lists the
+// marked values encrypt can seal. A value this build cannot read is not one
+// of them — encrypt refuses the file — so the hint stays out of the way of
+// the unreadable-value error that says what to do.
+func TestMarkedPlaintextSkipsUnreadableCiphertext(t *testing.T) {
+	view := StackView{Stack: resolve.Stack{
+		layer(t, resolve.Global, "", "profiles:\n  dev: {env: {~OLD: "+retiredV3+", ~TOKEN: g}}\n"),
+	}}
+	got := view.MarkedPlaintext()
+	want := []MarkedValue{{Profile: "dev", Key: "TOKEN", Layer: LayerGlobal}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("MarkedPlaintext = %+v, want %+v", got, want)
 	}
