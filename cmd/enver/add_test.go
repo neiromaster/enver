@@ -291,7 +291,7 @@ func TestBuildSummaryMasksByMark(t *testing.T) {
 // masks in the summary exactly as show masks it, own row and inherited row alike,
 // whether or not the key carries a mark.
 func TestBuildSummaryMasksCiphertext(t *testing.T) {
-	sealed := "enc:v3:argon2id$m=65536,t=3,p=2$c2FsdA==$Y2lwaGVy"
+	sealed := sealedValue(t, "OWN_SEALED", "owner-secret")
 	got := buildSummary(
 		[]ui.EnvEntry{{Key: "OWN_SEALED", Value: sealed}},
 		map[string]string{"INHERITED_SEALED": sealed}, nil, nil)

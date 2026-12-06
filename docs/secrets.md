@@ -213,16 +213,33 @@ until the stranded values are removed. New values join the KDF-parameter era
 of same-salt values anywhere in the file, so a per-profile encrypt cannot
 split the file into two eras under one passphrase.
 
-### Upgrading `enc:v3` values
+### Values an earlier release encrypted
 
-Values in the older `enc:v3` format carry no key name. They still decrypt, and
-any command that loads them prints one warning:
-`enc:v3 values found; run enver encrypt --upgrade`. `enver encrypt --upgrade
-[profile]` rewrites them as `enc:v4` in every config you own (the global
-config and a trusted `./.enver.yaml`, or the `--file` file), keeping the key,
-salt, KDF parameters, comments and file mode, so passphrase recovery keeps
-working. Remote content is not rewritten; its author upgrades it. A later
-release stops reading `enc:v3`.
+Releases before `enc:v4` wrote `enc:v3:…` values, bound to no key name. This
+version does not read them, and no command rewrites them in place. `show`, `x`,
+`export`, `dotenv`, `encrypt` and `decrypt` refuse a profile or file that holds
+one:
+
+```console
+enver: unsupported encrypted value "enc:v3:"; this enver version no longer reads enc:v3 — run `enver decrypt` with an earlier release, then `enver encrypt` with this one
+```
+
+So decrypt **before** upgrading, with the release you have now, and encrypt
+again after:
+
+```sh
+enver decrypt   # with the old release: every config that holds encrypted values
+enver encrypt   # with the new release: the same configs
+```
+
+Each command takes the config that holds the values: the global config, and
+`--local` or `--file <path>` for the others. `enver decrypt` keeps the `~`
+marks, so `enver encrypt` seals the same keys again, now bound to their names.
+If you upgraded first, install the previous release again, decrypt, then
+upgrade. `enver validate` reports each such value as an error. When you still
+know a secret, you can also type it again in `enver edit <profile>`. A remote
+whose content still carries `enc:v3` values is refused at `enver pull` until
+its author does the same.
 
 ## Runtime resolution
 

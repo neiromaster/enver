@@ -138,8 +138,16 @@ func TestExpandResolved(t *testing.T) {
 		{
 			name:    "remote reads an encrypted key",
 			remote:  Profile{Env: map[string]string{"H": "k=${API}"}},
-			global:  Profile{Env: map[string]string{"API": "enc:v3:AAAA"}},
+			global:  Profile{Env: map[string]string{"API": "enc:v4:AAAA"}},
 			wantErr: []string{"H", "API", "remote:llm"},
+		},
+		{
+			// The user keeps that value secret at rest whatever format it is
+			// in: not reading it is no reason to hand it to remote content.
+			name:    "remote reads a key sealed in a format this build cannot read",
+			remote:  Profile{Env: map[string]string{"H": "k=${API}"}},
+			global:  Profile{Env: map[string]string{"API": retiredV3}},
+			wantErr: []string{"references secret API"},
 		},
 		{
 			name:   "remote secret reads a plain key",

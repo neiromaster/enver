@@ -3,24 +3,37 @@
 ## Unreleased
 
 - **Breaking:** this release changes how layered profiles resolve, which
-  files enver reads, and how values are encrypted. Run these three commands
-  once after upgrading:
+  files enver reads, and how values are encrypted. Values an earlier release
+  encrypted (`enc:v3`) are no longer readable, and no command rewrites them
+  in place, so decrypt them **before** upgrading, with the release you have
+  now:
 
   ```console
-  enver validate            # what resolves differently now, and what no longer loads
-  enver allow               # once in every project that has a ./.enver.yaml
-  enver encrypt --upgrade   # rewrites values an older release encrypted
+  enver decrypt   # before upgrading, in every config that holds encrypted values
   ```
 
+  Then upgrade and run:
+
+  ```console
+  enver encrypt   # in the same configs: the new format
+  enver validate  # what resolves differently now, and what no longer loads
+  enver allow     # once in every project that has a ./.enver.yaml
+  ```
+
+  - `enver decrypt` and `enver encrypt` take each config that holds encrypted
+    values: the global config, and `--local` or `--file <path>` for the
+    others. The `~` marks stay, so `encrypt` seals the same keys again. If you
+    upgraded first, install the previous release again, decrypt, then upgrade.
+    A remote whose content still holds `enc:v3` values is refused at
+    `enver pull` until its author does the same.
   - `enver validate` lists every profile an older release resolved another
     way (`layer-semantics-changed`), every copy that sets and unsets one key
     (the file no longer loads until you keep one), and every profile a remote
     value now refuses (`remote-policy`).
   - `enver allow`: `./.enver.yaml` loads only while its content is what you
     allowed. In CI, run it as a step or read the file with `--file`.
-  - `enver encrypt --upgrade`: encrypted values are now bound to their key
-    name. Rename a key through `enver edit` rather than by hand, or it stops
-    decrypting.
+  - Encrypted values are now bound to their key name. Rename a key through
+    `enver edit` rather than by hand, or it stops decrypting.
 
   The entries below describe each change in detail.
 - **Changed:** a value that references its own key now starts from the
@@ -32,12 +45,13 @@
   name of the key they sit under (as the file spells it, without `~`).
   Ciphertext copied into another key no longer decrypts: enver exits with
   code 4 and says the value was encrypted for a different key name. Renaming
-  a key in `enver edit` seals the value again under the new name. Older
-  `enc:v3` values still decrypt in this release, with one warning per command;
-  run `enver encrypt --upgrade` once to rewrite them in your global config and
-  trusted `./.enver.yaml` (same key and salt, so your passphrase still
-  recovers the key). A later release stops reading `enc:v3`. New keys derive
-  with 256 MiB of argon2id memory.
+  a key in `enver edit` seals the value again under the new name. Values an
+  earlier release encrypted (`enc:v3`) are no longer read: `show`, `x`,
+  `export`, `dotenv`, `encrypt` and `decrypt` refuse with
+  `unsupported encrypted value "enc:v3:"`, and `enver validate` reports each
+  one as an error. Decrypt them with the earlier release before upgrading,
+  then run `enver encrypt` again (see the first entry). New keys derive with
+  256 MiB of argon2id memory.
 - **Security:** remote ciphertext that your own key decrypts now draws a
   warning (`remote value decrypts with your key`): a remote's author seals with
   their key, so such a value is most likely your own, copied from a config you

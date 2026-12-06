@@ -23,6 +23,10 @@ func gateSeal(t *testing.T, p crypto.Argon2Params) string {
 	return enc
 }
 
+// gateV3 is a well-formed value in the format releases before enc:v4 wrote,
+// which binds no key name: what a remote written until then still carries.
+const gateV3 = "enc:v3:argon2id:1:8:1:MDEyMzQ1Njc4OWFiY2RlZgAAAAAAAAAAAAAAAH2P1qzQWBVc8e0kGquSH9SP1VpTdBQ="
+
 // gateEnvFile renders one profile whose env holds pairs in order.
 func gateEnvFile(profile string, pairs ...string) []byte {
 	var b strings.Builder
@@ -326,8 +330,13 @@ func TestGateRejectsForeignEraCiphertext(t *testing.T) {
 	}{
 		{"v1", []string{"TOKEN", "enc:v1:YWJj"}, []string{"cannot read", "enc:v1:"}},
 		{"v2", []string{"TOKEN", "enc:v2:YWJj"}, []string{"cannot read", "enc:v2:"}},
+		// The format releases before enc:v4 wrote: well-formed, and refused
+		// like any other value this build cannot read.
+		{"v3", []string{"TOKEN", gateV3}, []string{"cannot read", "enc:v3:"}},
+		{"v3 under the ~ mark", []string{"~TOKEN", gateV3}, []string{"cannot read", "enc:v3:"}},
 		{"two foreign eras", []string{"TOKEN", "enc:v1:YWJj", "API_KEY", "enc:v2:YWJj"}, []string{"cannot read", "enc:v1:", "enc:v2:"}},
 		{"mixed eras", []string{"TOKEN", "enc:v2:YWJj", "API_KEY", current}, []string{"mixes ciphertext eras", "enc:v2:", "encrypted values this build reads"}},
+		{"v3 beside a current value", []string{"TOKEN", gateV3, "API_KEY", current}, []string{"mixes ciphertext eras", "enc:v3:", "encrypted values this build reads"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -367,11 +376,11 @@ func TestGateChecksKDFParams(t *testing.T) {
 		{"above the defaults warns", gateSeal(t, crypto.Argon2Params{Time: 4, Memory: 65536, Threads: 4}), nil, []string{"KDF parameters above"}},
 		{"at the parse caps warns", gateSeal(t, crypto.Argon2Params{Time: 32, Memory: 98304, Threads: 4}), nil, []string{"KDF parameters above"}},
 		{"only parallelism above the default warns", gateSeal(t, crypto.Argon2Params{Time: 3, Memory: 65536, Threads: 8}), nil, []string{"KDF parameters above", "a higher t or m makes every resolve cost more"}},
-		{"over the time cap", "enc:v3:argon2id:33:65536:4:AAAA", []string{"must be <= 32"}, nil},
-		{"over the memory cap", "enc:v3:argon2id:3:1048577:4:AAAA", []string{"must be <= 1048576"}, nil},
-		{"over the thread cap", "enc:v3:argon2id:3:65536:33:AAAA", []string{"must be <= 32"}, nil},
-		{"over the cost cap", "enc:v3:argon2id:32:98305:4:AAAA", []string{"t*m"}, nil},
-		{"payload too short to hold a salt", "enc:v3:argon2id:3:65536:4:AAAA", []string{"ciphertext too short"}, nil},
+		{"over the time cap", "enc:v4:argon2id:33:65536:4:AAAA", []string{"must be <= 32"}, nil},
+		{"over the memory cap", "enc:v4:argon2id:3:1048577:4:AAAA", []string{"must be <= 1048576"}, nil},
+		{"over the thread cap", "enc:v4:argon2id:3:65536:33:AAAA", []string{"must be <= 32"}, nil},
+		{"over the cost cap", "enc:v4:argon2id:32:98305:4:AAAA", []string{"t*m"}, nil},
+		{"payload too short to hold a salt", "enc:v4:argon2id:3:65536:4:AAAA", []string{"ciphertext too short"}, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -735,16 +744,21 @@ func TestCheckCiphertextNotesByMode(t *testing.T) {
 }
 
 // A foreign-era value is a refusal in local mode too, but the text addresses
-// the author: which values this build cannot read, and the re-encrypt that
-// fixes them - not the consumer's rule about what remote content carries.
+// the author: which values this build cannot read, and the two steps that fix
+// them — this build cannot decrypt what it cannot read, so the author needs a
+// release that reads the old format first — not the consumer's rule about what
+// remote content carries.
 func TestCheckLocalForeignEraError(t *testing.T) {
-	_, findings, err := Check(gateEnvFile("a", "TOKEN", "enc:v1:YWJj"), Local, "")
-	if err != nil || !gateFinding(findings, config.SeverityError, "a/TOKEN", "enc:v1:", "cannot read", "re-encrypt them with this enver build") {
-		t.Fatalf("findings = %+v, err = %v; want the local foreign-era error", findings, err)
-	}
-	for _, f := range findings {
-		if strings.Contains(f.Text, "remote content must carry") {
-			t.Fatalf("the local error addresses a consumer: %q", f.Text)
+	for name, value := range map[string]string{"v1": "enc:v1:YWJj", "v3": gateV3} {
+		_, findings, err := Check(gateEnvFile("a", "TOKEN", value), Local, "")
+		prefix := value[:7]
+		if err != nil || !gateFinding(findings, config.SeverityError, "a/TOKEN", prefix, "cannot read", "run `enver decrypt` with a release that reads that format", "`enver encrypt` with this build") {
+			t.Fatalf("%s: findings = %+v, err = %v; want the local foreign-era error", name, findings, err)
+		}
+		for _, f := range findings {
+			if strings.Contains(f.Text, "remote content must carry") || strings.Contains(f.Text, "re-encrypt them with this enver build") {
+				t.Fatalf("%s: the local error must address the author with steps this build can take part in: %q", name, f.Text)
+			}
 		}
 	}
 }
@@ -776,9 +790,10 @@ func TestCheckErrorFindingsCarryTheLabel(t *testing.T) {
 		{"extends cycle", Publish, "profiles:\n  a:\n    extends: b\n  b:\n    extends: a\n"},
 		{"unusable nested declaration", Publish, "remotes:\n  r:\n    url: not-a-source\n"},
 		{"foreign era", Publish, "profiles:\n  a:\n    env:\n      TOKEN: enc:v1:YWJj\n"},
+		{"retired format", Publish, "profiles:\n  a:\n    env:\n      TOKEN: " + gateV3 + "\n"},
 		{"too many encrypted values", Publish, many.String()},
-		{"malformed encrypted value", Publish, "profiles:\n  a:\n    env:\n      TOKEN: enc:v3:argon2id:3:65536:4:AAAA\n"},
-		{"KDF params over the caps", Publish, "profiles:\n  a:\n    env:\n      TOKEN: enc:v3:argon2id:33:65536:4:AAAA\n"},
+		{"malformed encrypted value", Publish, "profiles:\n  a:\n    env:\n      TOKEN: enc:v4:argon2id:3:65536:4:AAAA\n"},
+		{"KDF params over the caps", Publish, "profiles:\n  a:\n    env:\n      TOKEN: enc:v4:argon2id:33:65536:4:AAAA\n"},
 		{"local undeclared bare", Local, "profiles:\n  a:\n    extends: ghost\n"},
 		{"local undeclared record", Local, "profiles:\n  a:\n    extends: x/b\n"},
 		{"local target under a no-prefix record", Local, "remotes:\n  r:\n    url: https://example.invalid/r.yaml\n    no_prefix: true\nprofiles:\n  a:\n    extends: r/b\n"},

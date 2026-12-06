@@ -157,7 +157,7 @@ remotes:
 profiles:
   team/base:
     env:
-      ~TEAM_TOKEN: enc:v3:AAAA
+      ~TEAM_TOKEN: enc:v4:AAAA
       # the region the team runs in
       TEAM_REGION: eu-west-1
       # first line

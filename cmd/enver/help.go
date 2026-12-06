@@ -119,7 +119,6 @@ var commandHelp = map[string]helpEntry{
 		"enver encrypt",
 		"enver encrypt work",
 		"enver encrypt work --all",
-		"enver encrypt --upgrade",
 	}},
 	"decrypt": {"secrets", []string{
 		"enver decrypt",

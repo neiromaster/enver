@@ -140,7 +140,9 @@ func ExpandResolved(r Resolved, osEnv map[string]string) (map[string]string, err
 }
 
 // secretAtRest reports a key the user keeps secret: written with a ~ mark, or
-// stored encrypted (before or after decryption replaced the value).
+// stored encrypted (before or after decryption replaced the value). A value
+// in a format this build cannot read is ciphertext the user sealed all the
+// same: not reading it is no reason to hand it to remote content.
 func secretAtRest(r Resolved, k string) bool {
 	if marked, _ := envname.Get(r.Marked, k); marked {
 		return true
@@ -148,5 +150,6 @@ func secretAtRest(r Resolved, k string) bool {
 	if enc, _ := envname.Get(r.Encrypted, k); enc {
 		return true
 	}
-	return crypto.IsEncrypted(r.Env[k])
+	v, _ := envname.Get(r.Env, k)
+	return crypto.IsEncrypted(v) || crypto.ForeignEncPrefix(v) != ""
 }

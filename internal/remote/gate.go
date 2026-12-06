@@ -553,7 +553,7 @@ func foreignEraError(foreign []encRef, mixed bool, mode Mode) error {
 		return fmt.Errorf("mixes ciphertext eras: %s carries %s beside encrypted values this build reads; re-encrypt every value with this enver build", joinRefs(foreign, false), prefixes)
 	}
 	if mode == Local {
-		return fmt.Errorf("%s carries %s, which this enver build cannot read; re-encrypt them with this enver build", joinRefs(foreign, false), prefixes)
+		return fmt.Errorf("%s carries %s, which this enver build cannot read; run `enver decrypt` with a release that reads that format, then `enver encrypt` with this build", joinRefs(foreign, false), prefixes)
 	}
 	return fmt.Errorf("%s carries %s, which this enver build cannot read; remote content must carry enc:v4 values", joinRefs(foreign, false), prefixes)
 }

@@ -29,7 +29,7 @@ func writeMixedSaltConfig(t *testing.T, keyT, saltT []byte) (path, encT string) 
 }
 
 // writeEncryptedFixture writes a config whose profiles p and q each hold one
-// enc:v3 value under the same salt: the single-era layout a salt scan reads.
+// encrypted value under the same salt: the single-era layout a salt scan reads.
 func writeEncryptedFixture(t *testing.T) string {
 	t.Helper()
 	key := make([]byte, 32)
@@ -51,7 +51,7 @@ func writeEncryptedFixture(t *testing.T) string {
 }
 
 func TestScanCryptCollectsFirstSalt(t *testing.T) {
-	path := writeEncryptedFixture(t) // two enc:v3 values, one salt
+	path := writeEncryptedFixture(t) // two encrypted values, one salt
 
 	var salts crypto.SaltScan
 	if err := ScanCrypt(path, &salts); err != nil {
@@ -352,11 +352,11 @@ func TestCryptPathsErrorOnMissingProfile(t *testing.T) {
 	}
 }
 
-// legacyV3 is an enc:v3 value of "s3cret" under legacyTestKey: the older
-// format binds no key name, so it reads under any.
-const legacyV3 = "enc:v3:argon2id:1:8:1:MDEyMzQ1Njc4OWFiY2RlZgAAAAAAAAAAAAAAAH2P1qzQWBVc8e0kGquSH9SP1VpTdBQ="
+// retiredV3 is an enc:v3 value of "s3cret" under retiredV3Key: the format
+// releases before enc:v4 wrote, bound to no key name. Nothing reads it now.
+const retiredV3 = "enc:v3:argon2id:1:8:1:MDEyMzQ1Njc4OWFiY2RlZgAAAAAAAAAAAAAAAH2P1qzQWBVc8e0kGquSH9SP1VpTdBQ="
 
-func legacyTestKey() []byte {
+func retiredV3Key() []byte {
 	key := make([]byte, 32)
 	for i := range key {
 		key[i] = byte(i)
@@ -364,77 +364,61 @@ func legacyTestKey() []byte {
 	return key
 }
 
-func TestUpgradeFile(t *testing.T) {
-	key := legacyTestKey()
-	current, err := crypto.EncryptValue("kept", "NEW", key, []byte("0123456789abcdef"), crypto.Argon2Params{Time: 1, Memory: 8, Threads: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	body := "profiles:\n  p:\n    env:\n      # why\n      ~DB_PASS: " + legacyV3 + "\n      NEW: " + current + "\n      PLAIN: x\n  q:\n    env:\n      OTHER: " + legacyV3 + "\n"
-	if err := os.WriteFile(path, []byte(body), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	n, err := UpgradeFile(path, key, "p")
-	if err != nil || n != 1 {
-		t.Fatalf("upgrade p: n=%d err=%v, want 1/nil", n, err)
-	}
-	c, err := LoadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	up := c.Profiles["p"].Env["DB_PASS"]
-	if crypto.IsLegacy(up) || !crypto.IsEncrypted(up) {
-		t.Fatalf("DB_PASS = %.7s, want enc:v4", up)
-	}
-	if plain, err := crypto.DecryptValue(up, "DB_PASS", key); err != nil || plain != "s3cret" {
-		t.Fatalf("upgraded DB_PASS decrypts to %q, %v", plain, err)
-	}
-	if c.Profiles["p"].Env["NEW"] != current || c.Profiles["p"].Env["PLAIN"] != "x" {
-		t.Fatal("current and plaintext values must stay as they are")
-	}
-	if c.Profiles["q"].Env["OTHER"] != legacyV3 {
-		t.Fatal("a profile outside the filter must stay as it is")
-	}
-	data, _ := os.ReadFile(path)
-	if !strings.Contains(string(data), "# why") || !strings.Contains(string(data), "~DB_PASS: enc:v4:") {
-		t.Fatalf("the comment and the mark must survive:\n%s", data)
-	}
-	if runtime.GOOS != "windows" {
-		if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o640 {
-			t.Fatalf("mode = %v, want 0640 kept", fi.Mode().Perm())
+// TestCryptPathsRefuseRetiredValues pins the retirement of enc:v3: encrypt,
+// decrypt and the salt scan refuse such a value like any other this build
+// cannot read — under the key that sealed it as under any other, since the
+// format is the fault, not the key — and name the two steps that work. The
+// refusal is file-wide, so a run scoped to a profile that holds none still
+// fails rather than write around it, and nothing is written.
+func TestCryptPathsRefuseRetiredValues(t *testing.T) {
+	keys := map[string][]byte{"the sealing key": retiredV3Key(), "another key": make([]byte, 32)}
+	for keyName, key := range keys {
+		body := "profiles:\n  p:\n    env:\n      # why\n      ~DB_PASS: " + retiredV3 + "\n      PLAIN: x\n  q:\n    env:\n      OTHER: " + retiredV3 + "\n  r:\n    env:\n      ~TOKEN: plain\n"
+		salt := []byte("0123456789abcdef")
+		const want = `unsupported encrypted value "enc:v3:"`
+		for _, tc := range []struct {
+			name string
+			run  func(path string) (int, error)
+		}{
+			{"encrypt every profile", func(path string) (int, error) { return EncryptFile(path, key, salt, "", false) }},
+			{"encrypt p", func(path string) (int, error) { return EncryptFile(path, key, salt, "p", false) }},
+			{"encrypt r, which holds none", func(path string) (int, error) { return EncryptFile(path, key, salt, "r", false) }},
+			{"decrypt p", func(path string) (int, error) { return DecryptFile(path, key, "p") }},
+			{"decrypt q", func(path string) (int, error) { return DecryptFile(path, key, "q") }},
+		} {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			n, err := tc.run(path)
+			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "`enver decrypt` with an earlier release") {
+				t.Fatalf("%s, %s: err = %v, want %q naming the migration", keyName, tc.name, err, want)
+			}
+			if n != 0 {
+				t.Errorf("%s, %s: n = %d, want 0", keyName, tc.name, n)
+			}
+			if data, _ := os.ReadFile(path); string(data) != body {
+				t.Errorf("%s, %s: a refused run must leave the file untouched, got:\n%s", keyName, tc.name, data)
+			}
+		}
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := FirstSaltAndSample(path); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: salt scan err = %v, want %q", keyName, err, want)
 		}
 	}
-	if n, err := UpgradeFile(path, key, ""); err != nil || n != 1 {
-		t.Fatalf("upgrade all: n=%d err=%v, want 1/nil", n, err)
-	}
-	if n, err := UpgradeFile(path, key, ""); err != nil || n != 0 {
-		t.Fatalf("a second upgrade: n=%d err=%v, want 0/nil", n, err)
-	}
-	if _, err := UpgradeFile(path, key, "nope"); err == nil {
-		t.Fatal("an unknown profile must fail")
-	}
 }
 
-func TestUpgradeFileWrongKeyLeavesTheFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	body := "profiles:\n  p:\n    env:\n      DB_PASS: " + legacyV3 + "\n"
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := UpgradeFile(path, make([]byte, 32), ""); err == nil || !strings.Contains(err.Error(), "DB_PASS") {
-		t.Fatalf("a wrong key must fail naming the key: %v", err)
-	}
-	if data, _ := os.ReadFile(path); string(data) != body {
-		t.Fatal("a failed upgrade must leave the file untouched")
-	}
-}
-
-func TestLoadStackWarnsOnceAboutLegacyValues(t *testing.T) {
+// TestLoadStackIsQuietAboutRetiredValues: loading the stack says nothing about
+// a value this build cannot read; the refusal comes from the command that
+// meets it, as for every other foreign value.
+func TestLoadStackIsQuietAboutRetiredValues(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	path := filepath.Join(dir, "config.yaml")
-	body := "profiles:\n  p:\n    env:\n      A: " + legacyV3 + "\n  q:\n    env:\n      B: " + legacyV3 + "\n"
+	body := "profiles:\n  p:\n    env:\n      A: " + retiredV3 + "\n  q:\n    env:\n      B: " + retiredV3 + "\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -442,13 +426,7 @@ func TestLoadStackWarnsOnceAboutLegacyValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := 0
-	for _, w := range view.Warnings {
-		if strings.Contains(w, "enc:v3 values found") && strings.Contains(w, "enver encrypt --upgrade") {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Fatalf("want one upgrade warning, got %q", view.Warnings)
+	if len(view.Warnings) != 0 {
+		t.Fatalf("want no warning, got %q", view.Warnings)
 	}
 }

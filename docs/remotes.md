@@ -203,7 +203,7 @@ stored content is missing contributes no profiles and warns, naming the
   with machine-local state.
 - **Pull is the validation gate.** Before replacing anything it checks the
   fetched file: it must parse, carry valid env names and unsets, have no
-  profile that sets and unsets the same key, hold no in-file `extends` cycle, and contain only `enc:v4` or `enc:v3` encrypted values whose
+  profile that sets and unsets the same key, hold no in-file `extends` cycle, and contain only `enc:v4` encrypted values whose
   KDF parameters parse within the caps (with a count cap on encrypted values).
   A refused upstream fails the pull and leaves the record, the content and the
   sidecar exactly as they were.
