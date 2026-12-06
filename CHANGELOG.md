@@ -131,9 +131,11 @@
   tests and builds without a cache shared with other runs, and publishes the
   npm packages through the repository's `npm` environment. Publishing the npm
   packages again by hand takes them from the released tag, not from the branch
-  the run starts on. goreleaser is pinned to one exact release, CI audits its
-  own workflows, and Dependabot waits a week before picking up a new
-  dependency release.
+  the run starts on. Before the release job publishes anything, it checks that
+  the Homebrew tap token is still accepted, so an expired token costs a re-run
+  instead of a half-published release. goreleaser is pinned to one exact
+  release, CI audits its own workflows, and Dependabot waits a week before
+  picking up a new dependency release.
 
 ## v0.19.0 - 2026-12-05
 

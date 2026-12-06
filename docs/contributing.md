@@ -51,6 +51,13 @@ the section is never cut automatically. Then tag `vX.Y.Z` and push the tag;
 the Release workflow runs the tests first, then publishes the GitHub
 release, the Homebrew cask, and the npm packages.
 
+Before it publishes anything, the release job checks that the
+`HOMEBREW_TAP_GITHUB_TOKEN` secret — a fine-grained token that can push to the
+Homebrew tap — is still accepted there. A token that expired or was revoked
+fails the run before anything is released: replace the secret and re-run the
+failed job. The check cannot tell whether the token was created with write
+access; that shows when the cask is pushed.
+
 The npm job publishes through the `npm` repository environment, which the
 npm trusted publisher is bound to, so it runs from `v*` tags and from `main`
 only. To publish the npm packages again for a tag that is already released —
