@@ -51,6 +51,30 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Checked first: goreleaser updates the cask in the Homebrew tap with this
+      # token, and a token that expired or was revoked would fail only after the
+      # release is published. Failing here costs a re-run, not a half-published
+      # release. The answer carries the permissions of the token's account, so
+      # this tells a live token with access to the tap from any other; a token
+      # created without write access shows only when the cask is pushed.
+      - name: Check the Homebrew tap token
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+        run: |
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::HOMEBREW_TAP_GITHUB_TOKEN is not set. Set it and re-run this job."
+            exit 1
+          fi
+          for attempt in 1 2 3; do
+            answer="$(gh api repos/neiromaster/homebrew-tap --jq '.permissions.push' 2>&1)" && break
+            [ "$attempt" = 3 ] || sleep 5
+          done
+          if [ "$answer" != "true" ]; then
+            reason="$(printf '%s\n' "$answer" | tail -n 1 | sed 's/^}//')"
+            echo "::error::HOMEBREW_TAP_GITHUB_TOKEN does not reach neiromaster/homebrew-tap with an account that can push to it (token expired, revoked, or created for other repositories). GitHub answered: ${reason}"
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -74,10 +98,10 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # PAT with `repo` scope on neiromaster/homebrew-tap, so goreleaser
-          # can push the cask to the tap repo. Add as a repo secret named
-          # HOMEBREW_TAP_GITHUB_TOKEN in neiromaster/enver. Without it, the
-          # GitHub Release is still published; only the cask push is skipped.
+          # Fine-grained PAT that can push to neiromaster/homebrew-tap only
+          # (Contents: Read and write), so goreleaser can update the cask there.
+          # It lives in neiromaster/enver as a repository secret, and the first
+          # step of this job checks that it still reaches the tap.
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
 
   npm:
