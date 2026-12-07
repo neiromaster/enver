@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Changed:** nothing yet. Work has started on giving every refusal its own
+  exit code and a two-line message (the fact, then a `hint:` line); it ships
+  in parts and no command behaves differently until the first of them lands.
+
 ## v0.20.0 - 2026-12-07
 
 - **Breaking:** this release changes how layered profiles resolve, which

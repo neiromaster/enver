@@ -32,6 +32,7 @@ layers.
 
 | Package | Layer | Notes |
 |---|---|---|
+| `internal/apperr` | core | The typed error a refusal travels as: its class (the exit code), the fact, the next step |
 | `internal/crypto` | core | |
 | `internal/varsubst` | core | |
 | `internal/envname` | core | |

@@ -1,0 +1,135 @@
+package apperr
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+)
+
+func TestErrorPrintsOnlyTheFact(t *testing.T) {
+	t.Parallel()
+	cause := errors.New("open /x: permission denied")
+	err := New(Config, "cannot load the global config").WithHint(Hint{Run: &Command{Verb: "validate"}}).WithCause(cause)
+	if got, want := err.Error(), "cannot load the global config"; got != want {
+		t.Fatalf("Error() = %q, want %q: the text is the fact alone, the hint is printed by the shell", got, want)
+	}
+	if !errors.Is(err, cause) {
+		t.Fatal("errors.Is does not see the cause")
+	}
+}
+
+func TestHintIsData(t *testing.T) {
+	t.Parallel()
+	run := New(General, "m").WithHint(Hint{Run: &Command{Verb: "encrypt", Args: []string{"-g"}}})
+	if run.Hint.Run == nil || run.Hint.Run.Verb != "encrypt" || len(run.Hint.Run.Args) != 1 {
+		t.Fatalf("a command hint lost its parts: %+v", run.Hint)
+	}
+	text := New(General, "m").WithHint(Hint{Text: "did you mean \"glm\"?"})
+	if text.Hint.Run != nil || text.Hint.Text != "did you mean \"glm\"?" {
+		t.Fatalf("a text hint lost its text: %+v", text.Hint)
+	}
+	if !(New(General, "m").Hint).IsZero() {
+		t.Fatal("an error built without a hint has one")
+	}
+}
+
+func TestCodeOf(t *testing.T) {
+	t.Parallel()
+	plain := errors.New("plain")
+	key := New(Key, "no key found")
+	tests := []struct {
+		name string
+		err  error
+		want Code
+	}{
+		{"nil", nil, 0},
+		{"typed", key, Key},
+		{"wrapped once", fmt.Errorf("step: %w", key), Key},
+		{"joined", errors.Join(plain, key), Key},
+		{"plain", plain, General},
+		{"wrapped plain", fmt.Errorf("step: %w", plain), General},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := CodeOf(tt.err); got != tt.want {
+				t.Fatalf("CodeOf(%v) = %d, want %d", tt.err, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestWrapKeepsTheClassAndTheCause(t *testing.T) {
+	t.Parallel()
+	cause := errors.New("yaml: line 3: did not find expected key")
+	err := Wrap(cause, Config, "cannot load the global config")
+	if err.Code != Config || !errors.Is(err, cause) {
+		t.Fatalf("Wrap: code %d, errors.Is(cause) = %v", err.Code, errors.Is(err, cause))
+	}
+	if got, want := err.Error(), "cannot load the global config"; got != want {
+		t.Fatalf("Wrap().Error() = %q, want %q", got, want)
+	}
+	var typed *Error
+	if !errors.As(fmt.Errorf("outer: %w", err), &typed) || typed.Code != Config {
+		t.Fatal("errors.As does not reach the typed error")
+	}
+}
+
+func TestWithHintKeepsTextClassAndCause(t *testing.T) {
+	t.Parallel()
+	cause := errors.New("connection refused")
+	key := New(Key, "no key found")
+	remote := New(Remote, "fetch https://example.com/x.yaml: 404 Not Found")
+	tests := []struct {
+		name string
+		err  error
+		code Code
+	}{
+		{"plain", errors.New("open /x: permission denied"), General},
+		{"plain in context", fmt.Errorf("cannot write the config: %w", cause), General},
+		{"typed", key, Key},
+		// A lower layer wraps its refusal in context: the text the user sees
+		// must keep it, and the class must still come from the refusal.
+		{"typed in context", fmt.Errorf("cannot update remote %q: %w", "presets", remote), Remote},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := WithHint(tt.err, Hint{Text: "next"})
+			if got.Error() != tt.err.Error() || got.Code != tt.code || got.Hint.Text != "next" {
+				t.Fatalf("WithHint = %+v, want the text %q and the code %d", got, tt.err.Error(), tt.code)
+			}
+			if !errors.Is(got, tt.err) {
+				t.Fatal("the error it was given is no longer reachable")
+			}
+		})
+	}
+}
+
+func TestErrorsCarryNoSecret(t *testing.T) {
+	t.Parallel()
+	// The shell prints Msg verbatim, so a refusal about a marked value names
+	// the key and never the value.
+	const value = "s3cr3t-value-that-must-not-be-printed"
+	err := Wrap(errors.New("cannot open "+value), Key, "no key found (encrypted: API_KEY)")
+	if got := err.Error(); got != "no key found (encrypted: API_KEY)" {
+		t.Fatalf("Error() = %q", got)
+	}
+	if !errors.Is(err, err.Err) {
+		t.Fatal("the cause is not reachable through errors.Is")
+	}
+}
+
+func TestCodeValues(t *testing.T) {
+	t.Parallel()
+	// A script matches on these numbers: they are the documented exit codes.
+	want := map[Code]bool{1: true, 2: true, 3: true, 4: true, 5: true}
+	for _, c := range []Code{General, Usage, Config, Key, Remote} {
+		if !want[c] {
+			t.Fatalf("code %d is outside the documented 1..5", c)
+		}
+	}
+	if General == Usage || Usage == Config || Config == Key || Key == Remote {
+		t.Fatal("two classes share an exit code")
+	}
+}

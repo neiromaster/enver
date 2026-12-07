@@ -23,6 +23,7 @@ linters:
           list-mode: lax
           files:
             - "!$test"
+            - "**/internal/apperr/*.go"
             - "**/internal/crypto/*.go"
             - "**/internal/envmap/*.go"
             - "**/internal/envname/*.go"
