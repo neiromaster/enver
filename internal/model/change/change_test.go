@@ -434,6 +434,46 @@ func TestSetVarKeepsWhatTheOwnEntryHolds(t *testing.T) {
 	}
 }
 
+// Replacing an entry that has no comment of its own must not pull in the
+// comment of the copy below: the profile's entry stays as bare as it was.
+func TestReplacingABareOwnEntryDoesNotInheritAComment(t *testing.T) {
+	d := devDraft()
+	d.Env.Set("BASE", Var{Value: "mine"})
+	apply(t, &d, SetVar{Key: "BASE", Value: "newer"})
+	if v, _ := d.Env.Get("BASE"); v != (Var{Value: "newer"}) {
+		t.Fatalf("BASE = %+v, want the new value with no comment", v)
+	}
+}
+
+// A file can hold a key the profile both sets and unsets. Marking that key
+// keeps the definition, which is the choice just made, and drops the unset.
+func TestMarkingAKeyBothSetAndUnsetLiftsTheFence(t *testing.T) {
+	d := devDraft()
+	d.Env.Set("BASE", Var{Value: "x"})
+	d.Unset = []string{"BASE"}
+	notes := apply(t, &d, Mark{Key: "BASE", Marked: true})
+	if v, _ := d.Env.Get("BASE"); v != (Var{Value: "x", Marked: true}) || len(d.Unset) != 0 {
+		t.Fatalf("BASE = %+v, unset = %v; want the definition kept and the fence gone", v, d.Unset)
+	}
+	if want := []Note{{Kind: FenceLifted, Key: "BASE"}}; !reflect.DeepEqual(notes, want) {
+		t.Fatalf("notes = %+v, want %+v", notes, want)
+	}
+}
+
+// The key a change names is matched the way the platform matches names, so
+// the entry keeps the spelling the profile gave it.
+func TestAnOperationKeepsTheSpellingOfTheEntry(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Path and PATH are one variable only on windows")
+	}
+	d := devDraft()
+	d.Env.Set("Path", Var{Value: "/usr/bin"})
+	apply(t, &d, SetVar{Key: "PATH", Value: "/bin"})
+	if v, _ := d.Env.Get("Path"); v.Value != "/bin" || d.Env.Len() != 2 {
+		t.Fatalf("Path = %+v, %d entries; want the one entry replaced", v, d.Env.Len())
+	}
+}
+
 func TestMarkingAnOwnEntryKeepsItsSealedFlag(t *testing.T) {
 	d := devDraft()
 	d.Env.Set("DEV", Var{Value: "d", Sealed: true})

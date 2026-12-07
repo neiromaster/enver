@@ -203,12 +203,14 @@ func (c SetVar) apply(d *Draft, ctx *Context) ([]Note, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := Var{Value: c.Value, Comment: inherited.Comment, Marked: inherited.Marked, Sealed: inherited.Sealed}
+	// The entry keeps what the profile already holds for the key and takes
+	// the rest from the copy below: the profile's own choice is never replaced
+	// by an inherited one, and an inherited secret is never opened by adding it.
+	v := inherited
+	v.Value = c.Value
 	if own, ok := d.Env.Get(key); ok {
-		if own.Comment != "" {
-			v.Comment = own.Comment
-		}
-		v.Marked, v.Sealed = own.Marked, own.Sealed
+		v = own
+		v.Value = c.Value
 	}
 	if c.Marked != nil {
 		v.Marked = *c.Marked
