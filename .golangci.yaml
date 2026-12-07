@@ -28,6 +28,7 @@ linters:
             - "**/internal/envmap/*.go"
             - "**/internal/envname/*.go"
             - "**/internal/model/*.go"
+            - "**/internal/model/change/*.go"
             - "**/internal/remote/project/*.go"
             - "**/internal/resolve/*.go"
             - "**/internal/remote/source/*.go"
