@@ -2,4 +2,4 @@ $ enver rename base renamed
 --- stdout
 --- stderr
 enver: profile "base" exists in both ~/.config/enver/config.yaml and $CWD/.enver.yaml; pass --local or --global
---- exit 1
+--- exit 2

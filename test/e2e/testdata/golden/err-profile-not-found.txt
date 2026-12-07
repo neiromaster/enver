@@ -2,4 +2,4 @@ $ enver show nope
 --- stdout
 --- stderr
 enver: profile "nope" not found; available: base, extra, prod
---- exit 1
+--- exit 3

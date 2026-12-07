@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/spf13/cobra"
@@ -53,7 +54,7 @@ func (en *cli) newRemoveCmd() *cobra.Command {
 			}
 			if !en.removeYes {
 				if !en.interactive() {
-					return fmt.Errorf("non-interactive; pass --yes to confirm removal")
+					return apperr.New(apperr.Usage, "non-interactive; pass --yes to confirm removal")
 				}
 				ans, err := ui.Confirm(fmt.Sprintf("Delete profile %q?", name), false)
 				if err != nil || !ans {

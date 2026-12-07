@@ -120,6 +120,44 @@ func TestErrorsCarryNoSecret(t *testing.T) {
 	}
 }
 
+// A lower layer names its class without importing this package: an error
+// type there implements Classified, and the class survives the context a
+// caller wraps it in.
+type notFound struct{}
+
+func (notFound) Error() string { return "profile not found" }
+func (notFound) ExitCode() int { return int(Config) }
+
+type wrapped struct{ err error }
+
+func (w wrapped) Error() string { return "load: " + w.err.Error() }
+func (w wrapped) Unwrap() error { return w.err }
+
+func TestCodeOfReadsTheClassALowerLayerNames(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		err  error
+		want Code
+	}{
+		{"classified", notFound{}, Config},
+		{"classified in context", fmt.Errorf("cannot resolve: %w", notFound{}), Config},
+		{"classified under a plain wrapper", wrapped{notFound{}}, Config},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := CodeOf(tt.err); got != tt.want {
+				t.Fatalf("CodeOf = %d, want %d", got, tt.want)
+			}
+		})
+	}
+	// A typed error outranks a classified cause: the use case that raised the
+	// refusal knows more than the layer below it.
+	if got := Wrap(notFound{}, Remote, "fetch failed").Code; got != Remote {
+		t.Fatalf("a typed error must keep its own code, got %d", got)
+	}
+}
+
 func TestCodeValues(t *testing.T) {
 	t.Parallel()
 	// A script matches on these numbers: they are the documented exit codes.

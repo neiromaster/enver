@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/workspace"
@@ -42,10 +43,10 @@ keys alias, cannot be rewritten in place and is refused.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ws := en.wsOf(cmd)
 			if en.publishSet && en.publishClear {
-				return fmt.Errorf("--set and --clear are mutually exclusive")
+				return apperr.New(apperr.Usage, "--set and --clear are mutually exclusive")
 			}
 			if ws.File == "" {
-				return fmt.Errorf("publish requires --file <path>")
+				return apperr.New(apperr.Usage, "publish requires --file <path>")
 			}
 			path := ws.File
 			if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
@@ -85,7 +86,7 @@ func (en *cli) runPublishMissing(w io.Writer, path string) error {
 		_, err := fmt.Fprintf(w, "✓ created %s with the publish mark; add profiles or remotes to it\n", path)
 		return err
 	}
-	return fmt.Errorf("config file %s does not exist", path)
+	return apperr.New(apperr.Config, fmt.Sprintf("config file %s does not exist", path))
 }
 
 // runPublishShow prints the file's mark. PublishState classifies the file, so a

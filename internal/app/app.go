@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/envname"
@@ -74,8 +75,9 @@ func (o Options) notice(msg string) {
 // passphrase cannot be recovered without a prompt. It is the absence of a key,
 // not an unusable one — a wrong key is a misconfiguration and never matches.
 // Callers add the keys that stayed unread (WithEncryptedKeys) so the failure
-// says what it blocked.
-var ErrNoKey = errors.New("no key found — run `enver keygen` or set --key/ENVER_KEY")
+// says what it blocked. A missing key is a key problem, so the error carries
+// that exit class.
+var ErrNoKey = apperr.New(apperr.Key, "no key found — run `enver keygen` or set --key/ENVER_KEY")
 
 // WithEncryptedKeys annotates a missing-key error with the sorted names of the
 // values that stayed unread. Any other error, and an empty key list, pass
@@ -100,7 +102,7 @@ const wrongKeyReason = "wrong key (remote)"
 // records but no profiles is not this state — its named misses already carry
 // the pull remedy.
 func NoProfilesError() error {
-	return fmt.Errorf("no profiles defined yet; create one with `%s` or `%s`", config.HintCommand("add"), config.HintCommand("import", "<file>", "<profile>"))
+	return apperr.New(apperr.Config, fmt.Sprintf("no profiles defined yet; create one with `%s` or `%s`", config.HintCommand("add"), config.HintCommand("import", "<file>", "<profile>")))
 }
 
 // ResolveProfiles is the read-side trio: load the layer stack, apply the
@@ -286,13 +288,17 @@ func wrongRemoteKeyError(keys []string) error {
 func Run(args []string, dashAt int, opts Options) error {
 	profiles, cmdArgs := ParseProfilesAndCmd(args, dashAt)
 	if len(cmdArgs) == 0 {
+		// Nothing follows the profile list: a mistake in the invocation.
+		usage := func(format string, args ...any) error {
+			return apperr.New(apperr.Usage, fmt.Sprintf(format, args...))
+		}
 		if dashAt < 0 && len(args) > 1 {
 			rest := strings.Join(args[1:], " ")
-			return fmt.Errorf("no `--` before the command; interpreted %q as the profile and dropped %q; use `%s`; profiles compose before `--`: to run several, enver x <p1> <p2> -- <command>", args[0], rest, config.HintCommand(strings.TrimPrefix(opts.Name, "enver "), args[0], "--", rest))
+			return usage("no `--` before the command; interpreted %q as the profile and dropped %q; use `%s`; profiles compose before `--`: to run several, enver x <p1> <p2> -- <command>", args[0], rest, config.HintCommand(strings.TrimPrefix(opts.Name, "enver "), args[0], "--", rest))
 		}
 		// main prefixes every error with "enver: ", so the text names the
 		// command without repeating the binary.
-		return fmt.Errorf("a command is required after `--`: %s [profiles...] -- <command>", opts.Name)
+		return usage("a command is required after `--`: %s [profiles...] -- <command>", opts.Name)
 	}
 	label, r, err := ResolveProfiles(opts, profiles)
 	if err != nil {
@@ -345,7 +351,8 @@ func profilesOrDefault(profiles []string, def string) ([]string, error) {
 		return profiles, nil
 	}
 	if def == "" {
-		return nil, fmt.Errorf("no profile specified and no default set in config; set one with `%s`", config.HintCommand("default", "<profile>"))
+		// A default that was never set is a configuration problem.
+		return nil, apperr.New(apperr.Config, fmt.Sprintf("no profile specified and no default set in config; set one with `%s`", config.HintCommand("default", "<profile>")))
 	}
 	return []string{def}, nil
 }

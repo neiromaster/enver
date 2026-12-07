@@ -6,6 +6,10 @@ import (
 	"testing"
 )
 
+// Every failing run of validate in this file leaves with the configuration
+// code: what validate reports is by definition a problem in the config, and
+// the code says so to a script without it reading the report.
+
 // TestValidateNamedFiles pins the named-files mode: every file is reported in
 // argument order under the path as given, publish-marked files are judged by
 // the rules a pull applies, unmarked ones as local configs, a foreign file is
@@ -20,7 +24,7 @@ func TestValidateNamedFiles(t *testing.T) {
 	s.writeFile(filepath.Join(s.project, "empty-marked.yaml"), "publish: true\n")
 	files := []string{"team.yaml", "ci.yaml", "other.yaml", "typo.yaml", "empty-marked.yaml"}
 	r := s.run(append([]string{"validate", "--strict"}, files...)...)
-	if r.ExitCode != 1 {
+	if r.ExitCode != 3 {
 		t.Fatalf("exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	for _, want := range []string{
@@ -55,7 +59,7 @@ func TestValidateNamedFiles(t *testing.T) {
 		at += i
 	}
 	lax := s.run(append([]string{"validate"}, files...)...)
-	if lax.ExitCode != 1 || !strings.Contains(lax.Stderr, "2 of 4 files failed") || strings.Contains(lax.Stderr, "treated as errors") {
+	if lax.ExitCode != 3 || !strings.Contains(lax.Stderr, "2 of 4 files failed") || strings.Contains(lax.Stderr, "treated as errors") {
 		t.Fatalf("without --strict: exit %d, stderr: %s", lax.ExitCode, lax.Stderr)
 	}
 	if !strings.Contains(lax.Stdout, "empty-marked.yaml: warning: marked for publication") {
@@ -70,7 +74,7 @@ func TestValidateStrictMergedMode(t *testing.T) {
 	s := newSandbox(t)
 	s.writeLocal("profiles:\n  e:\n")
 	r := s.run("validate", "--strict")
-	if r.ExitCode != 1 || !strings.Contains(r.Stderr, "warnings treated as errors") {
+	if r.ExitCode != 3 || !strings.Contains(r.Stderr, "warnings treated as errors") {
 		t.Fatalf("exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	if r := s.run("validate"); r.ExitCode != 0 {
@@ -96,7 +100,7 @@ func TestValidateFileNamesTheFileOnce(t *testing.T) {
 		{"missing file", []string{"validate", "missing.yaml"}, "missing.yaml"},
 	} {
 		r := s.run(c.args...)
-		if r.ExitCode != 1 || strings.Contains(r.Stdout, `remote "team.yaml"`) {
+		if r.ExitCode != 3 || strings.Contains(r.Stdout, `remote "team.yaml"`) {
 			t.Fatalf("%s: exit %d, stdout: %s", c.name, r.ExitCode, r.Stdout)
 		}
 		if got := strings.Count(strings.TrimSpace(r.Stdout)+"\n"+strings.TrimSpace(r.Stderr), c.path); got != 1 {
@@ -139,7 +143,7 @@ func TestValidateDuplicateMark(t *testing.T) {
 	s.writeFile(filepath.Join(s.project, "dup.yaml"), "publish: true\npublish: true\nprofiles: {}\n")
 	s.writeFile(filepath.Join(s.project, "ok.yaml"), "profiles:\n  p:\n    env:\n      K: v\n")
 	r := s.run("validate", "dup.yaml", "ok.yaml")
-	if r.ExitCode != 1 || !strings.Contains(r.Stdout, "dup.yaml: error:") || !strings.Contains(r.Stdout, "ok.yaml: ✓ valid as a local config") {
+	if r.ExitCode != 3 || !strings.Contains(r.Stdout, "dup.yaml: error:") || !strings.Contains(r.Stdout, "ok.yaml: ✓ valid as a local config") {
 		t.Fatalf("exit %d, stdout: %s, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
 	}
 }
@@ -153,7 +157,7 @@ func TestValidateStrictWarnsOnEmptyProfile(t *testing.T) {
 	if r := s.run("validate", "p.yaml"); r.ExitCode != 0 || !strings.Contains(r.Stdout, "p.yaml: warning: e: no env vars, no extends, and no unset") {
 		t.Fatalf("exit %d, stdout: %s, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
 	}
-	if r := s.run("validate", "--strict", "p.yaml"); r.ExitCode != 1 || !strings.Contains(r.Stderr, "warnings treated as errors") {
+	if r := s.run("validate", "--strict", "p.yaml"); r.ExitCode != 3 || !strings.Contains(r.Stderr, "warnings treated as errors") {
 		t.Fatalf("exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 }
@@ -165,7 +169,7 @@ func TestValidatePublishRefusesUnusableRecord(t *testing.T) {
 	s := newSandbox(t)
 	s.writeFile(filepath.Join(s.project, "p.yaml"), "publish: true\nremotes:\n  r:\n    url: not a source\n")
 	r := s.run("validate", "p.yaml")
-	if r.ExitCode != 1 || !strings.Contains(r.Stdout, "p.yaml: error:") {
+	if r.ExitCode != 3 || !strings.Contains(r.Stdout, "p.yaml: error:") {
 		t.Fatalf("exit %d, stdout: %s, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
 	}
 }
@@ -175,7 +179,7 @@ func TestValidatePublishRefusesUnusableRecord(t *testing.T) {
 func TestValidateUnreadablePath(t *testing.T) {
 	s := newSandbox(t)
 	r := s.run("validate", s.project)
-	if r.ExitCode != 1 || !strings.Contains(r.Stdout, "error: cannot read") {
+	if r.ExitCode != 3 || !strings.Contains(r.Stdout, "error: cannot read") {
 		t.Fatalf("exit %d, stdout: %s, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
 	}
 }
@@ -189,7 +193,7 @@ func TestValidatePublishRefusesNoPrefixExtends(t *testing.T) {
 	s.writeFile(filepath.Join(s.project, "f.yaml"),
 		"publish: true\nremotes:\n  r: { url: https://example.invalid/r.yaml, no_prefix: true }\nprofiles:\n  a: { extends: r/x, env: { K: v } }\n")
 	r := s.run("validate", "--strict", "f.yaml")
-	if r.ExitCode != 1 {
+	if r.ExitCode != 3 {
 		t.Fatalf("exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	if !strings.Contains(r.Stdout, `f.yaml: error: profile "a" extends "r/x", but record "r" is declared with no_prefix`) {
@@ -219,7 +223,7 @@ func TestValidateUnreadablePathsDoNotStopTheRest(t *testing.T) {
 	s := newSandbox(t)
 	s.writeFile(filepath.Join(s.project, "ok.yaml"), "profiles:\n  p:\n    env:\n      K: v\n")
 	r := s.run("validate", s.project, "missing.yaml", "ok.yaml")
-	if r.ExitCode != 1 ||
+	if r.ExitCode != 3 ||
 		!strings.Contains(r.Stdout, s.project+": error: cannot read:") ||
 		// A missing file says so plainly; other read failures keep the OS text.
 		!strings.Contains(r.Stdout, "missing.yaml: error: config file does not exist") ||
@@ -236,7 +240,7 @@ func TestValidateNamedFileDanglingDefaultFails(t *testing.T) {
 	s := newSandbox(t)
 	s.writeFile(filepath.Join(s.project, "ci.yaml"), "profiles:\n  dev:\n    env:\n      K: v\ndefault: ghost\n")
 	r := s.run("validate", "ci.yaml")
-	if r.ExitCode != 1 || !strings.Contains(r.Stdout, `ci.yaml: error: default "ghost" names no profile`) {
+	if r.ExitCode != 3 || !strings.Contains(r.Stdout, `ci.yaml: error: default "ghost" names no profile`) {
 		t.Fatalf("exit %d, stdout: %s, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
 	}
 }
@@ -248,7 +252,7 @@ func TestValidateMergedDanglingDefault(t *testing.T) {
 	s := newSandbox(t)
 	s.writeLocal("profiles:\n  dev:\n    env:\n      K: v\ndefault: ghost\n")
 	r := s.run("validate")
-	if r.ExitCode != 1 || !strings.Contains(r.Stdout, `error: default "ghost" names no profile`) {
+	if r.ExitCode != 3 || !strings.Contains(r.Stdout, `error: default "ghost" names no profile`) {
 		t.Fatalf("exit %d, stdout: %s, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
 	}
 }
@@ -260,7 +264,7 @@ func TestValidateStrictCatchesPlaintextURLCredential(t *testing.T) {
 	s := newSandbox(t)
 	s.writeFile(filepath.Join(s.project, "team.yaml"), "publish: true\nprofiles:\n  work:\n    env:\n      DATABASE_URL: postgres://user:pass@db.internal:5432/app\n")
 	r := s.run("validate", "--strict", "team.yaml")
-	if r.ExitCode != 1 {
+	if r.ExitCode != 3 {
 		t.Fatalf("exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	if !strings.Contains(r.Stdout, `team.yaml: warning: work: "DATABASE_URL" embeds URL credentials but is stored in plaintext`) {
@@ -276,7 +280,7 @@ func TestValidateExplainsASetAndUnsetCopy(t *testing.T) {
 	s := newSandbox(t)
 	s.writeLocal("profiles:\n  dev:\n    env:\n      K: v\n    unset: [K]\n")
 	r := s.run("validate")
-	if r.ExitCode != 1 {
+	if r.ExitCode != 3 {
 		t.Fatalf("exit %d, stdout: %s, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
 	}
 	if !strings.Contains(r.Stdout, `local: warning: dev: sets and unsets "K" in one copy`) {
@@ -288,7 +292,7 @@ func TestValidateExplainsASetAndUnsetCopy(t *testing.T) {
 
 	s.writeFile(filepath.Join(s.project, "team.yaml"), "profiles:\n  dev:\n    env:\n      K: v\n    unset: [K]\n")
 	r = s.run("validate", "team.yaml")
-	if r.ExitCode != 1 || !strings.Contains(r.Stdout, `team.yaml: error: profile "dev" both sets and unsets "K"; keep one`) {
+	if r.ExitCode != 3 || !strings.Contains(r.Stdout, `team.yaml: error: profile "dev" both sets and unsets "K"; keep one`) {
 		t.Fatalf("exit %d, stdout: %s, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
 	}
 }

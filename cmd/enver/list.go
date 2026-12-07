@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -24,7 +25,7 @@ func (en *cli) newListCmd() *cobra.Command {
 			case "json":
 				return doListJSON(ws, cmd.OutOrStdout())
 			default:
-				return fmt.Errorf("unsupported list format %q (use text or json)", en.listFormat)
+				return apperr.New(apperr.Usage, fmt.Sprintf("unsupported list format %q (use text or json)", en.listFormat))
 			}
 		},
 	}

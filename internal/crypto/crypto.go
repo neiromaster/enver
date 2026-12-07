@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"golang.org/x/crypto/argon2"
 )
 
@@ -73,14 +74,15 @@ type Argon2Params struct {
 // under an existing key carries that key's parameters instead.
 var CurrentParams = Argon2Params{kdfTime, kdfMemory, kdfThreads}
 
-// DecodeKey base64-decodes an inline key string (e.g. from ENVER_KEY).
+// DecodeKey base64-decodes an inline key string (e.g. from ENVER_KEY). A key
+// that cannot be used is a key problem, so the error carries that exit class.
 func DecodeKey(s string) ([]byte, error) {
 	key, err := base64.StdEncoding.DecodeString(s)
 	if err != nil {
-		return nil, fmt.Errorf("invalid key (expected base64): %w", err)
+		return nil, apperr.Wrap(err, apperr.Key, fmt.Sprintf("invalid key (expected base64): %v", err))
 	}
 	if len(key) != keySize {
-		return nil, fmt.Errorf("invalid key length: got %d bytes, want %d", len(key), keySize)
+		return nil, apperr.New(apperr.Key, fmt.Sprintf("invalid key length: got %d bytes, want %d", len(key), keySize))
 	}
 	return key, nil
 }
@@ -204,6 +206,9 @@ func (e *DecryptError) Error() string {
 }
 
 func (e *DecryptError) Unwrap() error { return e.err }
+
+// ExitCode names the class of this refusal: a key problem.
+func (e *DecryptError) ExitCode() int { return int(apperr.Key) }
 
 // DecryptValue reverses EncryptValue for the value of key name. Returns an
 // error if v is not an encrypted value or the key, name, or payload do not
@@ -410,11 +415,13 @@ func ForeignEncPrefix(v string) string {
 // enc:v4, so "a compatible version" would send the reader in a circle. The
 // two steps that work are decrypting with a release that reads the value,
 // then encrypting with this one.
+// It is a problem in the user's files — no key would open the value — so it
+// leaves as a configuration error.
 func ForeignEncError(prefix string) error {
 	if prefix == retiredPrefixV3 {
-		return fmt.Errorf("unsupported encrypted value %q; this enver version no longer reads enc:v3 — run `enver decrypt` with an earlier release, then `enver encrypt` with this one", prefix)
+		return apperr.New(apperr.Config, fmt.Sprintf("unsupported encrypted value %q; this enver version no longer reads enc:v3 — run `enver decrypt` with an earlier release, then `enver encrypt` with this one", prefix))
 	}
-	return fmt.Errorf("unsupported encrypted value %q; this enver build cannot read it — re-encrypt with a compatible version", prefix)
+	return apperr.New(apperr.Config, fmt.Sprintf("unsupported encrypted value %q; this enver build cannot read it — re-encrypt with a compatible version", prefix))
 }
 
 // boundEcho truncates a string to 16 bytes plus "..." to avoid leaking

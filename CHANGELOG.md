@@ -2,9 +2,38 @@
 
 ## Unreleased
 
-- **Changed:** nothing yet. Work has started on giving every refusal its own
-  exit code and a two-line message (the fact, then a `hint:` line); it ships
-  in parts and no command behaves differently until the first of them lands.
+- **Breaking:** every refusal now has its own exit code. Apart from a
+  config/trust refusal (3) and a decrypt failure (4), refusals used to exit 1:
+  usage mistakes, problems in the config (`enver validate` included), key
+  problems other than a decrypt failure, and remote problems. A script that
+  matched 1 for any of those must match the new code:
+
+  - `0` success; `1` failure (a file could not be written, an internal
+    error).
+  - `2` usage mistake: an unknown command or flag; a flag without its value,
+    or with a value it does not take; a wrong number of arguments; flags that
+    cannot go together, such as `--file` with `--global` or `--local` with
+    `--global`; `enver x` without `--`; `enver add` or `enver edit` started
+    outside a terminal.
+  - `3` problem in the config: a file that cannot be read or parsed; a
+    profile that is not found; an `extends` cycle; a remote value that breaks
+    the rules for pulled content; a write to a `./.enver.yaml` you have not
+    allowed; a value in a format this version cannot read; `enver validate`
+    finding errors, or finding warnings under `--strict`.
+  - `4` key problem: no key while a profile holds encrypted values; a wrong
+    key; a value encrypted for another key name; a `--key` file or
+    `ENVER_KEY` that cannot be used.
+  - `5` remote problem: a fetch that failed; content a pull refused; a
+    declaration tree that cannot be walked.
+
+  `enver x` still leaves with the exit code of the command it ran (126 and
+  127 are its own), `enver update --check` keeps 0/1/2, and a cancelled
+  `enver add` or `enver edit` still exits 0 and writes nothing. A CI step or
+  git hook that runs `enver validate` and checks for 1 must check for 3, or
+  simply for non-zero.
+- **Changed:** `enver import` with a wrong number of arguments now prints its
+  usage line, `usage: enver import <file> [profile]`, instead of an argument
+  count. The full table of exit codes is in `docs/cli.md`.
 
 ## v0.20.0 - 2026-12-07
 

@@ -112,6 +112,30 @@ enver --file / -f <path>                  Work on <path> as the whole config (no
 enver --version / -h, --help
 ```
 
+## Exit codes
+
+A script can tell one kind of failure from another without reading the
+message. `enver x` is the exception: it leaves with the exit code of the
+command it ran, and its own refusals are the ones that start with `enver x:`
+on stderr.
+
+| Code | Meaning | Examples |
+|---|---|---|
+| 0 | Success | |
+| 1 | Failure | A file could not be written; an internal error |
+| 2 | Usage mistake | Unknown command or flag; a flag without its value or with a value it does not take; a wrong number of arguments; flags that cannot go together; `x` without `--`; `add` or `edit` outside a terminal |
+| 3 | Problem in the config | A file that cannot be read or parsed; a profile that is not there; an `extends` cycle; a remote value that breaks the rules for pulled content; a write to a `./.enver.yaml` you have not allowed; a value in a format this version cannot read; `validate` found errors, or warnings under `--strict` |
+| 4 | Key problem | No key when a profile holds encrypted values; a wrong key; a value encrypted for another key name; a `--key` file or `ENVER_KEY` that cannot be used |
+| 5 | Remote problem | A fetch that failed; content the pull refused; a declaration tree that cannot be walked |
+| 126, 127 | Only `x` | The command was found but cannot run (126), or was not found (127) |
+
+`enver update --check` keeps its own codes: 0 up to date, 1 update available,
+2 error. A cancelled `add` or `edit` leaves with 0 and writes nothing.
+
+Errors go to stderr, one line each, and stdout stays empty. The text form of
+`enver show` still prints a profile whose values cannot be decrypted and names
+those values; the JSON form, `export`, `dotenv` and `x` stop with code 4.
+
 ## Preview and masking
 
 With no profile arguments, the config's `default` is used. `enver show`

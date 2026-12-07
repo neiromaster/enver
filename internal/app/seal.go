@@ -1,7 +1,6 @@
 package app
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -9,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/store"
 )
@@ -25,10 +25,10 @@ import (
 // summary line the command prints.
 func Seal(opts Options, out string, force bool) (string, error) {
 	if opts.FilePath == "" {
-		return "", errors.New("seal works on one config file; pass --file <path>")
+		return "", apperr.New(apperr.Usage, "seal works on one config file; pass --file <path>")
 	}
 	if out == "" {
-		return "", errors.New("--out is required: name the file to write")
+		return "", apperr.New(apperr.Usage, "--out is required: name the file to write")
 	}
 	view, err := LoadStack(opts)
 	if err != nil {

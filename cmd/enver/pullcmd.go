@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/remote"
 	"github.com/neiromaster/enver/internal/store"
@@ -46,27 +47,31 @@ closest declaration.`,
 		ValidArgsFunction: en.completePull,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ws := en.wsOf(cmd)
+			// Flags that cannot go together are a mistake in the invocation.
 			if en.pullLocal && ws.File != "" {
-				return fmt.Errorf("--local and --file conflict; --file is the whole config")
+				return apperr.New(apperr.Usage, "--local and --file conflict; --file is the whole config")
 			}
 			if en.pullLocal && ws.Global {
-				return fmt.Errorf("--local and --global conflict; pick the layer the record belongs to")
+				return apperr.New(apperr.Usage, "--local and --global conflict; pick the layer the record belongs to")
 			}
 			if en.pullList {
 				return en.runPullList(cmd, args)
 			}
 			if en.pullRm {
-				if len(args) == 0 {
-					return fmt.Errorf("--rm requires a remote name")
-				}
-				if en.pullAs != "" {
-					return fmt.Errorf("--as names a record being registered; --rm removes a record that already exists")
-				}
-				if en.pullNoPrefix {
-					return fmt.Errorf("--no-prefix sets how a registration stores its profiles; --rm removes a record instead")
-				}
-				if en.pullForce {
-					return fmt.Errorf("--force accepts a takeover without confirming; --rm removes the record without a prompt")
+				// --rm takes a name of its own and none of the flags a
+				// registration uses: each mix is a mistake in the invocation.
+				for _, conflict := range []struct {
+					mixed bool
+					msg   string
+				}{
+					{len(args) == 0, "--rm requires a remote name"},
+					{en.pullAs != "", "--as names a record being registered; --rm removes a record that already exists"},
+					{en.pullNoPrefix, "--no-prefix sets how a registration stores its profiles; --rm removes a record instead"},
+					{en.pullForce, "--force accepts a takeover without confirming; --rm removes the record without a prompt"},
+				} {
+					if conflict.mixed {
+						return apperr.New(apperr.Usage, conflict.msg)
+					}
 				}
 				opts, err := en.pullOptions(ws)
 				if err != nil {
@@ -106,24 +111,29 @@ closest declaration.`,
 // record name re-fetches that one, and anything else is a source to register
 // under --as.
 func (en *cli) dispatchPull(ws *workspace.Workspace, opts app.PullOptions, args []string) (string, error) {
+	// Each refusal here is an argument or a flag that does not fit the others:
+	// a mistake in the invocation.
+	usage := func(format string, args ...any) error {
+		return apperr.New(apperr.Usage, fmt.Sprintf(format, args...))
+	}
 	if len(args) == 0 {
 		if en.pullAs != "" {
-			return "", fmt.Errorf("--as names the record for a source; run %s", hint(ws, "pull", "<source>", "--as", "<name>"))
+			return "", usage("--as names the record for a source; run %s", hint(ws, "pull", "<source>", "--as", "<name>"))
 		}
 		return app.PullAll(opts)
 	}
 	raw := args[0]
 	if !config.ValidRecordName(raw) {
 		if _, _, err := remote.SplitRef(raw); err != nil {
-			return "", fmt.Errorf("%q is neither a source enver can fetch nor a registered remote name: %w", raw, err)
+			return "", apperr.Wrap(err, apperr.Usage, fmt.Sprintf("%q is neither a source enver can fetch nor a registered remote name: %v", raw, err))
 		}
 		if en.pullAs == "" {
-			return "", fmt.Errorf("registering a source needs --as <name>, the record name its profiles are prefixed with")
+			return "", usage("registering a source needs --as <name>, the record name its profiles are prefixed with")
 		}
 		return app.Pull(raw, en.pullAs, opts)
 	}
 	if en.pullAs != "" {
-		return "", fmt.Errorf("--as applies only when registering a source; %q is a recorded remote name", raw)
+		return "", usage("--as applies only when registering a source; %q is a recorded remote name", raw)
 	}
 	return app.PullUpdate(raw, opts)
 }

@@ -83,14 +83,26 @@ func WithHint(err error, hint Hint) *Error {
 	return (&Error{Code: CodeOf(err), Msg: err.Error(), Err: err}).WithHint(hint)
 }
 
+// Classified is an error whose own layer names its class. The lower layers
+// do not import this package, so a type there answers with the documented
+// exit code instead; CodeOf reads it through any context around the error.
+type Classified interface {
+	error
+	ExitCode() int
+}
+
 // CodeOf is the exit class of err: 0 for no error, the class of the first
-// typed error in its chain, and General for everything else.
+// typed error in its chain, else that of the first error in its chain that
+// names its own class, and General for everything else.
 func CodeOf(err error) Code {
 	if err == nil {
 		return 0
 	}
 	if typed, ok := errors.AsType[*Error](err); ok {
-		return typed.Code
+		return Code(typed.Code)
+	}
+	if classified, ok := errors.AsType[Classified](err); ok {
+		return Code(classified.ExitCode())
 	}
 	return General
 }

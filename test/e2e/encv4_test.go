@@ -185,7 +185,7 @@ func TestValidateNamesARetiredValue(t *testing.T) {
 	s.writeFile(filepath.Join(s.project, "f.yaml"), "profiles:\n  a:\n    env:\n      TOKEN: "+retiredPass+"\n")
 	r := s.run("validate", "f.yaml")
 	out := r.Stdout + r.Stderr
-	if r.ExitCode != 1 {
+	if r.ExitCode != 3 {
 		t.Fatalf("validate: exit %d, stdout %q, stderr %q", r.ExitCode, r.Stdout, r.Stderr)
 	}
 	for _, want := range []string{"a/TOKEN", "enc:v3:", "cannot read", "run `enver decrypt` with a release that reads that format", "`enver encrypt` with this build"} {
@@ -210,7 +210,7 @@ func TestValidateMergedNamesARetiredValue(t *testing.T) {
 	s.writeGlobal(retiredConfig)
 	r := s.run("validate")
 	out := r.Stdout + r.Stderr
-	if r.ExitCode != 1 {
+	if r.ExitCode != 3 {
 		t.Fatalf("validate: exit %d, stdout %q, stderr %q", r.ExitCode, r.Stdout, r.Stderr)
 	}
 	for _, want := range []string{`error: p: "DB_PASS": ` + retiredRefusal, `error: o: "OTHER": ` + retiredRefusal, retiredSteps} {

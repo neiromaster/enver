@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -62,7 +63,7 @@ func detectShell() (string, error) {
 	case "pwsh":
 		return "powershell", nil
 	}
-	return "", errors.New("cannot tell your shell from $SHELL; pass --shell bash, zsh, fish, or powershell")
+	return "", apperr.New(apperr.Usage, "cannot tell your shell from $SHELL; pass --shell bash, zsh, fish, or powershell")
 }
 
 func (en *cli) defaultZshFpath() func() ([]string, error) {
@@ -126,7 +127,7 @@ func (en *cli) installCompletion(w io.Writer, root *cobra.Command, shell string,
 	case "powershell":
 		path = filepath.Join(dataHome(home), "enver", "completions", "enver.ps1")
 	default:
-		return fmt.Errorf("unsupported shell %q (use bash, zsh, fish, or powershell)", shell)
+		return apperr.New(apperr.Usage, fmt.Sprintf("unsupported shell %q (use bash, zsh, fish, or powershell)", shell))
 	}
 	if printOnly {
 		_, err := fmt.Fprintln(w, path)

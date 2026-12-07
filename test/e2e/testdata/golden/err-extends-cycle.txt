@@ -2,4 +2,4 @@ $ enver --file cycle.yaml show a
 --- stdout
 --- stderr
 enver: extends cycle: a -> b -> a
---- exit 1
+--- exit 3

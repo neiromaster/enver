@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
@@ -20,7 +21,7 @@ func (en *cli) newDefaultCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ws := en.wsOf(cmd)
 			if en.defaultClear && len(args) > 0 {
-				return fmt.Errorf("--clear takes no profile, got %q", args[0])
+				return apperr.New(apperr.Usage, fmt.Sprintf("--clear takes no profile, got %q", args[0]))
 			}
 			if en.defaultClear {
 				ws, err := en.defaultTarget(ws)
@@ -62,7 +63,7 @@ func (en *cli) newDefaultCmd() *cobra.Command {
 					return app.NoProfilesError()
 				}
 				if view.Default() == "" {
-					return fmt.Errorf("no default profile set; set one with `%s`", hint(ws, "default", "<profile>"))
+					return apperr.New(apperr.Config, fmt.Sprintf("no default profile set; set one with `%s`", hint(ws, "default", "<profile>")))
 				}
 				fmt.Println(view.Default())
 				return nil
@@ -109,7 +110,7 @@ func (en *cli) defaultTarget(ws *workspace.Workspace) (*workspace.Workspace, err
 	switch {
 	case global.Default != "" && local.Default != "":
 		if !en.interactive() {
-			return nil, fmt.Errorf("both %s and %s set a default; pass --local or --global", displayPath(ws.GlobalPath()), displayPath(ws.LocalPath()))
+			return nil, apperr.New(apperr.Usage, fmt.Sprintf("both %s and %s set a default; pass --local or --global", displayPath(ws.GlobalPath()), displayPath(ws.LocalPath())))
 		}
 		i, err := en.chooseLayer("default", []string{ws.GlobalPath(), ws.LocalPath()})
 		if err != nil {

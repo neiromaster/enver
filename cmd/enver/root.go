@@ -52,8 +52,8 @@ import (
 	"unicode"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
-	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/neiromaster/enver/internal/version"
@@ -112,7 +112,40 @@ func (en *cli) initRoot() {
 		return requireReadableFile(cmd, en.wsOf(cmd))
 	}
 
+	en.classifyUsageMistakes()
 	en.applyHelpLayout(en.rootCmd)
+}
+
+// classifyUsageMistakes marks what the command parser refuses — an unknown
+// flag, a wrong number of arguments — as a usage mistake. The class rides on
+// the error, so the exit status needs no list of messages to match.
+func (en *cli) classifyUsageMistakes() {
+	en.rootCmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		return apperr.Wrap(err, apperr.Usage, err.Error())
+	})
+	for _, cmd := range en.rootCmd.Commands() {
+		args := cmd.Args
+		cmd.Args = func(c *cobra.Command, given []string) error {
+			err := args(c, given)
+			if err == nil {
+				return nil
+			}
+			if usage := usageMessage(c, en.importCmd); usage != "" {
+				return apperr.New(apperr.Usage, usage)
+			}
+			return apperr.Wrap(err, apperr.Usage, err.Error())
+		}
+	}
+}
+
+// usageMessage is the refusal for a wrong number of arguments of the command
+// that takes a file and an optional profile: its own usage line, which says
+// more than an argument count. Every other command keeps the parser's words.
+func usageMessage(cmd, importCmd *cobra.Command) string {
+	if cmd == importCmd {
+		return "usage: enver import <file> [profile]"
+	}
+	return ""
 }
 
 // renderLoadWarnings is the one sink for load-time advisories, wired to
@@ -133,43 +166,45 @@ func (en *cli) renderNotice(msg string) {
 }
 
 func (en *cli) main() {
-	c, err := en.rootCmd.ExecuteC()
+	c, err := en.execute()
 	if err == nil {
 		return
+	}
+	var ce *codedError
+	if errors.As(err, &ce) && ce.silent {
+		os.Exit(ce.code)
 	}
 	flags := ""
 	if c != nil {
 		flags = hintFlagsFor(en.wsOf(c))
 	}
-	var ce *codedError
-	if errors.As(err, &ce) {
-		if !ce.silent {
-			fmt.Fprintf(os.Stderr, "enver: %s\n", withHintFlags(ce.err.Error(), flags))
-		}
-		os.Exit(ce.code)
-	}
 	fmt.Fprintf(os.Stderr, "enver: %s\n", withHintFlags(err.Error(), flags))
-	var pe *config.PolicyError
-	var ue *config.UntrustedError
-	if errors.As(err, &pe) || errors.As(err, &ue) {
-		os.Exit(policyExitCode)
-	}
-	var de *crypto.DecryptError
-	if errors.As(err, &de) {
-		os.Exit(decryptExitCode)
-	}
-	os.Exit(1)
+	os.Exit(exitStatus(err))
 }
 
-// decryptExitCode is the exit status of a value the key in play does not
-// open: a wrong key, or ciphertext moved under another key name.
-const decryptExitCode = 4
+// exitStatus is the one place a refusal becomes an exit status: the class
+// of the error, except for the documented codes of the one command that
+// reports a state rather than a failure.
+func exitStatus(err error) int {
+	var ce *codedError
+	if errors.As(err, &ce) {
+		return ce.code
+	}
+	return int(apperr.CodeOf(err))
+}
 
-// policyExitCode is the exit status of a refusal on trust grounds — a
-// profile whose remote value breaks the rules for pulled content, or a write
-// to a ./.enver.yaml the user has not allowed — so a script can tell it from
-// an ordinary failure.
-const policyExitCode = 3
+// execute runs the command line and returns the command it belongs to. A word
+// the root does not know as a command is refused while the command line is
+// still being mapped to a command, before any hook that could class it runs;
+// the root's own validator is the only one left unset, and the mapper refuses
+// on its own only there, so a refusal of the root is that usage mistake.
+func (en *cli) execute() (*cobra.Command, error) {
+	c, err := en.rootCmd.ExecuteC()
+	if err == nil || c != en.rootCmd || apperr.CodeOf(err) != apperr.General {
+		return c, err
+	}
+	return c, apperr.Wrap(err, apperr.Usage, err.Error())
+}
 
 // flagsFromGlobals copies the parsed root flags. It is the one reader of
 // globalFlags: everything else takes the Workspace built from it.
@@ -276,7 +311,7 @@ func (en *cli) target(ws *workspace.Workspace, name string) (*workspace.Workspac
 	t, err := ws.TargetFor(name, choose)
 	var both *workspace.BothLayersError
 	if errors.As(err, &both) {
-		return nil, fmt.Errorf("profile %q exists in both %s and %s; pass --local or --global", both.Name, displayPath(both.Global), displayPath(both.Local))
+		return nil, apperr.New(apperr.Usage, fmt.Sprintf("profile %q exists in both %s and %s; pass --local or --global", both.Name, displayPath(both.Global), displayPath(both.Local)))
 	}
 	if err != nil || name == "" || ws.Global || ws.File != "" || ws.NoLocal || !t.Global {
 		return t, err
@@ -378,7 +413,7 @@ func requireReadableFile(cmd *cobra.Command, ws *workspace.Workspace) error {
 		return nil
 	}
 	if _, err := os.Stat(ws.File); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("config file %s does not exist; create it with `%s`", ws.File, hint(ws, "add"))
+		return apperr.New(apperr.Config, fmt.Sprintf("config file %s does not exist; create it with `%s`", ws.File, hint(ws, "add")))
 	}
 	return nil
 }
@@ -424,18 +459,23 @@ func hintPath(p string) string {
 	return strconv.Quote(p)
 }
 
-func (en *cli) requireInteractive(what string) error {
-	if en.interactive() {
-		return nil
-	}
-	return fmt.Errorf("%s required; pass it as an argument (stdin is not a terminal)", what)
-}
-
+// interactiveOnly refuses an interactive command started where it cannot ask.
+// That is a mistake in the invocation, not a failure: the command needs a
+// terminal and was not given one.
 func (en *cli) interactiveOnly(name string) error {
 	if en.interactive() {
 		return nil
 	}
-	return fmt.Errorf("%s is interactive; run it in a terminal", name)
+	return apperr.New(apperr.Usage, fmt.Sprintf("%s is interactive; run it in a terminal", name))
+}
+
+// requireInteractive refuses a command that needs to ask for something it was
+// not given, for the same reason.
+func (en *cli) requireInteractive(what string) error {
+	if en.interactive() {
+		return nil
+	}
+	return apperr.New(apperr.Usage, fmt.Sprintf("%s required; pass it as an argument (stdin is not a terminal)", what))
 }
 
 // aborted prints the shared notice for a declined destructive confirm and
@@ -541,6 +581,9 @@ func pickerOf(cfg config.Config) picker {
 // patch copy for a writer, the removal of the record for a delete. Under --file
 // there is no other user layer to point at, so only the remote hint remains.
 func notFoundInTarget(ws *workspace.Workspace, name, target, verb string) error {
+	notFound := func(format string, args ...any) error {
+		return apperr.New(apperr.Config, fmt.Sprintf(format, args...))
+	}
 	if ws.File == "" {
 		other := store.LocalPath()
 		if target == other {
@@ -549,9 +592,9 @@ func notFoundInTarget(ws *workspace.Workspace, name, target, verb string) error 
 		if c, err := config.LoadFile(other); err == nil {
 			if _, ok := c.Profiles[name]; ok {
 				if ws.Global {
-					return fmt.Errorf("profile %q not found in global config; it is local — run without --global", name)
+					return notFound("profile %q not found in global config; it is local — run without --global", name)
 				}
-				return fmt.Errorf("profile %q not found in local .enver.yaml; it is global — pass --global (-g)", name)
+				return notFound("profile %q not found in local .enver.yaml; it is global — pass --global (-g)", name)
 			}
 		}
 	}
@@ -562,18 +605,23 @@ func notFoundInTarget(ws *workspace.Workspace, name, target, verb string) error 
 			return remoteOnlyRefusal(ws, name, remote, verb)
 		}
 	}
-	return fmt.Errorf("profile %q not found", name)
+	return notFound("profile %q not found", name)
 }
 
 // remoteOnlyRefusal names the remedy for a profile only remote content provides.
 // A delete cannot patch anything, so it points at the pull that removes the
 // content; every other verb points at the patch copy that claims the name.
 func remoteOnlyRefusal(ws *workspace.Workspace, name, remote, verb string) error {
+	// A name only remote content provides is still a name the user's own files
+	// do not hold: a configuration problem.
+	noCopy := func(remedy string) error {
+		return apperr.New(apperr.Config, fmt.Sprintf("profile %q comes from remote %q and has no copy here; %s", name, remote, remedy))
+	}
 	switch verb {
 	case "remove", "rename", "duplicate":
-		return fmt.Errorf("profile %q comes from remote %q and has no copy here; remove the remote content with `%s`", name, remote, hint(ws, "pull", "--rm", topRecord(remote)))
+		return noCopy("remove the remote content with `" + hint(ws, "pull", "--rm", topRecord(remote)) + "`")
 	}
-	return fmt.Errorf("profile %q comes from remote %q and has no copy here; add a patch copy first (`%s`)", name, remote, addCommandLine(ws, name))
+	return noCopy("add a patch copy first (`" + addCommandLine(ws, name) + "`)")
 }
 
 // topRecord is the record a nested record hangs off: pull --rm takes top-level
