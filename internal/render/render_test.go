@@ -1,0 +1,233 @@
+package render
+
+import (
+	"errors"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/neiromaster/enver/internal/apperr"
+)
+
+// out stands in for a stream and counts the writes, so a test can tell one
+// line printed at a time from a line printed in pieces.
+type out struct {
+	b      strings.Builder
+	writes int
+}
+
+func (o *out) Write(p []byte) (int, error) {
+	o.writes++
+	return o.b.Write(p)
+}
+
+func (o *out) text() string { return o.b.String() }
+
+func TestErrorPrintsTheFactAlone(t *testing.T) {
+	o := &out{}
+	Error(o, apperr.New(apperr.Config, `profile "nope" not found`), "enver")
+	if got, want := o.text(), "enver: profile \"nope\" not found\n"; got != want {
+		t.Fatalf("Error = %q, want %q", got, want)
+	}
+}
+
+func TestErrorPrintsTheHintOnItsOwnLine(t *testing.T) {
+	o := &out{}
+	err := apperr.New(apperr.Config, `profile "glmm" not found`).WithHint(apperr.Hint{Text: `did you mean "glm"?`})
+	Error(o, err, "enver")
+	if got, want := o.text(), "enver: profile \"glmm\" not found\n  hint: did you mean \"glm\"?\n"; got != want {
+		t.Fatalf("Error = %q, want %q", got, want)
+	}
+}
+
+// The command of a hint is printed once, with the flags of the session right
+// after the verb, and without quotes: the line is copied into a shell.
+func TestHintCommandCarriesTheSessionFlagsOnce(t *testing.T) {
+	o := &out{}
+	err := apperr.New(apperr.Key, "no key found (encrypted: API_KEY)").WithHint(apperr.Hint{Run: &apperr.Command{Verb: "keygen"}})
+	Error(o, err, "enver", Session{Config: "/tmp/c.yaml", Key: "/tmp/k"})
+	if got, want := o.text(), "enver: no key found (encrypted: API_KEY)\n  hint: enver keygen --config /tmp/c.yaml --key /tmp/k\n"; got != want {
+		t.Fatalf("Error = %q, want %q", got, want)
+	}
+	if n := strings.Count(o.text(), "enver keygen"); n != 1 {
+		t.Fatalf("the command is printed %d times", n)
+	}
+}
+
+func TestHintCommandCarriesItsArguments(t *testing.T) {
+	o := &out{}
+	err := apperr.New(apperr.Config, `profile "llm/x" not found`).WithHint(apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"llm"}}})
+	Error(o, err, "enver", Session{File: "team.yaml"})
+	if got, want := o.text(), "enver: profile \"llm/x\" not found\n  hint: enver pull --file team.yaml llm\n"; got != want {
+		t.Fatalf("Error = %q, want %q", got, want)
+	}
+}
+
+// A sentence is printed as it is: it explains an order of steps, it is not a
+// command line, so the flags of the session stay out of it.
+func TestHintTextIsPrintedAsIs(t *testing.T) {
+	o := &out{}
+	err := apperr.New(apperr.Config, `unsupported encrypted value "enc:v3:"`).WithHint(apperr.Hint{
+		Text: "this enver version no longer reads enc:v3; run enver decrypt with an earlier release, then enver encrypt with this one",
+	})
+	Error(o, err, "enver", Session{Config: "/tmp/c.yaml"})
+	want := "enver: unsupported encrypted value \"enc:v3:\"\n  hint: this enver version no longer reads enc:v3; run enver decrypt with an earlier release, then enver encrypt with this one\n"
+	if got := o.text(); got != want {
+		t.Fatalf("Error = %q, want %q", got, want)
+	}
+}
+
+func TestHintCommandWithoutSessionFlags(t *testing.T) {
+	o := &out{}
+	err := apperr.New(apperr.Remote, "fetch https://example.com/x.yaml: 404 Not Found").WithHint(apperr.Hint{Run: &apperr.Command{Verb: "pull"}})
+	Error(o, err, "enver")
+	if got, want := o.text(), "enver: fetch https://example.com/x.yaml: 404 Not Found\n  hint: enver pull\n"; got != want {
+		t.Fatalf("Error = %q, want %q", got, want)
+	}
+}
+
+func TestErrorWithoutAHintPrintsOneLine(t *testing.T) {
+	o := &out{}
+	Error(o, errors.New("open /x: permission denied"), "enver")
+	if got, want := o.text(), "enver: open /x: permission denied\n"; got != want {
+		t.Fatalf("Error = %q, want %q", got, want)
+	}
+	if o.writes != 1 {
+		t.Fatalf("one line went out in %d writes", o.writes)
+	}
+}
+
+// x names itself: its refusals start with "enver x:", so a caller tells them
+// from the output of the command it ran.
+func TestThePrefixNamesTheCommand(t *testing.T) {
+	o := &out{}
+	Error(o, errors.New("command not found: enver-tool"), "enver x")
+	if got, want := o.text(), "enver x: command not found: enver-tool\n"; got != want {
+		t.Fatalf("Error = %q, want %q", got, want)
+	}
+}
+
+// Control and format characters cannot reach the terminal through a message:
+// an escape sequence or a bidi override in a name read from a file would
+// rewrite what the user reads. The inputs are built from code points so that
+// this file holds no invisible character of its own.
+func TestControlCharactersAreEscaped(t *testing.T) {
+	o := &out{}
+	msg := "profile \"bad" + "\x1b" + "[31m" + "\u202e" + "name\" not found\nsecond line"
+	Error(o, errors.New(msg), "enver")
+	want := "enver: profile \"bad\\x1b[31m\\u202ename\" not found\\x0asecond line\n"
+	if got := o.text(); got != want {
+		t.Fatalf("Error = %q, want %q", got, want)
+	}
+}
+
+func TestControlCharactersInAHintAreEscaped(t *testing.T) {
+	o := &out{}
+	err := apperr.New(apperr.Config, "cannot load the config").WithHint(apperr.Hint{Run: &apperr.Command{Verb: "validate"}})
+	Error(o, err, "enver", Session{Config: "a" + "\x07" + "b.yaml"})
+	want := "enver: cannot load the config\n  hint: enver validate --config a\\x07b.yaml\n"
+	if got := o.text(); got != want {
+		t.Fatalf("Error = %q, want %q", got, want)
+	}
+}
+
+// Every escape has a fixed width, so it reads the same however many digits
+// the code point needs, and a line break never reads like a shorter escape.
+func TestEscapesHaveAFixedWidth(t *testing.T) {
+	for _, tt := range []struct{ in, want string }{
+		{"\n", `\x0a`},
+		{"\x07", `\x07`},
+		{"\x1b", `\x1b`},
+		{"\u202e", `\u202e`},
+		{"\u00e9", "\u00e9"},
+		{"\U0001f600", "\U0001f600"},
+	} {
+		if got := Text(tt.in); got != tt.want {
+			t.Fatalf("Text(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+// A name that mixes text, a control character and an ordinary letter is
+// escaped character by character; the ordinary letters stay as they are.
+func TestOnlyControlCharactersAreEscaped(t *testing.T) {
+	if got, want := Text("profile \"dev\"\ttab"), "profile \"dev\"\\x09tab"; got != want {
+		t.Fatalf("Text = %q, want %q", got, want)
+	}
+	if got, want := TextLines("a\tb\nc\x1b[0md"), "a\tb\nc\\x1b[0md"; got != want {
+		t.Fatalf("TextLines = %q, want %q", got, want)
+	}
+}
+
+// A format character need not be a control character: a zero-width joiner or
+// a bidi override changes what the reader sees without moving the cursor.
+func TestFormatCharactersAreEscaped(t *testing.T) {
+	if got, want := Text("a"+"\u200b"+"b"), "a\\u200bb"; got != want {
+		t.Fatalf("Text = %q, want %q", got, want)
+	}
+}
+
+// The text of a message names a marked key and never its value: the shell
+// prints what it is given, so the value has to be kept out before.
+func TestAMarkedValueIsNotPrinted(t *testing.T) {
+	const value = "s3cr3t-value-that-must-not-be-printed"
+	cause := errors.New("cannot open " + value)
+	err := apperr.Wrap(cause, apperr.Key, "no key found (encrypted: API_KEY)")
+	o := &out{}
+	Error(o, err, "enver")
+	if strings.Contains(o.text(), value) {
+		t.Fatalf("the value reached the output: %q", o.text())
+	}
+}
+
+// A warning keeps its word and gets the same second line as an error.
+func TestWarningPrintsTheHintOnItsOwnLine(t *testing.T) {
+	o := &out{}
+	Warning(o, "1 marked value is stored in plaintext", Session{Config: "/tmp/c.yaml"}, &apperr.Hint{Run: &apperr.Command{Verb: "encrypt"}})
+	if got, want := o.text(), "warning: 1 marked value is stored in plaintext\n  hint: enver encrypt --config /tmp/c.yaml\n"; got != want {
+		t.Fatalf("Warning = %q, want %q", got, want)
+	}
+}
+
+func TestWarningWithoutAHintPrintsOneLine(t *testing.T) {
+	o := &out{}
+	Warning(o, "ignoring untrusted ./.enver.yaml", Session{}, nil)
+	if got, want := o.text(), "warning: ignoring untrusted ./.enver.yaml\n"; got != want {
+		t.Fatalf("Warning = %q, want %q", got, want)
+	}
+}
+
+// Command is the one-line form of a hint, for output that suggests the next
+// command without failing.
+func TestCommandRendersTheFlagsOfTheSession(t *testing.T) {
+	s := Session{Chdir: "/work dir", File: "team.yaml"}
+	want := `enver x --chdir "/work dir" --file team.yaml dev -- claude`
+	if runtime.GOOS == "windows" {
+		// A backslash is a literal in the Windows argv rules, so the path
+		// goes into plain quotes there.
+		want = `enver x --chdir "/work dir" --file team.yaml dev -- claude`
+	}
+	if got := Command(&apperr.Command{Verb: "x", Args: []string{"dev", "--", "claude"}}, s); got != want {
+		t.Fatalf("Command = %q, want %q", got, want)
+	}
+}
+
+// A path that ends in a separator keeps it inside the quotes: one backslash
+// before a closing quote would escape that quote under the Windows rules.
+func TestCommandQuotesATrailingSeparatorTheWayThePlatformNeeds(t *testing.T) {
+	s := Session{Chdir: `C:\my dir\`}
+	want := `enver add --chdir "C:\my dir\\"`
+	if runtime.GOOS != "windows" {
+		want = `enver add --chdir "C:\\my dir\\"`
+	}
+	if got := Command(&apperr.Command{Verb: "add"}, s); got != want {
+		t.Fatalf("Command = %q, want %q", got, want)
+	}
+}
+
+func TestCommandKeepsTheFlagsInOrder(t *testing.T) {
+	s := Session{Config: "c.yaml", File: "t.yaml", Key: "k.cache", Chdir: "w"}
+	if got, want := Command(&apperr.Command{Verb: "add"}, s), "enver add --chdir w --config c.yaml --file t.yaml --key k.cache"; got != want {
+		t.Fatalf("Command = %q, want %q", got, want)
+	}
+}
