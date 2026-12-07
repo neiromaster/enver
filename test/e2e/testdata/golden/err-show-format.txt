@@ -2,4 +2,4 @@ $ enver show --format xml prod
 --- stdout
 --- stderr
 enver: unsupported show format "xml" (use text or json)
---- exit 1
+--- exit 2

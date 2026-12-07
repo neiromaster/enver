@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/store"
@@ -79,7 +80,7 @@ func Keygen(opts KeygenOptions) error {
 		return store.GenerateKey(opts.Path, opts.Force)
 	}
 	if opts.Interactive == nil || !opts.Interactive() || opts.Prompt == nil {
-		return fmt.Errorf("keygen requires a terminal; use --random for a non-interactive key")
+		return apperr.New(apperr.Usage, "keygen requires a terminal; use --random for a non-interactive key")
 	}
 	if !opts.Force {
 		if _, err := os.Stat(opts.Path); err == nil {

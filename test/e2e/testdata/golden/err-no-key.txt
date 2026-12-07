@@ -2,4 +2,4 @@ $ enver x base -- true
 --- stdout
 --- stderr
 enver: no key found — run `enver keygen` or set --key/ENVER_KEY (encrypted: TOKEN)
---- exit 1
+--- exit 4

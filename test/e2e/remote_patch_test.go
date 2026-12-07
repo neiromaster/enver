@@ -928,7 +928,7 @@ func TestPatchBootstrapIsModeBlind(t *testing.T) {
 	}
 
 	v := s.run("validate", "--strict", "team.yaml")
-	if v.ExitCode != 1 {
+	if v.ExitCode != 3 {
 		t.Fatalf("validate: exit = %d, stdout: %s, stderr: %s", v.ExitCode, v.Stdout, v.Stderr)
 	}
 	if !strings.Contains(v.Stdout, `team.yaml: error: profile "llm/ollama" is not a bare upstream profile name`) {
@@ -943,6 +943,10 @@ func TestPatchBootstrapIsModeBlind(t *testing.T) {
 // byte. Deleting intents — remove, rename, duplicate — point at the pull that
 // removes the remote content; the rest point at the patch copy. Every verb is
 // checked even when an earlier one fails, so one run proves all six.
+//
+// The code is the configuration code: a name the user's own files do not hold
+// is a problem in the configuration, the same as any other missing profile,
+// wherever a remedy points.
 func TestOtherMutatorsRefuseRemoteOnlyNames(t *testing.T) {
 	s := newSandbox(t)
 	s.plantBootstrapFile(t, false)
@@ -963,7 +967,7 @@ func TestOtherMutatorsRefuseRemoteOnlyNames(t *testing.T) {
 		{"decrypt", []string{"decrypt", "--file", "team.yaml", "llm/ollama"}, want},
 	} {
 		r := s.run(c.args...)
-		if r.ExitCode != 1 {
+		if r.ExitCode != 3 {
 			t.Errorf("%s: exit = %d, stderr: %s", c.verb, r.ExitCode, r.Stderr)
 			continue
 		}
@@ -978,7 +982,8 @@ func TestOtherMutatorsRefuseRemoteOnlyNames(t *testing.T) {
 
 // TestRemoteOnlyRefusalNamesTopLevelRecord pins that the delete refusal names a
 // record a pull can remove: pull --rm takes top-level records only, so a profile
-// under the nested record team/llm must be pointed at team.
+// under the nested record team/llm must be pointed at team. A missing profile
+// leaves with the configuration code.
 func TestRemoteOnlyRefusalNamesTopLevelRecord(t *testing.T) {
 	s := newSandbox(t)
 	s.writeGlobal("remotes:\n  team:\n    url: https://example.com/team.yaml\n")
@@ -988,7 +993,7 @@ func TestRemoteOnlyRefusalNamesTopLevelRecord(t *testing.T) {
 	s.writeFile(filepath.Join(s.remotesDir(), "team", "llm.meta"), "url: https://example.com/team/llm.yaml\npulled-at: 2026-11-15T10:00:00Z\n")
 
 	r := s.run("remove", "--yes", "team/llm/profile")
-	if r.ExitCode != 1 {
+	if r.ExitCode != 3 {
 		t.Fatalf("exit = %d, stdout: %s, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
 	}
 	if !strings.Contains(r.Stderr, "`enver pull --rm team`") {

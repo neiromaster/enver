@@ -10,6 +10,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/envname"
 	"github.com/neiromaster/enver/internal/workspace"
@@ -27,7 +28,7 @@ func (en *cli) newShowCmd() *cobra.Command {
 			switch en.showFormat {
 			case "text", "json":
 			default:
-				return fmt.Errorf("unsupported show format %q (use text or json)", en.showFormat)
+				return apperr.New(apperr.Usage, fmt.Sprintf("unsupported show format %q (use text or json)", en.showFormat))
 			}
 			opts := ws.Opts
 			// Text can say what it cannot read; JSON hands values to machines, where
@@ -82,7 +83,7 @@ func (en *cli) newExportCmd() *cobra.Command {
 			switch en.exportFormat {
 			case "bash", "fish", "powershell":
 			default:
-				return fmt.Errorf("unsupported export format %q (use bash, fish, or powershell)", en.exportFormat)
+				return apperr.New(apperr.Usage, fmt.Sprintf("unsupported export format %q (use bash, fish, or powershell)", en.exportFormat))
 			}
 			return printExport(cmd.OutOrStdout(), r.Env, en.exportFormat)
 		},

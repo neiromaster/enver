@@ -2,7 +2,6 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -10,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/envname"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/yamldoc"
@@ -18,7 +18,7 @@ import (
 
 // ErrExtendsCycle marks an extends chain that loops back on itself; callers
 // detect it with errors.Is to tell a cycle apart from a dangling parent.
-var ErrExtendsCycle = errors.New("extends cycle")
+var ErrExtendsCycle = apperr.New(apperr.Config, "extends cycle")
 
 // Profile is one named environment profile.
 type Profile struct {
@@ -176,7 +176,7 @@ func load(path string) (Config, error) {
 		if os.IsNotExist(err) {
 			return Config{}, nil
 		}
-		return Config{}, fmt.Errorf("read %s: %w", path, err)
+		return Config{}, apperr.Wrap(err, apperr.Config, fmt.Sprintf("read %s", path))
 	}
 	return parseConfig(path, data)
 }
@@ -190,10 +190,10 @@ func load(path string) (Config, error) {
 func parseConfig(label string, data []byte) (Config, error) {
 	var c Config
 	if err := yaml.Unmarshal(data, &c); err != nil {
-		return c, fmt.Errorf("parse %s: %w", label, err)
+		return c, apperr.Wrap(err, apperr.Config, fmt.Sprintf("parse %s: %v", label, err))
 	}
 	if err := CheckEnvNames(c); err != nil {
-		return c, fmt.Errorf("parse %s: %w", label, err)
+		return c, apperr.Wrap(err, apperr.Config, fmt.Sprintf("parse %s: %v", label, err))
 	}
 	return c, nil
 }
@@ -292,19 +292,23 @@ type Resolved struct {
 // profileNotFound is the error a reference to a name no layer defines gets: the
 // plain miss, plus the pull that would supply it when the name is a prefixed
 // profile of a declared but unpulled record. Pull cannot help an undeclared
-// prefix, so that case keeps the plain message.
+// prefix, so that case keeps the plain message. A name that is not there is a
+// problem in the configuration, so the error carries that exit class.
 func (c Config) profileNotFound(name string) error {
+	notFound := func(format string, args ...any) error {
+		return apperr.New(apperr.Config, fmt.Sprintf(format, args...))
+	}
 	if hint := pullHint(c.Remotes, c.Store, name); hint != "" {
-		return fmt.Errorf("profile %q not found (%s)", name, hint)
+		return notFound("profile %q not found (%s)", name, hint)
 	}
 	names := c.ProfileNames()
 	if guess := closestProfile(name, names); guess != "" {
-		return fmt.Errorf("profile %q not found; did you mean %q?", name, guess)
+		return notFound("profile %q not found; did you mean %q?", name, guess)
 	}
 	if len(names) > 0 && len(names) <= maxListedProfiles {
-		return fmt.Errorf("profile %q not found; available: %s", name, strings.Join(names, ", "))
+		return notFound("profile %q not found; available: %s", name, strings.Join(names, ", "))
 	}
-	return fmt.Errorf("profile %q not found", name)
+	return notFound("profile %q not found", name)
 }
 
 // maxListedProfiles caps the "available:" list a not-found error carries; a

@@ -75,7 +75,7 @@ not un-encrypting. While a marked key is stored in plaintext, `enver validate`
 reports a warning (`"PROJECT_PATH" is marked secret but stored in plaintext`),
 and the same warning fires for a value that embeds credentials in a URL
 (`"DATABASE_URL" embeds URL credentials but is stored in plaintext`); warnings
-do not change its exit code unless `--strict` is given.
+do not change its exit code (0) unless `--strict` is given, which makes it 3.
 
 An entry that only reaches a profile through an env-level merge key
 (`env: {<<: *anchor}`) is outside that scope: `enver encrypt` walks the entries

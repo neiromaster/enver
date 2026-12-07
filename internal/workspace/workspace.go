@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/store"
 )
@@ -52,8 +53,17 @@ type Workspace struct {
 
 // New applies --chdir, the one flag that changes the process, checks that a
 // --file can work as the whole config, and returns the workspace. It runs
-// once per invocation, before any command logic.
+// once per invocation, before any command logic. Every refusal here is about
+// the flags themselves, so it is a usage mistake.
 func New(f Flags) (*Workspace, error) {
+	ws, err := newWorkspace(f)
+	if err != nil {
+		return nil, apperr.Wrap(err, apperr.Usage, err.Error())
+	}
+	return ws, nil
+}
+
+func newWorkspace(f Flags) (*Workspace, error) {
 	if err := app.Chdir(f.Chdir); err != nil {
 		return nil, err
 	}

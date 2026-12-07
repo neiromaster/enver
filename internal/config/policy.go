@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/envname"
 	"github.com/neiromaster/enver/internal/varsubst"
@@ -67,12 +68,15 @@ func DangerousKey(name string) bool {
 }
 
 // PolicyError refuses a profile whose remote values break the rules for
-// pulled content. The CLI exits with code 3 on it.
+// pulled content; it leaves as a configuration error.
 type PolicyError struct {
 	msg string
 }
 
 func (e *PolicyError) Error() string { return e.msg }
+
+// ExitCode names the class of this refusal: a problem in the configuration.
+func (e *PolicyError) ExitCode() int { return int(apperr.Config) }
 
 // CheckRemoteKeys refuses r when a dangerous key's winning value came from a
 // remote whose record in the user's files does not list it under allow_keys.

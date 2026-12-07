@@ -23,7 +23,7 @@ func TestReadCommandsRefuseMissingFile(t *testing.T) {
 	} {
 		s := newSandbox(t)
 		r := s.run(args...)
-		if r.ExitCode != 1 || !strings.Contains(r.Stdout+r.Stderr, "config file missing.yaml does not exist") {
+		if r.ExitCode != 3 || !strings.Contains(r.Stdout+r.Stderr, "config file missing.yaml does not exist") {
 			t.Errorf("enver %v: exit %d, want the missing-file error; stdout %q stderr %q", args, r.ExitCode, r.Stdout, r.Stderr)
 		}
 		if _, err := os.Stat(filepath.Join(s.project, "out.yaml")); err == nil {
@@ -32,12 +32,15 @@ func TestReadCommandsRefuseMissingFile(t *testing.T) {
 	}
 }
 
+// A --file that is not there is a configuration problem, so each of these
+// commands leaves with the configuration code.
+
 // TestValidateReportsMissingFile pins the validate form of the same error:
 // the line is labeled with the path, so the message does not repeat it.
 func TestValidateReportsMissingFile(t *testing.T) {
 	s := newSandbox(t)
 	r := s.run("validate", "missing.yaml")
-	if r.ExitCode != 1 || !strings.Contains(r.Stdout, "missing.yaml: error: config file does not exist") {
+	if r.ExitCode != 3 || !strings.Contains(r.Stdout, "missing.yaml: error: config file does not exist") {
 		t.Fatalf("exit %d, stdout %q, stderr %q", r.ExitCode, r.Stdout, r.Stderr)
 	}
 }

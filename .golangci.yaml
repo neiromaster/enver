@@ -51,7 +51,9 @@ linters:
               desc: "core must not depend on an adapter"
             - pkg: "github.com/neiromaster/enver/internal/remote/fetch"
               desc: "core must not depend on an adapter"
-            - pkg: "github.com/neiromaster/enver/internal/app"
+            # The $ makes it an exact match: the typed error package sits at
+            # internal/apperr, a prefix of this path, and core packages import it.
+            - pkg: "github.com/neiromaster/enver/internal/app$"
               desc: "core must not depend on use cases"
             - pkg: "github.com/neiromaster/enver/internal/workspace"
               desc: "core must not depend on use cases"
@@ -76,7 +78,7 @@ linters:
             - "**/internal/xdg/*.go"
             - "**/internal/yamldoc/*.go"
           deny:
-            - pkg: "github.com/neiromaster/enver/internal/app"
+            - pkg: "github.com/neiromaster/enver/internal/app$"
               desc: "adapters must not depend on use cases"
             - pkg: "github.com/neiromaster/enver/internal/workspace"
               desc: "adapters must not depend on use cases"

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/remote"
 	"github.com/neiromaster/enver/internal/store"
@@ -134,11 +135,12 @@ func (en *cli) validateMerged(ws *workspace.Workspace, w, errW io.Writer) error 
 	if hint := markedPlaintextHint(ws, view); hint != "" {
 		_, _ = fmt.Fprintln(errW, hint)
 	}
+	// What validate found is by definition a problem in the configuration.
 	if hasErr {
-		return errors.New("config has errors")
+		return apperr.New(apperr.Config, "config has errors")
 	}
 	if en.validateStrict && hasWarn {
-		return errors.New("config has warnings treated as errors (--strict)")
+		return apperr.New(apperr.Config, "config has warnings treated as errors (--strict)")
 	}
 	return nil
 }
@@ -388,7 +390,7 @@ func runFileValidate(w io.Writer, paths []string, strict bool) error {
 	if warnFailed {
 		summary += " (warnings treated as errors)"
 	}
-	return errors.New(summary)
+	return apperr.New(apperr.Config, summary)
 }
 
 // dedupIssues collapses findings both passes report, preferring the file-scoped

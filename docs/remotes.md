@@ -468,7 +468,7 @@ unset (warning); a resolution that changed with the current layer rule
 plaintext (`plaintext-secret`, warning). It also checks the global file against
 the remote content it sits on (a global profile may extend a remote-provided
 name; extending a local-only one is flagged, since it is fine in this directory
-and broken elsewhere). Exits non-zero if any error is found.
+and broken elsewhere). Exits with code 3 if any error is found.
 
 Every dangling `extends` is an error: strict scoping leaves no authorship to
 grade, since a remote file can no longer name a parent outside its own

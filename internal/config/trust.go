@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/store"
 )
 
@@ -25,9 +26,11 @@ type TrustAsk func(path string, data []byte, changed bool) (bool, error)
 // trustHint closes every message about an untrusted local file.
 const trustHint = "hint: enver allow"
 
-// UntrustedError refuses a write to a local file the user has not allowed.
-// The CLI exits with code 3 on it.
+// UntrustedError refuses a write to a local config file the user has not
+// allowed; it leaves as a configuration error.
 type UntrustedError struct{ Path string }
+
+func (e *UntrustedError) ExitCode() int { return int(apperr.Config) }
 
 func (e *UntrustedError) Error() string {
 	return fmt.Sprintf("./%s is not trusted, so enver will not write to it; review it and run `enver allow` first", store.LocalFilename)

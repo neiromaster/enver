@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/envmap"
 	"github.com/neiromaster/enver/internal/model"
 )
@@ -93,8 +94,9 @@ type Resolved struct {
 	Copies  map[model.ProfileName][]Source
 }
 
-// ErrCycle marks an extends chain that loops back on itself.
-var ErrCycle = errors.New("extends cycle")
+// ErrCycle marks an extends chain that loops back on itself. A cycle is a
+// problem in the configuration, so it carries that exit class.
+var ErrCycle = apperr.New(apperr.Config, "extends cycle")
 
 // NotFoundError reports a profile no layer defines. By names the profile whose
 // extends referred to it; it is empty for a name the caller asked for.
@@ -102,6 +104,10 @@ type NotFoundError struct {
 	Name model.ProfileName
 	By   model.ProfileName
 }
+
+// ExitCode names the class of this refusal: a profile that is not there is a
+// problem in the configuration.
+func (e *NotFoundError) ExitCode() int { return int(apperr.Config) }
 
 func (e *NotFoundError) Error() string {
 	if e.By != "" {

@@ -8,6 +8,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -19,17 +20,17 @@ func (en *cli) runPullList(cmd *cobra.Command, args []string) error {
 	ws := en.wsOf(cmd)
 	switch {
 	case en.pullAs != "":
-		return fmt.Errorf("--list only reads the registry; --as names a record being registered")
+		return apperr.New(apperr.Usage, "--list only reads the registry; --as names a record being registered")
 	case en.pullNoPrefix:
-		return fmt.Errorf("--list only reads the registry; --no-prefix sets how a registration stores its profiles")
+		return apperr.New(apperr.Usage, "--list only reads the registry; --no-prefix sets how a registration stores its profiles")
 	case en.pullRm:
-		return fmt.Errorf("--list only reads the registry; --rm removes a record instead")
+		return apperr.New(apperr.Usage, "--list only reads the registry; --rm removes a record instead")
 	case en.pullForce:
-		return fmt.Errorf("--list only reads the registry; --force accepts a takeover instead")
+		return apperr.New(apperr.Usage, "--list only reads the registry; --force accepts a takeover instead")
 	case en.pullLocal || ws.Global:
-		return fmt.Errorf("--list reads the merged view; -g/--local select the layer a registration writes")
+		return apperr.New(apperr.Usage, "--list reads the merged view; -g/--local select the layer a registration writes")
 	case len(args) > 0:
-		return fmt.Errorf("--list takes no source or remote name")
+		return apperr.New(apperr.Usage, "--list takes no source or remote name")
 	}
 	view, err := app.LoadStack(ws.Opts)
 	if err != nil {

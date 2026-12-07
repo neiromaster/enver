@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/remote"
 	"github.com/neiromaster/enver/internal/resolve"
@@ -121,7 +122,7 @@ func PullUpdate(name string, opts PullOptions) (string, error) {
 		return "", notRegistered(name)
 	}
 	if opts.NoPrefix {
-		return "", fmt.Errorf("--no-prefix applies only when registering a source; remote %q keeps the mode stored in its record", name)
+		return "", apperr.New(apperr.Usage, fmt.Sprintf("--no-prefix applies only when registering a source; remote %q keeps the mode stored in its record", name))
 	}
 	changes, proceed, err := confirmRefetch(name, rec, opts)
 	if err != nil {
@@ -240,12 +241,13 @@ func PullRemove(name string, opts PullOptions) (string, error) {
 
 // notRegistered refuses a record no config declares. A path-shaped name can
 // never be one: the config sections hold top-level records only, and a nested
-// record is refreshed by pulling the record that declares it.
+// record is refreshed by pulling the record that declares it. The name is
+// looked up in the user's own files, so a miss is a configuration problem.
 func notRegistered(name string) error {
 	if parent, _, nested := strings.Cut(name, "/"); nested {
-		return fmt.Errorf("remote %q is not registered; nested records are fetched with the record that declares them, so run `%s`", name, config.PullCommand(parent))
+		return apperr.New(apperr.Config, fmt.Sprintf("remote %q is not registered; nested records are fetched with the record that declares them, so run `%s`", name, config.PullCommand(parent)))
 	}
-	return fmt.Errorf("remote %q is not registered; register it with `%s`", name, config.PullCommand("<source>", "--as", name))
+	return apperr.New(apperr.Config, fmt.Sprintf("remote %q is not registered; register it with `%s`", name, config.PullCommand("<source>", "--as", name)))
 }
 
 // remoteLayerState is one config file a pull can read or write, named the way
@@ -629,13 +631,23 @@ func pullTree(name string, rec config.RemoteRecord, opts PullOptions) (pullResul
 	if w.gistHead == nil {
 		w.gistHead = remote.GistHead
 	}
+	// Everything the walk refuses is about the source it fetched from and the
+	// content it got: a request that failed, content the gate turned down, a
+	// declaration tree that cannot be walked. Writing what was accepted is a
+	// local matter and keeps the ordinary class.
+	remoteRefusal := func(err error) error {
+		if err == nil || apperr.CodeOf(err) != apperr.General {
+			return err
+		}
+		return apperr.Wrap(err, apperr.Remote, err.Error())
+	}
 	root, err := w.record(name, rec, childPrefix("", name, rec.NoPrefix), nil)
 	if err != nil {
-		return pullResult{}, err
+		return pullResult{}, remoteRefusal(err)
 	}
 	warnings, err := w.checkTree(name, rec.NoPrefix)
 	if err != nil {
-		return pullResult{}, err
+		return pullResult{}, remoteRefusal(err)
 	}
 	if err := commitPulled(w.rs, root); err != nil {
 		return pullResult{}, err

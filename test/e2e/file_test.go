@@ -76,7 +76,9 @@ func TestFileWriterKeepsUnknownTopLevelKeys(t *testing.T) {
 }
 
 // TestFileLayerFlagConflicts pins the refusals: --file cannot be combined with
-// the layer-steering flags, on the root or on pull.
+// the layer-steering flags, on the root or on pull. Flags that cannot go
+// together are a mistake in the invocation, so each refusal leaves with the
+// usage code.
 func TestFileLayerFlagConflicts(t *testing.T) {
 	s := newSandbox(t)
 	s.writeFile(filepath.Join(s.project, "team.yaml"), "profiles:\n  t:\n    env:\n      A: \"1\"\n")
@@ -90,7 +92,7 @@ func TestFileLayerFlagConflicts(t *testing.T) {
 		{[]string{"--file", "team.yaml", "pull", "--local", "x"}, "--local"},
 	} {
 		r := s.run(c.args...)
-		if r.ExitCode != 1 || !strings.Contains(r.Stderr, c.names) || !strings.Contains(r.Stderr, "--file") {
+		if r.ExitCode != 2 || !strings.Contains(r.Stderr, c.names) || !strings.Contains(r.Stderr, "--file") {
 			t.Fatalf("%v: exit %d, stderr: %s", c.args, r.ExitCode, r.Stderr)
 		}
 	}
@@ -98,19 +100,20 @@ func TestFileLayerFlagConflicts(t *testing.T) {
 
 // TestFileRefusesDirectoryAndEnFile pins the unusable paths: a directory is not
 // a config file, and a .enver regular file beside X would leave the store
-// nowhere to live.
+// nowhere to live. A path that cannot work as --file is a mistake in the
+// invocation, so each refusal leaves with the usage code.
 func TestFileRefusesDirectoryAndEnFile(t *testing.T) {
 	s := newSandbox(t)
 	s.writeFile(filepath.Join(s.project, "team.yaml"), "profiles:\n  t:\n    env:\n      A: \"1\"\n")
 	for _, args := range [][]string{{"show", "--file", s.project, "t"}, {"default", "--file", s.project, "x"}} {
 		r := s.run(args...)
-		if r.ExitCode != 1 || !strings.Contains(r.Stderr, "is a directory") {
+		if r.ExitCode != 2 || !strings.Contains(r.Stderr, "is a directory") {
 			t.Fatalf("%v as --file: exit %d, stderr: %s", args, r.ExitCode, r.Stderr)
 		}
 	}
 	s.writeFile(filepath.Join(s.project, ".enver"), "not a directory")
 	r := s.run("show", "--file", filepath.Join(s.project, "team.yaml"), "t")
-	if r.ExitCode != 1 || !strings.Contains(r.Stderr, "is not a directory") {
+	if r.ExitCode != 2 || !strings.Contains(r.Stderr, "is not a directory") {
 		t.Fatalf("a .enver file beside X: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 }
@@ -133,7 +136,7 @@ func TestFileRelativeToChdir(t *testing.T) {
 func TestFileMissingStaysMissingOnRead(t *testing.T) {
 	s := newSandbox(t)
 	r := s.run("list", "--file", "new.yaml")
-	if r.ExitCode != 1 || !strings.Contains(r.Stderr, "config file new.yaml does not exist") {
+	if r.ExitCode != 3 || !strings.Contains(r.Stderr, "config file new.yaml does not exist") {
 		t.Fatalf("exit %d, stdout: %s, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
 	}
 	if !strings.Contains(r.Stderr, "enver add --file new.yaml") {
@@ -175,7 +178,9 @@ func TestFileHintsNameTheFile(t *testing.T) {
 		t.Fatalf("the hint does not name the file: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	r = s.run("pull", "--file", "team.yaml", "nope")
-	if r.ExitCode != 1 || !strings.Contains(r.Stderr, "enver pull --file team.yaml <source> --as nope") {
+	// A name no file declares is looked up in the user's own config, so the
+	// refusal leaves with the configuration code.
+	if r.ExitCode != 3 || !strings.Contains(r.Stderr, "enver pull --file team.yaml <source> --as nope") {
 		t.Fatalf("the registration hint does not name the file: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 
@@ -187,20 +192,22 @@ func TestFileHintsNameTheFile(t *testing.T) {
 		t.Fatalf("the empty-registry hint does not name the file: exit %d, stdout: %s, stderr: %s", listed.ExitCode, listed.Stdout, listed.Stderr)
 	}
 	r = empty.run("pull", "--file", "team.yaml", "--as", "x")
-	if r.ExitCode != 1 || !strings.Contains(r.Stderr, "run enver pull --file team.yaml <source> --as <name>") {
+	if r.ExitCode != 2 || !strings.Contains(r.Stderr, "run enver pull --file team.yaml <source> --as <name>") {
 		t.Fatalf("the as-without-source hint does not name the file: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 }
 
 // TestFileHintsCarryTheFlagOutsidePull pins the hint seam beyond pull: every
 // hint that spells an enver command line carries `--file <path>` right after
-// the verb, so following one under --file stays on the file.
+// the verb, so following one under --file stays on the file. A default that
+// was never set is a configuration problem, so the refusal leaves with the
+// configuration code.
 func TestFileHintsCarryTheFlagOutsidePull(t *testing.T) {
 	s := newSandbox(t)
 	s.writeFile(filepath.Join(s.project, "team.yaml"), "profiles:\n  t:\n    env:\n      A: \"1\"\n")
 	for _, args := range [][]string{{"show", "--file", "team.yaml"}, {"default", "--file", "team.yaml"}} {
 		r := s.run(args...)
-		if r.ExitCode != 1 || !strings.Contains(r.Stderr, "set one with `enver default --file team.yaml <profile>`") {
+		if r.ExitCode != 3 || !strings.Contains(r.Stderr, "set one with `enver default --file team.yaml <profile>`") {
 			t.Fatalf("%v: the no-default hint does not name the file: exit %d, stderr: %s", args, r.ExitCode, r.Stderr)
 		}
 	}
@@ -281,7 +288,7 @@ func TestFilePullUsesTheStoreBesideIt(t *testing.T) {
 // where it used to run a forced keygen, and the long flag still works.
 func TestKeygenForceLosesShorthand(t *testing.T) {
 	s := newSandbox(t)
-	if r := s.run("keygen", "-f"); r.ExitCode != 1 || !strings.Contains(r.Stderr, "flag needs an argument") {
+	if r := s.run("keygen", "-f"); r.ExitCode != 2 || !strings.Contains(r.Stderr, "flag needs an argument") {
 		t.Fatalf("keygen -f: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	if ok := s.run("keygen", "--force", "--random"); ok.ExitCode != 0 {
@@ -321,12 +328,14 @@ func TestFileCompletionOffersTheFileToImportExtends(t *testing.T) {
 // TestHintReplaysFromOriginalCwd pins what the relocation flags in a hint buy:
 // pasted back into the shell the original command ran in, the suggested line
 // reads the same file, because it repeats --chdir before the relative --file.
+// The refusal it follows is a default that was never set, a configuration
+// problem, so it leaves with the configuration code.
 func TestHintReplaysFromOriginalCwd(t *testing.T) {
 	s := newSandbox(t)
 	team := filepath.Join(s.project, "sub", "team.yaml")
 	s.writeFile(team, "profiles:\n  dev:\n    env:\n      K: v\n")
 	r := s.run("--chdir", "sub", "--file", "team.yaml", "default")
-	if r.ExitCode != 1 || !strings.Contains(r.Stderr, "enver default --chdir sub --file team.yaml <profile>") {
+	if r.ExitCode != 3 || !strings.Contains(r.Stderr, "enver default --chdir sub --file team.yaml <profile>") {
 		t.Fatalf("the no-default hint does not reproduce the invocation: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	if r := s.run("default", "--chdir", "sub", "--file", "team.yaml", "dev"); r.ExitCode != 0 {
@@ -342,13 +351,14 @@ func TestHintReplaysFromOriginalCwd(t *testing.T) {
 
 // TestHintQuotesChdirPath pins the quoting half of the same contract: a
 // relocation path with a space is quoted in the hint, so the replay splits it
-// back into one argument.
+// back into one argument. The refusal leaves with the configuration code, as
+// in the test above.
 func TestHintQuotesChdirPath(t *testing.T) {
 	s := newSandbox(t)
 	team := filepath.Join(s.project, "my dir", "team.yaml")
 	s.writeFile(team, "profiles:\n  dev:\n    env:\n      K: v\n")
 	r := s.run("--chdir", "my dir", "--file", "team.yaml", "default")
-	if r.ExitCode != 1 || !strings.Contains(r.Stderr, `--chdir "my dir" --file team.yaml`) {
+	if r.ExitCode != 3 || !strings.Contains(r.Stderr, `--chdir "my dir" --file team.yaml`) {
 		t.Fatalf("the hint does not quote the chdir path: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	if r := s.run("default", "--chdir", "my dir", "--file", "team.yaml", "dev"); r.ExitCode != 0 {

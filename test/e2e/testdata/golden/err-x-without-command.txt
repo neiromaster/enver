@@ -2,4 +2,4 @@ $ enver x prod
 --- stdout
 --- stderr
 enver: a command is required after `--`: enver x [profiles...] -- <command>
---- exit 1
+--- exit 2
