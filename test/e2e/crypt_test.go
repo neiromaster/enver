@@ -482,6 +482,72 @@ func TestAddRefusesToClobberSealedValueWithoutKey(t *testing.T) {
 	}
 }
 
+// TestEditReportsASaveItRefused pins what the editor says when Done cannot
+// save: the reason on one line, set off the screen the editor has just left
+// by an empty line before it and one after, with no name of the program in
+// front and no next step. The file is not touched, and the editor stays open
+// on the profile with its changes. The reason here is a key that can decrypt
+// and cannot encrypt: one given by ENVER_KEY carries no salt to seal under.
+func TestEditReportsASaveItRefused(t *testing.T) {
+	s := newSandbox(t)
+	s.writeLocal("profiles:\n  p:\n    env:\n      ~TOKEN: plain\n")
+	requireKeygen(t, s)
+	if r := s.run("encrypt", "p"); r.ExitCode != 0 {
+		t.Fatalf("encrypt: %s", r.Stderr)
+	}
+	sealed := s.readLocal()
+	var cache struct {
+		Key string `json:"key"`
+	}
+	if err := json.Unmarshal([]byte(s.readFile(s.keyPath())), &cache); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(s.keyPath()); err != nil {
+		t.Fatal(err)
+	}
+	s.setEnv("ENVER_KEY", cache.Key)
+
+	a := startEdit(t, s, "p")
+	a.wait("Edit profile: p")
+	a.keys("\r") // open TOKEN's card
+	a.wait("ctrl+r show/hide value")
+	a.replaceValue("typed-again")
+	a.wait("unsaved changes")
+	a.keys("G") // jump to the last row (Done)
+	a.keys("\r")
+	a.wait("this key cannot encrypt")
+
+	// The terminal turns every line break into CR LF, so the lines are counted
+	// on the screen without them.
+	lines := strings.Split(strings.ReplaceAll(plainScreen(a.screen.String()), "\r", ""), "\n")
+	at := -1
+	for i, line := range lines {
+		if line == "this key cannot encrypt (ENVER_KEY carries no salt)" {
+			at = i
+		}
+	}
+	if at < 0 {
+		t.Fatalf("the screen does not carry the reason on a line of its own; want it alone on a line in:\n%s", plainScreen(a.screen.String()))
+	}
+	// Exactly one empty line before it, then the last row of the menu the
+	// editor has just left: the reason is set off from that screen, not
+	// pushed away by a blank run of its own.
+	if lines[at-1] != "" || lines[at+1] != "" {
+		t.Fatalf("the reason is not set off by an empty line before and after it; got %q, %q, %q", lines[at-1], lines[at], lines[at+1])
+	}
+	if !strings.Contains(lines[at-2], "Done") {
+		t.Fatalf("want the last row of the menu right before the empty line that sets the reason off; got %q", lines[at-2])
+	}
+	if after := s.readLocal(); after != sealed {
+		t.Fatalf("a refused save changed the file; want:\n%s\ngot:\n%s", sealed, after)
+	}
+	// The editor stays open on the profile with its changes, so the session is
+	// ended here instead of waiting for a timeout.
+	a.wait("Done • unsaved changes")
+	a.cancel()
+	_ = a.exit()
+}
+
 // TestEncryptHelpNamesURLCredentials pins the rendered help of the command and
 // its --all flag: URL-embedded credentials are candidates too, so neither
 // description may claim ~marked values are the whole set.
