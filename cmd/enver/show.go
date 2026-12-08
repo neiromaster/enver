@@ -13,6 +13,7 @@ import (
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/render"
 	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -59,11 +60,18 @@ func (en *cli) newShowCmd() *cobra.Command {
 				return err
 			}
 			if hint := encryptHint(ws, r.Marked, r.Encrypted, r.Sources, keyAvailable(ws)); hint != "" {
-				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), hint)
+				en.showHint(hint)
 			}
 			return nil
 		},
 	}
+}
+
+// showHint prints the lead to encrypting the marked values that were shown.
+// It is a hint, not a refusal: no name of the program in front of it, and
+// the commands in it are spelled the way the hint was written.
+func (en *cli) showHint(hint string) {
+	render.Fprintln(en.errorOut, hint)
 }
 
 func (en *cli) newExportCmd() *cobra.Command {
