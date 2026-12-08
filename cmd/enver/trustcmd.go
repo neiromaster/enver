@@ -46,11 +46,23 @@ func (en *cli) askTrust(path string, data []byte, changed bool) (bool, error) {
 		case "y", "yes":
 			return true, nil
 		case "s", "show":
-			_, _ = fmt.Fprintf(out, "--- %s\n%s\n---\n", path, visibleText(data))
+			trustShown(out, path, data)
 		default:
 			return false, nil
 		}
 	}
+}
+
+// trustShown shows a file nobody has allowed yet, between two rules, so the
+// person deciding can read it first. The header names the path of the
+// working directory, so it goes through the sanitizer: a control character
+// in the name of that directory cannot drive the terminal, and a line break
+// in it cannot draw a rule that reads as the end of the file. The content
+// keeps its line breaks and tabs.
+func trustShown(out io.Writer, path string, data []byte) {
+	render.Fprintln(out, "--- "+path)
+	_, _ = fmt.Fprintf(out, "%s\n", visibleText(data))
+	render.Fprintln(out, "---")
 }
 
 // visibleText renders file content for the terminal: line breaks and tabs
