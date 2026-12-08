@@ -96,6 +96,7 @@ linters:
           files:
             - "!$test"
             - "**/internal/app/*.go"
+            - "**/internal/app/profiles/*.go"
             - "**/internal/workspace/*.go"
           deny:
             - pkg: "github.com/neiromaster/enver/internal/ui"

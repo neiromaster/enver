@@ -1,0 +1,267 @@
+// Package profiles applies changes to a profile and writes the result. It is
+// the one place a profile is written from a working copy: the rules come from
+// the core, the file from the config writer, and between them sit the
+// decisions that need both — where a write goes, whether anything changed,
+// and what must be sealed before anything reaches the disk.
+package profiles
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
+	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/model/change"
+	"github.com/neiromaster/enver/internal/store"
+	"github.com/neiromaster/enver/internal/workspace"
+)
+
+// Sealer seals a value under the name of its key.
+type Sealer interface {
+	Seal(name, plain string) (string, error)
+}
+
+// Options are the caller's decisions about a write.
+type Options struct {
+	// Seal seals the marked values that are plaintext before they are
+	// written.
+	Seal bool
+	// RequireSeal is Seal for a caller that must not write a secret in
+	// plaintext: without a key able to seal, the write is refused.
+	RequireSeal bool
+	// Sealer is the key, its salt and its era; nil means there is no key.
+	Sealer Sealer
+	// Choose answers which of the files holding a profile a write goes to.
+	// nil means there is no one to ask, and a profile both user layers hold
+	// is refused.
+	Choose workspace.Chooser
+}
+
+// Result is what a plan, or a write, found.
+type Result struct {
+	// Path is the file of the write; Layer is "global", "local" or "file".
+	Path    string
+	Layer   string
+	Created bool
+	// Changed reports a difference from the file. A plan that changes nothing
+	// leaves the file alone when it is applied.
+	Changed  bool
+	Set      []string
+	Removed  []string
+	Unset    []string
+	Unfenced []string
+	Sealed   []string
+	Notes    []change.Note
+}
+
+// Plan builds the working copy of profile name, applies the changes and
+// counts the differences from the file. It writes nothing.
+func Plan(ws *workspace.Workspace, name string, opts Options, changes ...change.Change) (Result, error) {
+	p, err := plan(ws, name, opts, changes)
+	if err != nil {
+		return Result{}, err
+	}
+	return p.result, nil
+}
+
+// Apply does what Plan does and writes the result. A result that changes
+// nothing leaves the file alone, its bytes and its modification time. A plan
+// that fails writes nothing.
+func Apply(ws *workspace.Workspace, name string, opts Options, changes ...change.Change) (Result, error) {
+	p, err := plan(ws, name, opts, changes)
+	if err != nil {
+		return Result{}, err
+	}
+	if !p.result.Changed {
+		return p.result, nil
+	}
+	if err := config.WriteProfile(p.result.Path, name, p.profile, false, false); err != nil {
+		return Result{}, err
+	}
+	return p.result, nil
+}
+
+// prepared is a plan with what the write needs: the profile as it will be
+// written.
+type prepared struct {
+	result  Result
+	profile config.Profile
+}
+
+func plan(ws *workspace.Workspace, name string, opts Options, changes []change.Change) (*prepared, error) {
+	target, err := ws.TargetFor(name, opts.Choose)
+	if err != nil {
+		return nil, err
+	}
+	path := target.WriteTarget()
+	before, _, existed, err := config.ReadProfile(path, name)
+	if err != nil {
+		return nil, err
+	}
+	d := draftOf(name, before)
+	view, err := viewOf(ws)
+	if err != nil {
+		return nil, err
+	}
+	ctx := contextOf(view, config.KindOf(target.TargetLayer()), name)
+	notes, err := d.Apply(&ctx.Context, changes...)
+	if err != nil {
+		return nil, err
+	}
+	if err := newKeys(ctx, &d, before); err != nil {
+		return nil, err
+	}
+	sealed, profile, err := written(d, opts)
+	if err != nil {
+		return nil, err
+	}
+	changed := !existed || !sameProfile(d, before)
+	return &prepared{
+		result: Result{
+			Path:     path,
+			Layer:    target.TargetLayer(),
+			Created:  !existed,
+			Changed:  changed,
+			Set:      setKeys(d, before),
+			Removed:  removedKeys(d, before),
+			Unset:    addedNames(d.Unset, before.Unset),
+			Unfenced: addedNames(before.Unset, d.Unset),
+			Sealed:   sealed,
+			Notes:    notes,
+		},
+		profile: profile,
+	}, nil
+}
+
+// setKeys lists, sorted, the keys the working copy added or gave another
+// value. A key repeated as the file holds it is not among them.
+func setKeys(d change.Draft, before config.Profile) []string {
+	var out []string
+	for key, v := range d.Env.All() {
+		if old, had := envname.Get(before.Env, key); !had || old != v.Value {
+			out = append(out, key)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// removedKeys lists, sorted, the keys the file held and the working copy no
+// longer does.
+func removedKeys(d change.Draft, before config.Profile) []string {
+	var out []string
+	for key := range before.Env {
+		if !d.Env.Has(key) {
+			out = append(out, key)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// addedNames lists the names of a that b does not hold, in the order of a.
+func addedNames(a, b []string) []string {
+	var out []string
+	for _, n := range a {
+		if !envname.MatchesAny(b, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// viewOf loads the view the plan is built against, without repeating the
+// advisories: the command that called has reported them already, and a plan
+// may be built many times for one screen.
+//
+// A layer the load skipped as untrusted makes the plan impossible. The view
+// would then not show what a profile inherits, and a value taken over from a
+// parent in that layer would lose the fact that it is sealed at rest — and
+// be written in plaintext without anyone knowing. The refusal is the one the
+// write to that file gives, so there is one thing to do about it.
+func viewOf(ws *workspace.Workspace) (config.StackView, error) {
+	silent := ws.Opts
+	silent.Warn = nil
+	view, err := app.LoadStack(silent)
+	if err != nil {
+		return config.StackView{}, err
+	}
+	if view.TrustNotice != "" {
+		return config.StackView{}, &config.UntrustedError{Path: store.LocalPath()}
+	}
+	return view, nil
+}
+
+// written is the profile as the file will hold it, and the keys that were
+// sealed on the way.
+//
+// Two things ask for a value to be sealed, and only the first is not up to
+// the caller. A value the file stores encrypted is never written in
+// plaintext: it is sealed when a key can seal, and without one the write is
+// refused before anything is touched. A marked value in plaintext is sealed
+// because the caller asked (Seal, or RequireSeal, which asks and refuses at
+// once); without a key, Seal leaves it as it stands and RequireSeal refuses.
+func written(d change.Draft, opts Options) ([]string, config.Profile, error) {
+	seal := opts.Seal || opts.RequireSeal
+	var mustSeal []string
+	var mustRefuse bool
+	values := map[string]string{}
+	for key, v := range d.Env.All() {
+		values[key] = v.Value
+		if crypto.IsEncrypted(v.Value) {
+			continue
+		}
+		switch {
+		case v.Sealed:
+			mustSeal = append(mustSeal, key)
+			mustRefuse = true
+		case seal && v.Marked:
+			mustSeal = append(mustSeal, key)
+			mustRefuse = mustRefuse || opts.RequireSeal
+		}
+	}
+	// Every key that would be left unsealed is named, so the refusal says
+	// all of them at once and the caller does not meet them one by one.
+	if opts.Sealer == nil {
+		if mustRefuse {
+			return nil, config.Profile{}, errNoKey(mustSeal...)
+		}
+		mustSeal = nil
+	}
+	var sealed []string
+	for _, key := range mustSeal {
+		sealedValue, err := opts.Sealer.Seal(key, values[key])
+		if err != nil {
+			// The sealer knows why its key cannot seal, and its words are the
+			// ones the shell has always printed.
+			return nil, config.Profile{}, err
+		}
+		values[key] = sealedValue
+		sealed = append(sealed, key)
+	}
+	p := config.Profile{
+		Extends:  extendsOf(d.Extends),
+		Unset:    slices.Clone(d.Unset),
+		Env:      values,
+		Marked:   map[string]bool{},
+		Comments: map[string]string{},
+	}
+	for key, v := range d.Env.All() {
+		if v.Marked {
+			envname.Set(p.Marked, key, true)
+		}
+		if v.Comment != "" {
+			envname.Set(p.Comments, key, v.Comment)
+		}
+	}
+	return sealed, p, nil
+}
+
+// errNoKey refuses to write keys in plaintext.
+func errNoKey(keys ...string) error {
+	return apperr.New(apperr.Key, fmt.Sprintf("refusing to write %s in plaintext: no key is available (run `enver keygen`, or set --key/ENVER_KEY)", strings.Join(keys, ", ")))
+}
