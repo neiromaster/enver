@@ -54,6 +54,7 @@ import (
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/render"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/neiromaster/enver/internal/version"
@@ -174,12 +175,34 @@ func (en *cli) main() {
 	if errors.As(err, &ce) && ce.silent {
 		os.Exit(ce.code)
 	}
-	flags := ""
-	if c != nil {
-		flags = hintFlagsFor(en.wsOf(c))
-	}
-	fmt.Fprintf(os.Stderr, "enver: %s\n", withHintFlags(err.Error(), flags))
+	en.fail(err, c)
 	os.Exit(exitStatus(err))
+}
+
+// fail prints a refusal and is the only place one reaches the user: the
+// package that prints sanitizes what it is given, so a control character in a
+// name read from a file cannot drive the terminal. The flags of the session go
+// into every command the text holds as words, before the text is printed; a
+// next step the error carries as data is kept and gets its own line.
+func (en *cli) fail(err error, cmd *cobra.Command) {
+	flags := ""
+	if cmd != nil {
+		flags = hintFlagsFor(en.wsOf(cmd))
+	}
+	shown := errorWithText(err, withHintFlags(err.Error(), flags))
+	render.Error(en.errorOut, shown, "enver")
+}
+
+// errorWithText is err as it is shown: the same refusal with its text
+// replaced, so a typed error keeps the next step it carries.
+func errorWithText(err error, text string) error {
+	var typed *apperr.Error
+	if errors.As(err, &typed) {
+		shown := *typed
+		shown.Msg = text
+		return &shown
+	}
+	return errors.New(text)
 }
 
 // exitStatus is the one place a refusal becomes an exit status: the class
