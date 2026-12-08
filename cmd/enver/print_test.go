@@ -159,6 +159,24 @@ func allowWarnedInto(en *cli, why error) string {
 	return out.String()
 }
 
+// TestTrustShowHeaderEscapesControlCharacters: the header that names the
+// file shown before it is trusted goes through the sanitizer. The path is
+// the working directory's, so a control character in the name of that
+// directory reaches the terminal of a person about to decide what to trust;
+// it comes out as its escape, and a line break in it cannot start a line
+// that reads as the end of the file. The content is shown as it was: its
+// own view keeps line breaks and tabs and spells the rest as escapes.
+func TestTrustShowHeaderEscapesControlCharacters(t *testing.T) {
+	// The escapes are built from code points; the file stays pure ASCII.
+	path := "/tmp/p" + string(rune(0x07)) + "roj/.enver.yaml" + string(rune(0x0a)) + "---"
+	var out bytes.Buffer
+	trustShown(&out, path, []byte("profiles:\n  p:\n    env:\n      A: 1\x1b[2J\n"))
+	want := "--- /tmp/p\\x07roj/.enver.yaml\\x0a---\nprofiles:\n  p:\n    env:\n      A: 1\\x1b[2J\n---\n"
+	if got := out.String(); got != want {
+		t.Fatalf("trustShown = %q, want %q", got, want)
+	}
+}
+
 // TestAllowWarnedEscapesControlCharacters: the warning that an allowed file
 // does not load goes through the sanitizer. The file was named on the command
 // line, so its path, and a control character in that path, reaches the
