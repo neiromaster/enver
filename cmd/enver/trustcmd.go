@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/render"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -110,11 +111,17 @@ trusted.`,
 				_, _ = fmt.Fprintf(out, "  keys that can change what runs: %s\n", strings.Join(sum.Dangerous, ", "))
 			}
 			if sum.Invalid != nil {
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: the file does not load: %v\n", sum.Invalid)
+				en.allowWarned(sum.Invalid)
 			}
 			return nil
 		},
 	}
+}
+
+// allowWarned prints the warning that the file just allowed does not load:
+// it is trusted now, and skipped at load time until it parses.
+func (en *cli) allowWarned(why error) {
+	render.Fprintln(en.errorOut, fmt.Sprintf("warning: the file does not load: %v", why))
 }
 
 func (en *cli) newDenyCmd() *cobra.Command {

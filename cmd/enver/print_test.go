@@ -113,6 +113,14 @@ func editRefusedInto(en *cli, err error) string {
 	return out.String()
 }
 
+// showHintInto runs showHint on en, whose output stream the test set.
+func showHintInto(en *cli, hint string) string {
+	var out bytes.Buffer
+	en.errorOut = &out
+	en.showHint(hint)
+	return out.String()
+}
+
 // TestEditRefusedPrintsTheReasonSetOffTheScreen: the editor says why it did
 // not do what was asked on one line, with an empty line before it and one
 // after, and with nothing else: no name of the program, no next step. The
@@ -140,5 +148,52 @@ func TestEditRefusedEscapesControlCharacters(t *testing.T) {
 	}
 	if n := strings.Count(got, "\n"); n != 3 {
 		t.Fatalf("editRefused printed %d lines, want exactly three: the empty line, the reason, the empty line", n)
+	}
+}
+
+// allowWarnedInto runs allowWarned on en, whose output stream the test set.
+func allowWarnedInto(en *cli, why error) string {
+	var out bytes.Buffer
+	en.errorOut = &out
+	en.allowWarned(why)
+	return out.String()
+}
+
+// TestAllowWarnedEscapesControlCharacters: the warning that an allowed file
+// does not load goes through the sanitizer. The file was named on the command
+// line, so its path, and a control character in that path, reaches the
+// reason; the character comes out as its escape and a line break cannot
+// start a line that pretends to be another message.
+func TestAllowWarnedEscapesControlCharacters(t *testing.T) {
+	// The escapes are built from code points; the file stays pure ASCII.
+	reason := "parse /tmp/bell" + string(rune(0x07)) + "name.yaml: " + string(rune(0x1b)) + "[2Jyaml" + string(rune(0x0a)) + "enver: a line of its own"
+	got := allowWarnedInto(newCLI(), errors.New(reason))
+	want := "warning: the file does not load: parse /tmp/bell\\x07name.yaml: \\x1b[2Jyaml\\x0aenver: a line of its own\n"
+	if got != want {
+		t.Fatalf("allowWarned = %q, want %q", got, want)
+	}
+	if n := strings.Count(got, "\n"); n != 1 {
+		t.Fatalf("allowWarned printed %d lines, want exactly one", n)
+	}
+}
+
+// TestShowHintIsOneSanitizedLine: the lead to encrypting is printed by the
+// one sink that sanitizes, and stays the line it was. The commands inside it
+// are quoted, and the quoting already spells a control or format character
+// of a path as its escape, so nothing is left for the sanitizer to do: the
+// test pins that the text does not change on its way through, and that it
+// is one line.
+func TestShowHintIsOneSanitizedLine(t *testing.T) {
+	en := newCLI()
+	en.globalFlags.configPath = "d" + string(rune(0x07)) + "/c.yaml"
+	marked := map[string]bool{"A": true}
+	sources := map[string]config.Source{"A": {Layer: config.LayerGlobal}}
+	got := showHintInto(en, encryptHint(en.wsOf(nil), marked, nil, sources, true))
+	want := "hint: run \"enver encrypt --config d\\a/c.yaml -g\" to encrypt 1 marked value(s)\n"
+	if got != want {
+		t.Fatalf("showHint = %q, want %q", got, want)
+	}
+	if n := strings.Count(got, "\n"); n != 1 {
+		t.Fatalf("showHint printed %d lines, want exactly one", n)
 	}
 }
