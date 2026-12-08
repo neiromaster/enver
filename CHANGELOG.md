@@ -34,6 +34,17 @@
 - **Changed:** `enver import` with a wrong number of arguments now prints its
   usage line, `usage: enver import <file> [profile]`, instead of an argument
   count. The full table of exit codes is in `docs/cli.md`.
+- **Fixed:** the messages `enver` prints when something needs attention now
+  escape control and format characters, so a name read from a file or taken
+  from the command line cannot drive the terminal. Until now four of them
+  were printed without that escape: the warnings and notes printed while the
+  config loads, the reason the editor gives when it refuses to save, the
+  warning of `enver allow` about a file that does not load, and the path in
+  the header of the file shown before you trust it. A control character in
+  such a name now shows as its escape, for example `\x07`. Two kinds of
+  output are not escaped yet: the reports some commands print, such as that
+  of `enver validate`, and the warning of `enver keygen` about overwriting a
+  key.
 
 ## v0.20.0 - 2026-12-07
 
