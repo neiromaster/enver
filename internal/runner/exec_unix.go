@@ -4,6 +4,7 @@ package runner
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,12 +71,13 @@ func findExecutable(file string) error {
 // instead: execve never returns, so the exit-time counter flush would be lost
 // and instrumented runs would report nothing. Real builds carry no GOCOVERDIR
 // and always take the execve path.
-func execChild(path string, cmdArgs []string, env []string, name string) int {
+func execChild(execErr io.Writer, path string, cmdArgs []string, env []string) int {
 	if os.Getenv("GOCOVERDIR") != "" {
-		return waitChild(path, cmdArgs, env, name)
+		return waitChild(execErr, path, cmdArgs, env)
 	}
 	if err := syscall.Exec(path, append([]string{cmdArgs[0]}, cmdArgs[1:]...), env); err != nil {
-		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+		// There is nowhere left to report a failed write to.
+		_, _ = fmt.Fprintln(execErr, err)
 		return 1
 	}
 	return 0

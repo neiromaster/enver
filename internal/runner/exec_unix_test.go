@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/neiromaster/enver/internal/apperr"
 )
 
 func writeProbe(t *testing.T, path string, mode fs.FileMode) {
@@ -82,36 +84,78 @@ func TestLookPathIn(t *testing.T) {
 	})
 }
 
+// TestRunLookupErrorSurfacesVerbatim: a lookup failure that is not absence
+// comes back with its real words. Nothing is written: a failure the launcher
+// can return is returned, and the shell prints it.
 func TestRunLookupErrorSurfacesVerbatim(t *testing.T) {
 	noexec := filepath.Join(t.TempDir(), "nope")
 	writeProbe(t, noexec, 0o644)
 
-	pipeR, pipeW, err := os.Pipe()
+	var out bytes.Buffer
+	_, err := Run([]string{noexec}, MergedEnv(nil, nil), nil, "p", &out)
+
+	if err == nil {
+		t.Fatal("a file without the execute bit must not start")
+	}
+	if strings.Contains(err.Error(), "command not found") {
+		t.Fatalf("a lookup failure that is not absence must not be mislabeled, err: %q", err)
+	}
+	if !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("the real lookup error must surface verbatim, err: %q", err)
+	}
+	if apperr.CodeOf(err) != 127 {
+		t.Fatalf("exit class = %d, want 127", apperr.CodeOf(err))
+	}
+	if written := out.String(); written != "" {
+		t.Fatalf("a failure that is returned must not be written too: %q", written)
+	}
+}
+
+// TestRunNotFoundIsReturnedToTheCaller: a command that is not there comes
+// back as an error the shell prints — one line that names the command, no
+// prefix of its own, and exit 127.
+func TestRunNotFoundIsReturnedToTheCaller(t *testing.T) {
+	var out bytes.Buffer
+	_, err := Run([]string{"enver-definitely-not-a-real-command-xyz"}, MergedEnv(nil, nil), nil, "p", &out)
+	if err == nil {
+		t.Fatal("a command that is not there must not start")
+	}
+	if got, want := err.Error(), "command not found: enver-definitely-not-a-real-command-xyz"; got != want {
+		t.Fatalf("err = %q, want %q", got, want)
+	}
+	if apperr.CodeOf(err) != 127 {
+		t.Fatalf("exit class = %d, want 127", apperr.CodeOf(err))
+	}
+	if written := out.String(); written != "" {
+		t.Fatalf("nothing is written for a failure that is returned: %q", written)
+	}
+}
+
+// TestRunFailedStartIsWrittenToTheCaller: a start that fails after the point
+// of no return cannot come back as an error — the process is still alive and
+// past the point of returning — so it is written to the caller's writer as
+// the bare reason, with no prefix: the prefix belongs to the writer. The
+// probe is a script whose interpreter does not exist: the lookup finds it,
+// the exec does not.
+func TestRunFailedStartIsWrittenToTheCaller(t *testing.T) {
+	// A coverage build waits for the child instead of replacing the process.
+	t.Setenv("GOCOVERDIR", "")
+	dir := t.TempDir()
+	probe := filepath.Join(dir, "bad-shebang")
+	if err := os.WriteFile(probe, []byte("#!/no/such/interpreter-xyz\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	_, err := Run([]string{probe}, MergedEnv(nil, nil), nil, "p", &out)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("a failed start is written, not returned: %v", err)
 	}
-	oldStderr := os.Stderr
-	os.Stderr = pipeW
-	t.Cleanup(func() { os.Stderr = oldStderr })
-
-	code := Run([]string{noexec}, MergedEnv(nil, nil), nil, "enver x", "p")
-
-	if err := pipeW.Close(); err != nil {
-		t.Fatal(err)
+	written := out.String()
+	if !strings.HasSuffix(written, "\n") || strings.Count(written, "\n") != 1 {
+		t.Fatalf("a failed start wrote %q, want one line", written)
 	}
-	var buf bytes.Buffer
-	if _, err := io.Copy(&buf, pipeR); err != nil {
-		t.Fatal(err)
-	}
-	msg := buf.String()
-	if code != 127 {
-		t.Fatalf("exit = %d, want 127 (stderr: %s)", code, msg)
-	}
-	if strings.Contains(msg, "command not found") {
-		t.Fatalf("a lookup failure that is not absence must not be mislabeled, stderr: %q", msg)
-	}
-	if !strings.Contains(msg, "permission denied") {
-		t.Fatalf("the real lookup error must surface verbatim, stderr: %q", msg)
+	if strings.HasPrefix(written, "enver x") {
+		t.Fatalf("the launcher must not add a prefix of its own: %q", written)
 	}
 }
 
@@ -119,7 +163,7 @@ func TestRunLookupErrorSurfacesVerbatim(t *testing.T) {
 // a signal-killed child reports 128+signal like a shell would, not
 // ExitCode()'s -1 — which os.Exit renders as 255 with no hint of the signal.
 func TestWaitChildSignalExitMapsTo128PlusSignal(t *testing.T) {
-	code := waitChild("/bin/sh", []string{"sh", "-c", "kill -TERM $$"}, nil, "enver x")
+	code := waitChild(io.Discard, "/bin/sh", []string{"sh", "-c", "kill -TERM $$"}, nil)
 	if code != 128+15 {
 		t.Fatalf("exit = %d, want 128+15 (SIGTERM)", code)
 	}

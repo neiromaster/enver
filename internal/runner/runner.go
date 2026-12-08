@@ -3,7 +3,7 @@ package runner
 
 import (
 	"errors"
-	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,32 +39,48 @@ func MergedEnv(osEnv, profileEnv map[string]string) []string {
 	return res
 }
 
+// NotFound reports a command the child's PATH does not hold. The shell
+// prints it; the exit class is the one a shell gives a missing command.
+type NotFound struct{ Command string }
+
+func (e *NotFound) Error() string { return "command not found: " + e.Command }
+func (e *NotFound) ExitCode() int { return 127 }
+
+// LookupError reports a lookup that failed for a reason other than absence —
+// a file without the execute bit, a stat error. It keeps the real words:
+// "command not found" would misdiagnose it.
+type LookupError struct{ Err error }
+
+func (e *LookupError) Error() string { return e.Err.Error() }
+func (e *LookupError) Unwrap() error { return e.Err }
+func (e *LookupError) ExitCode() int { return 127 }
+
 // Run execs cmdArgs with the given environment, wiring stdio through.
 // cmdArgs[0] is looked up by the PATH lookup carries, or by env's when lookup
 // is nil: the child always gets env, but who chose its PATH decides whether
-// that PATH may also pick the program. name is the invocation label ("enver
-// x") used to prefix stderr messages. profile is shown in the terminal title
-// until the child sends its own. It returns the child's exit code (127 if the
-// command is not found).
-func Run(cmdArgs, env, lookup []string, name, profile string) int {
+// that PATH may also pick the program. profile is shown in the terminal title
+// until the child sends its own.
+//
+// The launcher prints nothing of its own. A failure it can return, it
+// returns as an error for the shell to print. A failed exec cannot be
+// returned — the process is alive and past the point of returning — so that
+// one is written to execErr, the writer the caller hands in, as the bare
+// reason: the prefix and the sanitizing belong to the writer.
+func Run(cmdArgs, env, lookup []string, profile string, execErr io.Writer) (int, error) {
 	if lookup == nil {
 		lookup = env
 	}
 	path, err := lookPathEnv(cmdArgs[0], lookup)
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, exec.ErrDot) {
-			fmt.Fprintf(os.Stderr, "%s: command not found: %s\n", name, cmdArgs[0])
-		} else {
-			// A lookup failure that is not absence (a stat error, a PATH-swap
-			// failure on Windows): "command not found" would misdiagnose it.
-			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+			return 127, &NotFound{Command: cmdArgs[0]}
 		}
-		return 127
+		return 127, &LookupError{Err: err}
 	}
 	if term.IsTerminal(int(os.Stdout.Fd())) {
 		_, _ = os.Stdout.WriteString(launchTitleOSC(cmdArgs[0], profile))
 	}
-	return execChild(path, cmdArgs, env, name)
+	return execChild(execErr, path, cmdArgs, env), nil
 }
 
 // mergedPath returns the PATH carried by the merged child env, "" when absent.

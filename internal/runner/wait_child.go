@@ -1,7 +1,9 @@
 package runner
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 )
@@ -11,13 +13,14 @@ import (
 // process and lose the exit-time counter flush. The child inherits stdio; its
 // exit code is returned — a signaled child maps to 128+signal. Args keeps the
 // typed name as argv[0], matching the unix execve path.
-func waitChild(path string, cmdArgs []string, env []string, name string) int {
+func waitChild(execErr io.Writer, path string, cmdArgs []string, env []string) int {
 	cmd := &exec.Cmd{Path: path, Args: cmdArgs, Env: env, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
-	if err := cmd.Run(); err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
+	if runErr := cmd.Run(); runErr != nil {
+		if ee, ok := errors.AsType[*exec.ExitError](runErr); ok {
 			return exitCodeOf(ee)
 		}
-		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+		// There is nowhere left to report a failed write to.
+		_, _ = fmt.Fprintln(execErr, runErr)
 		return 1
 	}
 	return 0

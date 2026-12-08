@@ -96,10 +96,13 @@ type cli struct {
 	validateStrict bool
 	validateCmd    *cobra.Command
 	xCmd           *cobra.Command
-	allowCmd       *cobra.Command
-	denyCmd        *cobra.Command
-	trustCmd       *cobra.Command
-	trustPrune     bool
+	// xLaunch starts the child of x; nil is the real launcher. Tests replace
+	// it so nothing is started.
+	xLaunch    func([]string, []string, []string, string, io.Writer) (int, error)
+	allowCmd   *cobra.Command
+	denyCmd    *cobra.Command
+	trustCmd   *cobra.Command
+	trustPrune bool
 	// trustAskable reports whether the untrusted-file question can be asked;
 	// trustIn and trustOut are where it is read and shown. Tests replace them.
 	trustAskable func() bool

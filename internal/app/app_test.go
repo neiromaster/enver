@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/envname"
@@ -1507,5 +1509,159 @@ func TestOwnValueYourKeyOpensIsQuiet(t *testing.T) {
 		if strings.Contains(w, "decrypts with your key") {
 			t.Fatalf("own ciphertext must not warn: %q", w)
 		}
+	}
+}
+
+// TestLaunchAdvisoriesReachTheShell: what the run path has to say before the
+// child starts reaches the function the shell hands in, as plain text with
+// no prefix — the shell names the command and prints the lines. A profile
+// that sets enver's own variable for the child is a warning; a key the
+// environment holds and the child does not get is a notice. The run stops
+// at the launch, which the test replaces, so nothing is started.
+func TestLaunchAdvisoriesReachTheShell(t *testing.T) {
+	cfg := "profiles:\n  p:\n    env:\n      ENVER_PROFILE: mine\n"
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ENVER_KEY", "not-a-real-key")
+	var said []string
+	var areWarnings []bool
+	var sessionWarnings, sessionNotices []string
+	launched := false
+	opts := Options{ConfigPath: path, NoLocal: true, Name: "enver x"}
+	opts.Launch = func([]string, []string, []string, string, io.Writer) (int, error) { launched = true; return 0, nil }
+	opts.LaunchNote = func(warning bool, text string) { said, areWarnings = append(said, text), append(areWarnings, warning) }
+	opts.Warn = func(lines []string) { sessionWarnings = append(sessionWarnings, lines...) }
+	opts.Notice = func(msg string) { sessionNotices = append(sessionNotices, msg) }
+	if err := Run([]string{"p", "--", "true"}, 1, opts); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !launched {
+		t.Fatal("the child was not launched")
+	}
+	wantSaid := []string{
+		`profile sets ENVER_PROFILE; enver sets it to "p" for the child`,
+		"ENVER_KEY is not passed to the child and is not available to $VAR interpolation; set ENVER_FORWARD_KEY=1 to forward it",
+	}
+	if !slices.Equal(said, wantSaid) {
+		t.Fatalf("the launch said %q, want %q", said, wantSaid)
+	}
+	if !slices.Equal(areWarnings, []bool{true, false}) {
+		t.Fatalf("which of them are warnings = %v, want [true false]", areWarnings)
+	}
+	if len(sessionWarnings) != 0 || len(sessionNotices) != 0 {
+		t.Fatalf("the sinks of the session got warnings %q and notices %q, want neither: the run must not borrow them", sessionWarnings, sessionNotices)
+	}
+}
+
+// TestLaunchAdvisoriesStaySilentWhenThereIsNothingToSay: a profile that
+// leaves enver's variable alone and an environment without a key to withhold
+// say nothing before the child starts, with no sink set at all.
+func TestLaunchAdvisoriesStaySilentWhenThereIsNothingToSay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("profiles:\n  p:\n    env:\n      A: \"1\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{ConfigPath: path, NoLocal: true, Name: "enver x"}
+	opts.Launch = func([]string, []string, []string, string, io.Writer) (int, error) { return 0, nil }
+	opts.LaunchNote = func(bool, string) { t.Error("nothing to say, but the launch said something") }
+	if err := Run([]string{"p", "--", "true"}, 1, opts); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+}
+
+// TestTheNotesOfTheLoadStayOnTheSinkOfTheSession: a note the load raises,
+// about an untrusted local file, reaches the sink of the session and never
+// the sink of the launch. Replacing the sinks of the session for one command
+// moved the load's notes under that command's name once.
+func TestTheNotesOfTheLoadStayOnTheSinkOfTheSession(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte("profiles:\n  p:\n    env:\n      A: \"1\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	untrusted := "profiles:\n  q:\n    env:\n      B: \"2\"\n"
+	if err := os.WriteFile(filepath.Join(dir, ".enver.yaml"), []byte(untrusted), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	var launchNotes, sessionNotices []string
+	opts := Options{ConfigPath: path, Name: "enver x"}
+	// The note about an untrusted file rides with the load advisories, so the
+	// load is given the sink it reports them on.
+	opts.Warn = func([]string) {}
+	opts.Launch = func([]string, []string, []string, string, io.Writer) (int, error) { return 0, nil }
+	opts.LaunchNote = func(bool, string) { launchNotes = append(launchNotes, "a note") }
+	opts.Notice = func(msg string) { sessionNotices = append(sessionNotices, msg) }
+	if err := Run([]string{"p", "--", "true"}, 1, opts); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(sessionNotices) != 1 || !strings.Contains(sessionNotices[0], "ignoring untrusted") {
+		t.Fatalf("the notes of the session = %q, want the one about the untrusted file", sessionNotices)
+	}
+	if len(launchNotes) != 0 {
+		t.Fatalf("a note of the load reached the sink of the launch: %q", launchNotes)
+	}
+}
+
+// TestRunReturnsTheRefusalOfTheLaunch: a start that did not happen comes
+// back from Run as the launcher's refusal, untouched, so the shell prints it
+// with the exit class it carries.
+func TestRunReturnsTheRefusalOfTheLaunch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("profiles:\n  p:\n    env:\n      A: \"1\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refusal := &runner.NotFound{Command: "no-such-tool"}
+	opts := Options{ConfigPath: path, NoLocal: true, Name: "enver x"}
+	opts.Launch = func([]string, []string, []string, string, io.Writer) (int, error) { return 127, refusal }
+	err := Run([]string{"p", "--", "no-such-tool"}, 1, opts)
+	if !errors.Is(err, refusal) || err.Error() != "command not found: no-such-tool" {
+		t.Fatalf("Run = %v, want the launcher's refusal as it is", err)
+	}
+	if apperr.CodeOf(err) != 127 {
+		t.Fatalf("exit class = %d, want 127", apperr.CodeOf(err))
+	}
+	if _, ok := errors.AsType[*LaunchRefusal](err); !ok {
+		t.Fatalf("Run = %T, want a refusal marked as the launch's: the shell cannot tell it from a refusal that came before the launch", err)
+	}
+}
+
+// TestRunDoesNotMarkARefusalBeforeTheLaunch: a refusal raised before the
+// child was to start — a profile that is not there — carries no mark of the
+// launch, so the shell keeps printing it the way it printed it before.
+func TestRunDoesNotMarkARefusalBeforeTheLaunch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("profiles:\n  p:\n    env:\n      A: \"1\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{ConfigPath: path, NoLocal: true, Name: "enver x"}
+	opts.Launch = func([]string, []string, []string, string, io.Writer) (int, error) { return 0, nil }
+	err := Run([]string{"nosuch", "--", "true"}, 1, opts)
+	if _, marked := errors.AsType[*LaunchRefusal](err); err == nil || marked {
+		t.Fatalf("Run = %v, want a plain refusal before the launch", err)
+	}
+}
+
+// TestRunHandsTheLauncherTheShellWriter: the writer the shell gives for a
+// start that fails for good reaches the launcher as it is.
+func TestRunHandsTheLauncherTheShellWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("profiles:\n  p:\n    env:\n      A: \"1\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var shell bytes.Buffer
+	var got io.Writer
+	opts := Options{ConfigPath: path, NoLocal: true, Name: "enver x", LaunchErr: &shell}
+	opts.Launch = func(_ []string, _ []string, _ []string, _ string, execErr io.Writer) (int, error) {
+		got = execErr
+		return 0, nil
+	}
+	if err := Run([]string{"p", "--", "true"}, 1, opts); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got != io.Writer(&shell) {
+		t.Fatalf("the launcher got %v, want the writer the shell handed in", got)
 	}
 }
