@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/spf13/cobra"
@@ -198,5 +199,120 @@ func TestRenderLoadWarningsPrefixesEachLine(t *testing.T) {
 	en.renderLoadWarnings(nil)
 	if buf.Len() != 0 {
 		t.Fatalf("no warnings must print nothing, got %q", buf.String())
+	}
+}
+
+// TestLoadWarningsEscapeControlCharacters pins that a load warning goes
+// through the sanitizer like every other line of the program: a control
+// character in a path or a name read from the disk is shown as its escape and
+// cannot drive the terminal, and it cannot start a line of its own.
+func TestLoadWarningsEscapeControlCharacters(t *testing.T) {
+	en := newCLI()
+	buf := en.captureLoadWarnings(t)
+
+	// The escapes are built from code points; the file stays pure ASCII.
+	bell := string(rune(0x07))
+	escape := string(rune(0x1b)) + "[2J"
+	en.renderLoadWarnings([]string{
+		"stored content cannot be read " + bell + " ignored; run `enver pull team`",
+		"remote " + escape + " is unusable",
+	})
+
+	want := "warning: stored content cannot be read \\x07 ignored; run `enver pull team`\n" +
+		"warning: remote \\x1b[2J is unusable\n"
+	if got := buf.String(); got != want {
+		t.Fatalf("renderLoadWarnings = %q, want %q", got, want)
+	}
+}
+
+// TestRenderNoticeEscapesControlCharacters is the same for the note.
+func TestRenderNoticeEscapesControlCharacters(t *testing.T) {
+	en := newCLI()
+	buf := en.captureLoadWarnings(t)
+
+	bell := string(rune(0x07))
+	en.renderNotice("key cached at /k" + bell + " (mode 0600)")
+
+	want := "enver: key cached at /k\\x07 (mode 0600)\n"
+	if got := buf.String(); got != want {
+		t.Fatalf("renderNotice = %q, want %q", got, want)
+	}
+}
+
+// TestRenderNoticeWithHintKeepsItsHintOnItsOwnLine pins the note about an
+// untrusted local file: the fact under the program's name, the next step on
+// its own line under the word hint. A line break carried inside the fact is
+// shown as its escape, so no line of the note can go without its prefix.
+func TestRenderNoticeWithHintKeepsItsHintOnItsOwnLine(t *testing.T) {
+	en := newCLI()
+	buf := en.captureLoadWarnings(t)
+
+	// The escapes are built from code points; the file stays pure ASCII.
+	bell := string(rune(0x07))
+	newline := string(rune(0x0a))
+	en.renderNoticeWithHint("ignoring untrusted ./.enver.yaml"+newline+"enver: a line of its own"+bell, apperr.Hint{Run: &apperr.Command{Verb: "allow"}})
+
+	want := "enver: ignoring untrusted ./.enver.yaml\\x0aenver: a line of its own\\x07\n" +
+		"  hint: enver allow\n"
+	if got := buf.String(); got != want {
+		t.Fatalf("renderNoticeWithHint = %q, want %q", got, want)
+	}
+}
+
+// TestRenderNoticeWithHintSpellsTheCommandFromItsParts pins that the next
+// step of the note is a command of this program, spelled from the verb and
+// the arguments it carries as data. It does not repeat the flags of the
+// session yet: the notes keep the text they had, and every hint gets the
+// flags in one change, together.
+func TestRenderNoticeWithHintSpellsTheCommandFromItsParts(t *testing.T) {
+	en := newCLI()
+	buf := en.captureLoadWarnings(t)
+	en.globalFlags.configPath = "/tmp/with space/c.yaml"
+
+	en.renderNoticeWithHint("ignoring untrusted ./.enver.yaml (never allowed)", apperr.Hint{Run: &apperr.Command{Verb: "allow"}})
+
+	want := "enver: ignoring untrusted ./.enver.yaml (never allowed)\n" +
+		"  hint: enver allow\n"
+	if got := buf.String(); got != want {
+		t.Fatalf("renderNoticeWithHint = %q, want %q", got, want)
+	}
+}
+
+// TestStepText pins that a command with arguments is spelled from its parts,
+// and a sentence is printed as written.
+func TestStepText(t *testing.T) {
+	if got, want := stepText(apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"--rm", "team"}}}), "enver pull --rm team"; got != want {
+		t.Fatalf("stepText(command) = %q, want %q", got, want)
+	}
+	if got, want := stepText(apperr.Hint{Text: "review it, then run enver allow"}), "review it, then run enver allow"; got != want {
+		t.Fatalf("stepText(sentence) = %q, want %q", got, want)
+	}
+}
+
+// TestRenderNoticeWithHintPrintsASentenceAsIs pins a next step that is a
+// sentence: printed as written, on its own line.
+func TestRenderNoticeWithHintPrintsASentenceAsIs(t *testing.T) {
+	en := newCLI()
+	buf := en.captureLoadWarnings(t)
+
+	en.renderNoticeWithHint("the key was cached", apperr.Hint{Text: "delete it to forget the key"})
+
+	want := "enver: the key was cached\n  hint: delete it to forget the key\n"
+	if got := buf.String(); got != want {
+		t.Fatalf("renderNoticeWithHint = %q, want %q", got, want)
+	}
+}
+
+// TestRenderNoticeWithHintWithoutANextStep pins that the hint line is printed
+// only when there is a next step.
+func TestRenderNoticeWithHintWithoutANextStep(t *testing.T) {
+	en := newCLI()
+	buf := en.captureLoadWarnings(t)
+
+	en.renderNoticeWithHint("the key was cached", apperr.Hint{})
+
+	want := "enver: the key was cached\n"
+	if got := buf.String(); got != want {
+		t.Fatalf("renderNoticeWithHint = %q, want %q", got, want)
 	}
 }

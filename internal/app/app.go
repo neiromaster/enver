@@ -57,6 +57,11 @@ type Options struct {
 	// Notice receives one-line notes about side effects the user did not ask
 	// for by name, such as a key cached after passphrase recovery.
 	Notice func(msg string)
+	// NoticeWithHint receives a note that has a next step: what happened,
+	// and the command to run. The one who prints puts the flags of the
+	// session into the command and gives each of the two lines its own
+	// prefix. nil drops them.
+	NoticeWithHint func(msg string, hint apperr.Hint)
 	// TrustAsk asks whether to trust a ./.enver.yaml the user has not
 	// allowed. nil skips such a file with a notice instead: the CLI sets it
 	// only on a terminal, and never for machine output or completion.
@@ -83,6 +88,13 @@ func (o Options) interactive() bool { return o.Interactive != nil && o.Interacti
 func (o Options) notice(msg string) {
 	if o.Notice != nil {
 		o.Notice(msg)
+	}
+}
+
+// noticeWithHint says one thing that has a next step, when anyone listens.
+func (o Options) noticeWithHint(msg string, hint apperr.Hint) {
+	if o.NoticeWithHint != nil {
+		o.NoticeWithHint(msg, hint)
 	}
 }
 
@@ -155,8 +167,8 @@ func LoadStack(opts Options) (config.StackView, error) {
 		opts.Warn(view.Warnings)
 		// The untrusted-file notice rides with the load advisories: a caller
 		// that drops those (shell completion) stays silent about it too.
-		if view.TrustNotice != "" && opts.Notice != nil {
-			opts.Notice(view.TrustNotice)
+		if view.TrustNotice != "" {
+			opts.noticeWithHint(view.TrustNotice, view.TrustHint)
 		}
 	}
 	return view, err

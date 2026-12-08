@@ -1574,7 +1574,9 @@ func TestLaunchAdvisoriesStaySilentWhenThereIsNothingToSay(t *testing.T) {
 // TestTheNotesOfTheLoadStayOnTheSinkOfTheSession: a note the load raises,
 // about an untrusted local file, reaches the sink of the session and never
 // the sink of the launch. Replacing the sinks of the session for one command
-// moved the load's notes under that command's name once.
+// moved the load's notes under that command's name once. The note has a next
+// step, so it goes to the sink for a note with a next step, as the fact and
+// the step apart.
 func TestTheNotesOfTheLoadStayOnTheSinkOfTheSession(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
@@ -1586,7 +1588,8 @@ func TestTheNotesOfTheLoadStayOnTheSinkOfTheSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)
-	var launchNotes, sessionNotices []string
+	var launchNotes, sessionNotices, sessionNotes []string
+	var steps []apperr.Hint
 	opts := Options{ConfigPath: path, Name: "enver x"}
 	// The note about an untrusted file rides with the load advisories, so the
 	// load is given the sink it reports them on.
@@ -1594,14 +1597,46 @@ func TestTheNotesOfTheLoadStayOnTheSinkOfTheSession(t *testing.T) {
 	opts.Launch = func([]string, []string, []string, string, io.Writer) (int, error) { return 0, nil }
 	opts.LaunchNote = func(bool, string) { launchNotes = append(launchNotes, "a note") }
 	opts.Notice = func(msg string) { sessionNotices = append(sessionNotices, msg) }
+	opts.NoticeWithHint = func(msg string, hint apperr.Hint) {
+		sessionNotes, steps = append(sessionNotes, msg), append(steps, hint)
+	}
 	if err := Run([]string{"p", "--", "true"}, 1, opts); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if len(sessionNotices) != 1 || !strings.Contains(sessionNotices[0], "ignoring untrusted") {
-		t.Fatalf("the notes of the session = %q, want the one about the untrusted file", sessionNotices)
+	if len(sessionNotes) != 1 || sessionNotes[0] != "ignoring untrusted ./.enver.yaml (never allowed)" {
+		t.Fatalf("the notes of the session = %q, want the one about the untrusted file", sessionNotes)
+	}
+	if len(steps) != 1 || steps[0].Run == nil || steps[0].Run.Verb != "allow" {
+		t.Fatalf("the next steps of the session = %+v, want the one command allow", steps)
+	}
+	if len(sessionNotices) != 0 {
+		t.Fatalf("a note with a next step reached the sink of a note without one: %q", sessionNotices)
 	}
 	if len(launchNotes) != 0 {
 		t.Fatalf("a note of the load reached the sink of the launch: %q", launchNotes)
+	}
+}
+
+// TestANoteWithoutANextStepKeepsItsSink pins that a note with no next step,
+// such as the one about a key that was cached, still goes to the plain sink.
+func TestANoteWithoutANextStepKeepsItsSink(t *testing.T) {
+	var notes []string
+	var withHint []string
+	opts := Options{}
+	opts.notice("key cached at /k")
+	opts.noticeWithHint("ignored", apperr.Hint{Run: &apperr.Command{Verb: "allow"}})
+	if len(notes) != 0 || len(withHint) != 0 {
+		t.Fatalf("a note reached a sink nobody set: %q %q", notes, withHint)
+	}
+	opts.Notice = func(msg string) { notes = append(notes, msg) }
+	opts.NoticeWithHint = func(msg string, _ apperr.Hint) { withHint = append(withHint, msg) }
+	opts.notice("key cached at /k")
+	opts.noticeWithHint("ignored", apperr.Hint{})
+	if len(notes) != 1 || notes[0] != "key cached at /k" {
+		t.Fatalf("notes = %q", notes)
+	}
+	if len(withHint) != 1 || withHint[0] != "ignored" {
+		t.Fatalf("notes with a next step = %q", withHint)
 	}
 }
 
