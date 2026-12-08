@@ -183,14 +183,20 @@ func (en *cli) main() {
 // package that prints sanitizes what it is given, so a control character in a
 // name read from a file cannot drive the terminal. The flags of the session go
 // into every command the text holds as words, before the text is printed; a
-// next step the error carries as data is kept and gets its own line.
+// next step the error carries as data is kept and gets its own line. A
+// refusal of a launch is printed under the name of the command that runs a
+// child, so a caller tells it from the output of that child.
 func (en *cli) fail(err error, cmd *cobra.Command) {
 	flags := ""
 	if cmd != nil {
 		flags = hintFlagsFor(en.wsOf(cmd))
 	}
 	shown := errorWithText(err, withHintFlags(err.Error(), flags))
-	render.Error(en.errorOut, shown, "enver")
+	prefix := "enver"
+	if _, launch := errors.AsType[*app.LaunchRefusal](err); launch {
+		prefix = xName
+	}
+	render.Error(en.errorOut, shown, prefix)
 }
 
 // errorWithText is err as it is shown: the same refusal with its text

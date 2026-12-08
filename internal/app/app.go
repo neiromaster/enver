@@ -5,6 +5,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"slices"
@@ -60,6 +61,21 @@ type Options struct {
 	// allowed. nil skips such a file with a notice instead: the CLI sets it
 	// only on a terminal, and never for machine output or completion.
 	TrustAsk config.TrustAsk
+	// Launch starts the child: the command, its environment, the environment
+	// its program is looked up by, the profile label, and the writer a start
+	// that fails for good explains itself on. nil is the real launcher. A
+	// failure the launcher can return comes back from Run as an error.
+	Launch func(cmdArgs, env, lookup []string, profile string, execErr io.Writer) (int, error)
+	// LaunchErr receives the reason of a start that failed for good. nil
+	// drops it.
+	LaunchErr io.Writer
+	// LaunchNote receives what the run has to say right before the child
+	// starts, as plain text: warning says whether it is a warning or a note.
+	// It is the launch's own sink, apart from Warn and Notice, which belong to
+	// the session: the load and the key resolution report on those, and a
+	// command that prints its launch's lines under its own name must not move
+	// theirs. nil drops them.
+	LaunchNote func(warning bool, text string)
 }
 
 func (o Options) interactive() bool { return o.Interactive != nil && o.Interactive() }
@@ -305,14 +321,14 @@ func Run(args []string, dashAt int, opts Options) error {
 		return err
 	}
 	if envname.Has(r.Env, profileVar) {
-		fmt.Fprintf(os.Stderr, "%s: warning: profile sets %s; enver sets it to %q for the child\n", opts.Name, profileVar, label)
+		opts.launchNote(true, fmt.Sprintf("profile sets %s; enver sets it to %q for the child", profileVar, label))
 	}
 	env, notice, err := childEnv(opts, withProfileVar(r.Env, label))
 	if err != nil {
 		return err
 	}
 	if notice != "" {
-		fmt.Fprintf(os.Stderr, "%s: %s\n", opts.Name, notice)
+		opts.launchNote(false, notice)
 	}
 	// A PATH from remote content reaches the child, but the program itself is
 	// found by the PATH enver was started with.
@@ -320,10 +336,34 @@ func Run(args []string, dashAt int, opts Options) error {
 	if remoteSourced(r.Sources, "PATH") {
 		lookup = os.Environ()
 	}
-	if code := runner.Run(cmdArgs, env, lookup, opts.Name, label); code != 0 {
+	launch := opts.Launch
+	if launch == nil {
+		launch = runner.Run
+	}
+	code, err := launch(cmdArgs, env, lookup, label, opts.LaunchErr)
+	if err != nil {
+		return &LaunchRefusal{err}
+	}
+	if code != 0 {
 		os.Exit(code)
 	}
 	return nil
+}
+
+// LaunchRefusal is a refusal of the launch: the child was to start and did
+// not. The shell prints it under the name of the command that runs a child;
+// a refusal raised before the launch is not marked, and keeps its own prefix.
+// The text and the exit class are the launcher's.
+type LaunchRefusal struct{ Err error }
+
+func (e *LaunchRefusal) Error() string { return e.Err.Error() }
+func (e *LaunchRefusal) Unwrap() error { return e.Err }
+
+// launchNote says one thing before the child starts, when anyone listens.
+func (o Options) launchNote(warning bool, text string) {
+	if o.LaunchNote != nil {
+		o.LaunchNote(warning, text)
+	}
 }
 
 // profileVar tells the child which profiles it runs under — the same label

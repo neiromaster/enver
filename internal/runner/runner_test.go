@@ -1,13 +1,18 @@
 package runner
 
 import (
+	"bytes"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/neiromaster/enver/internal/apperr"
 )
 
 func TestMergedEnvOverrides(t *testing.T) {
@@ -61,14 +66,35 @@ func TestMergedEnvDoesNotMutateInputs(t *testing.T) {
 	}
 }
 
+// TestRunMissingCommandReturns127: a command that is not there comes back as
+// an error of exit class 127, and nothing reaches the process stderr.
 func TestRunMissingCommandReturns127(t *testing.T) {
 	missing := "enver-definitely-not-a-real-command-xyz"
 	if _, err := exec.LookPath(missing); err == nil {
 		t.Fatalf("precondition failed: %q unexpectedly resolves on PATH", missing)
 	}
-	code := Run([]string{missing}, MergedEnv(nil, nil), nil, "enver x", "p")
-	if code != 127 {
-		t.Fatalf("expected exit code 127 for missing command, got %d", code)
+	pipeR, pipeW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldStderr := os.Stderr
+	os.Stderr = pipeW
+	t.Cleanup(func() { os.Stderr = oldStderr })
+
+	_, runErr := Run([]string{missing}, MergedEnv(nil, nil), nil, "p", io.Discard)
+
+	if err := pipeW.Close(); err != nil {
+		t.Fatal(err)
+	}
+	written, _ := io.ReadAll(pipeR)
+	if len(written) != 0 {
+		t.Fatalf("the launcher wrote to the process stderr: %q", written)
+	}
+	if runErr == nil {
+		t.Fatal("a command that is not there must come back as an error")
+	}
+	if apperr.CodeOf(runErr) != 127 {
+		t.Fatalf("exit class = %d, want 127", apperr.CodeOf(runErr))
 	}
 }
 
@@ -146,33 +172,40 @@ func TestExecChildPropagatesExitCode(t *testing.T) {
 		t.Setenv("GOCOVERDIR", t.TempDir())
 	}
 	path, args := childExitCommand(t, 3)
-	if code := execChild(path, args, nil, "enver x"); code != 3 {
+	if code := execChild(io.Discard, path, args, nil); code != 3 {
 		t.Fatalf("execChild exit = %d, want 3", code)
 	}
 	path, args = childExitCommand(t, 0)
-	if code := execChild(path, args, nil, "enver x"); code != 0 {
+	if code := execChild(io.Discard, path, args, nil); code != 0 {
 		t.Fatalf("execChild exit = %d, want 0", code)
 	}
 }
 
-// TestExecChildSpawnFailureReturnsOne pins the non-ExitError path: a spawn
-// that never starts reports 1.
+// TestExecChildSpawnFailureReturnsOne: a start that fails writes its reason
+// to the writer the caller handed in, as the bare text, and reports 1. The
+// message cannot come back as an error — a failed start leaves the process
+// alive and past the point of returning — so the writer is the only way out,
+// and the launcher adds no prefix of its own.
 func TestExecChildSpawnFailureReturnsOne(t *testing.T) {
+	var out bytes.Buffer
 	if runtime.GOOS == "windows" {
 		// A directory as Path is rejected by os/exec before any child starts, a non-ExitError.
 		dir := t.TempDir()
-		if code := execChild(dir, []string{dir}, nil, "enver x"); code != 1 {
+		if code := execChild(&out, dir, []string{dir}, nil); code != 1 {
 			t.Fatalf("execChild(directory) = %d, want 1", code)
 		}
-		return
+	} else {
+		// syscall.Exec failure path: the process survives a bad path. Clear
+		// GOCOVERDIR to pin the execve branch — a coverage build sets it and
+		// would take the wait path instead.
+		t.Setenv("GOCOVERDIR", "")
+		bad := "/enver-no-such-binary-xyz"
+		if code := execChild(&out, bad, []string{bad}, nil); code != 1 {
+			t.Fatalf("execChild(bad path) = %d, want 1", code)
+		}
 	}
-	// syscall.Exec failure path: the process survives a bad path. Clear
-	// GOCOVERDIR to pin the execve branch — a coverage build sets it and
-	// would take the wait path instead.
-	t.Setenv("GOCOVERDIR", "")
-	bad := "/enver-no-such-binary-xyz"
-	if code := execChild(bad, []string{bad}, nil, "enver x"); code != 1 {
-		t.Fatalf("execChild(bad path) = %d, want 1", code)
+	if written := out.String(); !strings.HasSuffix(written, "\n") || strings.Count(written, "\n") != 1 {
+		t.Fatalf("a failed start wrote %q, want one line", written)
 	}
 }
 
@@ -226,7 +259,7 @@ func TestRunLooksUpByTheLookupEnv(t *testing.T) {
 	}
 	child := MergedEnv(map[string]string{}, map[string]string{"PATH": dir})
 	lookup := MergedEnv(map[string]string{}, map[string]string{"PATH": t.TempDir()})
-	if code := Run([]string{"enver-probe-cmd"}, child, lookup, "enver x", "p"); code != 127 {
-		t.Fatalf("Run = %d, want 127: the program must be looked up by the lookup env's PATH", code)
+	if _, err := Run([]string{"enver-probe-cmd"}, child, lookup, "p", io.Discard); apperr.CodeOf(err) != 127 {
+		t.Fatalf("Run = %v, want not found: the program must be looked up by the lookup env's PATH", err)
 	}
 }

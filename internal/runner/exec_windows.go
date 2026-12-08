@@ -3,13 +3,14 @@
 package runner
 
 import (
+	"io"
 	"os"
 	"os/exec"
 )
 
 // execChild spawns the child and waits, since Windows has no execve.
-func execChild(path string, cmdArgs []string, env []string, name string) int {
-	return waitChild(path, cmdArgs, env, name)
+func execChild(execErr io.Writer, path string, cmdArgs []string, env []string) int {
+	return waitChild(execErr, path, cmdArgs, env)
 }
 
 // lookPathEnv resolves name against the PATH carried by the merged child env
