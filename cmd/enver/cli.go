@@ -69,8 +69,11 @@ type cli struct {
 	// stderr, so a command's stdout stays the machine-readable output it promises.
 	// A var so tests can capture the stream.
 	loadWarningsOut io.Writer
-	promptPassword  func(prompt string) (string, error)
-	interactive     func() bool
+	// errorOut is where a refusal is printed before the process exits. A var so
+	// tests can capture the stream.
+	errorOut       io.Writer
+	promptPassword func(prompt string) (string, error)
+	interactive    func() bool
 	// uiSelect is the single-choice prompt; tests replace it.
 	uiSelect func(title string, options []ui.Option) (string, error)
 	// osArgs is the seam completion tests use to fake the raw __complete line.
@@ -131,6 +134,7 @@ func newCLI() *cli {
 	en.renameCmd = en.newRenameCmd()
 	en.rootCmd = en.newRootCmd()
 	en.loadWarningsOut = os.Stderr
+	en.errorOut = os.Stderr
 	en.promptPassword = ui.Password
 	en.interactive = ui.Interactive
 	en.uiSelect = ui.Select
