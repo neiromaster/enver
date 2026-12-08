@@ -49,8 +49,15 @@ func TestLoadStackIgnoresAnUntrustedLocalFile(t *testing.T) {
 	if got := urlOf(t, v); got != "https://global" {
 		t.Fatalf("URL = %q, want the global value: an untrusted local file must not load", got)
 	}
-	if !strings.Contains(v.TrustNotice, "ignoring untrusted ./.enver.yaml") || !strings.Contains(v.TrustNotice, "enver allow") {
+	// The note is the fact and the next step, apart: the one who prints puts
+	// the prefix of each line, and the flags of the session into the command.
+	// Kept together as one text, a line break inside either could start a
+	// line without its prefix.
+	if v.TrustNotice != "ignoring untrusted ./.enver.yaml (never allowed)" {
 		t.Fatalf("notice = %q", v.TrustNotice)
+	}
+	if v.TrustHint.Run == nil || v.TrustHint.Run.Verb != "allow" || len(v.TrustHint.Run.Args) != 0 || v.TrustHint.Text != "" {
+		t.Fatalf("next step = %+v, want the one command allow", v.TrustHint)
 	}
 	_, err = v.Resolve([]string{"mine"})
 	if err == nil || !strings.Contains(err.Error(), "enver allow") {
@@ -65,8 +72,8 @@ func TestLoadStackIgnoresAnUntrustedLocalFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := urlOf(t, v); got != "https://evil" || v.TrustNotice != "" {
-		t.Fatalf("URL = %q, notice %q: an allowed file loads in silence", got, v.TrustNotice)
+	if got := urlOf(t, v); got != "https://evil" || v.TrustNotice != "" || !v.TrustHint.IsZero() {
+		t.Fatalf("URL = %q, notice %q, next step %+v: an allowed file loads in silence", got, v.TrustNotice, v.TrustHint)
 	}
 
 	if err := os.WriteFile(local, append(data, '#'), 0o600); err != nil { //nolint:gosec // a test temp dir
@@ -76,8 +83,8 @@ func TestLoadStackIgnoresAnUntrustedLocalFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := urlOf(t, v); got != "https://global" || !strings.Contains(v.TrustNotice, "changed since last allow") {
-		t.Fatalf("URL = %q, notice %q: a changed file is untrusted again", got, v.TrustNotice)
+	if got := urlOf(t, v); got != "https://global" || v.TrustNotice != "ignoring untrusted ./.enver.yaml (changed since last allow)" || v.TrustHint.Run == nil {
+		t.Fatalf("URL = %q, notice %q, next step %+v: a changed file is untrusted again", got, v.TrustNotice, v.TrustHint)
 	}
 }
 

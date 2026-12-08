@@ -152,18 +152,40 @@ func usageMessage(cmd, importCmd *cobra.Command) string {
 // renderLoadWarnings is the one sink for load-time advisories, wired to
 // the workspace's Warn sink: every read command, TUI entry, and the x path before it hands
 // the process to the child reports them the same way, and none of them needs its
-// own copy of the wiring.
+// own copy of the wiring. Each one is one line through the sanitizer.
 func (en *cli) renderLoadWarnings(warnings []string) {
 	flags := en.hintFlags()
 	for _, warning := range warnings {
-		_, _ = fmt.Fprintf(en.loadWarningsOut, "warning: %s\n", withHintFlags(warning, flags))
+		render.Fprintln(en.loadWarningsOut, "warning: "+withHintFlags(warning, flags))
 	}
 }
 
 // renderNotice prints a one-line note from app on stderr (loadWarningsOut),
 // prefixed like the CLI's own errors.
 func (en *cli) renderNotice(msg string) {
-	_, _ = fmt.Fprintf(en.loadWarningsOut, "enver: %s\n", withHintFlags(msg, en.hintFlags()))
+	render.Fprintln(en.loadWarningsOut, "enver: "+withHintFlags(msg, en.hintFlags()))
+}
+
+// renderNoticeWithHint prints a note that has a next step: the fact under
+// the program's name, then the step on its own line. The fact and the step
+// are two lines by construction, so no line break carried inside either can
+// start a line without its prefix.
+func (en *cli) renderNoticeWithHint(msg string, hint apperr.Hint) {
+	render.Fprintln(en.loadWarningsOut, "enver: "+withHintFlags(msg, en.hintFlags()))
+	if !hint.IsZero() {
+		render.Fprintln(en.loadWarningsOut, "  hint: "+stepText(hint))
+	}
+}
+
+// stepText spells the next step of a note: a sentence as written, or the
+// command it names. The command is data, so it is spelled from its parts. It
+// does not repeat the flags of the session yet: every hint gets them in one
+// change, together.
+func stepText(hint apperr.Hint) string {
+	if hint.Run == nil {
+		return hint.Text
+	}
+	return strings.Join(append([]string{"enver", hint.Run.Verb}, hint.Run.Args...), " ")
 }
 
 func (en *cli) main() {
@@ -269,6 +291,7 @@ func (en *cli) withTerminal(ws *workspace.Workspace) *workspace.Workspace {
 	ws.Opts.Prompt = func(prompt string) (string, error) { return en.promptPassword(prompt) }
 	ws.Opts.Warn = en.renderLoadWarnings
 	ws.Opts.Notice = en.renderNotice
+	ws.Opts.NoticeWithHint = en.renderNoticeWithHint
 	// Completion never asks: the question would land in the middle of a
 	// command line being typed.
 	if en.trustAskable() && !en.completing() {

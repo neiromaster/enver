@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/envname"
 	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/remote/project"
@@ -21,9 +22,11 @@ type StackView struct {
 	Stack    resolve.Stack
 	Store    store.Remotes
 	Warnings []string
-	// TrustNotice is the line to print when the local file was skipped as
-	// untrusted without a question; "" otherwise.
+	// TrustNotice is what to print when the local file was skipped as
+	// untrusted without a question: the fact, and the next step. Both are
+	// zero otherwise.
 	TrustNotice string
+	TrustHint   apperr.Hint
 	// Ignored holds the local file a load skipped as untrusted, decoded, so
 	// a profile only it defines can point at enver allow.
 	Ignored []resolve.Layer
@@ -58,6 +61,7 @@ func LoadStackWith(o LoadOptions) (StackView, error) {
 	globalOverride, useLocal, filePath := o.GlobalOverride, o.UseLocal, o.FilePath
 	var user, ignored []resolve.Layer
 	var notice string
+	var next apperr.Hint
 	var rs store.Remotes
 	if filePath != "" {
 		l, err := readLayer(resolve.File, filePath)
@@ -78,7 +82,7 @@ func LoadStackWith(o LoadOptions) (StackView, error) {
 				if err != nil {
 					return StackView{}, fmt.Errorf("read %s: %w", p, err)
 				}
-				ok, why, err := trustLocal(p, data, o.Ask)
+				ok, why, step, err := trustLocal(p, data, o.Ask)
 				if err != nil {
 					return StackView{}, err
 				}
@@ -88,7 +92,7 @@ func LoadStackWith(o LoadOptions) (StackView, error) {
 					if doc, err := model.Decode(data, p); err == nil {
 						ignored = append(ignored, resolve.Layer{Kind: resolve.Local, Doc: doc, Path: p})
 					}
-					notice = why
+					notice, next = why, step
 					continue
 				}
 				doc, err := model.Decode(data, p)
@@ -112,7 +116,7 @@ func LoadStackWith(o LoadOptions) (StackView, error) {
 	}
 	stack = append(stack, user...)
 	warnings := slices.Concat(skipped, orphanWarnings(rs, records), remoteWarnings(rs, records))
-	return StackView{Stack: stack, Store: rs, Warnings: warnings, TrustNotice: notice, Ignored: ignored}, nil
+	return StackView{Stack: stack, Store: rs, Warnings: warnings, TrustNotice: notice, TrustHint: next, Ignored: ignored}, nil
 }
 
 // composeRemotes returns the stored content of every record that has some,
@@ -354,7 +358,7 @@ func (v StackView) notFound(name string) error {
 	err := view.profileNotFound(name)
 	for _, l := range v.Ignored {
 		if _, ok := l.Doc.Profiles[model.ProfileName(name)]; ok {
-			return fmt.Errorf("%w; ./%s defines it but is not trusted (%s)", err, store.LocalFilename, trustHint)
+			return fmt.Errorf("%w; ./%s defines it but is not trusted (%s)", err, store.LocalFilename, trustHintText)
 		}
 	}
 	return err

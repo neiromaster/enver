@@ -23,8 +23,12 @@ import (
 // allowed. A yes records the file.
 type TrustAsk func(path string, data []byte, changed bool) (bool, error)
 
-// trustHint closes every message about an untrusted local file.
-const trustHint = "hint: enver allow"
+// trustHint is the next step of every message about an untrusted local file.
+var trustHint = apperr.Hint{Run: &apperr.Command{Verb: "allow"}}
+
+// trustHintText spells the next step inside a sentence, for a message whose
+// shape still carries it as words.
+const trustHintText = "hint: enver allow"
 
 // UntrustedError refuses a write to a local config file the user has not
 // allowed; it leaves as a configuration error.
@@ -36,32 +40,36 @@ func (e *UntrustedError) Error() string {
 	return fmt.Sprintf("./%s is not trusted, so enver will not write to it; review it and run `enver allow` first", store.LocalFilename)
 }
 
-// untrustedNotice is the one line a load prints for a local file it skips.
-func untrustedNotice(state store.TrustState) string {
+// untrustedNotice is what a load says of a local file it skips: the fact, and
+// the command that lets the file load. They are printed as two lines, so they
+// are kept apart: the one who prints puts the prefix of each.
+func untrustedNotice(state store.TrustState) (fact string, next apperr.Hint) {
 	why := "never allowed"
 	if state == store.TrustChanged {
 		why = "changed since last allow"
 	}
-	return fmt.Sprintf("ignoring untrusted ./%s (%s)\n  %s", store.LocalFilename, why, trustHint)
+	return fmt.Sprintf("ignoring untrusted ./%s (%s)", store.LocalFilename, why), trustHint
 }
 
 // trustLocal decides whether the local file at path, whose bytes are data,
 // loads: a trusted file does; an untrusted one is asked about when ask is
-// set, and skipped with the notice otherwise.
-func trustLocal(path string, data []byte, ask TrustAsk) (bool, string, error) {
+// set, and skipped with the notice otherwise. The notice is the fact and the
+// next step, apart.
+func trustLocal(path string, data []byte, ask TrustAsk) (ok bool, notice string, next apperr.Hint, err error) {
 	t := store.DefaultTrust()
 	state, err := t.Check(path, data)
 	if err != nil || state == store.Trusted {
-		return err == nil, "", err
+		return err == nil, "", apperr.Hint{}, err
 	}
 	if ask == nil {
-		return false, untrustedNotice(state), nil
+		notice, next = untrustedNotice(state)
+		return false, notice, next, nil
 	}
 	yes, err := ask(path, data, state == store.TrustChanged)
 	if err != nil || !yes {
-		return false, "", err
+		return false, "", apperr.Hint{}, err
 	}
-	return true, "", t.Allow(path, data)
+	return true, "", apperr.Hint{}, t.Allow(path, data)
 }
 
 // isLocalFile reports whether path is the local file of the working
