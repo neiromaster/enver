@@ -38,6 +38,7 @@ layers.
 | `internal/envname` | core | |
 | `internal/envmap` | core | Env map with the platform's name rule |
 | `internal/model` | core | Config document types and their YAML decoding |
+| `internal/model/change` | core | The rules of editing one profile: a working copy and the operations that change it; knows nothing about files, layers or keys |
 | `internal/remote/project` | core | Moves a remote's document into its record's namespace; the namespace rule the pull gate shares |
 | `internal/remote/source` | core | |
 | `internal/resolve` | core | Resolves profiles over a stack of documents, with provenance |
@@ -51,6 +52,7 @@ layers.
 | `internal/config` | mixed | A thin façade: loads the layer stack, decodes and writes config files, the remotes store and health checks; resolution lives in `resolve`, the document model in `model` |
 | `internal/remote` | mixed | Fetching plus remote rules |
 | `internal/app` | use cases | |
+| `internal/app/profiles` | use cases | Applies changes to a profile and writes the result: where a write goes, whether anything changed, and what must be sealed before anything reaches the disk; not called by any command yet |
 | `internal/workspace` | use cases | The session one invocation runs in: root flags resolved into the files to read and write |
 | `cmd/enver` | shell | Commands are built by a `cli` value that holds the parsed flags and test seams; still carries some domain logic |
 | `internal/ui` | shell | |
