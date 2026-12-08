@@ -164,6 +164,49 @@ func TestKeygenForceRejectsForeignEnc(t *testing.T) {
 // which binds no key name: what a config encrypted until then still holds.
 const retiredV3 = "enc:v3:argon2id:1:8:1:MDEyMzQ1Njc4OWFiY2RlZgAAAAAAAAAAAAAAAH2P1qzQWBVc8e0kGquSH9SP1VpTdBQ="
 
+// TestKeygenOverwriteWarnsBeforeStranding pins the warning a forced overwrite
+// prints when the config holds values the new key could never read: the next
+// step is named inside a sentence, and the command in it repeats the config
+// the run was started with, so the suggestion sees the same file.
+func TestKeygenOverwriteWarnsBeforeStranding(t *testing.T) {
+	en := newCLI()
+	dir := chdirTemp(t)
+	en.saveGlobalFlags(t)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	en.globalFlags.configPath = filepath.Join(dir, "global.yaml")
+	en.globalFlags.keyPath = filepath.Join(dir, "key")
+	en.globalFlags.noLocal = true
+	prev := en.keygenRandom
+	en.keygenRandom = true
+	t.Cleanup(func() { en.keygenRandom = prev })
+
+	global := store.GlobalPath(en.globalFlags.configPath)
+	writeDoc(t, global, "profiles:\n  p:\n    env:\n      ~TOKEN: plain\n")
+	// A key and a value sealed with it: the overwrite has something to strand.
+	if err := en.keygenCmd.RunE(en.keygenCmd, nil); err != nil {
+		t.Fatalf("keygen: %v", err)
+	}
+	if err := en.encryptCmd.RunE(en.encryptCmd, []string{"p", "--all"}); err != nil {
+		t.Fatalf("encrypt: %v", err)
+	}
+	if err := en.keygenCmd.Flags().Set("force", "true"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = en.keygenCmd.Flags().Set("force", "false") })
+
+	var stderr bytes.Buffer
+	en.keygenCmd.SetErr(&stderr)
+	t.Cleanup(func() { en.keygenCmd.SetErr(nil) })
+	if err := en.keygenCmd.RunE(en.keygenCmd, nil); err != nil {
+		t.Fatalf("keygen --force: %v", err)
+	}
+
+	want := "warning: overwriting the key makes existing encrypted values unreadable; run `enver decrypt --config " + global + "` with the old key first to migrate\n"
+	if got := stderr.String(); got != want {
+		t.Fatalf("stderr = %q, want %q", got, want)
+	}
+}
+
 func TestKeygenForceRejectsCorruptConfig(t *testing.T) {
 	en := newCLI()
 	// An unreadable config is as bad as a foreign one for the stranding
