@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/render"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
@@ -71,6 +71,18 @@ type editState struct {
 type patchBase struct {
 	env    map[string]string
 	marked map[string]bool
+}
+
+// editRefused is what the editor says when something the user asked for
+// could not be done — a save it refused, a choice it rejected: the reason on
+// one line, set off the screen the editor has just left by an empty line
+// before it and one after. No name of the program stands in front of it and
+// there is no next step: the user is still in the editor, a key away from
+// the menu, and the reason is all there is to say. The editor stays open.
+func (en *cli) editRefused(err error) {
+	render.Fprintln(en.errorOut, "")
+	render.Fprintln(en.errorOut, err.Error())
+	render.Fprintln(en.errorOut, "")
 }
 
 // menuErrorAction classifies a failed menu Select. A cancel — ErrCanceled,
@@ -905,11 +917,11 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 			case actionDone:
 				commitCrypter, cerr := onDemand.sealing(s.plaintextSecrets())
 				if cerr != nil {
-					fmt.Fprintf(os.Stderr, "\n%v\n", cerr)
+					en.editRefused(cerr)
 					continue
 				}
 				if err := commitEdit(path, st, s, wasDefault, commitCrypter); err != nil {
-					fmt.Fprintf(os.Stderr, "\n%v\n", err)
+					en.editRefused(err)
 					continue
 				}
 				if s.deleteProfile {
@@ -942,7 +954,7 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 					continue
 				}
 				if err := applyExtendsPick(st, name, &s, picked); err != nil {
-					fmt.Fprintf(os.Stderr, "\n%v\n", err)
+					en.editRefused(err)
 				}
 			case actionDefault:
 				s.isDefault = !s.isDefault

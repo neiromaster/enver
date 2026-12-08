@@ -104,3 +104,41 @@ func TestFailOfARefusalWrappedInContext(t *testing.T) {
 		t.Fatalf("fail = %q, want %q", got, want)
 	}
 }
+
+// editRefusedInto runs editRefused on en, whose output stream the test set.
+func editRefusedInto(en *cli, err error) string {
+	var out bytes.Buffer
+	en.errorOut = &out
+	en.editRefused(err)
+	return out.String()
+}
+
+// TestEditRefusedPrintsTheReasonSetOffTheScreen: the editor says why it did
+// not do what was asked on one line, with an empty line before it and one
+// after, and with nothing else: no name of the program, no next step. The
+// text is what it was when the editor wrote it to the terminal directly.
+func TestEditRefusedPrintsTheReasonSetOffTheScreen(t *testing.T) {
+	got := editRefusedInto(newCLI(), errors.New("this key cannot encrypt (ENVER_KEY carries no salt)"))
+	want := "\nthis key cannot encrypt (ENVER_KEY carries no salt)\n\n"
+	if got != want {
+		t.Fatalf("editRefused = %q, want %q", got, want)
+	}
+}
+
+// TestEditRefusedEscapesControlCharacters: the reason goes through the
+// sanitizer like every line the program prints. A control character in a
+// path, carried by the reason of a failed write, is shown as its escape, and
+// a line break inside the reason cannot start a line that pretends to be
+// another message.
+func TestEditRefusedEscapesControlCharacters(t *testing.T) {
+	// The escapes are built from code points; the file stays pure ASCII.
+	reason := "write /tmp/a" + string(rune(0x07)) + "b: " + string(rune(0x1b)) + "[2Jfailed" + string(rune(0x0a)) + "enver: a line of its own"
+	got := editRefusedInto(newCLI(), errors.New(reason))
+	want := "\nwrite /tmp/a\\x07b: \\x1b[2Jfailed\\x0aenver: a line of its own\n\n"
+	if got != want {
+		t.Fatalf("editRefused = %q, want %q", got, want)
+	}
+	if n := strings.Count(got, "\n"); n != 3 {
+		t.Fatalf("editRefused printed %d lines, want exactly three: the empty line, the reason, the empty line", n)
+	}
+}
