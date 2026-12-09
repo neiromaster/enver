@@ -85,16 +85,34 @@ func TestFailKeepsTheNextStepOfATypedRefusal(t *testing.T) {
 // reads the same files and opens the same values as the run that refused. The
 // fact above it is not touched.
 func TestFailRepeatsTheFlagsOfTheSessionInANextStep(t *testing.T) {
-	en := newCLI()
-	en.globalFlags.chdir = "my dir"
-	en.globalFlags.configPath = "c.yaml"
-	en.globalFlags.file = ""
-	en.globalFlags.keyPath = "k dir/key"
 	err := apperr.New(apperr.Config, `profile "llm/x" not found`).WithHint(apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"llm"}}})
-	got := failInto(en, err, commandNamed(en, "show"))
-	want := "enver: profile \"llm/x\" not found\n  hint: enver pull --chdir \"my dir\" --config c.yaml --key \"k dir/key\" llm\n"
-	if got != want {
-		t.Fatalf("fail = %q, want %q", got, want)
+	// One flag at a time too: a flag the exit point stops handing over must be
+	// missed on its own, not hidden behind the three that still come through.
+	// A config file and --file name the same thing, so a run carries one of the
+	// two, never both; the two combinations are what a user can start.
+	for _, c := range []struct {
+		what  string
+		flags globalOptions
+		want  string
+	}{
+		{"a config file, a directory and a key", globalOptions{chdir: "my dir", configPath: "c.yaml", keyPath: "k dir/key"},
+			"enver: profile \"llm/x\" not found\n  hint: enver pull --chdir \"my dir\" --config c.yaml --key \"k dir/key\" llm\n"},
+		{"a file, a directory and a key", globalOptions{chdir: "my dir", file: "team file.yaml", keyPath: "k dir/key"},
+			"enver: profile \"llm/x\" not found\n  hint: enver pull --chdir \"my dir\" --file \"team file.yaml\" --key \"k dir/key\" llm\n"},
+		{"the directory only", globalOptions{chdir: "my dir"},
+			"enver: profile \"llm/x\" not found\n  hint: enver pull --chdir \"my dir\" llm\n"},
+		{"the config only", globalOptions{configPath: "c.yaml"},
+			"enver: profile \"llm/x\" not found\n  hint: enver pull --config c.yaml llm\n"},
+		{"the file only", globalOptions{file: "team file.yaml"},
+			"enver: profile \"llm/x\" not found\n  hint: enver pull --file \"team file.yaml\" llm\n"},
+		{"the key only", globalOptions{keyPath: "k dir/key"},
+			"enver: profile \"llm/x\" not found\n  hint: enver pull --key \"k dir/key\" llm\n"},
+	} {
+		en := newCLI()
+		en.globalFlags = c.flags
+		if got := failInto(en, err, commandNamed(en, "show")); got != c.want {
+			t.Errorf("%s: fail = %q, want %q", c.what, got, c.want)
+		}
 	}
 }
 
