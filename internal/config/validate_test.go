@@ -489,6 +489,25 @@ func TestProfileNotFoundPullHint(t *testing.T) {
 	}
 }
 
+// TestUnpulledRecordRefusesANameOutsideTheRule: the load refuses a config
+// that declares a record name outside the single-level rule, so no run reaches
+// the predicate with such a name in hand. The predicate still refuses it on
+// its own: a record name becomes a profile prefix and a directory under the
+// remotes dir, and a suggested pull must never carry one that could leave
+// that directory.
+func TestUnpulledRecordRefusesANameOutsideTheRule(t *testing.T) {
+	rs := store.DefaultRemotes()
+	for _, name := range []string{"../llm", "team/llm", ".hidden", "", "ll m"} {
+		records := map[string]RemoteRecord{name: {URL: "https://example.com/llm.yaml"}}
+		if _, ok := unpulledRecord(records, rs, name+"/base"); ok {
+			t.Errorf("record name %q is outside the rule, want no record reported", name)
+		}
+	}
+	if name, ok := unpulledRecord(map[string]RemoteRecord{"llm": {URL: "https://example.com/llm.yaml"}}, rs, "llm/base"); !ok || name != "llm" {
+		t.Errorf("a declared record with content never pulled: got %q, %v; want \"llm\", true", name, ok)
+	}
+}
+
 // TestValidateUnsetLayerMatrix pins every layer × direction cell of the
 // unset rules in one table: what the view of both files reports, and which
 // file the loader refuses because one copy sets and unsets the key (enver
