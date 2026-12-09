@@ -79,6 +79,38 @@ func TestFailKeepsTheNextStepOfATypedRefusal(t *testing.T) {
 	}
 }
 
+// TestFailRepeatsTheFlagsOfTheSessionInANextStep: a next step that is a
+// command comes out with the flags of the session right after its verb, each
+// once, and the key among them, so the command copied back into the shell
+// reads the same files and opens the same values as the run that refused. The
+// fact above it is not touched.
+func TestFailRepeatsTheFlagsOfTheSessionInANextStep(t *testing.T) {
+	en := newCLI()
+	en.globalFlags.chdir = "my dir"
+	en.globalFlags.configPath = "c.yaml"
+	en.globalFlags.file = ""
+	en.globalFlags.keyPath = "k dir/key"
+	err := apperr.New(apperr.Config, `profile "llm/x" not found`).WithHint(apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"llm"}}})
+	got := failInto(en, err, commandNamed(en, "show"))
+	want := "enver: profile \"llm/x\" not found\n  hint: enver pull --chdir \"my dir\" --config c.yaml --key \"k dir/key\" llm\n"
+	if got != want {
+		t.Fatalf("fail = %q, want %q", got, want)
+	}
+}
+
+// TestFailPrintsASentenceNextStepAsWritten: a next step that is a sentence is
+// not a command line, so it gets no flags and is printed as written.
+func TestFailPrintsASentenceNextStepAsWritten(t *testing.T) {
+	en := newCLI()
+	en.globalFlags.file = "team.yaml"
+	err := apperr.New(apperr.Config, `profile "glmm" not found`).WithHint(apperr.Hint{Text: `did you mean "glm"?`})
+	got := failInto(en, err, commandNamed(en, "show"))
+	want := "enver: profile \"glmm\" not found\n  hint: did you mean \"glm\"?\n"
+	if got != want {
+		t.Fatalf("fail = %q, want %q", got, want)
+	}
+}
+
 // TestFailPrintsOneLineForARefusalWithoutANextStep: no second line appears
 // when the error names none, whatever its class.
 func TestFailPrintsOneLineForARefusalWithoutANextStep(t *testing.T) {

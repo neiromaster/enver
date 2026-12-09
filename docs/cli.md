@@ -132,9 +132,24 @@ on stderr.
 `enver update --check` keeps its own codes: 0 up to date, 1 update available,
 2 error. A cancelled `add` or `edit` leaves with 0 and writes nothing.
 
-Errors go to stderr, one line each, and stdout stays empty. The text form of
-`enver show` still prints a profile whose values cannot be decrypted and names
-those values; the JSON form, `export`, `dotenv` and `x` stop with code 4.
+A refusal goes to stderr in at most two lines, and stdout stays empty. The
+first line says what happened. A second line appears only when there is
+something to do next, and it starts with two spaces and `hint: `:
+
+```
+enver: profile "glmm" not found
+  hint: did you mean "glm"?
+```
+
+A hint that names an `enver` command is printed as a command line you can copy
+and run as it is, and it repeats the global flags the command was started
+with, right after its verb, so it reads the same files:
+`enver pull --chdir DIR --config FILE llm`. Not every message is in this form
+yet: some still say what to do on the same line.
+
+The text form of `enver show` still prints a profile whose values cannot be
+decrypted and names those values; the JSON form, `export`, `dotenv` and `x`
+stop with code 4.
 
 ## Preview and masking
 

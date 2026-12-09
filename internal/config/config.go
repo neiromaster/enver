@@ -290,23 +290,25 @@ type Resolved struct {
 }
 
 // profileNotFound is the error a reference to a name no layer defines gets: the
-// plain miss, plus the pull that would supply it when the name is a prefixed
-// profile of a declared but unpulled record. Pull cannot help an undeclared
-// prefix, so that case keeps the plain message. A name that is not there is a
-// problem in the configuration, so the error carries that exit class.
+// fact alone, and the next step apart from it — the pull that would supply the
+// name when it is a profile of a declared but unpulled record, else a guess at
+// what was meant, else the names that are there when they are few. Pull cannot
+// help an undeclared prefix, so that case keeps no command. A name that is not
+// there is a problem in the configuration, so the error carries that exit
+// class.
 func (c Config) profileNotFound(name string) error {
-	notFound := func(format string, args ...any) error {
+	notFound := func(format string, args ...any) *apperr.Error {
 		return apperr.New(apperr.Config, fmt.Sprintf(format, args...))
 	}
-	if hint := pullHint(c.Remotes, c.Store, name); hint != "" {
-		return notFound("profile %q not found (%s)", name, hint)
+	if record, ok := unpulledRecord(c.Remotes, c.Store, name); ok {
+		return notFound("profile %q not found", name).WithHint(apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{record}}})
 	}
 	names := c.ProfileNames()
 	if guess := closestProfile(name, names); guess != "" {
-		return notFound("profile %q not found; did you mean %q?", name, guess)
+		return notFound("profile %q not found", name).WithHint(apperr.Hint{Text: fmt.Sprintf("did you mean %q?", guess)})
 	}
 	if len(names) > 0 && len(names) <= maxListedProfiles {
-		return notFound("profile %q not found; available: %s", name, strings.Join(names, ", "))
+		return notFound("profile %q not found", name).WithHint(apperr.Hint{Text: "available: " + strings.Join(names, ", ")})
 	}
 	return notFound("profile %q not found", name)
 }

@@ -34,6 +34,36 @@
 - **Changed:** `enver import` with a wrong number of arguments now prints its
   usage line, `usage: enver import <file> [profile]`, instead of an argument
   count. The full table of exit codes is in `docs/cli.md`.
+- **Changed:** a missing profile is now refused in two lines: what happened
+  on the first, what to do next on a line of its own, with a suggested
+  command that can be copied into the shell as it is. It used to be one line,
+  `enver: profile "glmm" not found; did you mean "glm"?`, and is now:
+
+  ```console
+  enver: profile "glmm" not found
+    hint: did you mean "glm"?
+  ```
+
+  The list of available profiles and the remote whose content is not pulled
+  work the same way; the last one suggests `enver pull llm` instead of
+  spelling the step out around it. A suggestion that is a command repeats
+  `--chdir`, `--config`, `--file` and `--key` right after its verb, so it
+  reads the same config and opens the same values as the run that refused,
+  for example `enver pull --chdir DIR --config FILE llm`. Every refusal of
+  `enver x` itself now starts with `enver x:` instead of `enver:`, so a
+  caller can tell enver's own message from the output of the command it ran:
+
+  ```console
+  enver x: no key found — run `enver keygen` or set --key/ENVER_KEY (encrypted: TOKEN)
+  ```
+
+  The exit codes and stdout are unchanged, and `--format json` still prints
+  nothing on stdout when a command refuses. Other messages that spell the
+  next step inside the line, such as the first-run message and the one about
+  a missing `--`, keep their wording (apart from that `enver x:` name), and
+  the report of `enver validate` is still one line per finding. A script or a
+  git hook that matched the old text exactly, for example
+  `grep 'not found; did you mean'`, must match the two lines now.
 - **Fixed:** the messages `enver` prints when something needs attention now
   escape control and format characters, so a name read from a file or taken
   from the command line cannot drive the terminal. Until now four of them

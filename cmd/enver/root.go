@@ -203,22 +203,25 @@ func (en *cli) main() {
 
 // fail prints a refusal and is the only place one reaches the user: the
 // package that prints sanitizes what it is given, so a control character in a
-// name read from a file cannot drive the terminal. The flags of the session go
-// into every command the text holds as words, before the text is printed; a
-// next step the error carries as data is kept and gets its own line. A
-// refusal of a launch is printed under the name of the command that runs a
-// child, so a caller tells it from the output of that child.
+// name read from a file cannot drive the terminal. A command the text still
+// holds as words gets the flags of the session before the text is printed; a
+// next step the error carries as data gets its own line, with the same flags
+// after its verb. Every refusal of the command that runs a child is printed
+// under its name, so a caller tells it from the output of that child.
 func (en *cli) fail(err error, cmd *cobra.Command) {
 	flags := ""
+	var session render.Session
+	prefix := "enver"
 	if cmd != nil {
-		flags = hintFlagsFor(en.wsOf(cmd))
+		ws := en.wsOf(cmd)
+		flags = hintFlagsFor(ws)
+		session = render.Session{Chdir: ws.Chdir, Config: ws.ConfigPath, File: ws.File, Key: ws.KeyPath}
+		if cmd == en.xCmd {
+			prefix = xName
+		}
 	}
 	shown := errorWithText(err, withHintFlags(err.Error(), flags))
-	prefix := "enver"
-	if _, launch := errors.AsType[*app.LaunchRefusal](err); launch {
-		prefix = xName
-	}
-	render.Error(en.errorOut, shown, prefix)
+	render.Error(en.errorOut, shown, prefix, session)
 }
 
 // errorWithText is err as it is shown: the same refusal with its text
