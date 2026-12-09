@@ -157,18 +157,21 @@ func TestResolveProfilesRecordsOnlyKeepsPullHint(t *testing.T) {
 		t.Fatalf("an unnamed request on a records-only config must keep the plain no-profile error, got: %v", err)
 	}
 
+	// The pull that would supply the profile is the next step of the refusal,
+	// as a command, and is not spelled inside its text.
 	_, _, err = ResolveProfiles(opts, []string{"other/base"})
 	if err == nil {
 		t.Fatal("ResolveProfiles(other/base) on a records-only config must error")
 	}
-	got := err.Error()
-	for _, want := range []string{`profile "other/base" not found`, `remote "other"`, "enver pull other"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("err %q misses %q", got, want)
-		}
+	typed, ok := errors.AsType[*apperr.Error](err)
+	if !ok || typed.Msg != `profile "other/base" not found` {
+		t.Fatalf("err = %v, want the plain miss", err)
 	}
-	if strings.Contains(got, "no profiles defined yet") {
-		t.Errorf("the first-run remedy must not fire on a records-only config: %q", got)
+	if typed.Hint.Text != "" || typed.Hint.Run == nil || typed.Hint.Run.Verb != "pull" || strings.Join(typed.Hint.Run.Args, " ") != "other" {
+		t.Fatalf("next step = %+v, want the one command: enver pull other", typed.Hint)
+	}
+	if strings.Contains(err.Error(), "no profiles defined yet") {
+		t.Errorf("the first-run remedy must not fire on a records-only config: %q", err.Error())
 	}
 }
 

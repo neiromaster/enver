@@ -1,5 +1,6 @@
 $ enver show prdo
 --- stdout
 --- stderr
-enver: profile "prdo" not found; did you mean "prod"?
+enver: profile "prdo" not found
+  hint: did you mean "prod"?
 --- exit 3

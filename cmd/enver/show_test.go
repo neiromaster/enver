@@ -15,6 +15,7 @@ import (
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/store"
+	"github.com/spf13/cobra"
 )
 
 func TestPrintEnvMasking(t *testing.T) {
@@ -234,9 +235,10 @@ func TestShowWrongKeyRemote(t *testing.T) {
 
 // TestUnpulledRemoteReferenceNamesPull pins the actionable not-found the
 // display and runner share: a name under a declared but unpulled record is a
-// fetch away, so the message names the remote and the command. An undeclared
-// prefix and a pulled record that simply lacks the profile keep the plain miss —
-// no pull can fix either.
+// fetch away, so the refusal carries the pull as its next step, and the next
+// step reproduces the flags of the invocation, so running it reads the same
+// config file the refused command did. An undeclared prefix and a pulled record
+// that simply lacks the profile keep the plain miss — no pull can fix either.
 func TestUnpulledRemoteReferenceNamesPull(t *testing.T) {
 	en := newCLI()
 	dir := t.TempDir()
@@ -249,28 +251,38 @@ func TestUnpulledRemoteReferenceNamesPull(t *testing.T) {
 	prevWarnings := en.loadWarningsOut
 	en.loadWarningsOut = io.Discard
 	t.Cleanup(func() { en.loadWarningsOut = prevWarnings })
+	// --chdir moves the process, and the first loop runs the command line
+	// without the helper that puts it back.
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(wd) })
 
-	for _, args := range [][]string{
-		{"show", "other/base"},
-		{"x", "other/base", "--", "true"},
+	pull := "enver pull --chdir " + hintPath(dir) + " --config " + hintPath(cfgPath) + " other"
+	for _, c := range []struct {
+		args []string
+		cmd  *cobra.Command
+		want string
+	}{
+		{[]string{"show", "other/base"}, en.showCmd, "enver: profile \"other/base\" not found\n  hint: " + pull + "\n"},
+		// The refusal of the command that runs a child is printed under its name.
+		{[]string{"x", "other/base", "--", "true"}, en.xCmd, "enver x: profile \"other/base\" not found\n  hint: " + pull + "\n"},
 	} {
-		_, err := en.runCommand(t, append([]string{"--config", cfgPath, "--chdir", dir}, args...)...)
+		en.rootCmd.SetArgs(append([]string{"--config", cfgPath, "--chdir", dir}, c.args...))
+		err := en.rootCmd.Execute()
 		if err == nil {
-			t.Fatalf("%v resolved a profile no layer holds", args)
+			t.Fatalf("%v resolved a profile no layer holds", c.args)
 		}
-		// The suggested pull reproduces this invocation's relocation flags, so
-		// running it reads the same config file the show did.
-		pull := "enver pull --chdir " + hintPath(dir) + " --config " + hintPath(cfgPath) + " other"
-		// main renders the hint with the invocation's flags; do the same here.
-		msg := withHintFlags(err.Error(), en.hintFlags())
-		for _, want := range []string{`profile "other/base" not found`, `remote "other"`, "so run `" + pull + "` to fetch it"} {
-			if !strings.Contains(msg, want) {
-				t.Errorf("%v error misses %q: %v", args, want, err)
-			}
+		if got := failInto(en, err, c.cmd); got != c.want {
+			t.Errorf("%v printed %q, want %q", c.args, got, c.want)
 		}
 	}
-	if _, err := en.runCommand(t, "--config", cfgPath, "--chdir", dir, "show", "nosuch/base"); err == nil || strings.Contains(err.Error(), "enver pull") {
-		t.Fatalf("an undeclared prefix must keep the plain miss, got: %v", err)
+	for _, args := range [][]string{{"show", "nosuch/base"}, {"x", "nosuch/base", "--", "true"}} {
+		_, err := en.runCommand(t, append([]string{"--config", cfgPath, "--chdir", dir}, args...)...)
+		if err == nil || strings.Contains(err.Error(), "enver pull") {
+			t.Errorf("%v: an undeclared prefix must keep the plain miss, got: %v", args, err)
+		}
 	}
 
 	if err := config.WriteRemoteContent(rs, "other", []byte("profiles:\n  app:\n    env:\n      K: v\n")); err != nil {

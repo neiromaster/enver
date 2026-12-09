@@ -1,5 +1,6 @@
 $ enver show nope
 --- stdout
 --- stderr
-enver: profile "nope" not found; available: base, extra, prod
+enver: profile "nope" not found
+  hint: available: base, extra, prod
 --- exit 3

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/store"
@@ -74,9 +75,10 @@ profiles:
 	if _, err := v.Resolve([]string{"loop"}); !errors.Is(err, ErrExtendsCycle) || !strings.Contains(err.Error(), "loop -> loop2 -> loop") {
 		t.Fatalf("cycle = %v", err)
 	}
-	if _, err := v.Resolve([]string{"bsae"}); err == nil || !strings.Contains(err.Error(), `did you mean "base"?`) {
-		t.Fatalf("typo = %v", err)
-	}
+	// The guess at what was meant is the next step, not part of the fact: it
+	// is printed on its own line, so the text of the refusal does not carry it.
+	_, typo := v.Resolve([]string{"bsae"})
+	checkNotFound(t, notFoundCase{name: "typo", fact: `profile "bsae" not found`, hint: apperr.Hint{Text: `did you mean "base"?`}}, typo)
 }
 
 // A working copy resolves over the copies below its layer, never under the

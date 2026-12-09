@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/resolve"
@@ -469,13 +470,12 @@ func TestProfileNotFoundPullHint(t *testing.T) {
 		Profiles: map[string]Profile{"dev": {Env: map[string]string{"K": "v"}}},
 		Remotes:  map[string]RemoteRecord{"other": {URL: "https://example.com/other.yaml"}},
 	}
-	_, err := viewOf(cfg).Resolve([]string{"other/base"})
-	if err == nil {
-		t.Fatal("resolving a profile no layer defines must fail")
-	}
-	if got := err.Error(); !strings.Contains(got, `profile "other/base" not found`) || !strings.Contains(got, `enver pull other`) {
-		t.Fatalf("err = %q, want the plain miss plus the pull that supplies it", got)
-	}
+	// The pull that would supply the profile is the next step of the refusal,
+	// as a command: the text is the miss alone, and the shell prints the pull
+	// under it with the flags of the session.
+	var err error
+	_, err = viewOf(cfg).Resolve([]string{"other/base"})
+	checkNotFound(t, notFoundCase{name: "never pulled", fact: `profile "other/base" not found`, hint: apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"other"}}}}, err)
 
 	if err := WriteRemoteContent(rs, "other", []byte("profiles:\n  base:\n    env:\n      K: v\n")); err != nil {
 		t.Fatal(err)

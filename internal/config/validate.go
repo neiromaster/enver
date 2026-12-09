@@ -461,20 +461,31 @@ func (v StackView) danglingIssue(profile, parent string) Issue {
 	return Issue{Profile: profile, Kind: KindDanglingExtends, Severity: SeverityError, Target: parent, Hint: pullHint(v.Records(), v.Store, parent)}
 }
 
-// pullHint names the pull that would supply parent when its prefix is a record
-// declared but never pulled. It stays empty when no pull can help: an
-// undeclared prefix is a typo, and a pulled record that lacks the profile
-// upstream will not gain it by fetching again.
+// pullHint is the lead a finding carries to the pull that would supply parent:
+// a report is one line per finding, so the command is spelled inside the text.
+// It stays empty when no pull can help.
 func pullHint(records map[string]RemoteRecord, rs store.Remotes, parent string) string {
-	name, rest, ok := strings.Cut(parent, "/")
-	if !ok || rest == "" || !ValidRecordName(name) {
-		return ""
-	}
-	if _, declared := records[name]; !declared {
-		return ""
-	}
-	if fi, err := os.Stat(rs.ContentPath(name)); err == nil && !fi.IsDir() {
+	name, ok := unpulledRecord(records, rs, parent)
+	if !ok {
 		return ""
 	}
 	return fmt.Sprintf("remote %q is declared but its content is not pulled, so run `%s` to fetch it", name, PullCommand(name))
+}
+
+// unpulledRecord names the record whose pull would supply parent: its prefix
+// is a record declared but never pulled. It stays empty when no pull can help:
+// an undeclared prefix is a typo, and a pulled record that lacks the profile
+// upstream will not gain it by fetching again.
+func unpulledRecord(records map[string]RemoteRecord, rs store.Remotes, parent string) (string, bool) {
+	name, rest, ok := strings.Cut(parent, "/")
+	if !ok || rest == "" || !ValidRecordName(name) {
+		return "", false
+	}
+	if _, declared := records[name]; !declared {
+		return "", false
+	}
+	if fi, err := os.Stat(rs.ContentPath(name)); err == nil && !fi.IsDir() {
+		return "", false
+	}
+	return name, true
 }

@@ -90,6 +90,64 @@ func TestExitCodeProfileNotFound(t *testing.T) {
 	wantExit(t, "an unpulled record", unpulled.run("show", "llm/x"), 3, `enver: profile "llm/x" not found`)
 }
 
+// TestNotFoundPrintsTheNextStepOnItsOwnLine: a profile that is not there is
+// refused in two lines, the fact and then the next step, and in nothing else.
+// A guess, or the list of what is there, is a sentence and gets no flags; the
+// pull that would supply the profile is a command and repeats the flags of the
+// session after its verb, so it reads the config the run that refused read.
+func TestNotFoundPrintsTheNextStepOnItsOwnLine(t *testing.T) {
+	s := newSandbox(t)
+	s.writeGlobal("profiles:\n  anth:\n    env:\n      A: \"1\"\n  base-anthropic:\n    env:\n      A: \"1\"\n  glm:\n    env:\n      A: \"1\"\n")
+	for _, c := range []struct {
+		what string
+		args []string
+		want string
+	}{
+		{"a near miss", []string{"show", "glmm"}, "enver: profile \"glmm\" not found\n  hint: did you mean \"glm\"?\n"},
+		{"no near miss", []string{"show", "nope"}, "enver: profile \"nope\" not found\n  hint: available: anth, base-anthropic, glm\n"},
+		{"under the command that runs a child", []string{"x", "glmm", "--", "true"}, "enver x: profile \"glmm\" not found\n  hint: did you mean \"glm\"?\n"},
+	} {
+		r := s.run(c.args...)
+		wantExit(t, c.what, r, 3, "")
+		if r.Stderr != c.want {
+			t.Errorf("%s: stderr = %q, want %q", c.what, r.Stderr, c.want)
+		}
+		if r.Stdout != "" {
+			t.Errorf("%s: stdout must stay empty on a refusal: %q", c.what, r.Stdout)
+		}
+	}
+
+	// A record that is declared but was never pulled: the pull is the next step.
+	unpulled := newSandbox(t)
+	unpulled.writeGlobal("remotes:\n  llm:\n    url: https://example.com/llm.yaml\n")
+	r := unpulled.run("show", "llm/x")
+	wantExit(t, "an unpulled record", r, 3, "")
+	if strings.TrimSpace(r.Stderr) != "enver: profile \"llm/x\" not found\n  hint: enver pull llm" {
+		t.Errorf("an unpulled record: stderr = %q", r.Stderr)
+	}
+
+	// The machine-readable form of a refusal is no refusal at all: stdout stays
+	// empty and stderr carries the same two lines.
+	r = unpulled.run("show", "--format", "json", "llm/x")
+	wantExit(t, "an unpulled record, json", r, 3, "")
+	if strings.TrimSpace(r.Stderr) != "enver: profile \"llm/x\" not found\n  hint: enver pull llm" {
+		t.Errorf("an unpulled record, json: stderr = %q", r.Stderr)
+	}
+	if r.Stdout != "" {
+		t.Errorf("an unpulled record, json: stdout must stay empty: %q", r.Stdout)
+	}
+
+	// The flags of the session follow the verb of the next step.
+	withFlags := unpulled.run("--chdir", unpulled.project, "--config", unpulled.configPath(), "--key", filepath.Join(unpulled.home, "k"), "show", "llm/x")
+	wantExit(t, "with the flags of the session", withFlags, 3, "")
+	if !strings.HasPrefix(withFlags.Stderr, "enver: profile \"llm/x\" not found\n  hint: enver pull --chdir ") {
+		t.Errorf("with the flags of the session: stderr = %q", withFlags.Stderr)
+	}
+	if !strings.HasSuffix(withFlags.Stderr, " --config "+unpulled.configPath()+" --key "+filepath.Join(unpulled.home, "k")+" llm\n") {
+		t.Errorf("with the flags of the session: the flags follow the verb, in the order they are applied: %q", withFlags.Stderr)
+	}
+}
+
 // TestExitCodeConfigFile: a file that cannot be read as a config, and a
 // config that names no profile at all, are configuration problems.
 func TestExitCodeConfigFile(t *testing.T) {
