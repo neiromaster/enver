@@ -138,7 +138,7 @@ func TestXMultiProfileNoDashErrors(t *testing.T) {
 	if r.ExitCode == 0 {
 		t.Fatal("a run line without -- must fail loudly")
 	}
-	if !strings.Contains(r.Stderr, "no `--` before the command") {
+	if !strings.Contains(r.Stderr, "missing `--` before the command") {
 		t.Fatalf("stderr must explain the missing --, got: %s", r.Stderr)
 	}
 	if strings.HasPrefix(r.Stderr, "enver: enver") {
@@ -146,25 +146,26 @@ func TestXMultiProfileNoDashErrors(t *testing.T) {
 	}
 }
 
-// TestXMissingDashCompositionHint pins the dropped-token stderr end to end:
-// the split echo and the composition rule ride out on one line, so the user
-// sees both the reading enver chose and the command that works.
-func TestXMissingDashCompositionHint(t *testing.T) {
+// TestXMissingDashSuggestsTheTypedLine: a run line without the dash is
+// refused with the line as it was typed, the dash in place, as a command to
+// copy. The refusal no longer says how the line was read and no longer
+// teaches that profiles are composed before the dash: the fact is one short
+// line and the suggested line speaks for itself. The line is never rebuilt
+// into one the user did not type: the first word is the profile and every
+// other word, in its order, is the command.
+func TestXMissingDashSuggestsTheTypedLine(t *testing.T) {
 	s := newSandbox(t)
 	s.writeLocal("profiles:\n  base:\n    env:\n      A: \"1\"\n")
 	r := s.run("x", "base", "slotA", "offline", "claude")
-	if r.ExitCode == 0 {
-		t.Fatal("a run line without -- must fail loudly")
+	if r.ExitCode != 2 {
+		t.Fatalf("a run line without -- is a usage mistake, got exit %d; stderr: %s", r.ExitCode, r.Stderr)
 	}
-	for _, want := range []string{
-		`interpreted "base"`,
-		`dropped "slotA offline claude"`,
-		"enver x base -- slotA offline claude",
-		"profiles compose before `--`: to run several, enver x <p1> <p2> -- <command>",
-	} {
-		if !strings.Contains(r.Stderr, want) {
-			t.Errorf("stderr %q misses %q", r.Stderr, want)
-		}
+	want := "enver x: missing `--` before the command\n  hint: enver x base -- slotA offline claude\n"
+	if r.Stderr != want {
+		t.Errorf("stderr = %q, want %q", r.Stderr, want)
+	}
+	if r.Stdout != "" {
+		t.Errorf("stdout must stay empty on a refusal: %q", r.Stdout)
 	}
 }
 

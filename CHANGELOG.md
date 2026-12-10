@@ -59,11 +59,26 @@
 
   The exit codes and stdout are unchanged, and `--format json` still prints
   nothing on stdout when a command refuses. Other messages that spell the
-  next step inside the line, such as the first-run message and the one about
-  a missing `--`, keep their wording (apart from that `enver x:` name), and
-  the report of `enver validate` is still one line per finding. A script or a
+  next step inside the line, such as the first-run message, keep their
+  wording (apart from that `enver x:` name), and the report of
+  `enver validate` is still one line per finding. A script or a
   git hook that matched the old text exactly, for example
   `grep 'not found; did you mean'`, must match the two lines now.
+- **Changed:** `enver x` without the `--` that ends the profile list is now
+  refused in two lines: what is missing on the first, the same line with the
+  `--` in place on the second, ready to be copied. It used to be one long
+  line:
+
+  ```console
+  enver x: missing `--` before the command
+    hint: enver x dev -- claude
+  ```
+
+  The suggested line repeats the global flags the command was started with
+  after its verb, like any suggested command. With no command to suggest —
+  `enver x dev`, `enver x` or `enver x --` — the refusal is one line,
+  ``enver x: a command is required after `--` ``, without the sample line it
+  used to carry. The exit code (2) and stdout are unchanged.
 - **Fixed:** the messages `enver` prints when something needs attention now
   escape control and format characters, so a name read from a file or taken
   from the command line cannot drive the terminal. Until now four of them

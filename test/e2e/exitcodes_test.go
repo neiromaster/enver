@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 // Every refusal leaves with the code of its class, so a script can tell a
@@ -63,7 +64,68 @@ func TestExitCodeUsageNoDash(t *testing.T) {
 	s := newSandbox(t)
 	s.writeGlobal("profiles:\n  dev:\n    env:\n      A: \"1\"\n")
 	r := s.run("x", "dev", "claude")
-	wantExit(t, "x without --", r, 2, "no `--` before the command")
+	wantExit(t, "x without --", r, 2, "missing `--` before the command")
+}
+
+// TestXWithoutTheDashPrintsTheLineWithIt: a run line without the dash that
+// ends the profile list is refused in two lines: the fact, then the same
+// line with the dash in place, ready to be copied. It is read the one way it
+// can be read, the first word as the profile and the rest as the command.
+// The suggested line is a command, so it repeats the flags of the session
+// after its verb.
+func TestXWithoutTheDashPrintsTheLineWithIt(t *testing.T) {
+	s := newSandbox(t)
+	s.writeGlobal("profiles:\n  dev:\n    env:\n      A: \"1\"\n")
+	for _, c := range []struct {
+		what string
+		args []string
+		want string
+	}{
+		// A word that looks like a flag never reaches the use case: the command
+		// line takes it for a flag first and refuses it in its own words, so the
+		// words of the command here are plain ones.
+		{"one word of the command", []string{"x", "dev", "claude"}, "enver x: missing `--` before the command\n  hint: enver x dev -- claude\n"},
+		{"several words of the command", []string{"x", "dev", "git", "status"}, "enver x: missing `--` before the command\n  hint: enver x dev -- git status\n"},
+	} {
+		r := s.run(c.args...)
+		wantExit(t, c.what, r, 2, "")
+		if r.Stderr != c.want {
+			t.Errorf("%s: stderr = %q, want %q", c.what, r.Stderr, c.want)
+		}
+		if r.Stdout != "" {
+			t.Errorf("%s: stdout must stay empty on a refusal: %q", c.what, r.Stdout)
+		}
+	}
+
+	// The flags of the session follow the verb of the suggested line, so it
+	// reads the config the refused run read. The directory of the sandbox has
+	// no whitespace in its name, so its path is spelled as it is.
+	if strings.IndexFunc(s.project, unicode.IsSpace) >= 0 {
+		t.Fatalf("the directory of the sandbox has whitespace in its name, so this case would need the quoted spelling: %q", s.project)
+	}
+	r := s.run("x", "--chdir", s.project, "dev", "claude")
+	wantExit(t, "with a directory", r, 2, "")
+	want := "enver x: missing `--` before the command\n  hint: enver x --chdir " + s.project + " dev -- claude\n"
+	if r.Stderr != want {
+		t.Errorf("with a directory: stderr = %q, want %q", r.Stderr, want)
+	}
+
+	// Nothing follows the profile list: there is no line to suggest, so the
+	// refusal is the fact alone, on one line.
+	for _, c := range []struct {
+		what string
+		args []string
+	}{
+		{"a profile and no command", []string{"x", "dev"}},
+		{"nothing at all", []string{"x"}},
+		{"a dash and nothing after it", []string{"x", "--"}},
+	} {
+		r := s.run(c.args...)
+		wantExit(t, c.what, r, 2, "")
+		if got, want := r.Stderr, "enver x: a command is required after `--`\n"; got != want {
+			t.Errorf("%s: stderr = %q, want %q", c.what, got, want)
+		}
+	}
 }
 
 // TestExitCodeInteractiveOutsideTerminal: an interactive command started
