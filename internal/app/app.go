@@ -316,17 +316,20 @@ func wrongRemoteKeyError(keys []string) error {
 func Run(args []string, dashAt int, opts Options) error {
 	profiles, cmdArgs := ParseProfilesAndCmd(args, dashAt)
 	if len(cmdArgs) == 0 {
-		// Nothing follows the profile list: a mistake in the invocation.
-		usage := func(format string, args ...any) error {
-			return apperr.New(apperr.Usage, fmt.Sprintf(format, args...))
-		}
+		// Nothing that can run follows the profile list: a mistake in the
+		// invocation, refused before the config is read.
 		if dashAt < 0 && len(args) > 1 {
-			rest := strings.Join(args[1:], " ")
-			return usage("no `--` before the command; interpreted %q as the profile and dropped %q; use `%s`; profiles compose before `--`: to run several, enver x <p1> <p2> -- <command>", args[0], rest, config.HintCommand(strings.TrimPrefix(opts.Name, "enver "), args[0], "--", rest))
+			// The line is read the one way it can be read: the first word is
+			// the profile and the rest is the command. The refusal is the
+			// fact; the same line with the dash in place is the next step,
+			// carried as a command so it is printed ready to be copied.
+			return apperr.New(apperr.Usage, "missing `--` before the command").WithHint(apperr.Hint{
+				Run: &apperr.Command{Verb: strings.TrimPrefix(opts.Name, "enver "), Args: append([]string{args[0], "--"}, args[1:]...)},
+			})
 		}
-		// main prefixes every error with "enver: ", so the text names the
-		// command without repeating the binary.
-		return usage("a command is required after `--`: %s [profiles...] -- <command>", opts.Name)
+		// There is no line to suggest: the sample of the line has a
+		// placeholder where the profiles go, so it is not a command to copy.
+		return apperr.New(apperr.Usage, "a command is required after `--`")
 	}
 	label, r, err := ResolveProfiles(opts, profiles)
 	if err != nil {

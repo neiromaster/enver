@@ -129,6 +129,19 @@ func TestFailPrintsASentenceNextStepAsWritten(t *testing.T) {
 	}
 }
 
+// TestFailPrintsTheLineOfXWithTheDashUnderItsOwnName: the refusal of a run
+// line without the dash comes out under the name of the command that runs a
+// child, and the line it suggests follows the verb of that command.
+func TestFailPrintsTheLineOfXWithTheDashUnderItsOwnName(t *testing.T) {
+	en := newCLI()
+	err := apperr.New(apperr.Usage, "missing `--` before the command").WithHint(apperr.Hint{Run: &apperr.Command{Verb: "x", Args: []string{"dev", "--", "claude"}}})
+	got := failInto(en, err, commandNamed(en, "x"))
+	want := "enver x: missing `--` before the command\n  hint: enver x dev -- claude\n"
+	if got != want {
+		t.Fatalf("fail = %q, want %q", got, want)
+	}
+}
+
 // TestFailPrintsOneLineForARefusalWithoutANextStep: no second line appears
 // when the error names none, whatever its class.
 func TestFailPrintsOneLineForARefusalWithoutANextStep(t *testing.T) {

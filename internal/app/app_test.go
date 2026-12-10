@@ -175,8 +175,11 @@ func TestResolveProfilesRecordsOnlyKeepsPullHint(t *testing.T) {
 	}
 }
 
+// TestRunRequiresCommand: nothing that can run follows, so the run refuses
+// before it reads the config. The refusal is the fact alone: there is no
+// command to suggest, since the sample of the line has a placeholder where
+// the profiles go.
 func TestRunRequiresCommand(t *testing.T) {
-	// No command after `--` → must error before touching config or exec.
 	cases := []struct {
 		name   string
 		args   []string
@@ -185,6 +188,7 @@ func TestRunRequiresCommand(t *testing.T) {
 		{"profile but no command", []string{"anth"}, -1},
 		{"nothing at all", nil, -1},
 		{"dash but nothing after", nil, 0},
+		{"several profiles and nothing after the dash", []string{"base", "slot"}, 2},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -192,67 +196,63 @@ func TestRunRequiresCommand(t *testing.T) {
 			if err == nil {
 				t.Fatal("Run returned nil, want an error")
 			}
-			// The text no longer opens with the command name: main adds the
-			// "enver: " prefix, so starting with "enver x" printed it twice.
-			if !strings.HasPrefix(err.Error(), "a command is required after `--`") {
-				t.Fatalf("unexpected error: %v", err)
+			if got, want := err.Error(), "a command is required after `--`"; got != want {
+				t.Fatalf("Run = %q, want the fact alone %q", got, want)
+			}
+			typed, ok := errors.AsType[*apperr.Error](err)
+			if !ok {
+				t.Fatalf("Run = %T, want a refusal of the package of errors", err)
+			}
+			if typed.Hint.Text != "" || typed.Hint.Run != nil {
+				t.Errorf("the refusal carries a next step %+v, want none: there is no command to suggest", typed.Hint)
+			}
+			if code := apperr.CodeOf(err); code != apperr.Usage {
+				t.Errorf("code = %v, want a usage mistake", code)
 			}
 		})
 	}
 }
 
-func TestRunMissingDashEchoesInterpretedSplit(t *testing.T) {
-	// `enver x prod ls` (no `--`): prod reads as the profile and ls is
-	// dropped — the error must say both instead of implying args were empty.
-	err := Run([]string{"prod", "ls", "-la"}, -1, Options{Name: "enver x"})
-	if err == nil {
-		t.Fatal("Run returned nil, want an error")
-	}
-	for _, want := range []string{`interpreted "prod"`, `dropped "ls -la"`, "enver x prod -- ls -la"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q misses %q", err.Error(), want)
-		}
-	}
-}
-
-// TestRunMissingDashTeachesComposition pins that the dropped-token error keeps
-// echoing the split it chose and adds the composition rule, so a user who
-// meant several profiles learns the command that works.
-func TestRunMissingDashTeachesComposition(t *testing.T) {
-	err := Run([]string{"dev", "offline", "claude"}, -1, Options{Name: "enver x"})
-	if err == nil {
-		t.Fatal("Run returned nil, want an error")
-	}
-	got := err.Error()
-	for _, want := range []string{
-		`interpreted "dev"`,
-		`dropped "offline claude"`,
-		"enver x dev -- offline claude",
-		"profiles compose before",
-		"enver x <p1> <p2> -- <command>",
+// TestRunMissingDashSuggestsTheLineWithTheDash: a line without the dash is
+// read the one way it can be read, the first word as the profile and the
+// rest as the command, and the refusal suggests that line with the dash in
+// place. The fact and the suggested line are apart: the fact says what is
+// missing, the line is carried as data and printed on its own, ready to be
+// copied.
+func TestRunMissingDashSuggestsTheLineWithTheDash(t *testing.T) {
+	for _, c := range []struct {
+		what string
+		args []string
+		want []string
+	}{
+		{"one word of the command", []string{"dev", "claude"}, []string{"dev", "--", "claude"}},
+		{"several words of the command", []string{"prod", "ls", "-la"}, []string{"prod", "--", "ls", "-la"}},
+		{"two words that may be two profiles", []string{"base", "slotA"}, []string{"base", "--", "slotA"}},
+		{"a word with a space", []string{"my profile", "echo", "a b"}, []string{"my profile", "--", "echo", "a b"}},
 	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("error %q misses %q", got, want)
-		}
-	}
-}
-
-// TestRunMissingDashTwoProfilesNoCommand pins that the composition rule fires
-// without guessing the split: neither by reading the second token as the
-// command start nor by rebuilding a two-profile line the user never typed.
-func TestRunMissingDashTwoProfilesNoCommand(t *testing.T) {
-	err := Run([]string{"base", "slotA"}, -1, Options{Name: "enver x"})
-	if err == nil {
-		t.Fatal("Run returned nil, want an error")
-	}
-	got := err.Error()
-	if !strings.Contains(got, "profiles compose before") {
-		t.Errorf("error %q misses the composition rule", got)
-	}
-	for _, banned := range []string{"-- base", "enver x base slotA --"} {
-		if strings.Contains(got, banned) {
-			t.Errorf("error %q must not guess the split as %q", got, banned)
-		}
+		t.Run(c.what, func(t *testing.T) {
+			err := Run(c.args, -1, Options{Name: "enver x"})
+			if err == nil {
+				t.Fatal("Run returned nil, want an error")
+			}
+			if got, want := err.Error(), "missing `--` before the command"; got != want {
+				t.Fatalf("Run = %q, want the fact %q", got, want)
+			}
+			typed, ok := errors.AsType[*apperr.Error](err)
+			if !ok {
+				t.Fatalf("Run = %T, want a refusal of the package of errors", err)
+			}
+			// The first word is never read as the command and the line is never
+			// rebuilt into one the user did not type: the suggestion is the
+			// line as it was given, with the dash where it belongs.
+			if typed.Hint.Text != "" || typed.Hint.Run == nil || typed.Hint.Run.Verb != "x" ||
+				strings.Join(typed.Hint.Run.Args, "\x00") != strings.Join(c.want, "\x00") {
+				t.Errorf("next step = %+v, want the command: enver x %s", typed.Hint, strings.Join(c.want, " "))
+			}
+			if code := apperr.CodeOf(err); code != apperr.Usage {
+				t.Errorf("code = %v, want a usage mistake", code)
+			}
+		})
 	}
 }
 
