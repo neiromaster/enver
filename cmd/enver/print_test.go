@@ -209,6 +209,36 @@ func allowWarnedInto(en *cli, why error) string {
 	return out.String()
 }
 
+// TestTrustShowShowsTheFileAsLines: the content goes through the sanitizer
+// of the rendering package and comes out as lines, the way cat shows a file.
+// A control character is its escape of a fixed width, the same as in every
+// other line the program prints; a line break inside the file stays a line
+// break. The cases are the shapes a file can have at its end.
+func TestTrustShowShowsTheFileAsLines(t *testing.T) {
+	for _, c := range []struct {
+		what string
+		data string
+		want string
+	}{
+		{"a file that ends with its last line", "profiles:\n  p:\n", "profiles:\n  p:\n"},
+		{"a file without a line break at its end", "profiles:\n  p:", "profiles:\n  p:\n"},
+		{"a file with one empty line at its end", "p:\n\n", "p:\n\n"},
+		{"a file with three empty lines at its end", "p:\n\n\n\n", "p:\n\n\n\n"},
+		{"a file without line breaks", "", "\n"},
+		{"a file with a tab", "p:\n\tA: 1\n", "p:\n\tA: 1\n"},
+		{"a bell and an escape", "A: \a\x1b[2J\n", "A: \\x07\\x1b[2J\n"},
+		{"a file written on Windows", "p:\r\n\tA: 1\r\n", "p:\\x0d\n\tA: 1\\x0d\n"},
+		{"a file without a line break and a bell at its end", "A: \a", "A: \\x07\n"},
+		{"a file with only line breaks", "\n\n\n", "\n\n\n"},
+	} {
+		var out bytes.Buffer
+		trustShown(&out, ".enver.yaml", []byte(c.data))
+		if got, want := out.String(), "--- .enver.yaml\n"+c.want+"---\n"; got != want {
+			t.Errorf("%s: shown = %q, want %q", c.what, got, want)
+		}
+	}
+}
+
 // TestTrustShowHeaderEscapesControlCharacters: the header that names the
 // file shown before it is trusted goes through the sanitizer. The path is
 // the working directory's, so a control character in the name of that

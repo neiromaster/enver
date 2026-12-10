@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/render"
@@ -58,31 +56,13 @@ func (en *cli) askTrust(path string, data []byte, changed bool) (bool, error) {
 // working directory, so it goes through the sanitizer: a control character
 // in the name of that directory cannot drive the terminal, and a line break
 // in it cannot draw a rule that reads as the end of the file. The content
-// keeps its line breaks and tabs.
+// keeps its line breaks and tabs and is shown as lines, the way cat shows a
+// file: its last line ends with one line break whether or not the file has
+// it, and an empty line at its end is a line and stays.
 func trustShown(out io.Writer, path string, data []byte) {
 	render.Fprintln(out, "--- "+path)
-	_, _ = fmt.Fprintf(out, "%s\n", visibleText(data))
+	_, _ = io.WriteString(out, render.TextLines(strings.TrimSuffix(string(data), "\n"))+"\n")
 	render.Fprintln(out, "---")
-}
-
-// visibleText renders file content for the terminal: line breaks and tabs
-// stay, every other control or format character (escape sequences, bidi
-// overrides) is shown as its escape, so content nobody reviewed yet cannot
-// drive the terminal it is shown on.
-func visibleText(data []byte) string {
-	var b strings.Builder
-	for _, r := range string(data) {
-		switch {
-		case r == '\n' || r == '\t':
-			b.WriteRune(r)
-		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
-			q := strconv.QuoteRuneToASCII(r)
-			b.WriteString(q[1 : len(q)-1])
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return strings.TrimRight(b.String(), "\n")
 }
 
 func (en *cli) newAllowCmd() *cobra.Command {

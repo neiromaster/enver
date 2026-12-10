@@ -75,6 +75,12 @@
   output are not escaped yet: the reports some commands print, such as that
   of `enver validate`, and the warning of `enver keygen` about overwriting a
   key.
+- **Changed:** the file `enver` shows before you trust it (the answer `s` at
+  the trust question) is shown as lines, the way `cat` shows a file: its last
+  line ends with one line break whether or not the file has one, and empty
+  lines at its end stay. A control character in it is shown as its escape of
+  a fixed width, the same as in every other message, so a bell is `\x07` and
+  a carriage return is `\x0d`; they used to be shown as `\a` and `\r`.
 
 ## v0.20.0 - 2026-12-07
 

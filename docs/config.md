@@ -128,7 +128,8 @@ A file you have not allowed, or one changed since, is handled like this:
 
 - **on a terminal**, enver asks `./.enver.yaml is not trusted. Trust it?
   [y/N/s]` — `y` trusts and loads it, `N` (or Enter) skips it for this run,
-  `s` shows the content first;
+  `s` shows the content first, as lines the way `cat` shows the file, with a
+  control character shown as its escape, for example `\x07`;
 - **otherwise** (scripts, CI, pipes), and always for `show --format json`,
   `list --format json`, `export`, `dotenv` and shell completion, the file is
   skipped with one line on stderr:
