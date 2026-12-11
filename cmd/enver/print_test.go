@@ -129,14 +129,16 @@ func TestFailPrintsASentenceNextStepAsWritten(t *testing.T) {
 	}
 }
 
-// TestFailPrintsTheLineOfXWithTheDashUnderItsOwnName: the refusal of a run
+// TestFailPrintsTheShapeOfXWithTheDashUnderItsOwnName: the refusal of a run
 // line without the dash comes out under the name of the command that runs a
-// child, and the line it suggests follows the verb of that command.
-func TestFailPrintsTheLineOfXWithTheDashUnderItsOwnName(t *testing.T) {
+// child. The next step is the shape of the line, a sentence that names no
+// command to copy, so it repeats no flag of the session.
+func TestFailPrintsTheShapeOfXWithTheDashUnderItsOwnName(t *testing.T) {
 	en := newCLI()
-	err := apperr.New(apperr.Usage, "missing `--` before the command").WithHint(apperr.Hint{Run: &apperr.Command{Verb: "x", Args: []string{"dev", "--", "claude"}}})
+	en.globalFlags.configPath = "c.yaml"
+	err := apperr.New(apperr.Usage, "missing `--` before the command").WithHint(apperr.Hint{Text: "enver x <profile> -- <command>"})
 	got := failInto(en, err, commandNamed(en, "x"))
-	want := "enver x: missing `--` before the command\n  hint: enver x dev -- claude\n"
+	want := "enver x: missing `--` before the command\n  hint: enver x <profile> -- <command>\n"
 	if got != want {
 		t.Fatalf("fail = %q, want %q", got, want)
 	}

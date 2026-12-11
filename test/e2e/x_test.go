@@ -146,21 +146,20 @@ func TestXMultiProfileNoDashErrors(t *testing.T) {
 	}
 }
 
-// TestXMissingDashSuggestsTheTypedLine: a run line without the dash is
-// refused with the line as it was typed, the dash in place, as a command to
-// copy. The refusal no longer says how the line was read and no longer
-// teaches that profiles are composed before the dash: the fact is one short
-// line and the suggested line speaks for itself. The line is never rebuilt
-// into one the user did not type: the first word is the profile and every
-// other word, in its order, is the command.
-func TestXMissingDashSuggestsTheTypedLine(t *testing.T) {
+// TestXMissingDashSuggestsTheShapeOfTheLine: a run line without the dash is
+// refused in two lines, the fact and the shape of the line, the profile
+// before the dash and the command after it. The shape is the same whatever
+// words were typed: the typed line is already in the history of the shell,
+// and repeating its words would print them in a form the shell may read
+// back as other words.
+func TestXMissingDashSuggestsTheShapeOfTheLine(t *testing.T) {
 	s := newSandbox(t)
 	s.writeLocal("profiles:\n  base:\n    env:\n      A: \"1\"\n")
 	r := s.run("x", "base", "slotA", "offline", "claude")
 	if r.ExitCode != 2 {
 		t.Fatalf("a run line without -- is a usage mistake, got exit %d; stderr: %s", r.ExitCode, r.Stderr)
 	}
-	want := "enver x: missing `--` before the command\n  hint: enver x base -- slotA offline claude\n"
+	want := "enver x: missing `--` before the command\n  hint: enver x <profile> -- <command>\n"
 	if r.Stderr != want {
 		t.Errorf("stderr = %q, want %q", r.Stderr, want)
 	}
