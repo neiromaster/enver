@@ -23,7 +23,6 @@ func (en *cli) newXCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ws := en.wsOf(cmd)
 			opts := ws.Opts
-			opts.Name = xName
 			en.giveXItsOwnLines(&opts)
 			return app.Run(args, cmd.ArgsLenAtDash(), opts)
 		},

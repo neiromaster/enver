@@ -65,17 +65,20 @@
   git hook that matched the old text exactly, for example
   `grep 'not found; did you mean'`, must match the two lines now.
 - **Changed:** `enver x` without the `--` that ends the profile list is now
-  refused in two lines: what is missing on the first, the same line with the
-  `--` in place on the second, ready to be copied. It used to be one long
-  line:
+  refused in two lines: what is missing on the first, the shape of the line
+  on the second:
 
   ```console
   enver x: missing `--` before the command
-    hint: enver x dev -- claude
+    hint: enver x <profile> -- <command>
   ```
 
-  The suggested line repeats the global flags the command was started with
-  after its verb, like any suggested command. With no command to suggest —
+  The second line is the same whatever the command line was. It does not
+  repeat the line you typed: that one is already in the shell history, and
+  a word of it — one with a space, an empty one, one with a quote — would
+  come out in a form the shell may read back as other words. Being a shape
+  and not a command, it repeats no global flags. It used to be one long
+  line that explained how the line was read. With no command at all —
   `enver x dev`, `enver x` or `enver x --` — the refusal is one line,
   ``enver x: a command is required after `--` ``, without the sample line it
   used to carry. The exit code (2) and stdout are unchanged.

@@ -25,8 +25,7 @@ type Options struct {
 	ConfigPath string
 	KeyPath    string
 	NoLocal    bool
-	NoExpand   bool   // skip $VAR interpolation
-	Name       string // invocation label ("enver x") for error messages
+	NoExpand   bool // skip $VAR interpolation
 	// FilePath names one config file to work on as the whole config: reads come
 	// from it and the content pulled for it, and no user layer contributes.
 	// Setting it makes ConfigPath and NoLocal meaningless.
@@ -319,12 +318,14 @@ func Run(args []string, dashAt int, opts Options) error {
 		// Nothing that can run follows the profile list: a mistake in the
 		// invocation, refused before the config is read.
 		if dashAt < 0 && len(args) > 1 {
-			// The line is read the one way it can be read: the first word is
-			// the profile and the rest is the command. The refusal is the
-			// fact; the same line with the dash in place is the next step,
-			// carried as a command so it is printed ready to be copied.
+			// The next step is the shape of the line, not the line that was
+			// typed: a word of the typed line, say one with a space or a
+			// quote inside, would have to be printed in a form the shell
+			// reads back as that same word, and there is no such form for
+			// every word. The shape is a sentence, so it gets no flags of
+			// the session.
 			return apperr.New(apperr.Usage, "missing `--` before the command").WithHint(apperr.Hint{
-				Run: &apperr.Command{Verb: strings.TrimPrefix(opts.Name, "enver "), Args: append([]string{args[0], "--"}, args[1:]...)},
+				Text: "enver x <profile> -- <command>",
 			})
 		}
 		// There is no line to suggest: the sample of the line has a

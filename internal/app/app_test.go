@@ -192,7 +192,7 @@ func TestRunRequiresCommand(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			err := Run(c.args, c.dashAt, Options{Name: "enver x"})
+			err := Run(c.args, c.dashAt, Options{})
 			if err == nil {
 				t.Fatal("Run returned nil, want an error")
 			}
@@ -213,46 +213,30 @@ func TestRunRequiresCommand(t *testing.T) {
 	}
 }
 
-// TestRunMissingDashSuggestsTheLineWithTheDash: a line without the dash is
-// read the one way it can be read, the first word as the profile and the
-// rest as the command, and the refusal suggests that line with the dash in
-// place. The fact and the suggested line are apart: the fact says what is
-// missing, the line is carried as data and printed on its own, ready to be
-// copied.
-func TestRunMissingDashSuggestsTheLineWithTheDash(t *testing.T) {
-	for _, c := range []struct {
-		what string
-		args []string
-		want []string
-	}{
-		{"one word of the command", []string{"dev", "claude"}, []string{"dev", "--", "claude"}},
-		{"several words of the command", []string{"prod", "ls", "-la"}, []string{"prod", "--", "ls", "-la"}},
-		{"two words that may be two profiles", []string{"base", "slotA"}, []string{"base", "--", "slotA"}},
-		{"a word with a space", []string{"my profile", "echo", "a b"}, []string{"my profile", "--", "echo", "a b"}},
-	} {
-		t.Run(c.what, func(t *testing.T) {
-			err := Run(c.args, -1, Options{Name: "enver x"})
-			if err == nil {
-				t.Fatal("Run returned nil, want an error")
-			}
-			if got, want := err.Error(), "missing `--` before the command"; got != want {
-				t.Fatalf("Run = %q, want the fact %q", got, want)
-			}
-			typed, ok := errors.AsType[*apperr.Error](err)
-			if !ok {
-				t.Fatalf("Run = %T, want a refusal of the package of errors", err)
-			}
-			// The first word is never read as the command and the line is never
-			// rebuilt into one the user did not type: the suggestion is the
-			// line as it was given, with the dash where it belongs.
-			if typed.Hint.Text != "" || typed.Hint.Run == nil || typed.Hint.Run.Verb != "x" ||
-				strings.Join(typed.Hint.Run.Args, "\x00") != strings.Join(c.want, "\x00") {
-				t.Errorf("next step = %+v, want the command: enver x %s", typed.Hint, strings.Join(c.want, " "))
-			}
-			if code := apperr.CodeOf(err); code != apperr.Usage {
-				t.Errorf("code = %v, want a usage mistake", code)
-			}
-		})
+// TestRunMissingDashSuggestsTheShapeOfTheLine: a line without the dash is
+// refused with the shape of the line, the profile before the dash and the
+// command after it. The shape is not the line that was typed: a word of that
+// line would have to be printed in a form the shell reads back as the same
+// word, and there is no such form for every word.
+func TestRunMissingDashSuggestsTheShapeOfTheLine(t *testing.T) {
+	err := Run([]string{"dev", "echo", "a b"}, -1, Options{})
+	if err == nil {
+		t.Fatal("Run returned nil, want an error")
+	}
+	if got, want := err.Error(), "missing `--` before the command"; got != want {
+		t.Fatalf("Run = %q, want the fact %q", got, want)
+	}
+	typed, ok := errors.AsType[*apperr.Error](err)
+	if !ok {
+		t.Fatalf("Run = %T, want a refusal of the package of errors", err)
+	}
+	// The shape is a sentence: it names no command to copy, so it is not
+	// carried as one and the flags of the session stay out of it.
+	if got, want := typed.Hint.Text, "enver x <profile> -- <command>"; typed.Hint.Run != nil || got != want {
+		t.Errorf("next step = %+v, want the sentence %q", typed.Hint, want)
+	}
+	if code := apperr.CodeOf(err); code != apperr.Usage {
+		t.Errorf("code = %v, want a usage mistake", code)
 	}
 }
 
@@ -543,7 +527,7 @@ func TestRemoteWrongKeyDegrades(t *testing.T) {
 		t.Fatalf("AUTH = %q, want %q: an unreadable key must not leak ciphertext into a value that interpolates it", r.Env["AUTH"], "Bearer ")
 	}
 
-	execOpts := Options{ConfigPath: cfgPath, NoLocal: true, KeyPath: keyPath, Name: "enver x"}
+	execOpts := Options{ConfigPath: cfgPath, NoLocal: true, KeyPath: keyPath}
 	_, _, err = ResolveProfiles(execOpts, []string{profile})
 	if err == nil {
 		t.Fatal("the exec path must refuse rather than run a child with a secret missing")
@@ -739,7 +723,7 @@ func TestRunNoProfileNoDefault(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	opts := Options{ConfigPath: cfgPath, NoLocal: true, Name: "enver x"}
+	opts := Options{ConfigPath: cfgPath, NoLocal: true}
 	err := Run([]string{"--", "echo", "hi"}, 0, opts)
 	if err == nil {
 		t.Fatal("Run returned nil, want an error")
@@ -1018,7 +1002,7 @@ profiles:
 	}
 
 	// Empty profile name should resolve to the default profile.
-	opts := Options{ConfigPath: cfgPath, NoLocal: true, Name: "enver x"}
+	opts := Options{ConfigPath: cfgPath, NoLocal: true}
 	name, r, err := ResolveProfiles(opts, nil)
 	if err != nil {
 		t.Fatalf("ResolveDefault with empty profile: %v", err)
@@ -1532,7 +1516,7 @@ func TestLaunchAdvisoriesReachTheShell(t *testing.T) {
 	var areWarnings []bool
 	var sessionWarnings, sessionNotices []string
 	launched := false
-	opts := Options{ConfigPath: path, NoLocal: true, Name: "enver x"}
+	opts := Options{ConfigPath: path, NoLocal: true}
 	opts.Launch = func([]string, []string, []string, string, io.Writer) (int, error) { launched = true; return 0, nil }
 	opts.LaunchNote = func(warning bool, text string) { said, areWarnings = append(said, text), append(areWarnings, warning) }
 	opts.Warn = func(lines []string) { sessionWarnings = append(sessionWarnings, lines...) }
@@ -1566,7 +1550,7 @@ func TestLaunchAdvisoriesStaySilentWhenThereIsNothingToSay(t *testing.T) {
 	if err := os.WriteFile(path, []byte("profiles:\n  p:\n    env:\n      A: \"1\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	opts := Options{ConfigPath: path, NoLocal: true, Name: "enver x"}
+	opts := Options{ConfigPath: path, NoLocal: true}
 	opts.Launch = func([]string, []string, []string, string, io.Writer) (int, error) { return 0, nil }
 	opts.LaunchNote = func(bool, string) { t.Error("nothing to say, but the launch said something") }
 	if err := Run([]string{"p", "--", "true"}, 1, opts); err != nil {
@@ -1593,7 +1577,7 @@ func TestTheNotesOfTheLoadStayOnTheSinkOfTheSession(t *testing.T) {
 	t.Chdir(dir)
 	var launchNotes, sessionNotices, sessionNotes []string
 	var steps []apperr.Hint
-	opts := Options{ConfigPath: path, Name: "enver x"}
+	opts := Options{ConfigPath: path}
 	// The note about an untrusted file rides with the load advisories, so the
 	// load is given the sink it reports them on.
 	opts.Warn = func([]string) {}
@@ -1652,7 +1636,7 @@ func TestRunReturnsTheRefusalOfTheLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	refusal := &runner.NotFound{Command: "no-such-tool"}
-	opts := Options{ConfigPath: path, NoLocal: true, Name: "enver x"}
+	opts := Options{ConfigPath: path, NoLocal: true}
 	opts.Launch = func([]string, []string, []string, string, io.Writer) (int, error) { return 127, refusal }
 	err := Run([]string{"p", "--", "no-such-tool"}, 1, opts)
 	if !errors.Is(err, refusal) || err.Error() != "command not found: no-such-tool" {
@@ -1674,7 +1658,7 @@ func TestRunDoesNotMarkARefusalBeforeTheLaunch(t *testing.T) {
 	if err := os.WriteFile(path, []byte("profiles:\n  p:\n    env:\n      A: \"1\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	opts := Options{ConfigPath: path, NoLocal: true, Name: "enver x"}
+	opts := Options{ConfigPath: path, NoLocal: true}
 	opts.Launch = func([]string, []string, []string, string, io.Writer) (int, error) { return 0, nil }
 	err := Run([]string{"nosuch", "--", "true"}, 1, opts)
 	if _, marked := errors.AsType[*LaunchRefusal](err); err == nil || marked {
@@ -1691,7 +1675,7 @@ func TestRunHandsTheLauncherTheShellWriter(t *testing.T) {
 	}
 	var shell bytes.Buffer
 	var got io.Writer
-	opts := Options{ConfigPath: path, NoLocal: true, Name: "enver x", LaunchErr: &shell}
+	opts := Options{ConfigPath: path, NoLocal: true, LaunchErr: &shell}
 	opts.Launch = func(_ []string, _ []string, _ []string, _ string, execErr io.Writer) (int, error) {
 		got = execErr
 		return 0, nil
