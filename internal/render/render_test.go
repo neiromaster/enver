@@ -123,12 +123,17 @@ func TestControlCharactersAreEscaped(t *testing.T) {
 
 // A control character in the value of a session flag cannot reach the
 // terminal through the hint. The value is not a plain word, so it is quoted,
-// and the quoting itself spells the character as its escape.
+// and there the character is spelled in one of two ways: under POSIX the
+// quoting itself writes it as its escape; under Windows the quoting keeps it,
+// and the escape is written when the line is printed.
 func TestControlCharactersInAHintAreEscaped(t *testing.T) {
 	o := &out{}
 	err := apperr.New(apperr.Config, "cannot load the config").WithHint(apperr.Hint{Run: &apperr.Command{Verb: "validate"}})
 	Error(o, err, "enver", Session{Config: "a" + "\x07" + "b.yaml"})
 	want := "enver: cannot load the config\n  hint: enver validate --config \"a\\ab.yaml\"\n"
+	if runtime.GOOS == "windows" {
+		want = "enver: cannot load the config\n  hint: enver validate --config \"a\\x07b.yaml\"\n"
+	}
 	if got := o.text(); got != want {
 		t.Fatalf("Error = %q, want %q", got, want)
 	}
@@ -260,12 +265,16 @@ func TestCommandQuotesAValueThatIsNotAPlainWord(t *testing.T) {
 		{"an asterisk", "x*y.yaml", `"x*y.yaml"`, `"x*y.yaml"`},
 		{"a space", "my config.yaml", `"my config.yaml"`, `"my config.yaml"`},
 		{"a backslash", `a\b.yaml`, `"a\\b.yaml"`, `a\b.yaml`},
+		{"a drive letter", `C:\Users\Max\config.yaml`, `"C:\\Users\\Max\\config.yaml"`, `C:\Users\Max\config.yaml`},
+		{"a drive letter and a tilde", `C:\Users\RUNNER~1\AppData\config.yaml`, `"C:\\Users\\RUNNER~1\\AppData\\config.yaml"`, `C:\Users\RUNNER~1\AppData\config.yaml`},
+		{"a drive letter and a space", `C:\my config.yaml`, `"C:\\my config.yaml"`, `"C:\my config.yaml"`},
 	} {
 		want := c.posix
 		if runtime.GOOS == "windows" {
 			// A backslash is a literal in the Windows argv rules and the
 			// separator of a path, so it is one of the characters a bare
-			// word may hold.
+			// word may hold. The drive letter and a tilde inside a word are
+			// read as themselves there too.
 			want = c.windows
 		}
 		got := Command(&apperr.Command{Verb: "pull", Args: []string{"team"}}, Session{Config: c.value})
