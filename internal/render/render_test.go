@@ -268,6 +268,8 @@ func TestCommandQuotesAValueThatIsNotAPlainWord(t *testing.T) {
 		{"a drive letter", `C:\Users\Max\config.yaml`, `"C:\\Users\\Max\\config.yaml"`, `C:\Users\Max\config.yaml`},
 		{"a drive letter and a tilde", `C:\Users\RUNNER~1\AppData\config.yaml`, `"C:\\Users\\RUNNER~1\\AppData\\config.yaml"`, `C:\Users\RUNNER~1\AppData\config.yaml`},
 		{"a drive letter and a space", `C:\my config.yaml`, `"C:\\my config.yaml"`, `"C:\my config.yaml"`},
+		{"a double quote after a separator", `C:\my "dir"\x.yaml`, `"C:\\my \"dir\"\\x.yaml"`, `"C:\my \"dir\"\x.yaml"`},
+		{"a double quote right after a backslash", `C:\my a\"b x.yaml`, `"C:\\my a\\\"b x.yaml"`, `"C:\my a\\\"b x.yaml"`},
 	} {
 		want := c.posix
 		if runtime.GOOS == "windows" {
