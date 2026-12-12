@@ -195,6 +195,17 @@ func TestNotFoundPrintsTheNextStepOnItsOwnLine(t *testing.T) {
 	if !strings.HasSuffix(withFlags.Stderr, " --config "+unpulled.configPath()+" --key "+filepath.Join(unpulled.home, "k")+" llm\n") {
 		t.Errorf("with the flags of the session: the flags follow the verb, in the order they are applied: %q", withFlags.Stderr)
 	}
+
+	// A value of a flag that a shell would not read back as it is spelled is
+	// quoted in the hint, so the copied line passes the same value.
+	named := newSandbox(t)
+	namedPath := filepath.Join(named.home, "it's.yaml")
+	named.writeFile(namedPath, "remotes:\n  llm:\n    url: https://example.com/llm.yaml\n")
+	r = named.run("--config", namedPath, "show", "llm/x")
+	wantExit(t, "a config under a name with an apostrophe", r, 3, "")
+	if want := "enver: profile \"llm/x\" not found\n  hint: enver pull --config \"" + namedPath + "\" llm\n"; r.Stderr != want {
+		t.Errorf("a config under a name with an apostrophe: stderr = %q, want %q", r.Stderr, want)
+	}
 }
 
 // TestExitCodeConfigFile: a file that cannot be read as a config, and a
