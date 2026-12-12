@@ -148,10 +148,13 @@ func plainWordRune(r rune) bool {
 	switch r {
 	case '.', '-', '_', '/':
 		return true
-	case '\\':
-		// A backslash is the separator of a path under the Windows argv
-		// rules, where it is a literal; elsewhere a shell takes it as an
-		// escape and drops it.
+	case '\\', ':', '~':
+		// Under Windows these are part of a path and are read as themselves:
+		// the backslash is its separator, a colon follows the drive letter,
+		// and a tilde is inside a short name. Elsewhere only a letter, a
+		// digit and the four characters above go bare: a shell takes a
+		// backslash as an escape and drops it, and a tilde at the start of
+		// a word as the name of a home directory.
 		return runtime.GOOS == "windows"
 	}
 	return unicode.IsLetter(r) || unicode.IsDigit(r)

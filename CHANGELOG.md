@@ -99,10 +99,10 @@
   a redirection. On POSIX a backslash was lost from the value.
 
   A value stays bare when every character of it is a letter, a digit, `.`,
-  `-`, `_` or `/` (on Windows `\` too), so ordinary names and paths look the
-  same as before. Two values are quoted but still do not come back through
-  a POSIX shell: one with `$` and one with a backtick, because double quotes
-  do not protect them.
+  `-`, `_` or `/` (on Windows `\`, `:` and `~` too), so ordinary names and
+  paths look the same as before. Two values are quoted but still do not come
+  back through a POSIX shell: one with `$` and one with a backtick, because
+  double quotes do not protect them.
 - **Fixed:** the messages `enver` prints when something needs attention now
   escape control and format characters, so a name read from a file or taken
   from the command line cannot drive the terminal. Until now four of them
