@@ -134,26 +134,70 @@ func sessionFlags(s Session) []string {
 		{"--key", s.Key},
 	} {
 		if f.value != "" {
-			parts = append(parts, f.name+" "+quotePath(f.value))
+			parts = append(parts, f.name+" "+quote(f.value))
 		}
 	}
 	return parts
 }
 
-// quotePath spells a path inside a suggested command: quoted only when it
-// contains whitespace, so the common case stays bare. Backslash is a literal
-// in cmd.exe, PowerShell and Go's own Windows argv parsing, so a Windows
-// path goes into the hint verbatim inside plain quotes, except that its
-// trailing separator run doubles: one backslash before the closing quote
-// escapes that quote under the Windows argv rules and the argument would
-// swallow the rest of the line. strconv.Quote stays for POSIX shells.
-func quotePath(p string) string {
-	if strings.IndexFunc(p, unicode.IsSpace) < 0 {
-		return p
+// plainWordRune says whether a shell reads r as itself inside a bare word:
+// a letter (ASCII or not), a digit, or one of the characters a path is built
+// from. Everything else, whitespace and quotes included, ends the word or is
+// read as something else, so a word that holds it is quoted.
+func plainWordRune(r rune) bool {
+	switch r {
+	case '.', '-', '_', '/':
+		return true
+	case '\\', ':', '~':
+		// Under Windows these are part of a path and are read as themselves:
+		// the backslash is its separator, a colon follows the drive letter,
+		// and a tilde is inside a short name. Elsewhere only a letter, a
+		// digit and the four characters above go bare: a shell takes a
+		// backslash as an escape and drops it, and a tilde at the start of
+		// a word as the name of a home directory.
+		return runtime.GOOS == "windows"
+	}
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+// quote spells the value of a flag inside a suggested command: bare when
+// every character of it is read as itself, quoted otherwise, so the line
+// copied into a shell passes the value that was typed. strconv.Quote is the
+// form for POSIX shells.
+func quote(value string) string {
+	if strings.IndexFunc(value, func(r rune) bool { return !plainWordRune(r) }) < 0 {
+		return value
 	}
 	if runtime.GOOS == "windows" {
-		trimmed := strings.TrimRight(p, `\`)
-		return `"` + p + strings.Repeat(`\`, len(p)-len(trimmed)) + `"`
+		return quoteWindows(value)
 	}
-	return strconv.Quote(p)
+	return strconv.Quote(value)
+}
+
+// quoteWindows is the quoted form under the Windows argv rules: the word in
+// double quotes, every double quote of it escaped with a backslash, and a run
+// of backslashes before a quote, or at the end of the word, doubled, because
+// there a backslash is what escapes the next character. Anywhere else a
+// backslash is a literal, so the separators of a path stay single.
+func quoteWindows(value string) string {
+	var b strings.Builder
+	b.WriteString(`"`)
+	slashes := 0
+	for _, r := range value {
+		switch r {
+		case '\\':
+			slashes++
+		case '"':
+			b.WriteString(strings.Repeat(`\`, slashes))
+			slashes = 0
+			b.WriteString(`\"`)
+			continue
+		default:
+			slashes = 0
+		}
+		b.WriteRune(r)
+	}
+	b.WriteString(strings.Repeat(`\`, slashes))
+	b.WriteString(`"`)
+	return b.String()
 }

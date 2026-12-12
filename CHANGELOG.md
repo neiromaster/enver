@@ -82,6 +82,27 @@
   `enver x dev`, `enver x` or `enver x --` — the refusal is one line,
   ``enver x: a command is required after `--` ``, without the sample line it
   used to carry. The exit code (2) and stdout are unchanged.
+- **Fixed:** the value of a global flag in a suggested command is now quoted
+  whenever a shell would not read it back as it was typed. It used to be
+  quoted only when it held a space, so a copied hint broke or did something
+  else as soon as the value held another such character. A config under a
+  name with an apostrophe, for example:
+
+  ```console
+  enver: profile "team/x" not found
+    hint: enver pull --config "it's.yaml" team
+  ```
+
+  Copied before, the line ended at the apostrophe and the shell reported an
+  unterminated string. A value with a semicolon, an ampersand, a pipe, `<` or
+  `>` was worse: the shell took the rest of the line as another command or as
+  a redirection. On POSIX a backslash was lost from the value.
+
+  A value stays bare when every character of it is a letter, a digit, `.`,
+  `-`, `_` or `/` (on Windows `\`, `:` and `~` too), so ordinary names and
+  paths look the same as before. Two values are quoted but still do not come
+  back through a POSIX shell: one with `$` and one with a backtick, because
+  double quotes do not protect them.
 - **Fixed:** the messages `enver` prints when something needs attention now
   escape control and format characters, so a name read from a file or taken
   from the command line cannot drive the terminal. Until now four of them

@@ -121,13 +121,24 @@ func TestControlCharactersAreEscaped(t *testing.T) {
 	}
 }
 
+// A control character in the value of a session flag cannot reach the
+// terminal through the hint. The value is not a plain word, so it is quoted,
+// and there the character is spelled in one of two ways: under POSIX the
+// quoting itself writes it as its escape; under Windows the quoting keeps it,
+// and the escape is written when the line is printed.
 func TestControlCharactersInAHintAreEscaped(t *testing.T) {
 	o := &out{}
 	err := apperr.New(apperr.Config, "cannot load the config").WithHint(apperr.Hint{Run: &apperr.Command{Verb: "validate"}})
 	Error(o, err, "enver", Session{Config: "a" + "\x07" + "b.yaml"})
-	want := "enver: cannot load the config\n  hint: enver validate --config a\\x07b.yaml\n"
+	want := "enver: cannot load the config\n  hint: enver validate --config \"a\\ab.yaml\"\n"
+	if runtime.GOOS == "windows" {
+		want = "enver: cannot load the config\n  hint: enver validate --config \"a\\x07b.yaml\"\n"
+	}
 	if got := o.text(); got != want {
 		t.Fatalf("Error = %q, want %q", got, want)
+	}
+	if strings.ContainsRune(o.text(), '\a') {
+		t.Fatalf("the bell character reached the output: %q", o.text())
 	}
 }
 
@@ -228,6 +239,58 @@ func TestCommandQuotesATrailingSeparatorTheWayThePlatformNeeds(t *testing.T) {
 func TestCommandKeepsTheFlagsInOrder(t *testing.T) {
 	s := Session{Config: "c.yaml", File: "t.yaml", Key: "k.cache", Chdir: "w"}
 	if got, want := Command(&apperr.Command{Verb: "add"}, s), "enver add --chdir w --config c.yaml --file t.yaml --key k.cache"; got != want {
+		t.Fatalf("Command = %q, want %q", got, want)
+	}
+}
+
+// A value of a session flag goes into the hint bare only when a shell reads
+// every character of it as itself: letters, digits, dot, hyphen, underscore
+// and slash. Any other character, and the word is quoted, so the line copied
+// into a shell passes the value that was typed. A word that holds such a
+// character is read wrong when it is bare: an apostrophe leaves the string
+// unterminated, a semicolon ends the command, a backslash is lost.
+func TestCommandQuotesAValueThatIsNotAPlainWord(t *testing.T) {
+	for _, c := range []struct{ what, value, posix, windows string }{
+		{"a name of a file", "c.yaml", "c.yaml", "c.yaml"},
+		{"an absolute path", "/tmp/x/c.yaml", "/tmp/x/c.yaml", "/tmp/x/c.yaml"},
+		{"a hyphen, an underscore and a digit", "my-config_2.yaml", "my-config_2.yaml", "my-config_2.yaml"},
+		{"letters outside ASCII", "конфиг.yaml", "конфиг.yaml", "конфиг.yaml"},
+		{"letters outside ASCII and a space", "мой конфиг.yaml", `"мой конфиг.yaml"`, `"мой конфиг.yaml"`},
+		{"an apostrophe", "it's.yaml", `"it's.yaml"`, `"it's.yaml"`},
+		{"a double quote", `say "hi".yaml`, `"say \"hi\".yaml"`, `"say \"hi\".yaml"`},
+		{"a double quote and no space", `say"hi".yaml`, `"say\"hi\".yaml"`, `"say\"hi\".yaml"`},
+		{"an ampersand", "a&b.yaml", `"a&b.yaml"`, `"a&b.yaml"`},
+		{"a dollar sign", "a$b.yaml", `"a$b.yaml"`, `"a$b.yaml"`},
+		{"a semicolon", "a;b.yaml", `"a;b.yaml"`, `"a;b.yaml"`},
+		{"an asterisk", "x*y.yaml", `"x*y.yaml"`, `"x*y.yaml"`},
+		{"a space", "my config.yaml", `"my config.yaml"`, `"my config.yaml"`},
+		{"a backslash", `a\b.yaml`, `"a\\b.yaml"`, `a\b.yaml`},
+		{"a drive letter", `C:\Users\Max\config.yaml`, `"C:\\Users\\Max\\config.yaml"`, `C:\Users\Max\config.yaml`},
+		{"a drive letter and a tilde", `C:\Users\RUNNER~1\AppData\config.yaml`, `"C:\\Users\\RUNNER~1\\AppData\\config.yaml"`, `C:\Users\RUNNER~1\AppData\config.yaml`},
+		{"a drive letter and a space", `C:\my config.yaml`, `"C:\\my config.yaml"`, `"C:\my config.yaml"`},
+		{"a double quote after a separator", `C:\my "dir"\x.yaml`, `"C:\\my \"dir\"\\x.yaml"`, `"C:\my \"dir\"\x.yaml"`},
+		{"a double quote right after a backslash", `C:\my a\"b x.yaml`, `"C:\\my a\\\"b x.yaml"`, `"C:\my a\\\"b x.yaml"`},
+	} {
+		want := c.posix
+		if runtime.GOOS == "windows" {
+			// A backslash is a literal in the Windows argv rules and the
+			// separator of a path, so it is one of the characters a bare
+			// word may hold. The drive letter and a tilde inside a word are
+			// read as themselves there too.
+			want = c.windows
+		}
+		got := Command(&apperr.Command{Verb: "pull", Args: []string{"team"}}, Session{Config: c.value})
+		if full := "enver pull --config " + want + " team"; got != full {
+			t.Errorf("%s: Command = %q, want %q", c.what, got, full)
+		}
+	}
+}
+
+// A flag that was not given has no value to repeat: it is left out of the
+// line altogether, so there is never an empty word in it for a shell to drop.
+func TestCommandLeavesOutAFlagWithoutAValue(t *testing.T) {
+	s := Session{Chdir: "", Config: "", File: "", Key: ""}
+	if got, want := Command(&apperr.Command{Verb: "pull", Args: []string{"team"}}, s), "enver pull team"; got != want {
 		t.Fatalf("Command = %q, want %q", got, want)
 	}
 }
