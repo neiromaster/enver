@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/neiromaster/enver/internal/apperr"
 )
 
 // GistHead pins a gist raw source to the revision the gist serves now. The
@@ -53,18 +55,21 @@ func IsGistPage(rawURL string) bool {
 	return err == nil && u.Scheme == "https" && u.Host == "gist.github.com"
 }
 
-// gistNotFoundHint completes a fetch error for the one miss a gist raw URL can
-// be: the file segment is the part a user guesses, and a wrong guess reads as a
-// missing gist. Any other status, host, or shape describes itself fine already.
-func (f Fetcher) gistNotFoundHint(status int, u *url.URL) string {
-	if status != http.StatusNotFound || u.Scheme+"://"+u.Host != f.GistOrigin {
-		return ""
+// notFoundStep is the next step of a fetch the server answered with a status:
+// a 404 carries the three questions that cover where a missing file usually
+// hides, and a 404 on the raw file of an unpinned gist carries the likelier
+// one, since the file segment is the part a user guesses and a wrong guess
+// reads as a missing gist. Any other status describes itself and has none.
+func (f Fetcher) notFoundStep(status int, u *url.URL) apperr.Hint {
+	if status != http.StatusNotFound {
+		return apperr.Hint{}
 	}
-	owner, id, _, ok := gistRawShape(u)
-	if !ok {
-		return ""
+	if u.Scheme+"://"+u.Host == f.GistOrigin {
+		if owner, id, _, ok := gistRawShape(u); ok {
+			return apperr.Hint{Text: fmt.Sprintf("the gist may name its file differently: gist:%s/%s/<file> selects it", owner, id)}
+		}
 	}
-	return fmt.Sprintf("; the gist may name its file differently — gist:%s/%s/<file> selects it", owner, id)
+	return apperr.Hint{Text: "is the repository private, is the file named something else (github:owner/repo/<path>), does the ref exist?"}
 }
 
 // lookupGistRevision asks the gist API which revision the gist serves now,

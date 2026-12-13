@@ -2,6 +2,7 @@ package render
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"testing"
@@ -94,6 +95,38 @@ func TestErrorWithoutAHintPrintsOneLine(t *testing.T) {
 	}
 	if o.writes != 1 {
 		t.Fatalf("one line went out in %d writes", o.writes)
+	}
+}
+
+// A refusal raised by a layer that does not build errors of the typed kind
+// still has its next step printed: the layer states the step, the shell
+// prints it. A command gets the flags of the session, a sentence does not.
+type lowerRefusal struct{ step apperr.Hint }
+
+func (lowerRefusal) Error() string           { return `remote "llm" is not registered` }
+func (e lowerRefusal) NextStep() apperr.Hint { return e.step }
+
+func TestErrorPrintsTheStepARaisingLayerStates(t *testing.T) {
+	command := apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"<source>", "--as", "llm"}}}
+	for _, tt := range []struct {
+		name string
+		err  error
+		want string
+		sess Session
+	}{
+		{"command in context", fmt.Errorf("cannot pull: %w", lowerRefusal{command}),
+			"enver: cannot pull: remote \"llm\" is not registered\n  hint: enver pull --file team.yaml <source> --as llm\n", Session{File: "team.yaml"}},
+		{"sentence", lowerRefusal{apperr.Hint{Text: "patch H in your layer"}},
+			"enver: remote \"llm\" is not registered\n  hint: patch H in your layer\n", Session{File: "team.yaml"}},
+		{"no step", lowerRefusal{}, "enver: remote \"llm\" is not registered\n", Session{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			o := &out{}
+			Error(o, tt.err, "enver", tt.sess)
+			if got := o.text(); got != tt.want {
+				t.Fatalf("Error = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

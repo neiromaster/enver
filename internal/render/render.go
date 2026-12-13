@@ -5,7 +5,6 @@
 package render
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"runtime"
@@ -27,26 +26,33 @@ type Session struct {
 }
 
 // Error prints a refusal: the fact on one line under prefix, then the next
-// step on its own line when the error carries one. Nothing else of the error
-// is printed; the cause stays out of it.
+// step on its own line when the error carries one, whether the step was
+// attached here or stated by the layer that raised the refusal. Nothing else
+// of the error is printed; the cause stays out of it.
 func Error(w io.Writer, err error, prefix string, session ...Session) {
 	s := firstSession(session)
-	var typed *apperr.Error
-	if errors.As(err, &typed) && !typed.Hint.IsZero() {
+	if hint, ok := apperr.HintOf(err); ok {
 		Fprintln(w, prefix+": "+err.Error())
-		Fprintln(w, "  hint: "+nextStep(typed.Hint, s))
+		Fprintln(w, "  hint: "+nextStep(hint, s))
 		return
 	}
 	Fprintln(w, prefix+": "+err.Error())
 }
 
-// Warning prints an advisory: the same two lines as Error, under the word
-// warning.
-func Warning(w io.Writer, text string, session Session, hint *apperr.Hint) {
-	Fprintln(w, "warning: "+text)
+// Note prints a note that is not a failure: the text on one line under
+// prefix, then the next step on its own line when there is one — the same two
+// lines a refusal and a warning get, under the word the caller gives.
+func Note(w io.Writer, prefix, text string, session Session, hint *apperr.Hint) {
+	Fprintln(w, prefix+" "+text)
 	if hint != nil && !hint.IsZero() {
 		Fprintln(w, "  hint: "+nextStep(*hint, session))
 	}
+}
+
+// Warning prints an advisory under the word warning: the text on one line,
+// then the next step on its own line when there is one.
+func Warning(w io.Writer, text string, session Session, hint *apperr.Hint) {
+	Note(w, "warning:", text, session, hint)
 }
 
 // Command is the line a hint suggests, ready to be copied into a shell: the

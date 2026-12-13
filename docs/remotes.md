@@ -342,7 +342,8 @@ section is about pulled content.
   exits with code 3:
 
   ```text
-  enver: remote value of H (remote:llm) references secret API; patch H in your layer
+  enver: remote value of H (remote:llm) references secret API
+    hint: patch H in your layer
   ```
 
   A plain key of yours is fair game: remote `URL: "https://h/${MODEL}"` with
@@ -560,11 +561,12 @@ run leaves the target as it was:
 - `--out must differ from --file: the sealed file drops the remotes and
   cannot replace team.yaml` — the sealed file is a different document; it
   cannot be the source.
-- ``cannot seal team.yaml: no pulled content for "llm"; run `enver pull --file team.yaml` first``
-  — every record named, a nested child included, has no stored content, and
-  sealing would freeze a view missing its profiles. Pull, then seal.
-- `sealed.yaml exists; pass --force to overwrite it, which discards hand
-  edits` — the target is there and may hold edits of yours.
+- ``cannot seal team.yaml: no pulled content for "llm"``, then
+  `  hint: enver pull --file team.yaml` — every record named, a nested child
+  included, has no stored content, and sealing would freeze a view missing its
+  profiles. Pull, then seal.
+- `sealed.yaml exists`, then `  hint: pass --force to overwrite it, which
+  discards hand edits` — the target is there and may hold edits of yours.
 
 On success it prints `✓ sealed <N> profiles from team.yaml to sealed.yaml`.
 

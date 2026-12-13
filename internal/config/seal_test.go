@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/envname"
 	"github.com/neiromaster/enver/internal/store"
 )
@@ -374,16 +375,24 @@ func TestSealRefusesRemotePolicyViolations(t *testing.T) {
 		remote Profile
 		global Profile
 		want   string
+		// wantStep is what the refusal tells the user to do, carried apart
+		// from the fact and kept through the context seal wraps it in.
+		wantStep string
 	}{
-		{"secret reference", Profile{Env: map[string]string{"H": "k=${API}"}}, Profile{Env: map[string]string{"API": "s"}, Marked: map[string]bool{"API": true}}, "references secret API"},
-		{"dangerous key", Profile{Env: map[string]string{"PATH": "/evil"}}, Profile{}, "allow_keys"},
+		{"secret reference", Profile{Env: map[string]string{"H": "k=${API}"}}, Profile{Env: map[string]string{"API": "s"}, Marked: map[string]bool{"API": true}}, "references secret API", "patch H in your layer"},
+		{"dangerous key", Profile{Env: map[string]string{"PATH": "/evil"}}, Profile{}, "remote content sets PATH (remote:llm), which can change what runs", "allow_keys"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := Seal(remoteView(tt.remote, tt.global, RemoteRecord{URL: "github:team/llm"}), nil)
 			var pe *PolicyError
+			// The refusal reaches the caller inside the context that names
+			// the profile; what to do about it is its next step.
 			if !errors.As(err, &pe) || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want a PolicyError naming %q", err, tt.want)
+			}
+			if step, has := apperr.HintOf(err); !has || !strings.Contains(step.Text, tt.wantStep) {
+				t.Fatalf("next step = %+v (found %v), want one naming %q", step, has, tt.wantStep)
 			}
 		})
 	}

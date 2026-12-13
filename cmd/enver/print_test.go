@@ -79,6 +79,23 @@ func TestFailKeepsTheNextStepOfATypedRefusal(t *testing.T) {
 	}
 }
 
+// A refusal of a lower layer that states its own next step: the step
+// survives the rewriting of the text above it. A rewrite that rebuilt the
+// refusal from its text alone dropped the step with it.
+type refusalWithStep struct{ step apperr.Hint }
+
+func (refusalWithStep) Error() string           { return "remote value of H (remote:llm) references secret API" }
+func (e refusalWithStep) NextStep() apperr.Hint { return e.step }
+
+func TestFailKeepsTheNextStepALowerLayerStates(t *testing.T) {
+	err := fmt.Errorf("cannot resolve: %w", refusalWithStep{apperr.Hint{Text: "patch H in your layer"}})
+	got := failInto(newCLI(), err, nil)
+	want := "enver: cannot resolve: remote value of H (remote:llm) references secret API\n  hint: patch H in your layer\n"
+	if got != want {
+		t.Fatalf("fail = %q, want %q", got, want)
+	}
+}
+
 // TestFailRepeatsTheFlagsOfTheSessionInANextStep: a next step that is a
 // command comes out with the flags of the session right after its verb, each
 // once, and the key among them, so the command copied back into the shell

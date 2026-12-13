@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/neiromaster/enver/internal/apperr"
 )
 
 const (
@@ -93,7 +95,7 @@ func (f Fetcher) Fetch(rawURL, ref string) ([]byte, string, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, "", fmt.Errorf("fetch %s: %s%s", rawURL, resp.Status, f.gistNotFoundHint(resp.StatusCode, u))
+		return nil, "", apperr.WithHint(fmt.Errorf("fetch %s: %s", rawURL, resp.Status), f.notFoundStep(resp.StatusCode, u))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
 	if err != nil {

@@ -16,12 +16,20 @@ import (
 	"github.com/neiromaster/enver/internal/store"
 )
 
+// Warning is one load-time advisory: the fact, and what to do about it when
+// there is one thing to do. A re-pull is a command; a removal or a repair is a
+// sentence. An advisory with no next step is a fact alone.
+type Warning struct {
+	Text string
+	Hint apperr.Hint
+}
+
 // StackView is the stack of documents one invocation reads, with the remote
 // store the remote layers came from and the load-time advisories.
 type StackView struct {
 	Stack    resolve.Stack
 	Store    store.Remotes
-	Warnings []string
+	Warnings []Warning
 	// TrustNotice is what to print when the local file was skipped as
 	// untrusted without a question: the fact, and the next step. Both are
 	// zero otherwise.
@@ -126,9 +134,9 @@ func LoadStackWith(o LoadOptions) (StackView, error) {
 // The warnings cover content that is on disk but unreadable, which resolution
 // had to skip, children declared but never pulled, and duplicate profile
 // names, where the fold makes one record's version of a profile unreachable.
-func composeRemotes(rs store.Remotes, records map[string]RemoteRecord) (resolve.Stack, []string, error) {
+func composeRemotes(rs store.Remotes, records map[string]RemoteRecord) (resolve.Stack, []Warning, error) {
 	var stack resolve.Stack
-	var warnings []string
+	var warnings []Warning
 	owner := map[string]string{}
 	read := func(path string) ([]byte, bool) {
 		data, err := os.ReadFile(rs.ContentPath(path))
@@ -136,7 +144,10 @@ func composeRemotes(rs store.Remotes, records map[string]RemoteRecord) (resolve.
 			if _, statErr := os.Stat(rs.ContentPath(path)); statErr != nil {
 				return nil, false
 			}
-			warnings = append(warnings, fmt.Sprintf("remote %q: stored content cannot be read (%v), so none of its profiles are loaded; fix its permissions or run `%s` to re-fetch it", path, err, PullCommand(path)))
+			warnings = append(warnings, Warning{
+				Text: fmt.Sprintf("remote %q: stored content cannot be read (%v), so none of its profiles are loaded", path, err),
+				Hint: apperr.Hint{Text: fmt.Sprintf("fix its permissions, or run enver pull %s to re-fetch it", path)},
+			})
 			return nil, false
 		}
 		return data, true
@@ -161,7 +172,7 @@ func composeRemotes(rs store.Remotes, records map[string]RemoteRecord) (resolve.
 // record order. contentOf supplies a record's stored bytes and reports absence,
 // which keeps composition independent of where the content lives. See
 // composeTree for the full composition contract.
-func ComposeTree(root string, rootNoPrefix bool, contentOf func(path string) ([]byte, bool)) (resolve.Stack, []string, error) {
+func ComposeTree(root string, rootNoPrefix bool, contentOf func(path string) ([]byte, bool)) (resolve.Stack, []Warning, error) {
 	return composeTree(root, recordPrefix(root, rootNoPrefix), contentOf, map[string]string{}, nil)
 }
 
@@ -175,7 +186,7 @@ func ComposeTree(root string, rootNoPrefix bool, contentOf func(path string) ([]
 // is present but unparseable or invalid is an error, exactly as it would be for
 // a user layer: resolving without the user's declared remote would hide the
 // breakage. A duplicate profile name warns, naming the record that wins it.
-func composeTree(path, prefix string, contentOf func(path string) ([]byte, bool), owner map[string]string, chain []string) (resolve.Stack, []string, error) {
+func composeTree(path, prefix string, contentOf func(path string) ([]byte, bool), owner map[string]string, chain []string) (resolve.Stack, []Warning, error) {
 	chain = append(slices.Clone(chain), path)
 	if len(chain) > MaxRemoteDepth {
 		return nil, nil, fmt.Errorf("remote %q: nested remotes stack deeper than the %d record cap: %s", path, MaxRemoteDepth, strings.Join(chain, " -> "))
@@ -185,7 +196,10 @@ func composeTree(path, prefix string, contentOf func(path string) ([]byte, bool)
 		if len(chain) == 1 {
 			return nil, nil, nil
 		}
-		return nil, []string{fmt.Sprintf("remote %q: declared by remote %q but no stored content could be loaded, so its profiles are not loaded; run `%s` to fetch the subtree", path, chain[len(chain)-2], PullCommand(chain[0]))}, nil
+		return nil, []Warning{{
+			Text: fmt.Sprintf("remote %q: declared by remote %q but no stored content could be loaded, so its profiles are not loaded", path, chain[len(chain)-2]),
+			Hint: apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{chain[0]}}},
+		}}, nil
 	}
 	// The wrap names the record, so the decode labels the content by its role
 	// rather than spelling the record path a second time back-to-back.
@@ -231,12 +245,12 @@ func recordPrefix(path string, noPrefix bool) string {
 // parent-first then in sorted record order, so the later record wins; saying so
 // is the only way a user learns that the earlier record's version of that
 // profile is now unreachable.
-func duplicateNameWarnings(path string, projected model.Document, owner map[string]string) []string {
-	var out []string
+func duplicateNameWarnings(path string, projected model.Document, owner map[string]string) []Warning {
+	var out []Warning
 	for _, pname := range slices.Sorted(maps.Keys(projected.Profiles)) {
 		name := string(pname)
 		if prev, taken := owner[name]; taken {
-			out = append(out, fmt.Sprintf("remote %q: its profile %q collides with the same profile name already loaded from remote %q; the fold runs parent-first then in sorted record order, so %q wins", path, name, prev, path))
+			out = append(out, Warning{Text: fmt.Sprintf("remote %q: its profile %q collides with the same profile name already loaded from remote %q; the fold runs parent-first then in sorted record order, so %q wins", path, name, prev, path)})
 		}
 		owner[name] = path
 	}

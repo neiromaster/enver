@@ -50,14 +50,18 @@ func Seal(opts Options, out string, force bool) (string, error) {
 		for i, name := range unpulled {
 			quoted[i] = fmt.Sprintf("%q", name)
 		}
-		return "", fmt.Errorf("cannot seal %s: no pulled content for %s; run `%s` first", opts.FilePath, strings.Join(quoted, ", "), config.PullCommand())
+		// The step is the pull of the file being sealed; the shell spells it with
+		// the --file of the session, so the pull reaches this file's own store.
+		return "", apperr.WithHint(fmt.Errorf("cannot seal %s: no pulled content for %s", opts.FilePath, strings.Join(quoted, ", ")),
+			apperr.Hint{Run: &apperr.Command{Verb: "pull"}})
 	}
 	if info, err := os.Stat(out); err == nil {
 		if info.IsDir() {
 			return "", fmt.Errorf("%s is a directory; --out must name a file", out)
 		}
 		if !force {
-			return "", fmt.Errorf("%s exists; pass --force to overwrite it, which discards hand edits", out)
+			return "", apperr.WithHint(fmt.Errorf("%s exists", out),
+				apperr.Hint{Text: "pass --force to overwrite it, which discards hand edits"})
 		}
 	}
 	data, err := config.Seal(view, sealHeader(view, opts.FilePath))

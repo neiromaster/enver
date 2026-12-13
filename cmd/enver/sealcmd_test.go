@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/spf13/cobra"
@@ -59,9 +60,14 @@ func TestSealCmdRun(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "--out is required") {
 		t.Fatalf("err = %v, want the --out refusal", err)
 	}
-	// main renders the hint with the invocation's flags; do the same here.
-	if _, err := run("sealed.yaml", false); err == nil || !strings.Contains(withHintFlags(err.Error(), en.hintFlags()), "enver pull --file team.yaml") {
+	// The step is the pull of the file being sealed, carried as a command;
+	// the shell spells it with the --file of the session.
+	_, err = run("sealed.yaml", false)
+	if err == nil || err.Error() != `cannot seal team.yaml: no pulled content for "llm"` {
 		t.Fatalf("err = %v, want the unpulled refusal through the command", err)
+	}
+	if step, has := apperr.HintOf(err); !has || step.Run == nil || step.Run.Verb != "pull" || len(step.Run.Args) != 0 {
+		t.Fatalf("next step = %+v (found %v), want enver pull", step, has)
 	}
 	if err := config.WriteRemoteContent(store.FileRemotes("team.yaml"), "llm", []byte("profiles:\n  base:\n    env:\n      OTHER: keep\n")); err != nil {
 		t.Fatal(err)

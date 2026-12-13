@@ -464,6 +464,6 @@ func TestLoadStackIsQuietAboutRetiredValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(view.Warnings) != 0 {
-		t.Fatalf("want no warning, got %q", view.Warnings)
+		t.Fatalf("want no warning, got %v", view.Warnings)
 	}
 }

@@ -103,7 +103,7 @@ func TestLoadWarningsRenderOnReadCommands(t *testing.T) {
 func TestLoadWarningsReachEveryLoadPath(t *testing.T) {
 	en := newCLI()
 	t.Run("app.LoadStack", func(t *testing.T) {
-		en.divergentConfig(t)
+		f := en.divergentConfig(t)
 		warnings := en.captureLoadWarnings(t)
 		cfg, err := app.LoadStack(en.wsOf(nil).Opts)
 		if err != nil {
@@ -112,9 +112,11 @@ func TestLoadWarningsReachEveryLoadPath(t *testing.T) {
 		if len(cfg.Warnings) == 0 {
 			t.Fatal("fixture should have produced a load warning")
 		}
-		// The sink adds the invocation's flags to the warning's hint.
-		if !strings.Contains(warnings.String(), withHintFlags(cfg.Warnings[0], en.hintFlags())) {
-			t.Fatalf("sink = %q, want the load warning", warnings.String())
+		// The sink prints the fact and, on the next line, the step with the
+		// flags of the session in the command: the fixture names its config.
+		want := "warning: " + cfg.Warnings[0].Text + "\n  hint: enver pull --config " + f.globalPath + " llm\n"
+		if got := warnings.String(); got != want {
+			t.Fatalf("sink = %q, want %q", got, want)
 		}
 	})
 
@@ -128,6 +130,22 @@ func TestLoadWarningsReachEveryLoadPath(t *testing.T) {
 			t.Fatalf("sink = %q, want the warning emitted before x runs the child", warnings.String())
 		}
 	})
+}
+
+// A suggestion under --file keeps the flag: the store a --file config has is
+// its own, so a pull run without the flag would refresh another one.
+func TestLoadWarningsKeepTheFlagOfTheSessionInTheStep(t *testing.T) {
+	en := newCLI()
+	en.globalFlags.configPath = "/tmp/with space/c.yaml"
+	buf := en.captureLoadWarnings(t)
+
+	en.renderLoadWarnings([]config.Warning{{Text: `remote "llm": content was fetched from https://a/llm.yaml, but the record now points at https://b/llm.yaml`, Hint: apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"llm"}}}}})
+
+	want := "warning: remote \"llm\": content was fetched from https://a/llm.yaml, but the record now points at https://b/llm.yaml\n" +
+		"  hint: enver pull --config \"/tmp/with space/c.yaml\" llm\n"
+	if got := buf.String(); got != want {
+		t.Fatalf("sink = %q, want %q", got, want)
+	}
 }
 
 func TestLoadWarningsSilentInCompletions(t *testing.T) {
@@ -190,7 +208,7 @@ func TestRenderLoadWarningsPrefixesEachLine(t *testing.T) {
 	en.loadWarningsOut = &buf
 	t.Cleanup(func() { en.loadWarningsOut = prev })
 
-	en.renderLoadWarnings([]string{"first", "second"})
+	en.renderLoadWarnings([]config.Warning{{Text: "first"}, {Text: "second"}})
 	want := "warning: first\nwarning: second\n"
 	if got := buf.String(); got != want {
 		t.Fatalf("renderLoadWarnings = %q, want %q", got, want)
@@ -199,6 +217,32 @@ func TestRenderLoadWarningsPrefixesEachLine(t *testing.T) {
 	en.renderLoadWarnings(nil)
 	if buf.Len() != 0 {
 		t.Fatalf("no warnings must print nothing, got %q", buf.String())
+	}
+}
+
+// TestRenderLoadWarningsGiveTheStepItsOwnLine pins the second line of a load
+// warning: the fact under the word warning, the next step under the word hint
+// on the line of its own. A command is spelled from its parts and repeats the
+// flags of the session, so a suggestion copied into a shell reaches the config
+// the warning is about; a sentence is printed as written.
+func TestRenderLoadWarningsGiveTheStepItsOwnLine(t *testing.T) {
+	en := newCLI()
+	en.globalFlags.file = "team.yaml"
+	buf := en.captureLoadWarnings(t)
+
+	en.renderLoadWarnings([]config.Warning{
+		{Text: `remote "acme": content was fetched from https://a/llm.yaml, but the record now points at https://b/llm.yaml`, Hint: apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"acme"}}}},
+		{Text: `remote "other": stored content has no record declaring it, so its profiles are not loaded`, Hint: apperr.Hint{Text: "remove /home/u/.config/enver/remotes/other.yaml or register the record"}},
+		{Text: `remote "b": its profile "shared" collides with the same profile name already loaded from remote "a"`},
+	})
+
+	want := "warning: remote \"acme\": content was fetched from https://a/llm.yaml, but the record now points at https://b/llm.yaml\n" +
+		"  hint: enver pull --file team.yaml acme\n" +
+		"warning: remote \"other\": stored content has no record declaring it, so its profiles are not loaded\n" +
+		"  hint: remove /home/u/.config/enver/remotes/other.yaml or register the record\n" +
+		"warning: remote \"b\": its profile \"shared\" collides with the same profile name already loaded from remote \"a\"\n"
+	if got := buf.String(); got != want {
+		t.Fatalf("renderLoadWarnings = %q, want %q", got, want)
 	}
 }
 
@@ -213,12 +257,13 @@ func TestLoadWarningsEscapeControlCharacters(t *testing.T) {
 	// The escapes are built from code points; the file stays pure ASCII.
 	bell := string(rune(0x07))
 	escape := string(rune(0x1b)) + "[2J"
-	en.renderLoadWarnings([]string{
-		"stored content cannot be read " + bell + " ignored; run `enver pull team`",
-		"remote " + escape + " is unusable",
+	en.renderLoadWarnings([]config.Warning{
+		{Text: "stored content cannot be read " + bell + " ignored", Hint: apperr.Hint{Text: "run enver pull " + bell + "team"}},
+		{Text: "remote " + escape + " is unusable"},
 	})
 
-	want := "warning: stored content cannot be read \\x07 ignored; run `enver pull team`\n" +
+	want := "warning: stored content cannot be read \\x07 ignored\n" +
+		"  hint: run enver pull \\x07team\n" +
 		"warning: remote \\x1b[2J is unusable\n"
 	if got := buf.String(); got != want {
 		t.Fatalf("renderLoadWarnings = %q, want %q", got, want)
@@ -261,9 +306,8 @@ func TestRenderNoticeWithHintKeepsItsHintOnItsOwnLine(t *testing.T) {
 
 // TestRenderNoticeWithHintSpellsTheCommandFromItsParts pins that the next
 // step of the note is a command of this program, spelled from the verb and
-// the arguments it carries as data. It does not repeat the flags of the
-// session yet: the notes keep the text they had, and every hint gets the
-// flags in one change, together.
+// the arguments it carries as data, with the flags of the session after the
+// verb — the same line a refusal gets.
 func TestRenderNoticeWithHintSpellsTheCommandFromItsParts(t *testing.T) {
 	en := newCLI()
 	buf := en.captureLoadWarnings(t)
@@ -272,20 +316,23 @@ func TestRenderNoticeWithHintSpellsTheCommandFromItsParts(t *testing.T) {
 	en.renderNoticeWithHint("ignoring untrusted ./.enver.yaml (never allowed)", apperr.Hint{Run: &apperr.Command{Verb: "allow"}})
 
 	want := "enver: ignoring untrusted ./.enver.yaml (never allowed)\n" +
-		"  hint: enver allow\n"
+		"  hint: enver allow --config \"/tmp/with space/c.yaml\"\n"
 	if got := buf.String(); got != want {
 		t.Fatalf("renderNoticeWithHint = %q, want %q", got, want)
 	}
 }
 
-// TestStepText pins that a command with arguments is spelled from its parts,
-// and a sentence is printed as written.
-func TestStepText(t *testing.T) {
-	if got, want := stepText(apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"--rm", "team"}}}), "enver pull --rm team"; got != want {
-		t.Fatalf("stepText(command) = %q, want %q", got, want)
-	}
-	if got, want := stepText(apperr.Hint{Text: "review it, then run enver allow"}), "review it, then run enver allow"; got != want {
-		t.Fatalf("stepText(sentence) = %q, want %q", got, want)
+// A note's step is spelled like a refusal's: a sentence as written, a command
+// through the one speller that knows the flags of the session.
+func TestRenderNoticeWithHintSpellsACommandLikeARefusal(t *testing.T) {
+	en := newCLI()
+	buf := en.captureLoadWarnings(t)
+
+	en.renderNoticeWithHint("the key was cached", apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"--rm", "team"}}})
+
+	want := "enver: the key was cached\n  hint: enver pull --rm team\n"
+	if got := buf.String(); got != want {
+		t.Fatalf("renderNoticeWithHint = %q, want %q", got, want)
 	}
 }
 

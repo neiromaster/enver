@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/store"
 )
@@ -40,11 +41,18 @@ func (f *sealFixture) store(t *testing.T, name, body string) {
 
 const sealLLM = "profiles:\n  base:\n    env:\n      OTHER: keep\n"
 
+// The two refusals of seal state the fact alone. The record that was never
+// pulled has a command for its next step: the pull of the file being sealed,
+// which the shell spells with the flags of the session.
 func TestSealRefusesUnpulledRecord(t *testing.T) {
 	f := newSealFixture(t, "remotes:\n  llm:\n    url: https://example.invalid/llm.yaml\nprofiles:\n  team/base:\n    env:\n      K: v\n")
 	_, err := Seal(f.opts, filepath.Join(f.dir, "sealed.yaml"), false)
-	if err == nil || !strings.Contains(err.Error(), `no pulled content for "llm"`) || !strings.Contains(err.Error(), "`enver pull`") {
-		t.Fatalf("err = %v, want the unpulled refusal naming the pull", err)
+	if err == nil || err.Error() != `cannot seal `+f.source+`: no pulled content for "llm"` {
+		t.Fatalf("err = %v, want the unpulled refusal", err)
+	}
+	step, has := apperr.HintOf(err)
+	if !has || step.Run == nil || step.Run.Verb != "pull" || len(step.Run.Args) != 0 {
+		t.Fatalf("next step = %+v (found %v), want enver pull, spelled with the --file of the session", step, has)
 	}
 	f.store(t, "llm", sealLLM)
 	if _, err := Seal(f.opts, filepath.Join(f.dir, "sealed.yaml"), false); err != nil {
@@ -60,8 +68,13 @@ func TestSealRefusesExistingTargetWithoutForce(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := Seal(f.opts, out, false)
-	if err == nil || !strings.Contains(err.Error(), "sealed.yaml exists; pass --force to overwrite it, which discards hand edits") {
+	// The step is a flag and what it costs, so it is a sentence.
+	if err == nil || err.Error() != out+" exists" {
 		t.Fatalf("err = %v, want the overwrite refusal", err)
+	}
+	step, has := apperr.HintOf(err)
+	if !has || step.Run != nil || step.Text != "pass --force to overwrite it, which discards hand edits" {
+		t.Fatalf("next step = %+v (found %v), want the sentence", step, has)
 	}
 	if data, _ := os.ReadFile(out); string(data) != "profiles: {}\n" {
 		t.Fatalf("the target was touched without --force:\n%s", data)
