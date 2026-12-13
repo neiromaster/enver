@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/store"
 )
@@ -358,15 +359,33 @@ func TestPullGist(t *testing.T) {
 		})
 
 		_, err := Pull("https://gist.github.com/someone/abc123", "llm", opts)
-		if err == nil {
-			t.Fatal("Pull err = nil, want the gate to refuse a gist page")
+		// The fact says what was fetched instead of a config; the form that
+		// names a file of the gist is the step, apart from the fact.
+		if err == nil || !strings.Contains(err.Error(), "that is the gist page, not a config") || strings.Contains(err.Error(), "gist:<owner>") {
+			t.Fatalf("Pull err = %v, want the gist page as the fact", err)
 		}
-		for _, want := range []string{"gist page", "gist:<owner>/<id>"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("Pull err = %v, want it to carry %q", err, want)
-			}
+		step, has := apperr.HintOf(err)
+		if !has || step.Text != "name a file of the gist: gist:<owner>/<id>[/<file>]" {
+			t.Errorf("next step = %+v (found %v), want the gist form", step, has)
 		}
 	})
+}
+
+// takeOverStep is the next step of a takeover that could not be confirmed:
+// the flag that needs no answer.
+const takeOverStep = "pass --force to accept the takeover without confirming"
+
+// carriesTakeOverStep fails the test unless err carries the step of a
+// takeover as its next step, and not as words inside the fact.
+func carriesTakeOverStep(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("err = nil, want a refusal")
+	}
+	step, has := apperr.HintOf(err)
+	if !has || step.Text != takeOverStep || strings.Contains(err.Error(), "--force") {
+		t.Fatalf("next step = %+v (found %v), want %q apart from the fact", step, has, takeOverStep)
+	}
 }
 
 func TestPullRepointTakeoverConfirm(t *testing.T) {
@@ -454,9 +473,7 @@ func TestPullRepointTakeoverConfirm(t *testing.T) {
 			return []byte(goodRemoteContent), "", nil
 		})
 		_, err := Pull("https://example.com/new.yaml", "llm", opts)
-		if err == nil || !strings.Contains(err.Error(), "--force") {
-			t.Fatalf("err = %v, want it to name --force", err)
-		}
+		carriesTakeOverStep(t, err)
 		if rec := f.remotes(t, f.globalPath)["llm"]; rec.URL != "https://example.com/old.yaml" {
 			t.Fatalf("record = %+v, want no write on the non-interactive path", rec)
 		}
@@ -552,9 +569,7 @@ func TestPullRepointTakeoverConfirm(t *testing.T) {
 		})
 		opts.NoPrefix = true
 		_, err := Pull("https://example.com/old.yaml", "llm", opts)
-		if err == nil || !strings.Contains(err.Error(), "--force") {
-			t.Fatalf("err = %v, want it to name --force", err)
-		}
+		carriesTakeOverStep(t, err)
 		if rec := f.remotes(t, f.globalPath)["llm"]; rec.NoPrefix {
 			t.Fatalf("record = %+v, want no write on the non-interactive path", rec)
 		}
@@ -864,14 +879,14 @@ func TestPullRemoveGuidesNestedPaths(t *testing.T) {
 			if err == nil {
 				t.Fatalf("removing %q must fail", tc.given)
 			}
-			for _, want := range []string{
-				"not a top-level record",
-				"nested records are removed with the record that declares them",
-				"enver pull --rm ollama",
-			} {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("err = %v, want it to say %q", err, want)
-				}
+			// The fact explains why there is nothing to remove; the step is
+			// the pull that owns the nested record, carried as a command.
+			if want := fmt.Sprintf("remote %q is not a top-level record; nested records are removed with the record that declares them", tc.given); err.Error() != want {
+				t.Errorf("err = %v, want the fact %q", err, want)
+			}
+			step, has := apperr.HintOf(err)
+			if !has || step.Run == nil || step.Run.Verb != "pull" || strings.Join(step.Run.Args, " ") != "--rm ollama" {
+				t.Errorf("next step = %+v (found %v), want enver pull --rm ollama", step, has)
 			}
 		})
 	}
@@ -1169,9 +1184,7 @@ func TestPullRefetchTakeoverFromStoredSource(t *testing.T) {
 			return nil, "", nil
 		})
 		_, err := PullUpdate("llm", opts)
-		if err == nil || !strings.Contains(err.Error(), "--force") {
-			t.Fatalf("err = %v, want it to name --force", err)
-		}
+		carriesTakeOverStep(t, err)
 		if !strings.Contains(err.Error(), "llm/secret") {
 			t.Fatalf("err = %v, want it to name the patch profile", err)
 		}
@@ -1215,9 +1228,7 @@ func TestPullRefetchTakeoverFromStoredSource(t *testing.T) {
 			return nil, "", nil
 		})
 		_, err := PullAll(opts)
-		if err == nil || !strings.Contains(err.Error(), "--force") {
-			t.Fatalf("err = %v, want a non-zero error naming --force", err)
-		}
+		carriesTakeOverStep(t, err)
 		if !strings.Contains(err.Error(), "llm/secret") {
 			t.Fatalf("err = %v, want it to name the patch profile", err)
 		}
@@ -1311,9 +1322,7 @@ func TestPullRefetchTakeoverFromStoredSource(t *testing.T) {
 			return nil, "", nil
 		})
 		_, err := Pull("https://example.com/project.yaml", "llm", opts)
-		if err == nil || !strings.Contains(err.Error(), "--force") {
-			t.Fatalf("err = %v, want a non-zero error naming --force", err)
-		}
+		carriesTakeOverStep(t, err)
 		for _, want := range []string{"llm/secret", "instead of https://example.com/global.yaml"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Fatalf("err = %v, want it to mention %q", err, want)
@@ -1653,11 +1662,14 @@ func TestPullNestedNameNotCallable(t *testing.T) {
 	})
 
 	_, err := PullUpdate("ollama/claude", update)
-	if err == nil || !strings.Contains(err.Error(), "not registered") {
+	// The fact says the path is no record of the user's; the step is the pull
+	// of the record that declares it, carried as a command.
+	if err == nil || err.Error() != `remote "ollama/claude" is not registered; nested records are fetched with the record that declares them` {
 		t.Fatalf("err = %v, want the not-registered refusal", err)
 	}
-	if !strings.Contains(err.Error(), "enver pull ollama") {
-		t.Fatalf("err = %v, want the hint to refresh through the parent", err)
+	step, has := apperr.HintOf(err)
+	if !has || step.Run == nil || step.Run.Verb != "pull" || len(step.Run.Args) != 1 || step.Run.Args[0] != "ollama" {
+		t.Fatalf("next step = %+v (found %v), want enver pull ollama", step, has)
 	}
 	if after, _ := readOrMissing(t, store.DefaultRemotes().ContentPath("ollama/claude")); after != before {
 		t.Fatal("the refused update must leave the nested content untouched")
@@ -2139,13 +2151,88 @@ remotes:
 	}
 }
 
-// TestPullHintsAreBackquotedCommands pins the hint shape the CLI relies on:
-// app spells the suggested command in backquotes with no flags, and the CLI
-// inserts the invocation's --file/--chdir/--config when it prints it.
-func TestPullHintsAreBackquotedCommands(t *testing.T) {
-	_, err := PullUpdate("nope", PullOptions{})
-	if err == nil || !strings.Contains(err.Error(), "`enver pull <source> --as nope`") {
-		t.Fatalf("hint = %v", err)
+// A refusal of pull whose next step is one command carries that command as
+// data: the fact names the record and says why, the step is the command with
+// its arguments, and the shell spells it with the flags of the session. The
+// command is no longer words inside the fact, so nothing has to find it in
+// the text to put the flags in.
+func TestPullRefusalsCarryTheirCommand(t *testing.T) {
+	f := newPullFixture(t)
+	f.write(t, f.globalPath, "remotes:\n  ollama:\n    url: https://example.com/ollama.yaml\n")
+	if err := config.WriteRemoteContent(store.DefaultRemotes(), "ollama", []byte(goodRemoteContent)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name   string
+		record string
+		fact   string
+		args   []string
+	}{
+		{"a name no record has", "nope", `remote "nope" is not registered`, []string{"<source>", "--as", "nope"}},
+		{"the parent declares it", "ollama/claude", `remote "ollama/claude" is not registered; nested records are fetched with the record that declares them`, []string{"ollama"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := PullUpdate(tt.record, PullOptions{})
+			if err == nil || err.Error() != tt.fact {
+				t.Fatalf("err = %v, want the fact %q", err, tt.fact)
+			}
+			step, has := apperr.HintOf(err)
+			if !has || step.Run == nil || step.Run.Verb != "pull" || !slices.Equal(step.Run.Args, tt.args) {
+				t.Fatalf("next step = %+v (found %v), want enver pull %s", step, has, strings.Join(tt.args, " "))
+			}
+			if apperr.CodeOf(err) != apperr.Config {
+				t.Fatalf("the refusal is about the user's configuration, got class %d", apperr.CodeOf(err))
+			}
+		})
+	}
+}
+
+// A takeover that cannot be asked about, because the run has no terminal, is
+// refused with the step that needs no answer. The step is a flag, not a
+// command, so it is a sentence and gets no flags of the session. The command
+// always hands over a way to ask; without a terminal that way fails, and the
+// failure is the fact.
+func TestPullTakeoverWithoutATerminalCarriesItsStep(t *testing.T) {
+	f := newPullFixture(t)
+	f.write(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/old.yaml\n")
+	if err := config.WriteRemoteContent(store.DefaultRemotes(), "llm", []byte(goodRemoteContent)); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{
+		URL:      "https://example.com/old.yaml",
+		PulledAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, f.localPath, "profiles:\n  llm/ollama:\n    env:\n      OLLAMA_API_KEY: sk-live\n")
+	opts := f.options(t, true, func(string, string) ([]byte, string, error) {
+		t.Fatal("a takeover that cannot be confirmed must not fetch")
+		return nil, "", nil
+	})
+	opts.Confirm = func(string, bool) (bool, error) {
+		return false, errors.New("interactive prompt requires a terminal")
+	}
+	_, err := Pull("https://example.com/new.yaml", "llm", opts)
+	if err == nil || err.Error() != "interactive prompt requires a terminal" {
+		t.Fatalf("err = %v, want the refusal about the terminal", err)
+	}
+	step, has := apperr.HintOf(err)
+	if !has || step.Run != nil || step.Text != "pass --force to accept the takeover without confirming" {
+		t.Fatalf("next step = %+v (found %v), want the sentence", step, has)
+	}
+
+	// With no way to ask at all, the fact is the takeover itself: what the
+	// record does now and whom it touches. The step is the same.
+	opts.Confirm = nil
+	_, err = Pull("https://example.com/new.yaml", "llm", opts)
+	if err == nil || !strings.HasPrefix(err.Error(), `remote "llm" now points at https://example.com/new.yaml instead of https://example.com/old.yaml; `) {
+		t.Fatalf("err = %v, want the takeover as the fact", err)
+	}
+	if strings.Contains(err.Error(), "--force") {
+		t.Fatalf("err = %v, want the step out of the fact", err)
+	}
+	if step, has = apperr.HintOf(err); !has || step.Text != "pass --force to accept the takeover without confirming" {
+		t.Fatalf("next step = %+v (found %v), want the sentence", step, has)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/remote"
 	"github.com/neiromaster/enver/internal/store"
@@ -433,8 +434,12 @@ func TestPullCmdTakeoverNeedsForceWhenNonInteractive(t *testing.T) {
 	en.pullAs = "llm"
 
 	_, err := en.runPull(t, "https://example.com/new.yaml")
-	if err == nil || !strings.Contains(err.Error(), "--force") {
-		t.Fatalf("err = %v, want a non-zero error naming --force", err)
+	// The flag that needs no answer is the next step, apart from the fact.
+	if err == nil || err.Error() != "interactive prompt requires a terminal" {
+		t.Fatalf("err = %v, want the refusal about the terminal", err)
+	}
+	if step, has := apperr.HintOf(err); !has || step.Text != "pass --force to accept the takeover without confirming" {
+		t.Fatalf("next step = %+v (found %v), want the flag", step, has)
 	}
 	if rec := pullRemotes(t, f.globalPath)["llm"]; rec.URL != "https://example.com/old.yaml" {
 		t.Fatalf("record = %+v, want no write without confirmation", rec)
@@ -634,8 +639,12 @@ func TestPullCmdRefetchTakeoverNeedsForceWhenNonInteractive(t *testing.T) {
 	})
 
 	_, err := en.runPull(t, "llm")
-	if err == nil || !strings.Contains(err.Error(), "--force") {
-		t.Fatalf("err = %v, want a non-zero error naming --force", err)
+	// The flag that needs no answer is the next step, apart from the fact.
+	if err == nil || err.Error() != "interactive prompt requires a terminal" {
+		t.Fatalf("err = %v, want the refusal about the terminal", err)
+	}
+	if step, has := apperr.HintOf(err); !has || step.Text != "pass --force to accept the takeover without confirming" {
+		t.Fatalf("next step = %+v (found %v), want the flag", step, has)
 	}
 	if fetches != 0 {
 		t.Fatalf("fetches = %d, want none before the takeover is accepted", fetches)
@@ -680,8 +689,12 @@ func TestPullCmdFileTakeoverNeedsForceWhenNonInteractive(t *testing.T) {
 	en.pullAs = "llm"
 
 	_, err := en.runPull(t, "https://example.com/new.yaml")
-	if err == nil || !strings.Contains(err.Error(), "--force") {
-		t.Fatalf("err = %v, want a non-zero error naming --force", err)
+	// The flag that needs no answer is the next step, apart from the fact.
+	if err == nil || err.Error() != "interactive prompt requires a terminal" {
+		t.Fatalf("err = %v, want the refusal about the terminal", err)
+	}
+	if step, has := apperr.HintOf(err); !has || step.Text != "pass --force to accept the takeover without confirming" {
+		t.Fatalf("next step = %+v (found %v), want the flag", step, has)
 	}
 	if data, err := os.ReadFile(file); err != nil || strings.Contains(string(data), "new.yaml") {
 		t.Fatalf("the file was rewritten without confirmation: %v\n%s", err, data)

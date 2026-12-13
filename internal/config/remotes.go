@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/remote/project"
 	"github.com/neiromaster/enver/internal/remote/source"
@@ -280,12 +281,28 @@ func (v StackView) UnpulledRecords() []string {
 // the directory tells the whole story, and the files under it add nothing.
 // Content and sidecar entries that could never be record paths are reported
 // too: they still sit where enver stores fetched content, and only removal can
-// resolve them. A remotes directory that cannot be walked yields no advisories
-// — the per-record checks already report content they cannot inspect.
-func orphanWarnings(rs store.Remotes, records map[string]RemoteRecord) []string {
+// resolve them. The step of a report names every file the record left, so
+// following it ends the advisory rather than trading it for one about a file
+// the step left out. A remotes directory that cannot be walked yields no
+// advisories — the per-record checks already report content they cannot
+// inspect.
+func orphanWarnings(rs store.Remotes, records map[string]RemoteRecord) []Warning {
+	type orphan struct {
+		text     string
+		toRemove []string
+	}
 	reachable := reachableRecords(rs, records)
-	reported := map[string]bool{}
-	var out []string
+	var order []string
+	orphans := map[string]*orphan{}
+	report := func(name, text, path string) {
+		o, ok := orphans[name]
+		if !ok {
+			o = &orphan{text: text}
+			orphans[name] = o
+			order = append(order, name)
+		}
+		o.toRemove = append(o.toRemove, path)
+	}
 	_ = filepath.Walk(rs.Root(), func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return nil
@@ -299,24 +316,27 @@ func orphanWarnings(rs store.Remotes, records map[string]RemoteRecord) []string 
 		}
 		name := filepath.ToSlash(rel)
 		if info.IsDir() {
-			if reachable[name] || reported[name] {
+			if reachable[name] || orphans[name] != nil {
 				return nil
 			}
-			reported[name] = true
-			out = append(out, fmt.Sprintf("remote %q: stored content has no record declaring it, so the whole subtree is orphaned and its profiles are not loaded; remove %s or register the record to use it", name, path))
+			report(name, fmt.Sprintf("remote %q: stored content has no record declaring it, so the whole subtree is orphaned and its profiles are not loaded", name), path)
 			return filepath.SkipDir
 		}
 		recordPath, ok := strings.CutSuffix(name, ".yaml")
 		if !ok {
 			recordPath, ok = strings.CutSuffix(name, ".meta")
 		}
-		if !ok || reachable[recordPath] || reported[recordPath] {
+		if !ok || reachable[recordPath] {
 			return nil
 		}
-		reported[recordPath] = true
-		out = append(out, fmt.Sprintf("remote %q: stored content has no record declaring it, so its profiles are not loaded; remove %s or register the record to use it", recordPath, path))
+		report(recordPath, fmt.Sprintf("remote %q: stored content has no record declaring it, so its profiles are not loaded", recordPath), path)
 		return nil
 	})
+	var out []Warning
+	for _, name := range order {
+		o := orphans[name]
+		out = append(out, Warning{Text: o.text, Hint: apperr.Hint{Text: fmt.Sprintf("remove %s or register the record", strings.Join(o.toRemove, ", "))}})
+	}
 	return out
 }
 
@@ -470,8 +490,8 @@ func stripControlsKeepLines(s string) string { return project.StripControlsKeepL
 // the commit its content came from: with no fixed ref, that sha is the only
 // thing the stale content can be held to. A record with no content yet has
 // nothing to disagree with and contributes nothing.
-func remoteWarnings(rs store.Remotes, records map[string]RemoteRecord) []string {
-	var out []string
+func remoteWarnings(rs store.Remotes, records map[string]RemoteRecord) []Warning {
+	var out []Warning
 	for _, name := range slices.Sorted(maps.Keys(records)) {
 		out = append(out, divergenceWarnings(rs, name, records[name], name)...)
 	}
@@ -486,12 +506,15 @@ func remoteWarnings(rs store.Remotes, records map[string]RemoteRecord) []string 
 // runs on whatever a stat can see; only the recursion into declared children
 // needs the file itself, and unreadable or unparseable content ends the walk
 // there, where the read seam and composition report the file.
-func divergenceWarnings(rs store.Remotes, path string, rec RemoteRecord, pullTarget string) []string {
+func divergenceWarnings(rs store.Remotes, path string, rec RemoteRecord, pullTarget string) []Warning {
 	if _, err := os.Stat(rs.ContentPath(path)); err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
-		return []string{fmt.Sprintf("remote %q: stored content cannot be inspected (%v); run `%s` to re-fetch it", path, err, PullCommand(pullTarget))}
+		return []Warning{{
+			Text: fmt.Sprintf("remote %q: stored content cannot be inspected (%v)", path, err),
+			Hint: apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{pullTarget}}},
+		}}
 	}
 	out := stateDivergenceWarning(rs, path, rec, pullTarget)
 	data, err := os.ReadFile(rs.ContentPath(path))
@@ -512,14 +535,20 @@ func divergenceWarnings(rs store.Remotes, path string, rec RemoteRecord, pullTar
 // source its declaration resolves to, in the voice the top-level check has
 // always used, with the unpinned-commit note for a record whose source can
 // serve different content at any time.
-func stateDivergenceWarning(rs store.Remotes, path string, rec RemoteRecord, pullTarget string) []string {
+func stateDivergenceWarning(rs store.Remotes, path string, rec RemoteRecord, pullTarget string) []Warning {
 	url, ref, err := source.ResolveRecord(rec.URL, rec.Ref)
 	if err != nil {
-		return []string{fmt.Sprintf("remote %q: the record's source is unusable (%v); the stored content cannot be verified, so run `%s` once the record is fixed", path, err, PullCommand(pullTarget))}
+		return []Warning{{
+			Text: fmt.Sprintf("remote %q: the record's source is unusable (%v), so the stored content cannot be verified", path, err),
+			Hint: apperr.Hint{Text: fmt.Sprintf("fix the record, then run enver pull %s", pullTarget)},
+		}}
 	}
 	st, ok := ReadRemoteState(rs, path)
 	if !ok {
-		return []string{fmt.Sprintf("remote %q: content has no pull state to compare, and the record points at %s; run `%s` to re-fetch it", path, sourceLabel(url, ref), PullCommand(pullTarget))}
+		return []Warning{{
+			Text: fmt.Sprintf("remote %q: content has no pull state to compare, and the record points at %s", path, sourceLabel(url, ref)),
+			Hint: apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{pullTarget}}},
+		}}
 	}
 	if url == st.URL && ref == st.Ref {
 		return nil
@@ -528,7 +557,10 @@ func stateDivergenceWarning(rs store.Remotes, path string, rec RemoteRecord, pul
 	if source.Unpinned(ref) && st.Commit != "" {
 		warning += fmt.Sprintf("; the record pins no ref, so that source can serve different content at any time and the stored content is commit %s", st.Commit)
 	}
-	return []string{warning + fmt.Sprintf("; run `%s` to re-sync", PullCommand(pullTarget))}
+	return []Warning{{
+		Text: warning,
+		Hint: apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{pullTarget}}},
+	}}
 }
 
 // sourceLabel names a resolved source in a warning: the URL alone when the

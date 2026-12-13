@@ -158,6 +158,62 @@ func TestCodeOfReadsTheClassALowerLayerNames(t *testing.T) {
 	}
 }
 
+// A lower layer names its next step without building it as text: an error
+// type there implements Hinted, and the step survives the context a caller
+// wraps it in. A typed error's own hint outranks the one its cause carries.
+type withStep struct{ step Hint }
+
+func (withStep) Error() string    { return "remote \"llm\" is not registered" }
+func (e withStep) NextStep() Hint { return e.step }
+func (withStep) ExitCode() int    { return int(Config) }
+
+func TestHintOfReadsTheStepALowerLayerCarries(t *testing.T) {
+	t.Parallel()
+	step := Hint{Run: &Command{Verb: "pull", Args: []string{"<source>", "--as", "llm"}}}
+	for _, tt := range []struct {
+		name string
+		err  error
+		want Hint
+	}{
+		{"nil", nil, Hint{}},
+		{"plain", errors.New("plain"), Hint{}},
+		{"typed with a hint", New(Config, "m").WithHint(step), step},
+		{"typed without a hint", New(Config, "m"), Hint{}},
+		{"typed in context", fmt.Errorf("cannot pull: %w", New(Config, "m").WithHint(step)), step},
+		{"hinted by a lower layer", withStep{step}, step},
+		{"hinted by a lower layer in context", fmt.Errorf("cannot pull: %w", withStep{step}), step},
+		{"lower layer without a step", withStep{}, Hint{}},
+		// A use case that re-classifies a lower layer's refusal without a
+		// step of its own must not lose the step it was given.
+		{"typed without a step over a hinted cause", Wrap(withStep{step}, Remote, "fetch failed"), step},
+		// The cause may be a typed error with a step of its own: a use case
+		// re-classifies what a lower use case refused.
+		{"typed without a step over a typed hinted cause", Wrap(New(Config, "m").WithHint(step), Remote, "fetch failed"), step},
+		{"two typed without a step over a typed hinted cause", Wrap(Wrap(New(Config, "m").WithHint(step), Remote, "fetch failed"), General, "pull"), step},
+		// A run over several records joins their refusals: the step of the
+		// first one that has it is found through the join.
+		{"joined refusals", errors.Join(errors.New("plain"), New(Config, "m").WithHint(step)), step},
+		{"joined refusals, none with a step", errors.Join(errors.New("plain"), New(Config, "m")), Hint{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := HintOf(tt.err)
+			if ok != !tt.want.IsZero() {
+				t.Fatalf("HintOf(%v) found a step = %v, want %v", tt.err, ok, !tt.want.IsZero())
+			}
+			if ok && got != tt.want {
+				t.Fatalf("HintOf(%v) = %+v, want %+v", tt.err, got, tt.want)
+			}
+		})
+	}
+	// A typed error's own step outranks the one its cause carries: the use
+	// case that raised the refusal knows more than the layer below it.
+	own := New(Remote, "fetch failed").WithHint(Hint{Text: "is the repository private?"})
+	if got, ok := HintOf(own.WithCause(withStep{step})); !ok || got.Text != "is the repository private?" {
+		t.Fatalf("a typed error must keep its own next step, got %+v, found %v", got, ok)
+	}
+}
+
 func TestCodeValues(t *testing.T) {
 	t.Parallel()
 	// A script matches on these numbers: they are the documented exit codes.

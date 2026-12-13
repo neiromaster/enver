@@ -83,6 +83,47 @@
   A key that cannot be used at all, one of the wrong length or not in the
   form a key is written in, still prints its first line alone. The next step
   is a sentence, not a command line, so it repeats no flags of the session.
+- **Changed:** refusals and warnings about pulled content state what happened on
+  the first line and carry what to do next on a line of their own, as other
+  refusals do. The next step used to follow the fact after a semicolon. It covers
+  a remote value that references a secret or sets a key that can change what runs,
+  a pull of a record that is not registered or that is declared in another config
+  layer, the removal of a nested record on its own, a pull that gets a 404, a
+  takeover accepted outside a terminal, and the refusals of `seal`. A step that is
+  one command is printed as a command line with the global flags of the run, so it
+  reads the same config:
+
+  ```console
+  enver: cannot seal team.yaml: no pulled content for "llm"
+    hint: enver pull --file team.yaml
+  ```
+
+  A pull that gets a 404 keeps the name of the record it was made for:
+
+  ```console
+  enver: remote "acme": fetch <source>: 404 Not Found
+    hint: is the repository private, is the file named something else (github:owner/repo/<path>), does the ref exist?
+  ```
+
+  The warnings a command prints while it loads the config do the same: the fact on
+  the first line, the step on the second. They cover stored content that came from
+  another source than its record names, content with no pull state to compare, a
+  child record whose content was never pulled, content that cannot be read and
+  content that no declared record reaches:
+
+  ```console
+  warning: remote "acme": content was fetched from https://example.com/old.yaml, but the record now points at https://example.com/llm.yaml
+    hint: enver pull acme
+  ```
+
+  The step of the last of these warnings names every file the orphaned record left,
+  where it used to name the first one only, so that following it ends the warning
+  in one pass:
+
+  ```console
+  warning: remote "stray": stored content has no record declaring it, so its profiles are not loaded
+    hint: remove ~/.config/enver/remotes/stray.meta, ~/.config/enver/remotes/stray.yaml or register the record
+  ```
 - **Changed:** `enver import` with a wrong number of arguments now prints its
   usage line, `usage: enver import <file> [profile]`, instead of an argument
   count. The full table of exit codes is in `docs/cli.md`.

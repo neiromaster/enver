@@ -165,8 +165,9 @@ func TestFileMissingIsCreatedByPull(t *testing.T) {
 }
 
 // TestFileHintsNameTheFile pins the hint contract: every pull hint a command
-// prints under --file spells `--file <path as typed>`, including the divergence
-// warning of a record whose sidecar records another source.
+// prints under --file spells `--file <path as typed>` in the command of its
+// hint line, including the divergence warning of a record whose sidecar
+// records another source.
 func TestFileHintsNameTheFile(t *testing.T) {
 	s := newSandbox(t)
 	s.writeFile(filepath.Join(s.project, "team.yaml"), "profiles:\n  t:\n    env:\n      A: \"1\"\nremotes:\n  r:\n    url: https://example.invalid/r.yaml\n")
@@ -174,13 +175,14 @@ func TestFileHintsNameTheFile(t *testing.T) {
 	s.writeFile(filepath.Join(store, "r.yaml"), "profiles:\n  default:\n    env:\n      R: \"1\"\n")
 	s.writeFile(filepath.Join(store, "r.meta"), "url: https://other.example/r.yaml\npulled-at: 2026-01-01T00:00:00Z\n")
 	r := s.run("show", "--file", "team.yaml", "t")
-	if r.ExitCode != 0 || !strings.Contains(r.Stderr, "run `enver pull --file team.yaml r` to re-sync") {
+	if want := "warning: remote \"r\": content was fetched from https://other.example/r.yaml, but the record now points at https://example.invalid/r.yaml\n" +
+		"  hint: enver pull --file team.yaml r\n"; r.ExitCode != 0 || !strings.Contains(r.Stderr, want) {
 		t.Fatalf("the hint does not name the file: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	r = s.run("pull", "--file", "team.yaml", "nope")
 	// A name no file declares is looked up in the user's own config, so the
 	// refusal leaves with the configuration code.
-	if r.ExitCode != 3 || !strings.Contains(r.Stderr, "enver pull --file team.yaml <source> --as nope") {
+	if r.ExitCode != 3 || !strings.Contains(r.Stderr, "  hint: enver pull --file team.yaml <source> --as nope") {
 		t.Fatalf("the registration hint does not name the file: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 

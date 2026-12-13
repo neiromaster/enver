@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/neiromaster/enver/internal/apperr"
 )
 
 const testConfigBody = "profiles:\n  llm:\n    env:\n      HOST: localhost\n"
@@ -300,41 +302,49 @@ func TestFetchNoCommitResolution(t *testing.T) {
 	}
 }
 
+// A failed fetch states the fact alone: the URL and the status. What to look
+// at is its next step. A 404 carries the three questions that cover where a
+// missing file usually hides; a 404 on the raw file of an unpinned gist
+// carries the likelier one, since the file segment is the part a user guesses.
+// Any other status describes itself and has no step.
 func TestFetchGistNotFoundHint(t *testing.T) {
 	t.Parallel()
 	f := DefaultFetcher()
 	const revision = "0123456789abcdef0123456789abcdef01234567"
+	const questions = "is the repository private, is the file named something else (github:owner/repo/<path>), does the ref exist?"
 	tests := []struct {
 		name      string
 		path      string
 		status    int
 		pointGist bool
-		wantHint  string
+		wantStep  string
 	}{
 		{
-			name:      "a gist raw 404 names the gist form",
+			name:      "an unpinned gist raw 404 names the gist form",
 			path:      "/someone/abc123/raw/enver.yaml",
 			status:    http.StatusNotFound,
 			pointGist: true,
-			wantHint:  "; the gist may name its file differently — gist:someone/abc123/<file> selects it",
+			wantStep:  "the gist may name its file differently: gist:someone/abc123/<file> selects it",
 		},
 		{
-			name:      "a pinned raw 404 already names its file",
+			name:      "a pinned raw 404 carries the three questions",
 			path:      "/someone/abc123/raw/" + revision + "/enver.yaml",
 			status:    http.StatusNotFound,
 			pointGist: true,
+			wantStep:  questions,
 		},
 		{
-			name:      "another status on the gist origin stays bare",
-			path:      "/someone/abc123/raw/enver.yaml",
-			status:    http.StatusInternalServerError,
-			pointGist: true,
-		},
-		{
-			name:      "a 404 on another host stays bare",
+			name:      "a 404 on another host carries the three questions",
 			path:      "/someone/abc123/raw/enver.yaml",
 			status:    http.StatusNotFound,
 			pointGist: false,
+			wantStep:  questions,
+		},
+		{
+			name:      "another status on the gist origin has no step",
+			path:      "/someone/abc123/raw/enver.yaml",
+			status:    http.StatusInternalServerError,
+			pointGist: true,
 		},
 	}
 	for _, tc := range tests {
@@ -346,18 +356,13 @@ func TestFetchGistNotFoundHint(t *testing.T) {
 				pointGistAt(t, &f, srv.URL)
 			}
 			_, _, err := f.Fetch(srv.URL+tc.path, "")
-			if err == nil {
-				t.Fatal("Fetch err = nil, want the failed status")
+			fact := fmt.Sprintf("fetch %s: %d %s", srv.URL+tc.path, tc.status, http.StatusText(tc.status))
+			if err == nil || err.Error() != fact {
+				t.Fatalf("Fetch err = %v, want the fact %q", err, fact)
 			}
-			bare := fmt.Sprintf("fetch %s: %d %s", srv.URL+tc.path, tc.status, http.StatusText(tc.status))
-			if tc.wantHint == "" {
-				if err.Error() != bare {
-					t.Fatalf("Fetch err = %v, want the bare %q", err, bare)
-				}
-				return
-			}
-			if !strings.Contains(err.Error(), tc.wantHint) {
-				t.Fatalf("Fetch err = %v, want it to carry %q", err, tc.wantHint)
+			step, has := apperr.HintOf(err)
+			if has != (tc.wantStep != "") || step.Text != tc.wantStep {
+				t.Fatalf("next step = %+v (found %v), want %q", step, has, tc.wantStep)
 			}
 		})
 	}

@@ -181,7 +181,8 @@ func PullAll(opts PullOptions) (string, error) {
 // standalone profiles but lose every inherited key.
 func PullRemove(name string, opts PullOptions) (string, error) {
 	if parent, _, nested := strings.Cut(name, "/"); nested && config.ValidRecordName(parent) {
-		return "", fmt.Errorf("remote %q is not a top-level record; nested records are removed with the record that declares them, so run `%s`", name, config.PullCommand("--rm", parent))
+		return "", apperr.WithHint(fmt.Errorf("remote %q is not a top-level record; nested records are removed with the record that declares them", name),
+			apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"--rm", parent}}})
 	}
 	if !config.ValidRecordPath(name) {
 		return "", fmt.Errorf("remote name %q is not a valid record name", name)
@@ -199,7 +200,8 @@ func PullRemove(name string, opts PullOptions) (string, error) {
 	case opts.LayerPinned:
 		if !declaresRemote(from.cfg, name) {
 			if declaresRemote(into.cfg, name) {
-				return "", fmt.Errorf("remote %q is not declared in the %s; it is declared in the %s — run without the layer flag to target it", name, from.layerName(), into.layerName())
+				return "", apperr.WithHint(fmt.Errorf("remote %q is not declared in the %s; it is declared in the %s", name, from.layerName(), into.layerName()),
+					apperr.Hint{Text: "run without the layer flag to target it"})
 			}
 			return "", fmt.Errorf("remote %q is not declared in the %s", name, from.layerName())
 		}
@@ -245,9 +247,11 @@ func PullRemove(name string, opts PullOptions) (string, error) {
 // looked up in the user's own files, so a miss is a configuration problem.
 func notRegistered(name string) error {
 	if parent, _, nested := strings.Cut(name, "/"); nested {
-		return apperr.New(apperr.Config, fmt.Sprintf("remote %q is not registered; nested records are fetched with the record that declares them, so run `%s`", name, config.PullCommand(parent)))
+		return apperr.New(apperr.Config, fmt.Sprintf("remote %q is not registered; nested records are fetched with the record that declares them", name)).
+			WithHint(apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{parent}}})
 	}
-	return apperr.New(apperr.Config, fmt.Sprintf("remote %q is not registered; register it with `%s`", name, config.PullCommand("<source>", "--as", name)))
+	return apperr.New(apperr.Config, fmt.Sprintf("remote %q is not registered", name)).
+		WithHint(apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"<source>", "--as", name}}})
 }
 
 // remoteLayerState is one config file a pull can read or write, named the way
@@ -306,7 +310,8 @@ func checkNewRecord(name string, rec config.RemoteRecord, opts PullOptions) erro
 		}
 	}
 	if _, inTarget := opts.Target.Remotes[name]; !inTarget && declaresRemote(opts.Other, name) && opts.TargetIsGlobal {
-		return fmt.Errorf("remote %q is declared in the local .enver.yaml, which overrides the global layer; register it with --local", name)
+		return apperr.WithHint(fmt.Errorf("remote %q is declared in the local .enver.yaml, which overrides the global layer", name),
+			apperr.Hint{Text: "register it with --local"})
 	}
 	return nil
 }
@@ -387,19 +392,21 @@ func confirmRefetch(name string, rec config.RemoteRecord, opts PullOptions) (cha
 }
 
 // gateTakeover asks the user about a takeover warning: --force accepts without
-// asking and keeps the warning in the summary, a nil Confirm is the
-// non-interactive path and fails with the --force hint, and a declined prompt
-// reports proceed=false without an error.
+// asking and keeps the warning in the summary, and a declined prompt reports
+// proceed=false without an error. A warning that cannot be asked about is
+// refused with the flag that needs no answer: the warning is the fact, and
+// what failed about asking it is the fact instead.
 func gateTakeover(warning string, opts PullOptions) (bool, error) {
 	if opts.Force {
 		return true, nil
 	}
+	step := apperr.Hint{Text: "pass --force to accept the takeover without confirming"}
 	if opts.Confirm == nil {
-		return false, fmt.Errorf("%s; pass --force to accept without confirming", warning)
+		return false, apperr.WithHint(errors.New(warning), step)
 	}
 	ok, err := opts.Confirm(warning, false)
 	if err != nil {
-		return false, fmt.Errorf("%w; pass --force to accept without confirming", err)
+		return false, apperr.WithHint(err, step)
 	}
 	return ok, nil
 }
@@ -721,7 +728,8 @@ func (w *pullWalk) record(path string, rec config.RemoteRecord, prefix string, c
 	})
 	if err != nil {
 		if remote.IsGistPage(url) {
-			return nil, fmt.Errorf("%w; that is the gist page, not a config — gist:<owner>/<id>[/<file>] names a file in it", err)
+			return nil, apperr.WithHint(fmt.Errorf("%w: that is the gist page, not a config", err),
+				apperr.Hint{Text: "name a file of the gist: gist:<owner>/<id>[/<file>]"})
 		}
 		return nil, err
 	}
@@ -866,7 +874,8 @@ func hasEntry(entries []os.DirEntry, name string) bool {
 // nothing has been written yet, so the refusal costs the stored tree nothing.
 // The composition's own advisories — duplicate names the fold collapses onto
 // one record — ride along as warnings, since the pull is the moment to tell the
-// user their upstream composes that way.
+// user their upstream composes that way: as their text, since the report is a
+// line per fact and an advisory of the fold has no next step.
 func (w *pullWalk) checkTree(root string, noPrefix bool) ([]string, error) {
 	layers, warnings, err := config.ComposeTree(root, noPrefix, func(path string) ([]byte, bool) {
 		data, ok := w.fetched[path]
@@ -885,7 +894,11 @@ func (w *pullWalk) checkTree(root string, noPrefix bool) ([]string, error) {
 			}
 		}
 	}
-	return warnings, nil
+	var texts []string
+	for _, warning := range warnings {
+		texts = append(texts, warning.Text)
+	}
+	return texts, nil
 }
 
 // danglingError refuses a projected target the composed subtree does not

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/envmap"
 	"github.com/neiromaster/enver/internal/envname"
@@ -114,6 +115,9 @@ func (i Issue) Reason() string {
 	case KindMarkedEmpty:
 		return "marked for publication but declares neither profiles nor remotes"
 	case KindRemotePolicy:
+		if i.Hint != "" {
+			return i.Detail + "; " + i.Hint
+		}
 		return i.Detail
 	case KindUnreadableValue:
 		return fmt.Sprintf("%q: %s", i.Target, i.Detail)
@@ -302,7 +306,16 @@ func (v StackView) remotePolicyIssues(name string) []Issue {
 	if err == nil {
 		return nil
 	}
-	return []Issue{{Profile: name, Kind: KindRemotePolicy, Severity: SeverityWarning, Detail: err.Error()}}
+	// A finding of the report keeps one line: the fact, then the step the
+	// refusal carries, read the way a refusal's second line is.
+	issue := Issue{Profile: name, Kind: KindRemotePolicy, Severity: SeverityWarning, Detail: err.Error()}
+	if step, ok := apperr.HintOf(err); ok {
+		issue.Hint = step.Text
+		if step.Run != nil {
+			issue.Hint = "run `" + HintCommand(step.Run.Verb, step.Run.Args...) + "`"
+		}
+	}
+	return []Issue{issue}
 }
 
 // Validate audits one decoded file as a view of its own; see StackView.Validate.

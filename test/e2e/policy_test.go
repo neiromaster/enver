@@ -61,6 +61,8 @@ func TestRemoteInterpolationRules(t *testing.T) {
 	t.Run("a remote value may not read a secret", func(t *testing.T) {
 		s := newSandbox(t)
 		seedPolicyRemote(s, "profiles:\n  p:\n    env:\n      H: \"k=${API}\"\n", "", "profiles:\n  llm/p:\n    env:\n      ~API: s3cr3t\n")
+		// The refusal states the fact and carries what to do about it on a
+		// line of its own; neither names the value of the secret.
 		for _, args := range [][]string{
 			append([]string{"x", "llm/p", "--"}, childPrinter("H")...),
 			{"show", "llm/p"},
@@ -69,16 +71,22 @@ func TestRemoteInterpolationRules(t *testing.T) {
 			if r.ExitCode != 3 {
 				t.Fatalf("%v: exit %d, want 3; stderr: %s", args, r.ExitCode, r.Stderr)
 			}
-			for _, want := range []string{"remote value of H (remote:llm) references secret API", "patch H in your layer"} {
-				if !strings.Contains(r.Stderr, want) {
-					t.Errorf("%v: stderr %q misses %q", args, r.Stderr, want)
-				}
+			prefix := "enver: "
+			if args[0] == "x" {
+				prefix = "enver x: "
+			}
+			want := prefix + "remote value of H (remote:llm) references secret API\n" +
+				"  hint: patch H in your layer\n"
+			if r.Stderr != want {
+				t.Errorf("%v: stderr %q, want %q", args, r.Stderr, want)
 			}
 			if strings.Contains(r.Stdout+r.Stderr, "s3cr3t") {
 				t.Fatalf("%v: the secret leaked into the output", args)
 			}
 		}
-		if r := s.run("validate"); !strings.Contains(r.Stdout+r.Stderr, "references secret API") {
+		// The report of validate is a list of findings, one line each: the
+		// same fact and the same step, on that one line.
+		if r := s.run("validate"); !strings.Contains(r.Stdout, "warning: llm/p: remote value of H (remote:llm) references secret API; patch H in your layer\n") {
 			t.Fatalf("validate must warn ahead: exit %d, out: %s %s", r.ExitCode, r.Stdout, r.Stderr)
 		}
 	})
@@ -93,10 +101,12 @@ func TestRemoteDangerousKeys(t *testing.T) {
 			if r.ExitCode != 3 {
 				t.Fatalf("exit %d, want 3; stderr: %s", r.ExitCode, r.Stderr)
 			}
-			for _, want := range []string{key, "allow_keys"} {
-				if !strings.Contains(r.Stderr, want) {
-					t.Errorf("stderr %q misses %q", r.Stderr, want)
-				}
+			// The fact names the key and where it came from; both ways out are
+			// the step on the second line.
+			want := "enver x: remote content sets " + key + " (remote:llm), which can change what runs\n" +
+				"  hint: patch the key in your layer, or list it under allow_keys of the llm record\n"
+			if r.Stderr != want {
+				t.Errorf("stderr %q, want %q", r.Stderr, want)
 			}
 		})
 	}

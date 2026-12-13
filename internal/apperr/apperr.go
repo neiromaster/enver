@@ -91,6 +91,14 @@ type Classified interface {
 	ExitCode() int
 }
 
+// Hinted is an error whose own layer names its next step. The step is part
+// of what the refusal says, so a layer that raises it states the step too;
+// HintOf reads it through any context around the error.
+type Hinted interface {
+	error
+	NextStep() Hint
+}
+
 // CodeOf is the exit class of err: 0 for no error, the class of the first
 // typed error in its chain, else that of the first error in its chain that
 // names its own class, and General for everything else.
@@ -105,4 +113,31 @@ func CodeOf(err error) Code {
 		return Code(classified.ExitCode())
 	}
 	return General
+}
+
+// HintOf is the next step of err and whether it has one: the first step
+// named along its chain, in the order errors.Unwrap lists its causes. A
+// typed error that states no step of its own does not hide the one its cause
+// carries, and a run that joined the refusals of several records keeps the
+// step of the first of them that has one.
+func HintOf(err error) (Hint, bool) {
+	for queue := []error{err}; len(queue) > 0; {
+		err, queue = queue[0], queue[1:]
+		if err == nil {
+			continue
+		}
+		if typed, ok := err.(*Error); ok && !typed.Hint.IsZero() {
+			return typed.Hint, true
+		}
+		if hinted, ok := err.(Hinted); ok && !hinted.NextStep().IsZero() {
+			return hinted.NextStep(), true
+		}
+		switch cause := err.(type) {
+		case interface{ Unwrap() error }:
+			queue = append(queue, cause.Unwrap())
+		case interface{ Unwrap() []error }:
+			queue = append(queue, cause.Unwrap()...)
+		}
+	}
+	return Hint{}, false
 }

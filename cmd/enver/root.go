@@ -152,11 +152,12 @@ func usageMessage(cmd, importCmd *cobra.Command) string {
 // renderLoadWarnings is the one sink for load-time advisories, wired to
 // the workspace's Warn sink: every read command, TUI entry, and the x path before it hands
 // the process to the child reports them the same way, and none of them needs its
-// own copy of the wiring. Each one is one line through the sanitizer.
-func (en *cli) renderLoadWarnings(warnings []string) {
-	flags := en.hintFlags()
+// own copy of the wiring. An advisory is its fact on one line and, when it has
+// a next step, that step on the line after it, through the sanitizer.
+func (en *cli) renderLoadWarnings(warnings []config.Warning) {
+	session := en.hintSession()
 	for _, warning := range warnings {
-		render.Fprintln(en.loadWarningsOut, "warning: "+withHintFlags(warning, flags))
+		render.Warning(en.loadWarningsOut, warning.Text, session, &warning.Hint)
 	}
 }
 
@@ -167,25 +168,11 @@ func (en *cli) renderNotice(msg string) {
 }
 
 // renderNoticeWithHint prints a note that has a next step: the fact under
-// the program's name, then the step on its own line. The fact and the step
-// are two lines by construction, so no line break carried inside either can
-// start a line without its prefix.
+// the program's name, then the step on its own line, spelled the way a
+// refusal spells it. The fact and the step are two lines by construction, so
+// no line break carried inside either can start a line without its prefix.
 func (en *cli) renderNoticeWithHint(msg string, hint apperr.Hint) {
-	render.Fprintln(en.loadWarningsOut, "enver: "+withHintFlags(msg, en.hintFlags()))
-	if !hint.IsZero() {
-		render.Fprintln(en.loadWarningsOut, "  hint: "+stepText(hint))
-	}
-}
-
-// stepText spells the next step of a note: a sentence as written, or the
-// command it names. The command is data, so it is spelled from its parts. It
-// does not repeat the flags of the session yet: every hint gets them in one
-// change, together.
-func stepText(hint apperr.Hint) string {
-	if hint.Run == nil {
-		return hint.Text
-	}
-	return strings.Join(append([]string{"enver", hint.Run.Verb}, hint.Run.Args...), " ")
+	render.Note(en.loadWarningsOut, "enver:", withHintFlags(msg, en.hintFlags()), en.hintSession(), &hint)
 }
 
 func (en *cli) main() {
@@ -215,7 +202,7 @@ func (en *cli) fail(err error, cmd *cobra.Command) {
 	if cmd != nil {
 		ws := en.wsOf(cmd)
 		flags = hintFlagsFor(ws)
-		session = render.Session{Chdir: ws.Chdir, Config: ws.ConfigPath, File: ws.File, Key: ws.KeyPath}
+		session = sessionOf(ws)
 		if cmd == en.xCmd {
 			prefix = xName
 		}
@@ -224,8 +211,16 @@ func (en *cli) fail(err error, cmd *cobra.Command) {
 	render.Error(en.errorOut, shown, prefix, session)
 }
 
+// hintSession is the flags of the invocation as a suggested command repeats
+// them.
+func (en *cli) hintSession() render.Session { return sessionOf(en.wsOf(nil)) }
+
+func sessionOf(ws *workspace.Workspace) render.Session {
+	return render.Session{Chdir: ws.Chdir, Config: ws.ConfigPath, File: ws.File, Key: ws.KeyPath}
+}
+
 // errorWithText is err as it is shown: the same refusal with its text
-// replaced, so a typed error keeps the next step it carries.
+// replaced, so a refusal keeps the next step it carries.
 func errorWithText(err error, text string) error {
 	var typed *apperr.Error
 	if errors.As(err, &typed) {
@@ -233,8 +228,19 @@ func errorWithText(err error, text string) error {
 		shown.Msg = text
 		return &shown
 	}
-	return errors.New(text)
+	return &shownError{err: err, text: text}
 }
+
+// shownError is a refusal whose text was rewritten: it prints the new text
+// and unwraps to the refusal it was made from, so the next step that refusal
+// states is still found through it.
+type shownError struct {
+	err  error
+	text string
+}
+
+func (e *shownError) Error() string { return e.text }
+func (e *shownError) Unwrap() error { return e.err }
 
 // exitStatus is the one place a refusal becomes an exit status: the class
 // of the error, except for the documented codes of the one command that

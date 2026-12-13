@@ -68,15 +68,20 @@ func DangerousKey(name string) bool {
 }
 
 // PolicyError refuses a profile whose remote values break the rules for
-// pulled content; it leaves as a configuration error.
+// pulled content; it leaves as a configuration error. Hint is what the user
+// can do about it: the fact alone says what was refused.
 type PolicyError struct {
-	msg string
+	msg  string
+	Hint apperr.Hint
 }
 
 func (e *PolicyError) Error() string { return e.msg }
 
 // ExitCode names the class of this refusal: a problem in the configuration.
 func (e *PolicyError) ExitCode() int { return int(apperr.Config) }
+
+// NextStep is what the refusal suggests instead.
+func (e *PolicyError) NextStep() apperr.Hint { return e.Hint }
 
 // CheckRemoteKeys refuses r when a dangerous key's winning value came from a
 // remote whose record in the user's files does not list it under allow_keys.
@@ -100,7 +105,12 @@ func (v StackView) CheckRemoteKeys(r Resolved) error {
 	if len(refused) == 0 {
 		return nil
 	}
-	return &PolicyError{msg: fmt.Sprintf("remote content sets %s, which can change what runs; patch the key in your layer, or list it under allow_keys of the %s record to accept the remote value", strings.Join(refused, ", "), topRecordOf(r.Sources, refused))}
+	// The comment on topRecordOf names every entry of refused as "KEY
+	// (remote:path)", so the record of the first one stands for the rest.
+	return &PolicyError{
+		msg:  fmt.Sprintf("remote content sets %s, which can change what runs", strings.Join(refused, ", ")),
+		Hint: apperr.Hint{Text: fmt.Sprintf("patch the key in your layer, or list it under allow_keys of the %s record", topRecordOf(r.Sources, refused))},
+	}
 }
 
 // topRecordOf names the top-level record of the first refused key, for the
@@ -138,7 +148,10 @@ func ExpandResolved(r Resolved, osEnv map[string]string) (map[string]string, err
 	var ref *varsubst.SecretRefError
 	if errors.As(err, &ref) {
 		layer, _ := remoteLayerOf(r.Sources, ref.Key)
-		return nil, &PolicyError{msg: fmt.Sprintf("remote value of %s (%s) references secret %s; patch %s in your layer", ref.Key, layer, ref.Ref, ref.Key)}
+		return nil, &PolicyError{
+			msg:  fmt.Sprintf("remote value of %s (%s) references secret %s", ref.Key, layer, ref.Ref),
+			Hint: apperr.Hint{Text: fmt.Sprintf("patch %s in your layer", ref.Key)},
+		}
 	}
 	return out, err
 }

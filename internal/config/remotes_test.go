@@ -10,10 +10,23 @@ import (
 	"testing"
 	"time"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/store"
 )
+
+// wantStep fails the test unless got is the next step want names: one command,
+// verb and arguments, or one sentence.
+func wantStep(t *testing.T, got, want apperr.Hint) {
+	t.Helper()
+	if got.Text != want.Text || (got.Run == nil) != (want.Run == nil) {
+		t.Fatalf("next step = %+v, want %+v", got, want)
+	}
+	if want.Run != nil && (got.Run.Verb != want.Run.Verb || !slices.Equal(got.Run.Args, want.Run.Args)) {
+		t.Fatalf("next step = %+v, want %+v", got, want)
+	}
+}
 
 // TestRemotesRecordsFoldByName pins how the user files' records combine: the
 // record is the unit, so a higher file's record of a name replaces the lower
@@ -388,6 +401,9 @@ func TestRemoteStateRefusesUnsafeName(t *testing.T) {
 	}
 }
 
+// TestDivergenceWarning reads each divergence advisory as what it now is: the
+// fact in Text, with the re-pull it suggests carried as a command in Hint, so
+// the one who prints gives the step its own line with the flags of the session.
 func TestDivergenceWarning(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -395,29 +411,30 @@ func TestDivergenceWarning(t *testing.T) {
 		local   string // .enver.yaml in cwd; empty loads the global layer only
 		content bool
 		state   *RemoteState
-		want    []string // substrings the single warning must carry; nil wants none
-		notWant []string // substrings the warning must not carry
+		want    []string // substrings the single warning's fact must carry; nil wants no warning
+		notWant []string // substrings the fact must not carry
+		step    string   // the sentence the step is, when it is not the re-pull command
 	}{
 		{
 			name:    "record re-pointed at another source",
 			record:  "remotes:\n  llm:\n    url: https://example.com/b.yaml\n    ref: v3\n",
 			content: true,
 			state:   &RemoteState{URL: "https://example.com/a.yaml", Ref: "v2"},
-			want:    []string{"llm", "https://example.com/a.yaml", "v2", "https://example.com/b.yaml", "v3", "enver pull llm"},
+			want:    []string{"llm", "https://example.com/a.yaml", "v2", "https://example.com/b.yaml", "v3"},
 		},
 		{
 			name:    "unpinned record reports the commit its content came from",
 			record:  "remotes:\n  llm:\n    url: https://example.com/b.yaml\n",
 			content: true,
 			state:   &RemoteState{URL: "https://example.com/a.yaml", Commit: "9f2c1ab"},
-			want:    []string{"https://example.com/a.yaml", "https://example.com/b.yaml", "pins no ref", "9f2c1ab", "enver pull llm"},
+			want:    []string{"https://example.com/a.yaml", "https://example.com/b.yaml", "pins no ref", "9f2c1ab"},
 		},
 		{
 			name:    "pinned record needs no commit in the divergence warning",
 			record:  "remotes:\n  llm:\n    url: https://example.com/b.yaml\n    ref: v2\n",
 			content: true,
 			state:   &RemoteState{URL: "https://example.com/a.yaml", Ref: "v1", Commit: "9f2c1ab"},
-			want:    []string{"https://example.com/a.yaml", "https://example.com/b.yaml", "enver pull llm"},
+			want:    []string{"https://example.com/a.yaml", "https://example.com/b.yaml"},
 			notWant: []string{"9f2c1ab"},
 		},
 		{
@@ -425,7 +442,7 @@ func TestDivergenceWarning(t *testing.T) {
 			record:  "remotes:\n  llm:\n    url: github:me/llm@v3\n",
 			content: true,
 			state:   &RemoteState{URL: "https://raw.githubusercontent.com/me/llm/v2/enver.yaml", Ref: "v2"},
-			want:    []string{"https://raw.githubusercontent.com/me/llm/v2/enver.yaml", "https://raw.githubusercontent.com/me/llm/v3/enver.yaml", "enver pull llm"},
+			want:    []string{"https://raw.githubusercontent.com/me/llm/v2/enver.yaml", "https://raw.githubusercontent.com/me/llm/v3/enver.yaml"},
 		},
 		{
 			name:    "content fetched for the source the record still points at",
@@ -438,20 +455,20 @@ func TestDivergenceWarning(t *testing.T) {
 			record:  "remotes:\n  llm:\n    url: https://example.com/c.yaml\n    ref: v3\n",
 			content: true,
 			state:   &RemoteState{URL: "https://example.com/c.yaml", Ref: "v2"},
-			want:    []string{"https://example.com/c.yaml", "v2", "v3", "enver pull llm"},
+			want:    []string{"https://example.com/c.yaml", "v2", "v3"},
 		},
 		{
 			name:    "content with no pull state to compare asks for a re-pull",
 			record:  "remotes:\n  llm:\n    url: https://example.com/c.yaml\n",
 			content: true,
-			want:    []string{"llm", "https://example.com/c.yaml", "enver pull llm"},
+			want:    []string{"llm", "https://example.com/c.yaml"},
 		},
 		{
 			name:    "sidecar without a source URL counts as no pull state",
 			record:  "remotes:\n  llm:\n    url: https://example.com/c.yaml\n",
 			content: true,
 			state:   &RemoteState{},
-			want:    []string{"no pull state to compare", "https://example.com/c.yaml", "enver pull llm"},
+			want:    []string{"no pull state to compare", "https://example.com/c.yaml"},
 		},
 		{
 			name:   "state without content has nothing to disagree with",
@@ -463,7 +480,10 @@ func TestDivergenceWarning(t *testing.T) {
 			record:  "remotes:\n  llm:\n    url: gitlab:me/llm\n",
 			content: true,
 			state:   &RemoteState{URL: "https://example.com/a.yaml", Ref: "v2"},
-			want:    []string{"llm", "gitlab:me/llm", "enver pull llm"},
+			want:    []string{"llm", "gitlab:me/llm"},
+			// The pull cannot help until the record itself is fixed, so the
+			// step is a sentence that says so.
+			step: "fix the record, then run enver pull llm",
 		},
 		{
 			name:    "the merged record is what the sidecar is compared against",
@@ -471,7 +491,7 @@ func TestDivergenceWarning(t *testing.T) {
 			local:   "remotes:\n  llm:\n    url: https://example.com/b.yaml\n    ref: v3\n",
 			content: true,
 			state:   &RemoteState{URL: "https://example.com/a.yaml", Ref: "v2"},
-			want:    []string{"https://example.com/a.yaml", "https://example.com/b.yaml", "v3", "enver pull llm"},
+			want:    []string{"https://example.com/a.yaml", "https://example.com/b.yaml", "v3"},
 		},
 	}
 	for _, tc := range tests {
@@ -516,23 +536,29 @@ func TestDivergenceWarning(t *testing.T) {
 			}
 			if tc.want == nil {
 				if len(cfg.Warnings) != 0 {
-					t.Fatalf("warnings = %q, want none", cfg.Warnings)
+					t.Fatalf("warnings = %v, want none", cfg.Warnings)
 				}
 				return
 			}
 			if len(cfg.Warnings) != 1 {
-				t.Fatalf("warnings = %q, want exactly one", cfg.Warnings)
+				t.Fatalf("warnings = %v, want exactly one", cfg.Warnings)
 			}
+			got := cfg.Warnings[0]
 			for _, want := range tc.want {
-				if !strings.Contains(cfg.Warnings[0], want) {
-					t.Fatalf("warning %q does not mention %q", cfg.Warnings[0], want)
+				if !strings.Contains(got.Text, want) {
+					t.Fatalf("warning %q does not mention %q", got.Text, want)
 				}
 			}
 			for _, unwanted := range tc.notWant {
-				if strings.Contains(cfg.Warnings[0], unwanted) {
-					t.Fatalf("warning %q should not mention %q", cfg.Warnings[0], unwanted)
+				if strings.Contains(got.Text, unwanted) {
+					t.Fatalf("warning %q should not mention %q", got.Text, unwanted)
 				}
 			}
+			if tc.step != "" {
+				wantStep(t, got.Hint, apperr.Hint{Text: tc.step})
+				return
+			}
+			wantStep(t, got.Hint, apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"llm"}}})
 		})
 	}
 }
@@ -564,13 +590,12 @@ func TestDivergenceUninspectableContentWarns(t *testing.T) {
 		t.Fatalf("LoadMerged err = %v, want a warning, not an error", err)
 	}
 	if len(cfg.Warnings) != 1 {
-		t.Fatalf("warnings = %q, want exactly one", cfg.Warnings)
+		t.Fatalf("warnings = %v, want exactly one", cfg.Warnings)
 	}
-	for _, want := range []string{"cannot be inspected", "enver pull llm"} {
-		if !strings.Contains(cfg.Warnings[0], want) {
-			t.Fatalf("warning %q does not mention %q", cfg.Warnings[0], want)
-		}
+	if !strings.Contains(cfg.Warnings[0].Text, "cannot be inspected") {
+		t.Fatalf("warning %q does not say the content cannot be inspected", cfg.Warnings[0].Text)
 	}
+	wantStep(t, cfg.Warnings[0].Hint, apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"llm"}}})
 }
 
 // loadProjectFixture parses content the way a pull lands it, so projection is
@@ -860,7 +885,7 @@ remotes:
 		t.Fatalf("ComposeTree err = %v", err)
 	}
 	if len(warnings) != 0 {
-		t.Fatalf("warnings = %q, want none", warnings)
+		t.Fatalf("warnings = %v, want none", warnings)
 	}
 	if got, want := layerLabels(layers), []string{"remote:ollama", "remote:ollama/claude"}; !slices.Equal(got, want) {
 		t.Fatalf("layer labels = %v, want %v (parent first, then the child)", got, want)
@@ -919,7 +944,7 @@ remotes:
 	})
 	cfg := load(false)
 	if len(cfg.Warnings) != 0 {
-		t.Fatalf("warnings = %q, want none", cfg.Warnings)
+		t.Fatalf("warnings = %v, want none", cfg.Warnings)
 	}
 
 	r, err := viewOf(cfg).Resolve([]string{"ollama/glm-models"})
@@ -969,13 +994,12 @@ remotes:
 			t.Fatalf("layer labels = %v, want %v (only the parent composes)", got, want)
 		}
 		if len(warnings) != 1 {
-			t.Fatalf("warnings = %q, want exactly the missing-child advisory", warnings)
+			t.Fatalf("warnings = %v, want exactly the missing-child advisory", warnings)
 		}
-		for _, want := range []string{"ollama/claude", "enver pull ollama"} {
-			if !strings.Contains(warnings[0], want) {
-				t.Fatalf("warning %q does not mention %q", warnings[0], want)
-			}
+		if !strings.Contains(warnings[0].Text, "ollama/claude") {
+			t.Fatalf("warning %q does not mention %q", warnings[0].Text, "ollama/claude")
 		}
+		wantStep(t, warnings[0].Hint, apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"ollama"}}})
 	})
 
 	t.Run("load keeps the parent and surfaces the advisory", func(t *testing.T) {
@@ -995,13 +1019,12 @@ remotes:
 			t.Fatalf("profiles = %v, want the parent to compose despite the missing child", cfg.ProfileNames())
 		}
 		if len(cfg.Warnings) != 1 {
-			t.Fatalf("warnings = %q, want exactly the missing-child advisory", cfg.Warnings)
+			t.Fatalf("warnings = %v, want exactly the missing-child advisory", cfg.Warnings)
 		}
-		for _, want := range []string{"ollama/claude", "enver pull ollama"} {
-			if !strings.Contains(cfg.Warnings[0], want) {
-				t.Fatalf("warning %q does not mention %q", cfg.Warnings[0], want)
-			}
+		if !strings.Contains(cfg.Warnings[0].Text, "ollama/claude") {
+			t.Fatalf("warning %q does not mention %q", cfg.Warnings[0].Text, "ollama/claude")
 		}
+		wantStep(t, cfg.Warnings[0].Hint, apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"ollama"}}})
 	})
 }
 
@@ -1062,12 +1085,15 @@ remotes:
 		t.Fatalf("child layer = %q, want the record path despite the shared prefix", got)
 	}
 	if len(warnings) != 1 {
-		t.Fatalf("warnings = %q, want exactly the duplicate-name warning", warnings)
+		t.Fatalf("warnings = %v, want exactly the duplicate-name warning", warnings)
 	}
 	for _, want := range []string{"ollama/claude", `"ollama/shared"`, "wins"} {
-		if !strings.Contains(warnings[0], want) {
-			t.Fatalf("warning %q does not mention %q", warnings[0], want)
+		if !strings.Contains(warnings[0].Text, want) {
+			t.Fatalf("warning %q does not mention %q", warnings[0].Text, want)
 		}
+	}
+	if !warnings[0].Hint.IsZero() {
+		t.Fatalf("next step = %+v, want none: which record wins is all the advisory has to say", warnings[0].Hint)
 	}
 
 	cfg := foldLayers(layers)
@@ -1112,7 +1138,7 @@ remotes:
 			t.Fatalf("child layer = %q, want the record path, not the prefix", got)
 		}
 		if len(warnings) != 0 {
-			t.Fatalf("warnings = %q, want none", warnings)
+			t.Fatalf("warnings = %v, want none", warnings)
 		}
 	})
 }
@@ -1190,7 +1216,7 @@ remotes:
 	})
 	cfg := load(true)
 	if len(cfg.Warnings) != 0 {
-		t.Fatalf("warnings = %q, want none", cfg.Warnings)
+		t.Fatalf("warnings = %v, want none", cfg.Warnings)
 	}
 
 	r, err := viewOf(cfg).Resolve([]string{"ollama/claude/default"})
@@ -1244,7 +1270,7 @@ func TestLoadMergedFlatRecordsUntouched(t *testing.T) {
 		t.Fatalf("llm/base layer = %q, want %q", got, "remote:llm")
 	}
 	if len(cfg.Warnings) != 0 {
-		t.Fatalf("warnings = %q, want none", cfg.Warnings)
+		t.Fatalf("warnings = %v, want none", cfg.Warnings)
 	}
 	r, err := viewOf(cfg).Resolve([]string{"llm/child"})
 	if err != nil {
@@ -1304,12 +1330,15 @@ func TestNoPrefixFoldDeterminism(t *testing.T) {
 			t.Fatalf("base layer = %q, want %q", got, want)
 		}
 		if len(cfg.Warnings) != 1 {
-			t.Fatalf("warnings = %q, want exactly the collision", cfg.Warnings)
+			t.Fatalf("warnings = %v, want exactly the collision", cfg.Warnings)
 		}
 		for _, want := range []string{`"zeta"`, `"alpha"`, `"base"`, "sorted", "wins"} {
-			if !strings.Contains(cfg.Warnings[0], want) {
-				t.Fatalf("warning %q does not mention %q", cfg.Warnings[0], want)
+			if !strings.Contains(cfg.Warnings[0].Text, want) {
+				t.Fatalf("warning %q does not mention %q", cfg.Warnings[0].Text, want)
 			}
+		}
+		if !cfg.Warnings[0].Hint.IsZero() {
+			t.Fatalf("next step = %+v, want none: which record wins is all the advisory has to say", cfg.Warnings[0].Hint)
 		}
 	}
 }
@@ -1343,13 +1372,18 @@ remotes:
 		})
 		cfg := load(false)
 		if len(cfg.Warnings) != 1 {
-			t.Fatalf("warnings = %q, want exactly the ghost orphan", cfg.Warnings)
+			t.Fatalf("warnings = %v, want exactly the ghost orphan", cfg.Warnings)
 		}
-		for _, want := range []string{`"ollama/ghost"`, "no record declaring it", "its profiles are not loaded", "remove", "register the record"} {
-			if !strings.Contains(cfg.Warnings[0], want) {
-				t.Fatalf("warning %q does not mention %q", cfg.Warnings[0], want)
+		for _, want := range []string{`"ollama/ghost"`, "no record declaring it", "its profiles are not loaded"} {
+			if !strings.Contains(cfg.Warnings[0].Text, want) {
+				t.Fatalf("warning %q does not mention %q", cfg.Warnings[0].Text, want)
 			}
 		}
+		// Nothing to run: the step names the files to remove or the record to
+		// declare, so it is a sentence. Both files of the record are named, so
+		// following the step ends the advisory.
+		rs := store.DefaultRemotes()
+		wantStep(t, cfg.Warnings[0].Hint, apperr.Hint{Text: "remove " + rs.StatePath("ollama/ghost") + ", " + rs.ContentPath("ollama/ghost") + " or register the record"})
 	})
 
 	t.Run("a tree orphaned by a renamed key is reported whole", func(t *testing.T) {
@@ -1370,17 +1404,21 @@ remotes:
 		})
 		cfg := load(false)
 		if len(cfg.Warnings) != 1 {
-			t.Fatalf("warnings = %q, want one warning for the whole orphaned tree", cfg.Warnings)
+			t.Fatalf("warnings = %v, want one warning for the whole orphaned tree", cfg.Warnings)
 		}
 		w := cfg.Warnings[0]
-		for _, want := range []string{`"ollama"`, "no record declaring it", "whole subtree is orphaned", "remove"} {
-			if !strings.Contains(w, want) {
-				t.Fatalf("warning %q does not mention %q", w, want)
+		for _, want := range []string{`"ollama"`, "no record declaring it", "whole subtree is orphaned"} {
+			if !strings.Contains(w.Text, want) {
+				t.Fatalf("warning %q does not mention %q", w.Text, want)
 			}
 		}
-		if strings.Contains(w, "ollama/claude") {
-			t.Fatalf("warning %q itemizes the tree contents; the root tells the story", w)
+		if strings.Contains(w.Text, "ollama/claude") {
+			t.Fatalf("warning %q itemizes the tree contents; the root tells the story", w.Text)
 		}
+		// The record left a directory and, beside it, its own two files: the
+		// step names all three, so following it ends the advisory.
+		rs := store.DefaultRemotes()
+		wantStep(t, w.Hint, apperr.Hint{Text: "remove " + filepath.Join(rs.Root(), "ollama") + ", " + rs.StatePath("ollama") + ", " + rs.ContentPath("ollama") + " or register the record"})
 	})
 
 	t.Run("a sidecar outliving its record is named too", func(t *testing.T) {
@@ -1396,13 +1434,15 @@ remotes:
 		}
 		cfg := load(false)
 		if len(cfg.Warnings) != 1 {
-			t.Fatalf("warnings = %q, want exactly the stray sidecar", cfg.Warnings)
+			t.Fatalf("warnings = %v, want exactly the stray sidecar", cfg.Warnings)
 		}
-		for _, want := range []string{`"legacy"`, "no record declaring it", ".meta"} {
-			if !strings.Contains(cfg.Warnings[0], want) {
-				t.Fatalf("warning %q does not mention %q", cfg.Warnings[0], want)
+		for _, want := range []string{`"legacy"`, "no record declaring it"} {
+			if !strings.Contains(cfg.Warnings[0].Text, want) {
+				t.Fatalf("warning %q does not mention %q", cfg.Warnings[0].Text, want)
 			}
 		}
+		// One file is on disk, so the step names that one.
+		wantStep(t, cfg.Warnings[0].Hint, apperr.Hint{Text: "remove " + store.DefaultRemotes().StatePath("legacy") + " or register the record"})
 	})
 }
 
@@ -1430,18 +1470,18 @@ func TestDivergenceRecursesIntoChildren(t *testing.T) {
 	t.Run("a child re-declared at another URL is named by path", func(t *testing.T) {
 		cfg := declaredChildFixture(t, "remotes:\n  claude:\n    url: https://example.com/claude-v2.yaml\n")(false)
 		if len(cfg.Warnings) != 1 {
-			t.Fatalf("warnings = %q, want exactly the child divergence", cfg.Warnings)
+			t.Fatalf("warnings = %v, want exactly the child divergence", cfg.Warnings)
 		}
 		for _, want := range []string{
 			`"ollama/claude"`,
 			remoteContentSource("ollama/claude"),
 			"https://example.com/claude-v2.yaml",
-			"enver pull ollama",
 		} {
-			if !strings.Contains(cfg.Warnings[0], want) {
-				t.Fatalf("warning %q does not mention %q", cfg.Warnings[0], want)
+			if !strings.Contains(cfg.Warnings[0].Text, want) {
+				t.Fatalf("warning %q does not mention %q", cfg.Warnings[0].Text, want)
 			}
 		}
+		wantStep(t, cfg.Warnings[0].Hint, apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"ollama"}}})
 	})
 
 	t.Run("a child re-pinned at another ref is named by path", func(t *testing.T) {
@@ -1451,13 +1491,14 @@ func TestDivergenceRecursesIntoChildren(t *testing.T) {
 		}
 		cfg := load(false)
 		if len(cfg.Warnings) != 1 {
-			t.Fatalf("warnings = %q, want exactly the child divergence", cfg.Warnings)
+			t.Fatalf("warnings = %v, want exactly the child divergence", cfg.Warnings)
 		}
-		for _, want := range []string{`"ollama/claude"`, "at ref v1", "at ref v2", "enver pull ollama"} {
-			if !strings.Contains(cfg.Warnings[0], want) {
-				t.Fatalf("warning %q does not mention %q", cfg.Warnings[0], want)
+		for _, want := range []string{`"ollama/claude"`, "at ref v1", "at ref v2"} {
+			if !strings.Contains(cfg.Warnings[0].Text, want) {
+				t.Fatalf("warning %q does not mention %q", cfg.Warnings[0].Text, want)
 			}
 		}
+		wantStep(t, cfg.Warnings[0].Hint, apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"ollama"}}})
 	})
 
 	t.Run("an unpinned child reports the commit its content came from", func(t *testing.T) {
@@ -1467,13 +1508,14 @@ func TestDivergenceRecursesIntoChildren(t *testing.T) {
 		}
 		cfg := load(false)
 		if len(cfg.Warnings) != 1 {
-			t.Fatalf("warnings = %q, want exactly the child divergence", cfg.Warnings)
+			t.Fatalf("warnings = %v, want exactly the child divergence", cfg.Warnings)
 		}
-		for _, want := range []string{`"ollama/claude"`, "pins no ref", "9f2c1ab", "enver pull ollama"} {
-			if !strings.Contains(cfg.Warnings[0], want) {
-				t.Fatalf("warning %q does not mention %q", cfg.Warnings[0], want)
+		for _, want := range []string{`"ollama/claude"`, "pins no ref", "9f2c1ab"} {
+			if !strings.Contains(cfg.Warnings[0].Text, want) {
+				t.Fatalf("warning %q does not mention %q", cfg.Warnings[0].Text, want)
 			}
 		}
+		wantStep(t, cfg.Warnings[0].Hint, apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"ollama"}}})
 	})
 
 	t.Run("a child with no sidecar asks for a re-pull", func(t *testing.T) {
@@ -1483,12 +1525,13 @@ func TestDivergenceRecursesIntoChildren(t *testing.T) {
 		}
 		cfg := load(false)
 		if len(cfg.Warnings) != 1 {
-			t.Fatalf("warnings = %q, want exactly the missing-sidecar advisory", cfg.Warnings)
+			t.Fatalf("warnings = %v, want exactly the missing-sidecar advisory", cfg.Warnings)
 		}
-		for _, want := range []string{`"ollama/claude"`, "no pull state to compare", remoteContentSource("ollama/claude"), "enver pull ollama"} {
-			if !strings.Contains(cfg.Warnings[0], want) {
-				t.Fatalf("warning %q does not mention %q", cfg.Warnings[0], want)
+		for _, want := range []string{`"ollama/claude"`, "no pull state to compare", remoteContentSource("ollama/claude")} {
+			if !strings.Contains(cfg.Warnings[0].Text, want) {
+				t.Fatalf("warning %q does not mention %q", cfg.Warnings[0].Text, want)
 			}
 		}
+		wantStep(t, cfg.Warnings[0].Hint, apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"ollama"}}})
 	})
 }

@@ -53,7 +53,7 @@ type Options struct {
 	// from a source its record no longer points at, content no record
 	// declares, and bare-name fold collisions. nil drops them, which is what
 	// a shell completion wants.
-	Warn func(warnings []string)
+	Warn func(warnings []config.Warning)
 	// Notice receives one-line notes about side effects the user did not ask
 	// for by name, such as a key cached after passphrase recovery.
 	Notice func(msg string)
@@ -300,7 +300,7 @@ func finish(r config.Resolved, opts Options) (config.Resolved, error) {
 	}
 	if len(remoteOpened) > 0 && opts.Warn != nil {
 		slices.Sort(remoteOpened)
-		opts.Warn([]string{remoteOpenedWarning(remoteOpened)})
+		opts.Warn([]config.Warning{{Text: remoteOpenedWarning(remoteOpened)}})
 	}
 	if len(remoteWrong) > 0 {
 		slices.Sort(remoteWrong)
@@ -355,8 +355,14 @@ func wrongKeyError(keys []string, cause error) error {
 // documents. Plaintext patches while foreign ciphertext remains, encryption only
 // once every foreign value is replaced: two salts in one profile break
 // passphrase recovery.
+// remoteCiphertextStep is what to do about a remote value the configured key
+// cannot read: the order matters, since two salts in one profile break
+// passphrase recovery.
+const remoteCiphertextStep = "patch these keys with plaintext values in your own layer while foreign ciphertext remains, and encrypt only after every foreign value is replaced"
+
 func wrongRemoteKeyError(keys []string) error {
-	return fmt.Errorf("remote ciphertext cannot be decrypted with the configured key: %s; patch these keys with plaintext values in your own layer while foreign ciphertext remains, and encrypt only after every foreign value is replaced", strings.Join(keys, ", "))
+	return apperr.WithHint(fmt.Errorf("remote ciphertext cannot be decrypted with the configured key: %s", strings.Join(keys, ", ")),
+		apperr.Hint{Text: remoteCiphertextStep})
 }
 
 // Run is the full run path: parse args, load config, resolve the profile, and

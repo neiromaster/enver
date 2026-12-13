@@ -538,12 +538,17 @@ func TestRemoteWrongKeyDegrades(t *testing.T) {
 	if err == nil {
 		t.Fatal("the exec path must refuse rather than run a child with a secret missing")
 	}
-	for _, want := range []string{"REMOTE_TOKEN", "remote ciphertext", "patch"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("refusal %q misses %q", err.Error(), want)
-		}
+	// The fact names every key that stayed closed; what to do about it is the
+	// next step, apart from the fact.
+	if got, want := err.Error(), "remote ciphertext cannot be decrypted with the configured key: REMOTE_TOKEN"; got != want {
+		t.Fatalf("refusal %q, want the fact %q", got, want)
 	}
-	if strings.Contains(err.Error(), "enc:v4:") {
+	step, has := apperr.HintOf(err)
+	const patchStep = "patch these keys with plaintext values in your own layer while foreign ciphertext remains, and encrypt only after every foreign value is replaced"
+	if !has || step.Run != nil || step.Text != patchStep {
+		t.Fatalf("next step = %+v (found %v), want %q", step, has, patchStep)
+	}
+	if strings.Contains(err.Error(), "enc:v4:") || strings.Contains(step.Text, "enc:v4:") {
 		t.Fatalf("the refusal must not echo ciphertext: %v", err)
 	}
 	// The guard above proves resolve fails here, so Run cannot reach exec.
@@ -1410,7 +1415,7 @@ type testHooks struct {
 	interactive bool
 	prompt      func(string) (string, error)
 	notices     func(string)
-	warn        func([]string)
+	warn        func([]config.Warning)
 }
 
 func (h *testHooks) apply(o Options) Options {
@@ -1426,7 +1431,7 @@ func (h *testHooks) apply(o Options) Options {
 			h.notices(m)
 		}
 	}
-	o.Warn = func(w []string) {
+	o.Warn = func(w []config.Warning) {
 		if h.warn != nil {
 			h.warn(w)
 		}
@@ -1463,8 +1468,8 @@ func TestRemoteValueYourKeyOpensWarns(t *testing.T) {
 	}
 	content := "profiles:\n  base:\n    env:\n      OTEL_HEADERS: " + mine + "\n"
 	cfgPath := remoteFixture(t, content, "profiles:\n  dev:\n    extends: [llm/base]\n")
-	var warned []string
-	opts := Options{ConfigPath: cfgPath, NoLocal: true, KeyPath: keyPath, Warn: func(w []string) { warned = append(warned, w...) }}
+	var warned []config.Warning
+	opts := Options{ConfigPath: cfgPath, NoLocal: true, KeyPath: keyPath, Warn: func(w []config.Warning) { warned = append(warned, w...) }}
 	_, r, err := ResolveProfiles(opts, []string{"dev"})
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
@@ -1472,15 +1477,13 @@ func TestRemoteValueYourKeyOpensWarns(t *testing.T) {
 	if r.Env["OTEL_HEADERS"] != "my-secret" {
 		t.Fatal("the value must still resolve")
 	}
-	if !slices.ContainsFunc(warned, func(w string) bool {
-		return strings.Contains(w, "remote value decrypts with your key: OTEL_HEADERS")
-	}) {
-		t.Fatalf("want the remote-ciphertext warning, got %q", warned)
+	// One advisory, the fact alone: what to do about it is to look into where
+	// the value came from, which is not a command.
+	if len(warned) != 1 || warned[0].Text != "remote value decrypts with your key: OTEL_HEADERS; a remote should not carry your own ciphertext, check where it came from" || !warned[0].Hint.IsZero() {
+		t.Fatalf("want the remote-ciphertext warning as the fact alone, got %+v", warned)
 	}
-	for _, w := range warned {
-		if strings.Contains(w, "my-secret") {
-			t.Fatal("the warning leaks the value")
-		}
+	if strings.Contains(warned[0].Text+warned[0].Hint.Text, "my-secret") {
+		t.Fatal("the warning leaks the value")
 	}
 }
 
@@ -1498,15 +1501,13 @@ func TestOwnValueYourKeyOpensIsQuiet(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfgPath := remoteFixture(t, "profiles:\n  base:\n    env:\n      A: \"1\"\n", "profiles:\n  dev:\n    extends: [llm/base]\n    env:\n      TOKEN: "+mine+"\n")
-	var warned []string
-	opts := Options{ConfigPath: cfgPath, NoLocal: true, KeyPath: keyPath, Warn: func(w []string) { warned = append(warned, w...) }}
+	var warned []config.Warning
+	opts := Options{ConfigPath: cfgPath, NoLocal: true, KeyPath: keyPath, Warn: func(w []config.Warning) { warned = append(warned, w...) }}
 	if _, _, err := ResolveProfiles(opts, []string{"dev"}); err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	for _, w := range warned {
-		if strings.Contains(w, "decrypts with your key") {
-			t.Fatalf("own ciphertext must not warn: %q", w)
-		}
+	if len(warned) != 0 {
+		t.Fatalf("own ciphertext must not warn: %+v", warned)
 	}
 }
 
@@ -1525,12 +1526,13 @@ func TestLaunchAdvisoriesReachTheShell(t *testing.T) {
 	t.Setenv("ENVER_KEY", "not-a-real-key")
 	var said []string
 	var areWarnings []bool
-	var sessionWarnings, sessionNotices []string
+	var sessionWarnings []config.Warning
+	var sessionNotices []string
 	launched := false
 	opts := Options{ConfigPath: path, NoLocal: true}
 	opts.Launch = func([]string, []string, []string, string, io.Writer) (int, error) { launched = true; return 0, nil }
 	opts.LaunchNote = func(warning bool, text string) { said, areWarnings = append(said, text), append(areWarnings, warning) }
-	opts.Warn = func(lines []string) { sessionWarnings = append(sessionWarnings, lines...) }
+	opts.Warn = func(lines []config.Warning) { sessionWarnings = append(sessionWarnings, lines...) }
 	opts.Notice = func(msg string) { sessionNotices = append(sessionNotices, msg) }
 	if err := Run([]string{"p", "--", "true"}, 1, opts); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -1549,7 +1551,7 @@ func TestLaunchAdvisoriesReachTheShell(t *testing.T) {
 		t.Fatalf("which of them are warnings = %v, want [true false]", areWarnings)
 	}
 	if len(sessionWarnings) != 0 || len(sessionNotices) != 0 {
-		t.Fatalf("the sinks of the session got warnings %q and notices %q, want neither: the run must not borrow them", sessionWarnings, sessionNotices)
+		t.Fatalf("the sinks of the session got warnings %v and notices %q, want neither: the run must not borrow them", sessionWarnings, sessionNotices)
 	}
 }
 
@@ -1591,7 +1593,7 @@ func TestTheNotesOfTheLoadStayOnTheSinkOfTheSession(t *testing.T) {
 	opts := Options{ConfigPath: path}
 	// The note about an untrusted file rides with the load advisories, so the
 	// load is given the sink it reports them on.
-	opts.Warn = func([]string) {}
+	opts.Warn = func([]config.Warning) {}
 	opts.Launch = func([]string, []string, []string, string, io.Writer) (int, error) { return 0, nil }
 	opts.LaunchNote = func(bool, string) { launchNotes = append(launchNotes, "a note") }
 	opts.Notice = func(msg string) { sessionNotices = append(sessionNotices, msg) }

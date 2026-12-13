@@ -1526,7 +1526,7 @@ profiles:
 			t.Fatal("the unpulled record itself must stay declared")
 		}
 		if len(cfg.Warnings) != 0 {
-			t.Fatalf("warnings = %q, want none: an unpulled record is not an error or a projection warning", cfg.Warnings)
+			t.Fatalf("warnings = %v, want none: an unpulled record is not an error or a projection warning", cfg.Warnings)
 		}
 	})
 
@@ -1623,12 +1623,20 @@ func TestLoadMergedOrphanContent(t *testing.T) {
 		t.Fatal("orphaned content must not register its own record")
 	}
 	if len(cfg.Warnings) != 1 {
-		t.Fatalf("warnings = %q, want exactly one orphan advisory", cfg.Warnings)
+		t.Fatalf("warnings = %v, want exactly one orphan advisory", cfg.Warnings)
 	}
 	for _, want := range []string{"stale", "no record"} {
-		if !strings.Contains(cfg.Warnings[0], want) {
-			t.Fatalf("warning %q does not mention %q", cfg.Warnings[0], want)
+		if !strings.Contains(cfg.Warnings[0].Text, want) {
+			t.Fatalf("warning %q does not mention %q", cfg.Warnings[0].Text, want)
 		}
+	}
+	// The step is a sentence: it names the files to remove, which is not one
+	// command. A record leaves two files, its content and its sidecar, and the
+	// step names both, so following it ends the advisory instead of trading
+	// it for one about the other file.
+	want := "remove " + store.DefaultRemotes().StatePath("stale") + ", " + store.DefaultRemotes().ContentPath("stale") + " or register the record"
+	if step := cfg.Warnings[0].Hint; step.Run != nil || step.Text != want {
+		t.Fatalf("next step = %+v, want %q", step, want)
 	}
 }
 
@@ -1644,7 +1652,7 @@ func TestLoadMergedEmptyContentFile(t *testing.T) {
 		t.Fatal("the record must stay declared when its content is empty")
 	}
 	if len(cfg.Warnings) != 0 {
-		t.Fatalf("warnings = %q, want none", cfg.Warnings)
+		t.Fatalf("warnings = %v, want none", cfg.Warnings)
 	}
 }
 
@@ -1704,8 +1712,13 @@ func TestLoadMergedMultipleRemotes(t *testing.T) {
 	if got := prefixed(globalOnly, "b"); len(got) != 0 {
 		t.Fatalf("profiles = %v, want none for a record only the local layer declares", got)
 	}
-	if len(globalOnly.Warnings) != 1 || !strings.Contains(globalOnly.Warnings[0], `"b"`) {
-		t.Fatalf("warnings = %q, want exactly one advisory about b's unclaimed content", globalOnly.Warnings)
+	if len(globalOnly.Warnings) != 1 || !strings.Contains(globalOnly.Warnings[0].Text, `"b"`) {
+		t.Fatalf("warnings = %v, want exactly one advisory about b's unclaimed content", globalOnly.Warnings)
+	}
+	// Both files of the record are on disk, so the step names both.
+	want := "remove " + store.DefaultRemotes().StatePath("b") + ", " + store.DefaultRemotes().ContentPath("b") + " or register the record"
+	if step := globalOnly.Warnings[0].Hint; step.Run != nil || step.Text != want {
+		t.Fatalf("next step = %+v, want %q", step, want)
 	}
 }
 
@@ -1753,11 +1766,14 @@ func TestLoadMergedUnreadableContentFile(t *testing.T) {
 		t.Fatalf("profiles = %v, want none from content that cannot be read", cfg.ProfileNames())
 	}
 	if len(cfg.Warnings) != 1 {
-		t.Fatalf("warnings = %q, want exactly one advisory about unreadable content", cfg.Warnings)
+		t.Fatalf("warnings = %v, want exactly one advisory about unreadable content", cfg.Warnings)
 	}
-	for _, want := range []string{"cannot be read", "enver pull llm"} {
-		if !strings.Contains(cfg.Warnings[0], want) {
-			t.Fatalf("warning %q does not mention %q", cfg.Warnings[0], want)
-		}
+	if !strings.Contains(cfg.Warnings[0].Text, "cannot be read") {
+		t.Fatalf("warning %q does not say the content cannot be read", cfg.Warnings[0].Text)
+	}
+	// Two ways out, so the step is a sentence that names the re-pull rather
+	// than one command.
+	if step := cfg.Warnings[0].Hint; step.Run != nil || step.Text != "fix its permissions, or run enver pull llm to re-fetch it" {
+		t.Fatalf("next step = %+v, want the sentence naming both ways out", step)
 	}
 }
