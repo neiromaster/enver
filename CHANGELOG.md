@@ -31,6 +31,58 @@
   `enver add` or `enver edit` still exits 0 and writes nothing. A CI step or
   git hook that runs `enver validate` and checks for 1 must check for 3, or
   simply for non-zero.
+- **Breaking:** `enver show` without a key refuses with exit code 4 when the
+  profile holds encrypted values, the way `show --format json` already did.
+  It used to exit 0 and print the profile with
+  `(cannot decrypt: no key — run enver keygen)` in place of each value it
+  could not read. Nothing reaches stdout now. A script that ran `show` and
+  checked for 0 gets 4 instead: pass the key (`--key`, or `ENVER_KEY`), or
+  create one with `enver keygen`. The interactive `enver add` and `enver edit`
+  still open without a key.
+- **Changed:** every refusal about a key states what went wrong on the first
+  line and carries what to do next on a line of its own, as other refusals
+  do. The remedy used to be spelled inside the first line. Three next steps
+  cover the class. No key at hand, for `x`, `show`, `export`, `dotenv`,
+  `encrypt` and `decrypt`:
+
+  ```console
+  enver: no key found (encrypted: API_KEY, DB_PASS)
+    hint: enver keygen, or pass --key <file>, or set ENVER_KEY
+  ```
+
+  The same next step, with a first line of its own, on the refusals of a
+  write that would put a marked value in the file unencrypted, by `add` or
+  by `edit`: `refusing to write TOKEN in plaintext: no key is available`,
+  or, when the value is already encrypted, `refusing to overwrite the
+  encrypted value of TOKEN: no key is available`.
+
+  A key that does not open the values, for `x`, `show`, `export` and
+  `dotenv`:
+
+  ```console
+  enver: decryption failed: wrong key, or the values were encrypted for a different key name (encrypted: API_TOKEN, DB_PASS; cipher: message authentication failed)
+    hint: pass the key that encrypted it with --key, or set it in ENVER_KEY; a new key (enver keygen --force) will not open it
+  ```
+
+  `enver encrypt` and `enver decrypt` refuse the same way when the key does
+  not open what is already in the file, naming that file; both keep their
+  exit code 1:
+
+  ```console
+  enver: existing encrypted values in /path/to/config.yaml use a different key
+    hint: pass the key that encrypted it with --key, or set it in ENVER_KEY; a new key (enver keygen --force) will not open it
+  ```
+
+  A key passed in `ENVER_KEY` that cannot encrypt, for `enver encrypt`:
+
+  ```console
+  enver: ENVER_KEY carries no salt, so it cannot encrypt
+    hint: pass --key <file>, or run enver keygen
+  ```
+
+  A key that cannot be used at all, one of the wrong length or not in the
+  form a key is written in, still prints its first line alone. The next step
+  is a sentence, not a command line, so it repeats no flags of the session.
 - **Changed:** `enver import` with a wrong number of arguments now prints its
   usage line, `usage: enver import <file> [profile]`, instead of an argument
   count. The full table of exit codes is in `docs/cli.md`.

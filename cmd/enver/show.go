@@ -32,12 +32,10 @@ func (en *cli) newShowCmd() *cobra.Command {
 				return apperr.New(apperr.Usage, fmt.Sprintf("unsupported show format %q (use text or json)", en.showFormat))
 			}
 			opts := ws.Opts
-			// Text can say what it cannot read; JSON hands values to machines, where
-			// ciphertext is a trap and a non-zero exit is the honest answer. Remote
-			// ciphertext is the one value a key holder may legitimately not read
-			// either way: both formats report it per key, and JSON keeps it out of
-			// env entirely.
-			opts.TolerateMissingKey = en.showFormat == "text"
+			// Remote ciphertext is the one value a key holder may legitimately not
+			// read either way: both formats report it per key, and JSON keeps it out
+			// of env entirely. No key at all is a refusal in both: a marked value
+			// that cannot be read is not a profile to show, in text or for a machine.
 			opts.TolerateRemoteWrongKey = true
 			if en.showFormat == "json" {
 				opts.TrustAsk = nil // machine output never asks

@@ -31,8 +31,9 @@ type Options struct {
 	// Setting it makes ConfigPath and NoLocal meaningless.
 	FilePath string
 	// TolerateMissingKey degrades an absent key to a per-key report instead of
-	// a failure. Only the text display path may set it: a child process or a
-	// machine consumer started with unreadable values fails somewhere else.
+	// a failure. Only an interactive view that works on the config may set it:
+	// a child process, a machine consumer and a display that prints a profile
+	// started with unreadable values fail somewhere else, so they refuse.
 	TolerateMissingKey bool
 	// TolerateRemoteWrongKey degrades a decrypt failure on a value a remote
 	// supplied to a per-key report instead of failing the whole profile: such
@@ -103,17 +104,39 @@ func (o Options) noticeWithHint(msg string, hint apperr.Hint) {
 // not an unusable one — a wrong key is a misconfiguration and never matches.
 // Callers add the keys that stayed unread (WithEncryptedKeys) so the failure
 // says what it blocked. A missing key is a key problem, so the error carries
-// that exit class.
-var ErrNoKey = apperr.New(apperr.Key, "no key found — run `enver keygen` or set --key/ENVER_KEY")
+// that exit class and NoKeyHint.
+var ErrNoKey = apperr.New(apperr.Key, "no key found").WithHint(apperr.Hint{Text: NoKeyHint})
+
+// NoKeyHint is the next step for every refusal that comes from no key being
+// at hand, whether a value was to be read or to be sealed. It is a sentence,
+// not one command: it names three ways to bring a key.
+const NoKeyHint = "enver keygen, or pass --key <file>, or set ENVER_KEY"
+
+// SaltlessKeyHint is the next step for a refusal that comes from a key that
+// reads but cannot seal: a key passed inline carries no salt. A new key is
+// the other way, so it is named second.
+const SaltlessKeyHint = "pass --key <file>, or run enver keygen"
 
 // WithEncryptedKeys annotates a missing-key error with the sorted names of the
-// values that stayed unread. Any other error, and an empty key list, pass
-// through unchanged; the annotated result still matches ErrNoKey via errors.Is.
+// values that stayed unread: the fact grows, the class and the next step stay,
+// and the annotated result still matches ErrNoKey via errors.Is.
 func WithEncryptedKeys(err error, keys []string) error {
 	if !errors.Is(err, ErrNoKey) || len(keys) == 0 {
 		return err
 	}
-	return fmt.Errorf("%w (encrypted: %s)", err, strings.Join(slices.Sorted(slices.Values(keys)), ", "))
+	var typed *apperr.Error
+	if !errors.As(err, &typed) {
+		return err
+	}
+	shown := *typed
+	shown.Msg = fmt.Sprintf("%s (encrypted: %s)", typed.Msg, strings.Join(slices.Sorted(slices.Values(keys)), ", "))
+	if errors.Is(shown.Err, ErrNoKey) {
+		return &shown
+	}
+	// The annotation wrapped ErrNoKey itself: keep it reachable through the
+	// cause, as the annotated result was reachable before.
+	shown.Err = ErrNoKey
+	return &shown
 }
 
 // noKeyReason is the short per-key explanation the display paths render.
@@ -244,7 +267,8 @@ func finish(r config.Resolved, opts Options) (config.Resolved, error) {
 	// key nobody here holds, so a failure there costs only that key; a user-layer
 	// failure is a key mismatch about the user's own file and stays loud. Every
 	// failure is collected before deciding, so a refusal names them all.
-	var remoteWrong, remoteOpened []string
+	var remoteWrong, remoteOpened, ownWrong []string
+	var ownCause error
 	for k, v := range r.Env {
 		if !crypto.IsEncrypted(v) {
 			continue
@@ -252,7 +276,13 @@ func finish(r config.Resolved, opts Options) (config.Resolved, error) {
 		plain, err := crypto.DecryptValue(v, k, key)
 		if err != nil {
 			if !remoteSourced(r.Sources, k) {
-				return config.Resolved{}, fmt.Errorf("decrypt %s: %w", k, err)
+				ownWrong = append(ownWrong, k)
+				if ownCause == nil {
+					// Every value the key does not open fails the same way; one
+					// cause stands for all of them.
+					ownCause = err
+				}
+				continue
 			}
 			remoteWrong = append(remoteWrong, k)
 			continue
@@ -261,6 +291,12 @@ func finish(r config.Resolved, opts Options) (config.Resolved, error) {
 			remoteOpened = append(remoteOpened, k)
 		}
 		r.Env[k] = plain
+	}
+	// The mismatch about the user's own file ends the run before anything is
+	// said about remote content: nothing of this profile can be trusted.
+	if len(ownWrong) > 0 {
+		slices.Sort(ownWrong)
+		return config.Resolved{}, wrongKeyError(ownWrong, ownCause)
 	}
 	if len(remoteOpened) > 0 && opts.Warn != nil {
 		slices.Sort(remoteOpened)
@@ -297,6 +333,20 @@ func remoteSourced(sources map[string]config.Source, k string) bool {
 // the remote decides where to send.
 func remoteOpenedWarning(keys []string) string {
 	return fmt.Sprintf("remote value decrypts with your key: %s; a remote should not carry your own ciphertext, check where it came from", strings.Join(keys, ", "))
+}
+
+// wrongKeyError refuses values of the user's own layers that the key in play
+// does not open, naming every one of them in order. The fact states the
+// cause the way the crypto layer words it; the typed failure stays in the
+// chain as the cause, so the refusal keeps matching it. The next step is the
+// one every refusal about such a key carries.
+func wrongKeyError(keys []string, cause error) error {
+	var failure *crypto.DecryptError
+	if !errors.As(cause, &failure) {
+		return apperr.WithHint(cause, apperr.Hint{Text: crypto.WrongKeyHint})
+	}
+	fact := fmt.Sprintf("decryption failed: wrong key, or the values were encrypted for a different key name (encrypted: %s; %v)", strings.Join(keys, ", "), failure.Unwrap())
+	return apperr.Wrap(failure, apperr.Key, fact).WithHint(apperr.Hint{Text: crypto.WrongKeyHint})
 }
 
 // wrongRemoteKeyError refuses a path that must not carry a value it cannot

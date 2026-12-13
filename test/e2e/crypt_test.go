@@ -193,10 +193,12 @@ func TestEncryptLeavesUnmarkedKeyInClear(t *testing.T) {
 	}
 }
 
-// TestShowWithoutKeyDegrades pins the display/execution split: with no key
-// source text show names what it cannot read and still exits 0, while JSON
-// keeps failing loudly rather than handing machines ciphertext.
-func TestShowWithoutKeyDegrades(t *testing.T) {
+// TestShowRefusesWithoutKey pins that both forms of show refuse the same way:
+// a marked value that cannot be read is not a profile to show, so stdout
+// stays empty and the refusal is the same two lines in text and as JSON.
+// Text used to print the profile with a note in place of the value and to
+// exit 0, which told a script that the profile was shown in full.
+func TestShowRefusesWithoutKey(t *testing.T) {
 	s := newSandbox(t)
 	s.writeLocal("profiles:\n  p:\n    env:\n      ~TOKEN: plainvalue1\n")
 	requireKeygen(t, s)
@@ -206,22 +208,18 @@ func TestShowWithoutKeyDegrades(t *testing.T) {
 	if err := os.Remove(s.keyPath()); err != nil {
 		t.Fatal(err)
 	}
-	r := s.run("show", "p")
-	if r.ExitCode != 0 {
-		t.Fatalf("text show must degrade, got exit %d, stderr: %s", r.ExitCode, r.Stderr)
-	}
-	if !strings.Contains(r.Stdout, "TOKEN=(cannot decrypt: no key — run enver keygen)") {
-		t.Fatalf("the degraded row must say why, got: %q", r.Stdout)
-	}
-	if strings.Contains(r.Stdout, "enc:v4:") {
-		t.Fatalf("ciphertext must not reach the display, got: %q", r.Stdout)
-	}
-	r = s.run("show", "--format", "json", "p")
-	if r.ExitCode == 0 {
-		t.Fatal("JSON output without a key must fail: machines would receive ciphertext")
-	}
-	if !strings.Contains(r.Stderr, "TOKEN") || !strings.Contains(r.Stderr, "keygen") {
-		t.Fatalf("the failure should name the keys and point at recovery, got: %q", r.Stderr)
+	const want = "enver: no key found (encrypted: TOKEN)\n  hint: enver keygen, or pass --key <file>, or set ENVER_KEY\n"
+	for _, args := range [][]string{{"show", "p"}, {"show", "--format", "json", "p"}} {
+		r := s.run(args...)
+		if r.ExitCode != 4 {
+			t.Fatalf("%v must refuse with the code of a key problem, got exit %d, stderr: %s", args, r.ExitCode, r.Stderr)
+		}
+		if r.Stdout != "" {
+			t.Fatalf("%v must print nothing on a refusal, got: %q", args, r.Stdout)
+		}
+		if r.Stderr != want {
+			t.Fatalf("%v: the refusal must be the fact and its next step, got: %q", args, r.Stderr)
+		}
 	}
 }
 
@@ -472,6 +470,10 @@ func TestAddRefusesToClobberSealedValueWithoutKey(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("add did not report %q:\n%s", want, out)
 		}
+	}
+	// The refusal carries its next step on a line of its own.
+	if want := "hint: enver keygen, or pass --key <file>, or set ENVER_KEY"; !strings.Contains(plainScreen(out), want) {
+		t.Fatalf("add did not print the next step of the refusal, want %q:\n%s", want, plainScreen(out))
 	}
 	after := s.readLocal()
 	if !strings.Contains(after, sealed) {

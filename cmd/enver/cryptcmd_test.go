@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/store"
@@ -90,6 +92,49 @@ func TestEncryptWithoutKeyNamesWhatItBlocked(t *testing.T) {
 	en.globalFlags.local = true
 	if err := en.encryptCmd.RunE(cmd, nil); !strings.Contains(err.Error(), "HIDDEN, OTHER, TOKEN") {
 		t.Fatalf("an all-profile run must name every blocked key, got: %v", err)
+	}
+}
+
+// TestEncryptRefusalsCarryTheirNextStep: the refusals of encrypt about a key
+// state the fact alone and carry the next step apart, as every refusal about
+// a key does. With no key the next step is the one of a missing key; with a
+// key that cannot seal it names the two ways to get one that can.
+func TestEncryptRefusalsCarryTheirNextStep(t *testing.T) {
+	en := newCLI()
+	chdirTemp(t)
+	en.saveGlobalFlags(t)
+	// A fresh user config directory holds no key cache.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	prevInteractive := en.interactive
+	en.interactive = func() bool { return false }
+	t.Cleanup(func() { en.interactive = prevInteractive })
+	en.globalFlags.local = true
+
+	writeDoc(t, store.LocalPath(), fmt.Sprintf("profiles:\n  work:\n    env:\n      ~TOKEN: %s\n", ciphertext(t, "a")))
+	cmd := &cobra.Command{}
+	cmd.Flags().Bool("all", false, "")
+
+	t.Setenv("ENVER_KEY", "")
+	err := en.encryptCmd.RunE(cmd, []string{"work"})
+	if got, want := err.Error(), "no key found (encrypted: TOKEN)"; got != want {
+		t.Fatalf("without a key: the fact = %q, want %q", got, want)
+	}
+	var typed *apperr.Error
+	if !errors.As(err, &typed) || typed.Hint.Text != app.NoKeyHint {
+		t.Fatalf("without a key: the next step must be the one of a missing key, got %v", err)
+	}
+
+	// A key passed inline reads but cannot seal: it carries no salt.
+	t.Setenv("ENVER_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32)))
+	err = en.encryptCmd.RunE(cmd, []string{"work"})
+	if err == nil {
+		t.Fatal("a key without salt must not seal")
+	}
+	if got, want := err.Error(), "ENVER_KEY carries no salt, so it cannot encrypt"; got != want {
+		t.Fatalf("without salt: the fact = %q, want %q", got, want)
+	}
+	if !errors.As(err, &typed) || typed.Hint.Text != app.SaltlessKeyHint {
+		t.Fatalf("without salt: the next step must be carried apart from the fact, got %v", err)
 	}
 }
 

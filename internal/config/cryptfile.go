@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/yamldoc"
@@ -103,7 +104,7 @@ func EncryptFile(path string, key, salt []byte, profile string, all bool) (int, 
 	}
 	fileSalt, fileParams, _ := scan.Result()
 	if scan.Found() && !bytes.Equal(fileSalt, salt) {
-		return 0, fmt.Errorf("existing encrypted values in %s use a different key; install the matching key (`enver keygen --force` with the passphrase that encrypted them, or restore their key file), then re-encrypt", path)
+		return 0, apperr.WithHint(fmt.Errorf("existing encrypted values in %s use a different key", path), apperr.Hint{Text: crypto.WrongKeyHint})
 	}
 	params := crypto.CurrentParams
 	if scan.Found() {
@@ -178,7 +179,8 @@ func DecryptFile(path string, key []byte, profile string) (int, error) {
 	}
 	if verify.Found() {
 		if _, _, sample := verify.Result(); !sample.Opens(key) {
-			return 0, fmt.Errorf("the key does not decrypt the existing values in %s (or %s was encrypted for a different key name); install the matching key (`enver keygen --force` with the passphrase that encrypted them, or restore their key file), then retry", path, strings.TrimPrefix(sample.Name, "~"))
+			fact := fmt.Errorf("the key does not decrypt the existing values in %s (or %s was encrypted for a different key name)", path, strings.TrimPrefix(sample.Name, "~"))
+			return 0, apperr.WithHint(fact, apperr.Hint{Text: crypto.WrongKeyHint})
 		}
 	}
 	count := 0

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/resolve"
@@ -527,9 +529,15 @@ func TestAddRefusesToClobberCiphertextWithoutKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = ciphertextClobberError(en.wsOf(nil), path, "work", entries)
-	const want = "refusing to overwrite the encrypted value of TOKEN: no key is available (`enver decrypt`, or set --key/ENVER_KEY)"
+	// The refusal states the fact alone and carries the next step apart: a
+	// value that cannot be reproduced is overwritten only by a key holder.
+	const want = "refusing to overwrite the encrypted value of TOKEN: no key is available"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error = %v, want %q", err, want)
+	}
+	var typed *apperr.Error
+	if !errors.As(err, &typed) || typed.Hint.Text != app.NoKeyHint {
+		t.Fatalf("the next step must be the one of a missing key, carried apart from the fact, got %v", err)
 	}
 
 	en.globalFlags.keyPath = kpath

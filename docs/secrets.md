@@ -128,13 +128,18 @@ values cannot be saved from `edit` at all until a salted key (the key cache, or
 
 ### Without a key
 
-Display and execution part ways when no key source resolves. Text `show` is a
-display: an unreadable value renders as `KEY=(cannot decrypt: no key — run
-enver keygen)` and the command still exits 0, naming what it could not read
-instead of printing ciphertext. `show --format json`, `export`, `dotenv`, `x`,
-`encrypt` and `decrypt` are execution paths — handing a child or a machine a
-missing secret is worse than refusing — so they fail, naming the keys that
-blocked them.
+When no key source resolves, every command that needs the key refuses with the
+code of a key problem and nothing on stdout: `show` in text and as JSON,
+`export`, `dotenv`, `x`, `encrypt` and `decrypt`. The refusal names the keys
+that stayed unread and carries the next step on its own line:
+
+```
+enver: no key found (encrypted: API_KEY, DB_PASS)
+  hint: enver keygen, or pass --key <file>, or set ENVER_KEY
+```
+
+The interactive `add` and `edit` still open: a value they cannot read keeps its
+ciphertext and stays closed until a key is at hand.
 
 A key that is present but **wrong** is judged by who wrote the value it cannot
 read. A value from your **own** layers is a key mismatch about your own file —
@@ -203,10 +208,11 @@ upgrade, re-encrypt the whole file (recovery derives the key from the first
 value; a file mixing parameter eras only partially decrypts). Values with
 other `enc:` prefixes (older formats) are rejected with an error, in every
 profile. `enver encrypt` refuses to write values under a key whose salt
-differs from the encrypted values already present in the profiles it touches —
-install the matching key first (keygen --force with the original passphrase,
-or restore its key file; decrypt pre-checks the key and names the same
-remedy); targeting one profile is not blocked by stranded different-key values
+differs from the encrypted values already present in the profiles it touches,
+and `enver decrypt` pre-checks the key against them; both refuse and name the
+same next step — pass the key the values were encrypted with (`--key` or
+`ENVER_KEY`), because a new key (`enver keygen --force`) will not open them.
+Targeting one profile is not blocked by stranded different-key values
 in profiles you are not touching. Scoped encrypt beside stranded values is
 allowed by design and leaves the file mixed-salt, which makes keygen refuse
 until the stranded values are removed. New values join the KDF-parameter era

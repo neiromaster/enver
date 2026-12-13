@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/store"
@@ -105,7 +106,7 @@ func (en *cli) newEncryptCmd() *cobra.Command {
 				return err
 			}
 			if salt == nil {
-				return fmt.Errorf("ENVER_KEY carries no salt, so it cannot encrypt; run `enver keygen` or pass --key <key cache>")
+				return apperr.WithHint(errors.New("ENVER_KEY carries no salt, so it cannot encrypt"), apperr.Hint{Text: app.SaltlessKeyHint})
 			}
 			n, err := config.EncryptFile(path, key, salt, profile, all)
 			if err != nil {
