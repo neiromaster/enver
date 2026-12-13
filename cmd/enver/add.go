@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/envname"
@@ -345,8 +346,12 @@ func ciphertextClobberError(ws *workspace.Workspace, cfgPath, name string, entri
 	if len(keys) == 0 {
 		return nil
 	}
-	return fmt.Errorf("refusing to overwrite the encrypted value of %s: no key is available (`%s`, or set --key/ENVER_KEY)",
-		strings.Join(keys, ", "), hint(ws, "decrypt"))
+	// The refusal states the fact alone: a key holder brings the key the way a
+	// missing key is brought, so the next step is the one of a missing key.
+	return apperr.WithHint(
+		fmt.Errorf("refusing to overwrite the encrypted value of %s: no key is available", strings.Join(keys, ", ")),
+		apperr.Hint{Text: app.NoKeyHint},
+	)
 }
 
 // upsertEntry appends entry, or replaces the existing entry with the same key.

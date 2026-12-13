@@ -418,17 +418,23 @@ func TestResolveToleranceDoesNotSwallowForeignEra(t *testing.T) {
 
 // TestResolveFailsWithoutKeyByDefault pins the execution paths: x, export, and
 // dotenv share this call, so the failure must carry ErrNoKey and name the
-// encrypted keys that blocked the run.
+// encrypted keys that blocked the run. The fact names what was blocked and
+// nothing more; what to do about it travels apart, as the next step.
 func TestResolveFailsWithoutKeyByDefault(t *testing.T) {
 	cfgPath := noKeyFixture(t)
 	_, _, err := ResolveProfiles(Options{ConfigPath: cfgPath, NoLocal: true}, []string{"work"})
 	if !errors.Is(err, ErrNoKey) {
 		t.Fatalf("want ErrNoKey, got %v", err)
 	}
-	for _, want := range []string{"TOKEN", "no key found", "enver keygen"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("error %q misses %q", err.Error(), want)
-		}
+	if got, want := err.Error(), "no key found (encrypted: TOKEN)"; got != want {
+		t.Fatalf("error = %q, want %q", got, want)
+	}
+	var typed *apperr.Error
+	if !errors.As(err, &typed) {
+		t.Fatalf("the refusal is not typed: %T", err)
+	}
+	if typed.Hint.Text != "enver keygen, or pass --key <file>, or set ENVER_KEY" {
+		t.Fatalf("the next step must be carried apart from the fact, got %q", typed.Hint.Text)
 	}
 	if strings.Contains(err.Error(), "PLAIN") {
 		t.Fatalf("the error must name only the encrypted keys: %v", err)
@@ -590,8 +596,11 @@ func TestOwnWrongKeyOverRemoteBaseHardFails(t *testing.T) {
 	if err == nil {
 		t.Fatal("the user's own unreadable ciphertext must fail the resolve despite the readable remote copy beneath it")
 	}
-	if !strings.Contains(err.Error(), "decrypt API_KEY") {
-		t.Fatalf("err = %v, want the user-layer decrypt failure naming API_KEY", err)
+	// The refusal names the key inside the list of the values that stayed
+	// closed; it names that one key alone, since the readable remote copy
+	// beneath it did open.
+	if got, want := err.Error(), "decryption failed: wrong key, or the values were encrypted for a different key name (encrypted: API_KEY; "; !strings.HasPrefix(err.Error(), want) {
+		t.Fatalf("err = %v, want the user-layer decrypt failure naming API_KEY alone, starting with %q", err, got)
 	}
 	if errors.Is(err, ErrNoKey) {
 		t.Fatalf("a wrong key is not a missing key: %v", err)
@@ -617,8 +626,10 @@ func TestOwnWrongKeyStillHardFails(t *testing.T) {
 	if errors.Is(err, ErrNoKey) {
 		t.Fatalf("a wrong key is not a missing key: %v", err)
 	}
-	if !strings.Contains(err.Error(), "decrypt TOKEN") {
-		t.Fatalf("err = %v, want the unchanged decrypt failure naming TOKEN", err)
+	// The refusal names the key inside the list of the values that stayed
+	// closed.
+	if got, want := err.Error(), "decryption failed: wrong key, or the values were encrypted for a different key name (encrypted: TOKEN; "; !strings.HasPrefix(err.Error(), want) {
+		t.Fatalf("err = %v, want the decrypt failure naming TOKEN, starting with %q", err, got)
 	}
 }
 
@@ -1685,5 +1696,96 @@ func TestRunHandsTheLauncherTheShellWriter(t *testing.T) {
 	}
 	if got != io.Writer(&shell) {
 		t.Fatalf("the launcher got %v, want the writer the shell handed in", got)
+	}
+}
+
+// The refusal about a missing key states the fact alone and carries its next
+// step apart: the two-line form is built by the shell, not spelled here. The
+// next step is a sentence, not one command, because it names three ways.
+func TestNoKeyCarriesItsNextStep(t *testing.T) {
+	err := WithEncryptedKeys(ErrNoKey, []string{"DB_PASS", "API_KEY"})
+	if got, want := err.Error(), "no key found (encrypted: API_KEY, DB_PASS)"; got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+	var typed *apperr.Error
+	if !errors.As(err, &typed) {
+		t.Fatalf("the refusal is not typed: %T", err)
+	}
+	if typed.Code != apperr.Key {
+		t.Fatalf("Code = %d, want %d", typed.Code, apperr.Key)
+	}
+	if typed.Hint.Run != nil {
+		t.Fatalf("the next step is not one command: %#v", typed.Hint.Run)
+	}
+	if got, want := typed.Hint.Text, "enver keygen, or pass --key <file>, or set ENVER_KEY"; got != want {
+		t.Fatalf("Hint.Text = %q, want %q", got, want)
+	}
+	if !errors.Is(err, ErrNoKey) {
+		t.Fatal("the annotated refusal must still match ErrNoKey")
+	}
+}
+
+// A key that does not open the values carries a next step that names both
+// ways out: the key the values were written for, or a new one, and what a
+// new one costs. The fact names every value that stayed closed, in order:
+// which one a run meets first is up to the layout of a map, and naming one
+// of them sent the user to fix it and straight back for the next.
+func TestWrongKeyCarriesItsNextStep(t *testing.T) {
+	t.Setenv("ENVER_KEY", "")
+	// A fresh user config directory holds no key cache.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	body := fmt.Sprintf("profiles:\n  work:\n    env:\n      THIRD_ONE: %s\n      API_KEY: %s\n      PLAIN: kept\n      DB_PASS: %s\n",
+		encValue(t, "THIRD_ONE", "one"), encValue(t, "API_KEY", "two"), encValue(t, "DB_PASS", "three"))
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	_, _, err := ResolveProfiles(Options{ConfigPath: path, NoLocal: true, KeyPath: wrongKeyFile(t)}, []string{"work"})
+	if err == nil {
+		t.Fatal("a wrong key must fail")
+	}
+	const head = "decryption failed: wrong key, or the values were encrypted for a different key name (encrypted: API_KEY, DB_PASS, THIRD_ONE; cipher: "
+	if got := err.Error(); !strings.HasPrefix(got, head) || !strings.HasSuffix(got, ")") {
+		t.Fatalf("Error() = %q, want it to start with %q and to end with a bracket", got, head)
+	}
+	var typed *apperr.Error
+	if !errors.As(err, &typed) {
+		t.Fatalf("the refusal is not typed: %T", err)
+	}
+	if typed.Code != apperr.Key {
+		t.Fatalf("Code = %d, want %d", typed.Code, apperr.Key)
+	}
+	if got, want := typed.Hint.Text, crypto.WrongKeyHint; got != want {
+		t.Fatalf("Hint.Text = %q, want %q", got, want)
+	}
+	if strings.Contains(err.Error(), "PLAIN") {
+		t.Fatalf("the fact must name only the values that stayed closed: %v", err)
+	}
+}
+
+// A key that cannot be read at all, one of the wrong length or one that is
+// not the form a key is written in, states its fact alone: the next step
+// would have to guess which of the three ways fits.
+func TestUnusableKeyStatesItsFactAlone(t *testing.T) {
+	for _, c := range []struct{ what, key, fact string }{
+		{"too short", base64.StdEncoding.EncodeToString([]byte("sixteen byte key")), "invalid key length: got 16 bytes, want 32"},
+		{"not base64", "not base64!", "invalid key (expected base64):"},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			// The fixture clears every key source; the unusable key goes after it.
+			cfgPath := noKeyFixture(t)
+			t.Setenv("ENVER_KEY", c.key)
+			_, _, err := ResolveProfiles(Options{ConfigPath: cfgPath, NoLocal: true}, []string{"work"})
+			if err == nil {
+				t.Fatal("an unusable key must fail")
+			}
+			if !strings.HasPrefix(err.Error(), c.fact) {
+				t.Fatalf("Error() = %q, want it to start with %q", err.Error(), c.fact)
+			}
+			var typed *apperr.Error
+			if errors.As(err, &typed) && !typed.Hint.IsZero() {
+				t.Fatalf("this refusal names no next step, got %q", typed.Hint.Text)
+			}
+		})
 	}
 }

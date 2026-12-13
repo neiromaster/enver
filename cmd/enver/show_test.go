@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/store"
@@ -134,10 +137,13 @@ func ciphertext(t *testing.T, value string) string {
 	return enc
 }
 
-// TestShowDegradesWithoutKey pins the display/execution split end to end: text
-// show names the key it cannot read and still exits 0, while the JSON contract
-// keeps failing loudly rather than handing machines ciphertext.
-func TestShowDegradesWithoutKey(t *testing.T) {
+// TestShowRefusesWithoutKey pins that both forms of show refuse the same way:
+// a marked value that cannot be read is not a profile to show, so nothing
+// reaches stdout, in text or as JSON, and the refusal says why and what to
+// do next. Text used to print the profile with a note in place of the value;
+// the note carried a command inside a line of content, and the exit code 0
+// told a script that the profile was shown in full.
+func TestShowRefusesWithoutKey(t *testing.T) {
 	en := newCLI()
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
@@ -151,22 +157,24 @@ func TestShowDegradesWithoutKey(t *testing.T) {
 	cfgPath := filepath.Join(dir, "config.yaml")
 	writeDoc(t, cfgPath, fmt.Sprintf("profiles:\n  work:\n    env:\n      TOKEN: %s\n      PLAIN: kept\n", ciphertext(t, "secret")))
 
-	out, err := en.runCommand(t, "--config", cfgPath, "--chdir", dir, "show", "work")
-	if err != nil {
-		t.Fatalf("text show must degrade instead of failing: %v", err)
-	}
-	if !strings.Contains(out, "TOKEN=(cannot decrypt: no key — run enver keygen)") {
-		t.Fatalf("degraded note missing:\n%s", out)
-	}
-	if strings.Contains(out, "enc:v4:") {
-		t.Fatalf("ciphertext reached the display:\n%s", out)
-	}
-	if !strings.Contains(out, "PLAIN=kept") {
-		t.Fatalf("plaintext row lost:\n%s", out)
-	}
-
-	if _, err := en.runCommand(t, "--config", cfgPath, "--chdir", dir, "show", "--format", "json", "work"); err == nil {
-		t.Fatal("JSON show must fail loudly when no key can decrypt")
+	for _, format := range []string{"text", "json"} {
+		out, err := en.runCommand(t, "--config", cfgPath, "--chdir", dir, "show", "--format", format, "work")
+		var coded *apperr.Error
+		if !errors.As(err, &coded) || coded.Code != apperr.Key {
+			t.Fatalf("%s show must refuse with the class of a key problem, got %v", format, err)
+		}
+		if !errors.Is(err, app.ErrNoKey) {
+			t.Fatalf("%s show must report the key as missing, got %v", format, err)
+		}
+		if err.Error() != "no key found (encrypted: TOKEN)" {
+			t.Fatalf("%s show: the fact must name the keys and carry no next step, got %q", format, err.Error())
+		}
+		if coded.Hint.Text != "enver keygen, or pass --key <file>, or set ENVER_KEY" {
+			t.Fatalf("%s show: the next step must be carried apart from the fact, got %q", format, coded.Hint.Text)
+		}
+		if out != "" {
+			t.Fatalf("%s show must print nothing on a refusal:\n%s", format, out)
+		}
 	}
 }
 

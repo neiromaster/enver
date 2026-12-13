@@ -2,12 +2,14 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/crypto"
 )
 
@@ -193,10 +195,11 @@ func TestDecryptFileTightensFileMode(t *testing.T) {
 }
 
 // TestDecryptFileWrongKeyActionableError pins the pre-verify contract: a key
-// that cannot read the target profile's values fails once, naming the
-// recovery path, instead of a per-value wrong-key error mid-run. The advised
-// remedy must be executable even when a stale key cache blocks plain decrypt —
-// keygen --force with the original passphrase installs the matching key.
+// that cannot read the target profile's values fails once, with the next
+// step apart from the fact, instead of a per-value wrong-key error mid-run.
+// The next step names both ways out, the key the values were written for
+// and a new one with what it costs, and repeats the next step of a wrong key
+// on a read.
 func TestDecryptFileWrongKeyActionableError(t *testing.T) {
 	keyA := make([]byte, 32)
 	keyB := make([]byte, 32)
@@ -211,12 +214,46 @@ func TestDecryptFileWrongKeyActionableError(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = DecryptFile(path, keyB, "")
-	if err == nil || !strings.Contains(err.Error(), "keygen --force") {
-		t.Fatalf("err = %v, want wrong-key error naming the keygen --force remedy", err)
+	if err == nil {
+		t.Fatal("a wrong key must fail the decrypt")
+	}
+	if got, want := err.Error(), "the key does not decrypt the existing values in "+path+" (or TOKEN was encrypted for a different key name)"; got != want {
+		t.Fatalf("the fact = %q, want the fact alone %q", got, want)
+	}
+	var typed *apperr.Error
+	if !errors.As(err, &typed) || typed.Hint.Text != crypto.WrongKeyHint {
+		t.Fatalf("the next step must be carried apart from the fact, got %v", err)
 	}
 	data, _ := os.ReadFile(path)
 	if !strings.Contains(string(data), enc) {
 		t.Fatal("a refused decrypt must not rewrite the file")
+	}
+}
+
+// TestEncryptFileOtherSaltCarriesItsNextStep: a key whose salt differs from
+// the one the file's values were written with cannot re-encrypt them. The
+// fact says so and names the file; the next step is the one of a wrong key.
+func TestEncryptFileOtherSaltCarriesItsNextStep(t *testing.T) {
+	keyA := make([]byte, 32)
+	keyB := make([]byte, 32)
+	keyB[0] = 1
+	saltA := []byte("aaaaaaaaaaaaaaaa")
+	saltB := []byte("bbbbbbbbbbbbbbbb")
+	enc, err := crypto.EncryptValue("v", "K", keyA, saltA, crypto.CurrentParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("profiles:\n  p:\n    env:\n      ~TOKEN: "+enc+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = EncryptFile(path, keyB, saltB, "", false)
+	if got, want := err.Error(), "existing encrypted values in "+path+" use a different key"; got != want {
+		t.Fatalf("the fact = %q, want the fact alone %q", got, want)
+	}
+	var typed *apperr.Error
+	if !errors.As(err, &typed) || typed.Hint.Text != crypto.WrongKeyHint {
+		t.Fatalf("the next step must be the one of a wrong key, carried apart from the fact, got %v", err)
 	}
 }
 

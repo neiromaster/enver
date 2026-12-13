@@ -261,7 +261,8 @@ func written(d change.Draft, opts Options) ([]string, config.Profile, error) {
 	return sealed, p, nil
 }
 
-// errNoKey refuses to write keys in plaintext.
+// errNoKey refuses to write keys in plaintext, and carries the next step of
+// a missing key: the ways to bring one are the same to read and to seal.
 func errNoKey(keys ...string) error {
-	return apperr.New(apperr.Key, fmt.Sprintf("refusing to write %s in plaintext: no key is available (run `enver keygen`, or set --key/ENVER_KEY)", strings.Join(keys, ", ")))
+	return apperr.New(apperr.Key, fmt.Sprintf("refusing to write %s in plaintext: no key is available", strings.Join(keys, ", "))).WithHint(apperr.Hint{Text: app.NoKeyHint})
 }

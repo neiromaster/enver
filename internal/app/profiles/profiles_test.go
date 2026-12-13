@@ -627,11 +627,15 @@ func TestApplyRefusesBeforeWritingWhenASealedValueIsPlaintextAndThereIsNoSealer(
 	if err == nil {
 		t.Fatal("Apply wrote a sealed value in plaintext")
 	}
-	if !strings.Contains(err.Error(), "DEV") {
-		t.Fatalf("the refusal does not name the key: %v", err)
+	if got, want := err.Error(), "refusing to write DEV in plaintext: no key is available"; got != want {
+		t.Fatalf("the refusal = %q, want the fact alone %q", got, want)
 	}
 	if apperr.CodeOf(err) != apperr.Key {
 		t.Fatalf("the refusal's class = %v, want the key class: %v", apperr.CodeOf(err), err)
+	}
+	var typed *apperr.Error
+	if errors.As(err, &typed) && typed.Hint.Text != "enver keygen, or pass --key <file>, or set ENVER_KEY" {
+		t.Fatalf("the next step must be carried apart from the fact, got %q", typed.Hint.Text)
 	}
 	if f.file(t, f.global) != before || !f.modTime(t, f.global).Equal(old) {
 		t.Fatal("the file was touched by a refused write")

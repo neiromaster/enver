@@ -207,6 +207,12 @@ func (e *DecryptError) Error() string {
 
 func (e *DecryptError) Unwrap() error { return e.err }
 
+// WrongKeyHint is the next step for every refusal that comes from a key that
+// does not open values written earlier, whether they were to be read or
+// written again. It names the key they were written for first: replacing the
+// key leaves them closed for good, which it says.
+const WrongKeyHint = "pass the key that encrypted it with --key, or set it in ENVER_KEY; a new key (enver keygen --force) will not open it"
+
 // ExitCode names the class of this refusal: a key problem.
 func (e *DecryptError) ExitCode() int { return int(apperr.Key) }
 

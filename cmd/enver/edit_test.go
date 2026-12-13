@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/resolve"
@@ -2131,8 +2133,14 @@ func TestEditRefusesPlaintextOverSecretWithoutKey(t *testing.T) {
 	s.addEntry(ui.EnvEntry{Key: "TOKEN", Value: "typed"}, nil)
 
 	err = commitEdit(path, stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil)
-	if err == nil || !strings.Contains(err.Error(), "plaintext") || !strings.Contains(err.Error(), "TOKEN") {
-		t.Fatalf("commit error = %v, want a refusal naming TOKEN", err)
+	// The refusal states the fact alone and carries the next step apart, the
+	// one of a missing key: sealing needs the same key reading does.
+	if got, want := err.Error(), "refusing to write TOKEN in plaintext: no key is available"; got != want {
+		t.Fatalf("commit error = %q, want the fact alone %q", got, want)
+	}
+	var typed *apperr.Error
+	if !errors.As(err, &typed) || typed.Hint.Text != app.NoKeyHint {
+		t.Fatalf("the next step must be the one of a missing key, carried apart from the fact, got %v", err)
 	}
 	got, _, _, err := config.ReadProfile(path, "p")
 	if err != nil {

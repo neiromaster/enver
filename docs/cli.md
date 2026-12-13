@@ -175,8 +175,8 @@ shape, so a machine reader can tell a deliberately unset key from an
 accidental absence. A key whose ciphertext this key cannot read is reported
 per key instead of rendered: `show` shows `(cannot decrypt: …)` on its row,
 `--format json` carries an `undecryptable` map (`key → reason`) and leaves
-those keys out of `env` entirely. A text `show` tolerates a missing key; JSON
-still fails on one. A key that is present but cannot read a value a remote
+those keys out of `env` entirely. No key at all is a refusal in both formats,
+with nothing on stdout. A key that is present but cannot read a value a remote
 supplied is the exception — it degrades per key in both formats (see
 [`secrets.md`](./secrets.md#ciphertext-someone-else-wrote)).
 `enver list` marks a profile whose chain cannot resolve the same way — its

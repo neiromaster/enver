@@ -287,13 +287,11 @@ func encryptedProfile(t *testing.T, body string) *sandbox {
 }
 
 // TestExitCodeKey: a missing key, a wrong one and an unusable --key file are
-// key problems, code 4. The text form of show is not here on purpose: with no
-// key it still prints the profile and names what it could not read.
+// key problems, code 4.
 func TestExitCodeKey(t *testing.T) {
 	// A marked, encrypted value with no key at hand: the cache that encrypted
 	// it is removed, so nothing can open it.
 	noKey := encryptedProfile(t, "profiles:\n  p:\n    env:\n      ~API_KEY: s3cr3t\n      ~DB_PASS: dbpass\n")
-	// The wording of the fact is the message change's own; here only the class.
 	wantExit(t, "no key", noKey.run("x", "p", "--", "true"), 4, "no key found")
 	wantExit(t, "no key, json", noKey.run("show", "--format", "json", "p"), 4, "no key found")
 
@@ -391,5 +389,75 @@ func TestExitCodeWriteFailure(t *testing.T) {
 	wantExit(t, "import into a read-only directory", r, 1, "enver: ")
 	if !strings.Contains(r.Stderr, "permission denied") {
 		t.Errorf("the refusal must carry the system's reason: %s", r.Stderr)
+	}
+}
+
+// TestKeyRefusalsPrintTheNextStepOnTheirOwnLine: a refusal about a key is
+// two lines, the fact and then the next step, and nothing else. The next
+// step is a sentence and gets no flags of the session: it names several
+// ways, not one command, so there is no line to copy.
+func TestKeyRefusalsPrintTheNextStepOnTheirOwnLine(t *testing.T) {
+	noKey := encryptedProfile(t, "profiles:\n  p:\n    env:\n      ~API_KEY: s3cr3t\n      ~DB_PASS: dbpass\n      PLAIN: visible\n")
+	const fact = "enver: no key found (encrypted: API_KEY, DB_PASS)\n"
+	const step = "  hint: enver keygen, or pass --key <file>, or set ENVER_KEY\n"
+	for _, c := range []struct {
+		what string
+		args []string
+		want string
+	}{
+		{"under the command that runs a child", []string{"x", "p", "--", "true"}, "enver x: no key found (encrypted: API_KEY, DB_PASS)\n" + step},
+		{"the machine-readable form", []string{"show", "--format", "json", "p"}, fact + step},
+		{"export", []string{"export", "p"}, fact + step},
+		{"dotenv", []string{"dotenv", "p"}, fact + step},
+	} {
+		r := noKey.run(c.args...)
+		wantExit(t, c.what, r, 4, "")
+		if r.Stderr != c.want {
+			t.Errorf("%s: stderr = %q, want %q", c.what, r.Stderr, c.want)
+		}
+		if r.Stdout != "" {
+			t.Errorf("%s: stdout must stay empty on a refusal: %q", c.what, r.Stdout)
+		}
+	}
+
+	// The text form of show used to print the profile and name the key it could
+	// not read inside the line of that key. A marked value that cannot be read
+	// is not a profile to work from, so show refuses the way the other forms do.
+	r := noKey.run("show", "p")
+	wantExit(t, "the text form of show", r, 4, "")
+	if want := fact + step; r.Stderr != want {
+		t.Errorf("the text form of show: stderr = %q, want %q", r.Stderr, want)
+	}
+	if r.Stdout != "" {
+		t.Errorf("the text form of show: stdout must stay empty on a refusal: %q", r.Stdout)
+	}
+
+	// A key that is there but does not open the values: the fact names every
+	// value that stayed closed, in order, and the next step names the key the
+	// values were written for first, because a new key leaves them closed for
+	// good. Two values are sealed, and the fact names both whichever the run
+	// met first.
+	wrong := encryptedProfile(t, "profiles:\n  p:\n    env:\n      ~SECOND: s3cr3t\n      ~API_KEY: dbpass\n")
+	other := newSandbox(t)
+	requireKeygen(t, other)
+	r = wrong.run("--key", other.keyPath(), "show", "--format", "json", "p")
+	wantExit(t, "a key that does not open the values", r, 4, "")
+	const wrongHead = "enver: decryption failed: wrong key, or the values were encrypted for a different key name (encrypted: API_KEY, SECOND; cipher: "
+	const wrongStep = ")\n  hint: pass the key that encrypted it with --key, or set it in ENVER_KEY; a new key (enver keygen --force) will not open it\n"
+	if !strings.HasPrefix(r.Stderr, wrongHead) || !strings.HasSuffix(r.Stderr, wrongStep) || strings.Count(r.Stderr, "\n") != 2 {
+		t.Errorf("a key that does not open the values: stderr = %q", r.Stderr)
+	}
+	if r.Stdout != "" {
+		t.Errorf("a key that does not open the values: stdout must stay empty: %q", r.Stdout)
+	}
+
+	// A key of the wrong length states its fact alone: no next step fits it.
+	// Eight characters of base64 are six bytes of key.
+	short := encryptedProfile(t, "profiles:\n  p:\n    env:\n      ~TOKEN: s3cr3t\n")
+	short.setEnv("ENVER_KEY", "tooshort")
+	r = short.run("x", "p", "--", "true")
+	wantExit(t, "a short ENVER_KEY", r, 4, "")
+	if want := "enver x: invalid key length: got 6 bytes, want 32\n"; r.Stderr != want {
+		t.Errorf("a short ENVER_KEY: stderr = %q, want %q", r.Stderr, want)
 	}
 }

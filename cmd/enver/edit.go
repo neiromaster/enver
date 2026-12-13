@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/envname"
@@ -1088,8 +1089,10 @@ func commitEdit(path string, st stage, s editState, wasDefault bool, crypter *va
 	if keys := s.plaintextSecrets(); len(keys) > 0 {
 		switch {
 		case crypter == nil:
-			return fmt.Errorf("refusing to write %s in plaintext: no key is available (run `enver keygen`, or set --key/ENVER_KEY)",
-				strings.Join(keys, ", "))
+			return apperr.WithHint(
+				fmt.Errorf("refusing to write %s in plaintext: no key is available", strings.Join(keys, ", ")),
+				apperr.Hint{Text: app.NoKeyHint},
+			)
 		case crypter.Salt == nil:
 			return errSaltlessCrypter
 		}
