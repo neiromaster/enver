@@ -17,24 +17,49 @@ import (
 
 // TestReadCommandsHintFirstRun pins the first-run refusal across the read
 // paths: x reaches it through app.Run, show, export, and dotenv through
-// app.ResolveProfiles, so all four name the same two working commands.
+// app.ResolveProfiles, and default asks for a profile itself. All of them
+// print the same two lines: the fact, then the next step as a sentence that
+// names both ways to create the first profile. A sentence carries no flags of
+// the session, so the step reads the same when the run was started with a
+// flag that names the config.
 func TestReadCommandsHintFirstRun(t *testing.T) {
-	s := newSandbox(t)
-	for _, args := range [][]string{
-		{"x", "--", "env"},
-		{"show"},
-		{"export"},
-		{"dotenv"},
-	} {
-		r := s.run(args...)
-		if r.ExitCode == 0 {
-			t.Fatalf("enver %v must fail on an empty config, stdout: %s", args, r.Stdout)
-		}
-		for _, want := range []string{"no profiles defined yet", "enver add", "enver import <file> <profile>"} {
-			if !strings.Contains(r.Stderr, want) {
-				t.Errorf("enver %v stderr %q misses %q", args, r.Stderr, want)
+	const step = "  hint: run enver add, or enver import <file> <profile>\n"
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"x", []string{"x", "--", "env"}, "enver x: no profiles defined yet\n" + step},
+		{"show", []string{"show"}, "enver: no profiles defined yet\n" + step},
+		{"export", []string{"export"}, "enver: no profiles defined yet\n" + step},
+		{"dotenv", []string{"dotenv"}, "enver: no profiles defined yet\n" + step},
+		{"default", []string{"default"}, "enver: no profiles defined yet\n" + step},
+		// The config named by the flag exists and holds no profile: the
+		// suggested commands are sentences, so they do not repeat the flag.
+		{"show under the config flag", []string{"--config", "<config>", "show"}, "enver: no profiles defined yet\n" + step},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSandbox(t)
+			args := tc.args
+			for i, arg := range args {
+				if arg == "<config>" {
+					config := filepath.Join(s.home, "named.yaml")
+					s.writeFile(config, "profiles: {}\n")
+					args[i] = config
+				}
 			}
-		}
+			r := s.run(args...)
+			if r.ExitCode != 3 {
+				t.Fatalf("enver %v on an empty config: exit %d, want 3; stderr: %q", args, r.ExitCode, r.Stderr)
+			}
+			if r.Stdout != "" {
+				t.Fatalf("enver %v must print nothing on stdout, got %q", args, r.Stdout)
+			}
+			if r.Stderr != tc.want {
+				t.Fatalf("enver %v stderr = %q, want %q", args, r.Stderr, tc.want)
+			}
+		})
 	}
 }
 
@@ -78,6 +103,46 @@ func TestTypoKeepsNotFound(t *testing.T) {
 	}
 	if strings.Contains(r.Stderr, "no profiles defined yet") {
 		t.Fatalf("the first-run remedy must not fire on a populated config: %q", r.Stderr)
+	}
+}
+
+// TestListEmptyTextStatesTheStep pins the empty listing in text: the anchor
+// line, a blank line, and the sentence the first-run refusal carries as its
+// next step. The listing is not a refusal, so the sentence stands without
+// the word hint, and nothing is printed on stderr.
+func TestListEmptyTextStatesTheStep(t *testing.T) {
+	const want = "(no profiles defined)\n\nrun enver add, or enver import <file> <profile>\n"
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{"the config of the user", []string{"list"}},
+		// The config named by the flag exists and holds no profile: the
+		// sentence names the commands without the flag.
+		{"a config named by the flag", []string{"--config", "<config>", "list"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSandbox(t)
+			args := tc.args
+			for i, arg := range args {
+				if arg == "<config>" {
+					config := filepath.Join(s.home, "named.yaml")
+					s.writeFile(config, "profiles: {}\n")
+					args[i] = config
+				}
+			}
+			r := s.run(args...)
+			if r.ExitCode != 0 {
+				t.Fatalf("list on an empty config: exit %d, stderr: %q", r.ExitCode, r.Stderr)
+			}
+			if r.Stdout != want {
+				t.Fatalf("list stdout = %q, want %q", r.Stdout, want)
+			}
+			if r.Stderr != "" {
+				t.Fatalf("list must print nothing on stderr, got %q", r.Stderr)
+			}
+		})
 	}
 }
 

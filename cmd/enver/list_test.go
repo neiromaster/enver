@@ -129,8 +129,12 @@ func TestDoListVarsColumnExcludesUnsetFenced(t *testing.T) {
 	}
 }
 
-// TestListEmptyTextHintsCreation pins the empty-config listing: the first line
-// stays, and the remedy names both working commands instead of a path.
+// TestListEmptyTextHintsCreation pins the empty-config listing: the first
+// line stays, and the line after the blank one is the sentence the first-run
+// refusal carries as its next step, word for word, so the listing and the
+// refusal cannot drift apart. A listing is not a refusal: the sentence stands
+// without the word hint, and a sentence names the commands without the flags
+// of the session, even when the run was started with a flag naming the config.
 func TestListEmptyTextHintsCreation(t *testing.T) {
 	en := newCLI()
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -138,19 +142,16 @@ func TestListEmptyTextHintsCreation(t *testing.T) {
 		t.Fatal(err)
 	}
 	en.withGlobalConfig(t, path)
+	en.saveGlobalFlags(t)
+	en.globalFlags.configPath = path
 
 	var out bytes.Buffer
 	if err := doList(en.wsOf(nil), &out); err != nil {
 		t.Fatalf("doList: %v", err)
 	}
-	got := out.String()
-	for _, want := range []string{"(no profiles defined)", "enver add", hint(en.wsOf(nil), "import", "<file>", "<profile>")} {
-		if !strings.Contains(got, want) {
-			t.Errorf("output %q misses %q", got, want)
-		}
-	}
-	if strings.Contains(got, "Create one at:") {
-		t.Errorf("output %q still names the write target", got)
+	want := "(no profiles defined)\n\nrun enver add, or enver import <file> <profile>\n"
+	if got := out.String(); got != want {
+		t.Errorf("output = %q, want %q", got, want)
 	}
 }
 

@@ -134,6 +134,31 @@
     hint: run enver decrypt with the old key first to migrate
   ```
 
+- **Changed:** the first-run message, the one `enver x`, `enver show`,
+  `enver export`, `enver dotenv` and `enver default` print when no profile is
+  defined, is now two lines: what is wrong on the first, what to do next on a
+  line of its own. It used to be one line with two commands in back quotes.
+  The next step offers two commands, so it is a sentence: it names the
+  commands without the flags of the run, even when `--config` or `--file` was
+  given:
+
+  ```console
+  enver: no profiles defined yet
+    hint: run enver add, or enver import <file> <profile>
+  ```
+
+  `enver list`, which is not refused, prints the same sentence in place of
+  `Create one with ...`:
+
+  ```console
+  $ enver list
+  (no profiles defined)
+
+  run enver add, or enver import <file> <profile>
+  ```
+
+  The exit codes are unchanged (3 for the refusals, 0 for `enver list`), and
+  `enver list --format json` still prints a bare empty array.
 - **Changed:** `enver import` with a wrong number of arguments now prints its
   usage line, `usage: enver import <file> [profile]`, instead of an argument
   count. The full table of exit codes is in `docs/cli.md`.
@@ -162,10 +187,9 @@
 
   The exit codes and stdout are unchanged, and `--format json` still prints
   nothing on stdout when a command refuses. Other messages that spell the
-  next step inside the line, such as the first-run message, keep their
-  wording (apart from that `enver x:` name), and the report of
-  `enver validate` is still one line per finding. A script or a
-  git hook that matched the old text exactly, for example
+  next step inside the line keep their wording (apart from that `enver x:`
+  name), and the report of `enver validate` is still one line per finding. A
+  script or a git hook that matched the old text exactly, for example
   `grep 'not found; did you mean'`, must match the two lines now.
 - **Changed:** `enver x` without the `--` that ends the profile list is now
   refused in two lines: what is missing on the first, the shape of the line

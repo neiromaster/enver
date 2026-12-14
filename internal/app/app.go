@@ -148,11 +148,19 @@ const wrongKeyReason = "wrong key (remote)"
 
 // NoProfilesError is the first-run refusal for a config that declares neither
 // profiles nor remotes: nothing can resolve and nothing has been fetched, so
-// the remedy names both ways to create the first profile. A config with
+// the next step names both ways to create the first profile. A config with
 // records but no profiles is not this state — its named misses already carry
 // the pull remedy.
 func NoProfilesError() error {
-	return apperr.New(apperr.Config, fmt.Sprintf("no profiles defined yet; create one with `%s` or `%s`", config.HintCommand("add"), config.HintCommand("import", "<file>", "<profile>")))
+	return apperr.New(apperr.Config, "no profiles defined yet").WithHint(FirstRunStep())
+}
+
+// FirstRunStep is what to do on a config that holds no profile: a sentence,
+// because it offers two commands and no command line holds both. A sentence
+// names the commands without the flags of the session. The first-run refusal
+// carries it, and the empty listing prints it in place of the step.
+func FirstRunStep() apperr.Hint {
+	return apperr.Hint{Text: "run enver add, or enver import <file> <profile>"}
 }
 
 // ResolveProfiles is the read-side trio: load the layer stack, apply the
