@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/store"
@@ -172,5 +173,64 @@ func TestKeygenScanErrorPropagatesWrapped(t *testing.T) {
 	kept, rerr := os.ReadFile(keyPath)
 	if rerr != nil || !bytes.Equal(kept, sentinel) {
 		t.Fatal("a failed scan must leave the key file byte-identical")
+	}
+}
+
+// A forced overwrite that strands encrypted values warns before the write.
+// The warning is the fact and the next step as data: the step is a sentence,
+// because it asks for something first and names the command after; it is not
+// a command line, so it carries no flags. An overwrite that strands nothing
+// warns about nothing.
+func TestKeygenWarnsBeforeStranding(t *testing.T) {
+	value, err := crypto.EncryptValue("secret", "K", make([]byte, 32), []byte("0123456789abcdef"), crypto.Argon2Params{Time: 2, Memory: 16 * 1024, Threads: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sample := crypto.Sample{Name: "K", Value: value}
+	tests := []struct {
+		name   string
+		strand bool
+	}{
+		{name: "values the new key cannot read", strand: true},
+		{name: "no encrypted value", strand: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			keyPath := filepath.Join(t.TempDir(), "key")
+			if err := store.GenerateKey(keyPath, true); err != nil {
+				t.Fatal(err)
+			}
+			var scan CryptScan
+			if tc.strand {
+				scan = CryptScan{Salt: []byte("0123456789abcdef"), Sample: sample}
+			}
+			var warnings []config.Warning
+			err := Keygen(KeygenOptions{
+				Path:   keyPath,
+				Random: true,
+				Force:  true,
+				Scan:   func() (CryptScan, error) { return scan, nil },
+				Warn:   func(warning config.Warning) { warnings = append(warnings, warning) },
+			})
+			if err != nil {
+				t.Fatalf("Keygen: %v", err)
+			}
+			if !tc.strand {
+				if len(warnings) != 0 {
+					t.Fatalf("warnings = %+v, want none for an overwrite that strands nothing", warnings)
+				}
+				return
+			}
+			if len(warnings) != 1 {
+				t.Fatalf("warnings = %+v, want one", warnings)
+			}
+			want := config.Warning{
+				Text: "overwriting the key makes existing encrypted values unreadable",
+				Hint: apperr.Hint{Text: "run enver decrypt with the old key first to migrate"},
+			}
+			if warnings[0] != want {
+				t.Fatalf("warning = %+v, want %+v", warnings[0], want)
+			}
+		})
 	}
 }

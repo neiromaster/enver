@@ -124,6 +124,16 @@
   warning: remote "stray": stored content has no record declaring it, so its profiles are not loaded
     hint: remove ~/.config/enver/remotes/stray.meta, ~/.config/enver/remotes/stray.yaml or register the record
   ```
+- **Changed:** the warning `enver keygen` prints before it overwrites a key
+  that encrypted values still depend on states the fact on the first line and
+  the next step on a line of its own. The step used to follow the fact on the
+  same line, as a command in back quotes that repeated the flags of the run:
+
+  ```console
+  warning: overwriting the key makes existing encrypted values unreadable
+    hint: run enver decrypt with the old key first to migrate
+  ```
+
 - **Changed:** `enver import` with a wrong number of arguments now prints its
   usage line, `usage: enver import <file> [profile]`, instead of an argument
   count. The full table of exit codes is in `docs/cli.md`.
@@ -198,15 +208,15 @@
   double quotes do not protect them.
 - **Fixed:** the messages `enver` prints when something needs attention now
   escape control and format characters, so a name read from a file or taken
-  from the command line cannot drive the terminal. Until now four of them
+  from the command line cannot drive the terminal. Until now five of them
   were printed without that escape: the warnings and notes printed while the
   config loads, the reason the editor gives when it refuses to save, the
-  warning of `enver allow` about a file that does not load, and the path in
-  the header of the file shown before you trust it. A control character in
-  such a name now shows as its escape, for example `\x07`. Two kinds of
-  output are not escaped yet: the reports some commands print, such as that
-  of `enver validate`, and the warning of `enver keygen` about overwriting a
-  key.
+  warning of `enver allow` about a file that does not load, the path in
+  the header of the file shown before you trust it, and the warning of
+  `enver keygen` about overwriting a key. A control character in
+  such a name now shows as its escape, for example `\x07`. One kind of
+  output is not escaped yet: the reports some commands print, such as that
+  of `enver validate`.
 - **Changed:** the file `enver` shows before you trust it (the answer `s` at
   the trust question) is shown as lines, the way `cat` shows a file: its last
   line ends with one line break whether or not the file has one, and empty

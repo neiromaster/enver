@@ -210,9 +210,10 @@ func TestKeygenForceRejectsForeignEnc(t *testing.T) {
 const retiredV3 = "enc:v3:argon2id:1:8:1:MDEyMzQ1Njc4OWFiY2RlZgAAAAAAAAAAAAAAAH2P1qzQWBVc8e0kGquSH9SP1VpTdBQ="
 
 // TestKeygenOverwriteWarnsBeforeStranding pins the warning a forced overwrite
-// prints when the config holds values the new key could never read: the next
-// step is named inside a sentence, and the command in it repeats the config
-// the run was started with, so the suggestion sees the same file.
+// prints when the config holds values the new key could never read: the fact
+// on one line, then the next step on its own line. The step is a sentence, so
+// it names the command without flags of the session, even when the run was
+// started with a flag that names the config.
 func TestKeygenOverwriteWarnsBeforeStranding(t *testing.T) {
 	en := newCLI()
 	dir := chdirTemp(t)
@@ -246,7 +247,8 @@ func TestKeygenOverwriteWarnsBeforeStranding(t *testing.T) {
 		t.Fatalf("keygen --force: %v", err)
 	}
 
-	want := "warning: overwriting the key makes existing encrypted values unreadable; run `enver decrypt --config " + global + "` with the old key first to migrate\n"
+	want := "warning: overwriting the key makes existing encrypted values unreadable\n" +
+		"  hint: run enver decrypt with the old key first to migrate\n"
 	if got := stderr.String(); got != want {
 		t.Fatalf("stderr = %q, want %q", got, want)
 	}
