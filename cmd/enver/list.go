@@ -8,6 +8,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/apperr"
+	"github.com/neiromaster/enver/internal/render"
 	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -45,8 +46,12 @@ func doList(ws *workspace.Workspace, w io.Writer) error {
 	}
 	names := view.ProfileNames()
 	if len(names) == 0 {
-		_, err := fmt.Fprintf(w, "(no profiles defined)\n\nCreate one with `%s` or `%s`\n", hint(ws, "add"), hint(ws, "import", "<file>", "<profile>"))
-		return err
+		// A listing is not a refusal, so the sentence stands without the
+		// word hint.
+		render.Fprintln(w, "(no profiles defined)")
+		render.Fprintln(w, "")
+		render.Fprintln(w, app.FirstRunStep().Text)
+		return nil
 	}
 	type listRow struct {
 		marker, name, extends, vars string

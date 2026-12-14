@@ -1,11 +1,13 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/spf13/cobra"
@@ -32,7 +34,8 @@ func TestDefaultShowWithoutDefaultHintsTheFix(t *testing.T) {
 
 // TestDefaultNoProfilesHintsCreation pins the first-run branch of a bare
 // `enver default`: a config with no profiles cannot answer the default
-// question, so the error names both ways to create the first profile.
+// question, so the refusal states the fact alone and carries the next step
+// apart from it, as a sentence naming both ways to create the first profile.
 func TestDefaultNoProfilesHintsCreation(t *testing.T) {
 	en := newCLI()
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -45,10 +48,25 @@ func TestDefaultNoProfilesHintsCreation(t *testing.T) {
 	if err == nil {
 		t.Fatal("default on an empty config must error")
 	}
-	for _, want := range []string{"enver add", "enver import <file> <profile>"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q misses %q", err.Error(), want)
-		}
+	wantFirstRun(t, err)
+}
+
+// wantFirstRun checks that err is the first-run refusal: the fact on its own,
+// and the next step apart from it as the sentence that names both commands.
+func wantFirstRun(t *testing.T, err error) {
+	t.Helper()
+	var typed *apperr.Error
+	if !errors.As(err, &typed) {
+		t.Fatalf("error = %v, want the first-run refusal", err)
+	}
+	if got, want := typed.Msg, "no profiles defined yet"; got != want {
+		t.Errorf("fact = %q, want %q", got, want)
+	}
+	if typed.Hint.Run != nil {
+		t.Errorf("the step must be a sentence, got a command: %v", typed.Hint.Run)
+	}
+	if got, want := typed.Hint.Text, "run enver add, or enver import <file> <profile>"; got != want {
+		t.Errorf("step = %q, want %q", got, want)
 	}
 }
 
@@ -69,11 +87,7 @@ func TestDefaultDanglingDefaultOnEmptyConfigHintsCreation(t *testing.T) {
 	if err == nil {
 		t.Fatal("default on a dangling-default config must error")
 	}
-	for _, want := range []string{"enver add", "enver import <file> <profile>"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q misses %q", err.Error(), want)
-		}
-	}
+	wantFirstRun(t, err)
 }
 
 func TestDefaultCorruptTargetFileErrorsLoudly(t *testing.T) {

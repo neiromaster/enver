@@ -84,15 +84,41 @@ func TestProfilesOrDefault(t *testing.T) {
 	}
 }
 
-// TestNoProfilesErrorNamesBothCommands pins the first-run remedy: both ways to
-// get a first profile in are named, so the error is a starting point rather
-// than a dead end.
+// TestNoProfilesErrorNamesBothCommands pins the first-run refusal: the fact
+// on its own, naming neither command, and the next step apart from it as a
+// sentence that names both ways to get a first profile in. The step is a
+// sentence, because it offers two commands: one command line cannot hold
+// both, so it is not printed as one and carries no flags of the session.
 func TestNoProfilesErrorNamesBothCommands(t *testing.T) {
 	err := NoProfilesError()
-	for _, want := range []string{"enver add", "enver import <file> <profile>"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q misses %q", err.Error(), want)
-		}
+	if got, want := err.Error(), "no profiles defined yet"; got != want {
+		t.Errorf("fact = %q, want %q", got, want)
+	}
+	hint, ok := apperr.HintOf(err)
+	if !ok {
+		t.Fatal("the first-run refusal must carry a next step")
+	}
+	if hint.Run != nil {
+		t.Errorf("the step must be a sentence, got a command: %v", hint.Run)
+	}
+	if got, want := hint.Text, "run enver add, or enver import <file> <profile>"; got != want {
+		t.Errorf("step = %q, want %q", got, want)
+	}
+	if hint != FirstRunStep() {
+		t.Errorf("the refusal carries %+v, the listing would print %+v: the two must be one step", hint, FirstRunStep())
+	}
+}
+
+// TestFirstRunStepIsASentence pins what the empty listing prints in place of
+// the step: the sentence of the first-run refusal, never a command line, so
+// that the listing cannot come to repeat the flags of the run.
+func TestFirstRunStepIsASentence(t *testing.T) {
+	step := FirstRunStep()
+	if step.Run != nil {
+		t.Errorf("the step must be a sentence, got a command: %v", step.Run)
+	}
+	if got, want := step.Text, "run enver add, or enver import <file> <profile>"; got != want {
+		t.Errorf("step = %q, want %q", got, want)
 	}
 }
 
@@ -105,16 +131,33 @@ func TestResolveProfilesEmptyConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := Options{ConfigPath: cfgPath, NoLocal: true}
-	want := NoProfilesError().Error()
+	want, wantStep := firstRunTexts(t)
 	for _, profiles := range [][]string{nil, {"dev"}} {
 		_, _, err := ResolveProfiles(opts, profiles)
 		if err == nil {
 			t.Fatalf("ResolveProfiles(%v) on an empty config must error", profiles)
 		}
-		if err.Error() != want {
-			t.Fatalf("ResolveProfiles(%v) err = %q, want the first-run remedy %q", profiles, err.Error(), want)
+		if got := err.Error(); got != want {
+			t.Fatalf("ResolveProfiles(%v) err = %q, want the first-run refusal %q", profiles, got, want)
+		}
+		hint, ok := apperr.HintOf(err)
+		if !ok || hint.Text != wantStep {
+			t.Fatalf("ResolveProfiles(%v) must carry the first-run next step %q, got %+v", profiles, wantStep, hint)
 		}
 	}
+}
+
+// firstRunTexts returns the fact and the sentence step of the first-run
+// refusal as the refusal itself states them, so that a test of a caller
+// checks the caller hands back that refusal whole, step included.
+func firstRunTexts(t *testing.T) (fact, step string) {
+	t.Helper()
+	err := NoProfilesError()
+	hint, ok := apperr.HintOf(err)
+	if !ok {
+		t.Fatal("the first-run refusal must carry a next step")
+	}
+	return err.Error(), hint.Text
 }
 
 // TestResolveProfilesDanglingDefaultOnEmptyConfig pins that a default pointing
@@ -127,14 +170,18 @@ func TestResolveProfilesDanglingDefaultOnEmptyConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := Options{ConfigPath: cfgPath, NoLocal: true}
-	want := NoProfilesError().Error()
+	want, wantStep := firstRunTexts(t)
 
 	_, _, err := ResolveProfiles(opts, nil)
 	if err == nil {
 		t.Fatal("ResolveProfiles(nil) on a dangling-default config must error")
 	}
 	if err.Error() != want {
-		t.Fatalf("ResolveProfiles(nil) err = %q, want the first-run remedy %q", err.Error(), want)
+		t.Fatalf("ResolveProfiles(nil) err = %q, want the first-run refusal %q", err.Error(), want)
+	}
+	hint, ok := apperr.HintOf(err)
+	if !ok || hint.Text != wantStep {
+		t.Fatalf("the refusal must carry the first-run next step %q, got %+v", wantStep, hint)
 	}
 }
 
