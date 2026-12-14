@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -220,6 +221,66 @@ func TestShowRefusesWithoutKey(t *testing.T) {
 		if r.Stderr != want {
 			t.Fatalf("%v: the refusal must be the fact and its next step, got: %q", args, r.Stderr)
 		}
+	}
+}
+
+// A forced keygen that strands encrypted values warns before the write: the
+// fact on one line, the next step on its own line. The step is a sentence, so
+// it names the command without the flags of the run. The warning goes through
+// the sanitizer: a control character in the path of a flag reaches the
+// terminal as its escape, never raw.
+func TestKeygenOverwriteWarnsBeforeStranding(t *testing.T) {
+	const want = "warning: overwriting the key makes existing encrypted values unreadable\n" +
+		"  hint: run enver decrypt with the old key first to migrate\n"
+	// The directory name with a bell is built from its code point, so that no
+	// raw control byte is written in this source file.
+	bell := string(rune(7))
+	tests := []struct {
+		name   string
+		bellIn bool
+	}{
+		{name: "an ordinary path", bellIn: false},
+		{name: "a bell in the path named by the config flag", bellIn: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSandbox(t)
+			requireKeygen(t, s)
+			config := s.configPath()
+			args := []string{"encrypt", "p", "--all"}
+			if tc.bellIn {
+				// Windows refuses a control character in a file name, so the
+				// scene cannot be built there; the ordinary scene runs on it.
+				if runtime.GOOS == "windows" {
+					t.Skip("a control character is not allowed in a file name on Windows")
+				}
+				// A config of its own under a directory with a bell, named by the
+				// flag: the warning's suggested command would have repeated it.
+				dir := filepath.Join(s.home, "be"+bell+"ll")
+				config = filepath.Join(dir, "enver.yaml")
+				s.writeFile(config, "profiles:\n  p:\n    env:\n      ~TOKEN: plainvalue1\n")
+				args = []string{"--config", config, "encrypt", "p", "--all"}
+			} else {
+				s.writeGlobal("profiles:\n  p:\n    env:\n      ~TOKEN: plainvalue1\n")
+			}
+			if r := s.run(args...); r.ExitCode != 0 {
+				t.Fatalf("encrypt failed: exit %d, stderr: %s", r.ExitCode, r.Stderr)
+			}
+			force := []string{"keygen", "--random", "--force"}
+			if tc.bellIn {
+				force = []string{"--config", config, "keygen", "--random", "--force"}
+			}
+			r := s.run(force...)
+			if r.ExitCode != 0 {
+				t.Fatalf("keygen --random --force: exit %d, stderr: %q", r.ExitCode, r.Stderr)
+			}
+			if r.Stderr != want {
+				t.Fatalf("the warning must be the fact and its next step, got: %q", r.Stderr)
+			}
+			if strings.ContainsRune(r.Stderr, rune(7)) {
+				t.Fatal("the warning carried a control character raw to the terminal")
+			}
+		})
 	}
 }
 

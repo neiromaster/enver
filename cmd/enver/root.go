@@ -155,9 +155,15 @@ func usageMessage(cmd, importCmd *cobra.Command) string {
 // own copy of the wiring. An advisory is its fact on one line and, when it has
 // a next step, that step on the line after it, through the sanitizer.
 func (en *cli) renderLoadWarnings(warnings []config.Warning) {
+	en.renderWarnings(en.loadWarningsOut, warnings...)
+}
+
+// renderWarnings prints advisories on w: each is its fact on one line and,
+// when it has a next step, that step on the line after it.
+func (en *cli) renderWarnings(w io.Writer, warnings ...config.Warning) {
 	session := en.hintSession()
 	for _, warning := range warnings {
-		render.Warning(en.loadWarningsOut, warning.Text, session, &warning.Hint)
+		render.Warning(w, warning.Text, session, &warning.Hint)
 	}
 }
 

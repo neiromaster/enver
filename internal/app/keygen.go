@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 
 	"github.com/neiromaster/enver/internal/apperr"
@@ -28,6 +27,16 @@ type CryptScan struct {
 	Sample crypto.Sample
 }
 
+// OverwriteWarning is what a forced overwrite says before it replaces a key
+// that encrypted values still depend on. The step is a sentence: decrypt
+// first, with the key that is about to go, so the values move to the new
+// key. It names the command, so it is not a command line and carries no
+// flags of the session.
+var OverwriteWarning = config.Warning{
+	Text: "overwriting the key makes existing encrypted values unreadable",
+	Hint: apperr.Hint{Text: "run enver decrypt with the old key first to migrate"},
+}
+
 // KeygenOptions carries the keygen knobs the CLI layer binds flags and TTY
 // seams to. Scan is consulted only on overwrite paths that can strand values;
 // Confirm asks before a stranding overwrite and maps to the ui layer.
@@ -37,9 +46,8 @@ type KeygenOptions struct {
 	Force   bool
 	Scan    func() (CryptScan, error)
 	Confirm func(msg string, def bool) (bool, error)
-	// Stderr receives the overwrite warning; nil means os.Stderr. The CLI
-	// passes its own stream so the warning's hint carries its flags.
-	Stderr io.Writer
+	// Warn receives the overwrite warning as data, the fact and its next step.
+	Warn func(warning config.Warning)
 	// Interactive and Prompt are the terminal, as in Options.
 	Interactive func() bool
 	Prompt      func(prompt string) (string, error)
@@ -71,11 +79,7 @@ func Keygen(opts KeygenOptions) error {
 			return err
 		}
 		if risk {
-			stderr := opts.Stderr
-			if stderr == nil {
-				stderr = os.Stderr
-			}
-			_, _ = fmt.Fprintf(stderr, "warning: overwriting the key makes existing encrypted values unreadable; run `%s` with the old key first to migrate\n", config.HintCommand("decrypt"))
+			opts.Warn(OverwriteWarning)
 		}
 		return store.GenerateKey(opts.Path, opts.Force)
 	}

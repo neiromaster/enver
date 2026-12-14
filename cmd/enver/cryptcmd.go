@@ -27,7 +27,7 @@ func (en *cli) newKeygenCmd() *cobra.Command {
 				Force:       force,
 				Scan:        func() (app.CryptScan, error) { return scanCryptForApp(ws) },
 				Confirm:     en.uiConfirm,
-				Stderr:      hintWriter{cmd.ErrOrStderr(), hintFlagsFor(ws)},
+				Warn:        func(warning config.Warning) { en.renderWarnings(cmd.ErrOrStderr(), warning) },
 				Interactive: ws.Opts.Interactive,
 				Prompt:      ws.Opts.Prompt,
 			})

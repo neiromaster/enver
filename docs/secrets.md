@@ -30,8 +30,14 @@ non-derivable, for CI and other non-interactive setups.
 `enver keygen --force` refuses to overwrite silently: when the configs contain
 encrypted values and the new key differs from the current one, the interactive
 path asks for confirmation and `--random` prints a warning, since an
-overwritten key makes the existing ciphertext unreadable. Run `enver decrypt`
-with the old key first if you need to migrate them.
+overwritten key makes the existing ciphertext unreadable:
+
+```text
+warning: overwriting the key makes existing encrypted values unreadable
+  hint: run enver decrypt with the old key first to migrate
+```
+
+Run `enver decrypt` with the old key first if you need to migrate them.
 
 ## Marking arbitrary values
 
