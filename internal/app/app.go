@@ -472,7 +472,7 @@ func profilesOrDefault(profiles []string, def string) ([]string, error) {
 	}
 	if def == "" {
 		// A default that was never set is a configuration problem.
-		return nil, apperr.New(apperr.Config, fmt.Sprintf("no profile specified and no default set in config; set one with `%s`", config.HintCommand("default", "<profile>")))
+		return nil, apperr.New(apperr.Config, "no profile specified and no default set in config").WithHint(apperr.Hint{Run: &apperr.Command{Verb: "default", Args: []string{"<profile>"}}})
 	}
 	return []string{def}, nil
 }

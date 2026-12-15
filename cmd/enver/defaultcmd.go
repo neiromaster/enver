@@ -63,7 +63,7 @@ func (en *cli) newDefaultCmd() *cobra.Command {
 					return app.NoProfilesError()
 				}
 				if view.Default() == "" {
-					return apperr.New(apperr.Config, fmt.Sprintf("no default profile set; set one with `%s`", hint(ws, "default", "<profile>")))
+					return apperr.New(apperr.Config, "no default profile set").WithHint(apperr.Hint{Run: &apperr.Command{Verb: "default", Args: []string{"<profile>"}}})
 				}
 				fmt.Println(view.Default())
 				return nil

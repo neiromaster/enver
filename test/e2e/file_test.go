@@ -203,14 +203,21 @@ func TestFileHintsNameTheFile(t *testing.T) {
 // hint that spells an enver command line carries `--file <path>` right after
 // the verb, so following one under --file stays on the file. A default that
 // was never set is a configuration problem, so the refusal leaves with the
-// configuration code.
+// configuration code. The refusal is two lines: the fact, then the command
+// that sets the default, and only that command names the file.
 func TestFileHintsCarryTheFlagOutsidePull(t *testing.T) {
 	s := newSandbox(t)
 	s.writeFile(filepath.Join(s.project, "team.yaml"), "profiles:\n  t:\n    env:\n      A: \"1\"\n")
-	for _, args := range [][]string{{"show", "--file", "team.yaml"}, {"default", "--file", "team.yaml"}} {
-		r := s.run(args...)
-		if r.ExitCode != 3 || !strings.Contains(r.Stderr, "set one with `enver default --file team.yaml <profile>`") {
-			t.Fatalf("%v: the no-default hint does not name the file: exit %d, stderr: %s", args, r.ExitCode, r.Stderr)
+	for _, c := range []struct {
+		args []string
+		fact string
+	}{
+		{[]string{"show", "--file", "team.yaml"}, "enver: no profile specified and no default set in config\n"},
+		{[]string{"default", "--file", "team.yaml"}, "enver: no default profile set\n"},
+	} {
+		r := s.run(c.args...)
+		if got, want := r.Stderr, c.fact+"  hint: enver default --file team.yaml <profile>\n"; r.ExitCode != 3 || got != want {
+			t.Fatalf("%v: the no-default hint does not name the file: exit %d, stderr: %q", c.args, r.ExitCode, got)
 		}
 	}
 	envfile := filepath.Join(s.project, "secrets.env")
