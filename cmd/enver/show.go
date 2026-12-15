@@ -57,7 +57,7 @@ func (en *cli) newShowCmd() *cobra.Command {
 			}); err != nil {
 				return err
 			}
-			if hint := encryptHint(ws, r.Marked, r.Encrypted, r.Sources, keyAvailable(ws)); hint != "" {
+			if hint := encryptHint(r.Marked, r.Encrypted, r.Sources, keyAvailable(ws), en.hintSession()); hint.Text != "" {
 				en.showHint(hint)
 			}
 			return nil
@@ -65,11 +65,11 @@ func (en *cli) newShowCmd() *cobra.Command {
 	}
 }
 
-// showHint prints the lead to encrypting the marked values that were shown.
-// It is a hint, not a refusal: no name of the program in front of it, and
-// the commands in it are spelled the way the hint was written.
-func (en *cli) showHint(hint string) {
-	render.Fprintln(en.errorOut, hint)
+// showHint prints the warning about the marked values that were shown. It is
+// a warning, not a refusal: no name of the program in front of it, and its
+// next step is spelled the way every next step is.
+func (en *cli) showHint(warning config.Warning) {
+	render.Warning(en.errorOut, warning.Text, en.hintSession(), &warning.Hint)
 }
 
 func (en *cli) newExportCmd() *cobra.Command {

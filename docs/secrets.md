@@ -63,11 +63,24 @@ is accepted and ignored: a fence has nothing to encrypt.
 
 A marked value stays plaintext in the file until you run that encrypt step
 yourself; `show` masks it whatever its name, and flags the plaintext state, so
-the file never looks safer than it is:
+the file never looks safer than it is. The step is the warning on stderr: what
+is stored in plaintext on the first line, what to run on the second.
 
 ```console
 $ enver show work
 PROJECT_PATH=/hom…(len=16)  # from work (global) ~ marked, not encrypted
+warning: 1 marked value is stored in plaintext
+  hint: enver encrypt -g
+```
+
+One command is printed ready to be copied, with the flags of the run after its
+verb, so it writes the file that was shown. When a key has to be created first,
+or both the global and the local file hold one, the step is a sentence, and
+each command of it repeats the flags of the run too:
+
+```console
+warning: 2 marked values are stored in plaintext
+  hint: run enver keygen, then enver encrypt and enver encrypt -g
 ```
 
 `enver encrypt` seals a marked key the profile spells out itself under its

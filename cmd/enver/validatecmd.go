@@ -16,6 +16,7 @@ import (
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/remote"
+	"github.com/neiromaster/enver/internal/render"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
@@ -132,8 +133,8 @@ func (en *cli) validateMerged(ws *workspace.Workspace, w, errW io.Writer) error 
 			return err
 		}
 	}
-	if hint := markedPlaintextHint(ws, view); hint != "" {
-		_, _ = fmt.Fprintln(errW, hint)
+	if hint := markedPlaintextHint(ws, view); hint.Text != "" {
+		render.Warning(errW, hint.Text, sessionOf(ws), &hint.Hint)
 	}
 	// What validate found is by definition a problem in the configuration.
 	if hasErr {

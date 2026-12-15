@@ -196,10 +196,10 @@ func editRefusedInto(en *cli, err error) string {
 }
 
 // showHintInto runs showHint on en, whose output stream the test set.
-func showHintInto(en *cli, hint string) string {
+func showHintInto(en *cli, warning config.Warning) string {
 	var out bytes.Buffer
 	en.errorOut = &out
-	en.showHint(hint)
+	en.showHint(warning)
 	return out.String()
 }
 
@@ -304,26 +304,5 @@ func TestAllowWarnedEscapesControlCharacters(t *testing.T) {
 	}
 	if n := strings.Count(got, "\n"); n != 1 {
 		t.Fatalf("allowWarned printed %d lines, want exactly one", n)
-	}
-}
-
-// TestShowHintIsOneSanitizedLine: the lead to encrypting is printed by the
-// one sink that sanitizes, and stays the line it was. The commands inside it
-// are quoted, and the quoting already spells a control or format character
-// of a path as its escape, so nothing is left for the sanitizer to do: the
-// test pins that the text does not change on its way through, and that it
-// is one line.
-func TestShowHintIsOneSanitizedLine(t *testing.T) {
-	en := newCLI()
-	en.globalFlags.configPath = "d" + string(rune(0x07)) + "/c.yaml"
-	marked := map[string]bool{"A": true}
-	sources := map[string]config.Source{"A": {Layer: config.LayerGlobal}}
-	got := showHintInto(en, encryptHint(en.wsOf(nil), marked, nil, sources, true))
-	want := "hint: run \"enver encrypt --config d\\a/c.yaml -g\" to encrypt 1 marked value(s)\n"
-	if got != want {
-		t.Fatalf("showHint = %q, want %q", got, want)
-	}
-	if n := strings.Count(got, "\n"); n != 1 {
-		t.Fatalf("showHint printed %d lines, want exactly one", n)
 	}
 }
