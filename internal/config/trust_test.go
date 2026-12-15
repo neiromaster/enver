@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/store"
 )
 
@@ -59,9 +60,15 @@ func TestLoadStackIgnoresAnUntrustedLocalFile(t *testing.T) {
 	if v.TrustHint.Run == nil || v.TrustHint.Run.Verb != "allow" || len(v.TrustHint.Run.Args) != 0 || v.TrustHint.Text != "" {
 		t.Fatalf("next step = %+v, want the one command allow", v.TrustHint)
 	}
+	// The refusal says the profile is not found and no more: the name is
+	// close to a profile that loads, but that is not what was asked for. The
+	// command that lets the file load is the next step, apart from the fact.
 	_, err = v.Resolve([]string{"mine"})
-	if err == nil || !strings.Contains(err.Error(), "enver allow") {
-		t.Fatalf("a profile only the untrusted file defines must hint at allow, got %v", err)
+	if err == nil || err.Error() != `profile "mine" not found` {
+		t.Fatalf("a profile only the untrusted file defines is simply not found, got %v", err)
+	}
+	if step, ok := apperr.HintOf(err); !ok || step.Run == nil || step.Run.Verb != "allow" || len(step.Run.Args) != 0 || step.Text != "" {
+		t.Fatalf("next step = %+v, want the one command allow", step)
 	}
 
 	data, _ := os.ReadFile(local)

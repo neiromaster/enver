@@ -262,6 +262,32 @@
   exit code (3) and stdout are unchanged. A script or a git hook that matched
   the old text exactly, for example `grep 'set one with'`, must match the two
   lines now.
+
+- **Changed:** a profile that only a `./.enver.yaml` you have not allowed
+  defines is now refused in the same two lines as any other missing profile,
+  with the command that lets the file load as its next step. It used to be
+  one line that also named the file and the command, followed by a second
+  line suggesting a profile with a similar name:
+
+  ```console
+  enver: profile "mine" not found; ./.enver.yaml defines it but is not trusted (hint: enver allow)
+    hint: did you mean "miner"?
+  ```
+
+  Now the refusal is the fact alone, and the similar name is no longer
+  suggested: the profile asked for exists, in the file that was skipped, so
+  a different profile is not what to do next. The notice about the skipped
+  file is printed before the refusal, as before:
+
+  ```console
+  enver: ignoring untrusted ./.enver.yaml (never allowed)
+    hint: enver allow
+  enver: profile "mine" not found
+    hint: enver allow
+  ```
+
+  The exit code (3) and stdout are unchanged. A missing profile that no file
+  defines is still refused with `did you mean` or `available:`, as before.
 - **Fixed:** the value of a global flag in a suggested command is now quoted
   whenever a shell would not read it back as it was typed. It used to be
   quoted only when it held a space, so a copied hint broke or did something
