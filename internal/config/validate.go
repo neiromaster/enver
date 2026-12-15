@@ -34,7 +34,7 @@ const (
 	KindRemotePolicy IssueKind = "remote-policy"
 	// KindUnreadableValue is a value in a format this build cannot read. No
 	// key opens it, so the profile does not load; Detail is the refusal and
-	// the advice for that format.
+	// Hint the advice for that format, when it is a sentence.
 	KindUnreadableValue IssueKind = "unreadable-value"
 )
 
@@ -78,7 +78,7 @@ type Issue struct {
 	Severity Severity
 	Target   string // dangling target, unset key
 	Detail   string // kind-specific detail (cycle chain path, what makes a plaintext value a secret)
-	Hint     string // actionable lead: which remote expects a missing parent, the pull that supplies it
+	Hint     string // actionable lead on a report line: which remote expects a missing parent, the pull that supplies it, the next step for a value this build cannot read
 	Layer    string // the copy a layer-semantics finding concerns, by layer label
 	Parent   string // the parent whose value an unset now hides
 	File     string // source scope when known (e.g. "global"); "" means the merged view
@@ -120,6 +120,9 @@ func (i Issue) Reason() string {
 		}
 		return i.Detail
 	case KindUnreadableValue:
+		if i.Hint != "" {
+			return fmt.Sprintf("%q: %s; %s", i.Target, i.Detail, i.Hint)
+		}
 		return fmt.Sprintf("%q: %s", i.Target, i.Detail)
 	case KindDanglingDefault:
 		return fmt.Sprintf("default %q names no profile", i.Target)
@@ -146,7 +149,17 @@ func ValidateOwn(cfg Config) []Issue {
 		}
 		for _, k := range slices.Sorted(maps.Keys(p.Env)) {
 			if prefix := crypto.ForeignEncPrefix(p.Env[k]); prefix != "" {
-				issues = append(issues, Issue{Profile: n, Kind: KindUnreadableValue, Severity: SeverityError, Target: k, Detail: crypto.ForeignEncError(prefix).Error()})
+				refusal := crypto.ForeignEncError(prefix)
+				issue := Issue{Profile: n, Kind: KindUnreadableValue, Severity: SeverityError, Target: k, Detail: refusal.Error()}
+				// A report line is one line, so the next step the refusal
+				// carries apart from its text joins the fact on that line. Only
+				// a sentence has text to join: a command would have to be
+				// spelled as a command line here, which this layer does not do,
+				// so a command step leaves the line with the fact alone.
+				if hint, ok := apperr.HintOf(refusal); ok {
+					issue.Hint = hint.Text
+				}
+				issues = append(issues, issue)
 				continue
 			}
 			if crypto.IsEncrypted(p.Env[k]) {

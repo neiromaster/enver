@@ -24,12 +24,13 @@ const (
 	retiredOther = "enc:v3:argon2id:1:8:1:MDEyMzQ1Njc4OWFiY2RlZgAAAAAAAAAAAAAAAGHI3bvHT1VgvZE4t9rnUTRsUETbmg=="
 )
 
-// retiredRefusal is the first half of what every command says when it meets a
-// value in the retired format; retiredSteps is the second: no release both
-// reads the old format and writes the new one, so the way out is two steps.
+// retiredRefusal is what every command says when it meets a value in the
+// retired format; retiredSteps is the next step it prints on a line of its
+// own: no release both reads the old format and writes the new one, so the
+// way out is two steps, a sentence and not a command.
 const (
 	retiredRefusal = `unsupported encrypted value "enc:v3:"`
-	retiredSteps   = "run `enver decrypt` with an earlier release, then `enver encrypt` with this one"
+	retiredSteps   = "this enver version no longer reads enc:v3; run enver decrypt with an earlier release, then enver encrypt with this one"
 )
 
 // retiredConfig is a global config holding two retired values and one profile

@@ -246,7 +246,8 @@ version does not read them, and no command rewrites them in place. `show`, `x`,
 one:
 
 ```console
-enver: unsupported encrypted value "enc:v3:"; this enver version no longer reads enc:v3 — run `enver decrypt` with an earlier release, then `enver encrypt` with this one
+enver: unsupported encrypted value "enc:v3:"
+  hint: this enver version no longer reads enc:v3; run enver decrypt with an earlier release, then enver encrypt with this one
 ```
 
 So decrypt **before** upgrading, with the release you have now, and encrypt
@@ -261,7 +262,8 @@ Each command takes the config that holds the values: the global config, and
 `--local` or `--file <path>` for the others. `enver decrypt` keeps the `~`
 marks, so `enver encrypt` seals the same keys again, now bound to their names.
 If you upgraded first, install the previous release again, decrypt, then
-upgrade. `enver validate` reports each such value as an error. When you still
+upgrade. `enver validate` reports each such value as an error, with the two
+steps on the same line. When you still
 know a secret, you can also type it again in `enver edit <profile>`. A remote
 whose content still carries `enc:v3` values is refused at `enver pull` until
 its author does the same.

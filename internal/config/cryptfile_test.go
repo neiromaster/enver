@@ -405,8 +405,10 @@ func retiredV3Key() []byte {
 // decrypt and the salt scan refuse such a value like any other this build
 // cannot read — under the key that sealed it as under any other, since the
 // format is the fault, not the key — and name the two steps that work. The
-// refusal is file-wide, so a run scoped to a profile that holds none still
-// fails rather than write around it, and nothing is written.
+// refusal states the fact alone and carries the two steps as its next step,
+// apart from the text, as the sentence they are. The refusal is file-wide, so
+// a run scoped to a profile that holds none still fails rather than write
+// around it, and nothing is written.
 func TestCryptPathsRefuseRetiredValues(t *testing.T) {
 	keys := map[string][]byte{"the sealing key": retiredV3Key(), "another key": make([]byte, 32)}
 	for keyName, key := range keys {
@@ -428,8 +430,11 @@ func TestCryptPathsRefuseRetiredValues(t *testing.T) {
 				t.Fatal(err)
 			}
 			n, err := tc.run(path)
-			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "`enver decrypt` with an earlier release") {
-				t.Fatalf("%s, %s: err = %v, want %q naming the migration", keyName, tc.name, err, want)
+			if err == nil || err.Error() != want {
+				t.Fatalf("%s, %s: err = %v, want the fact alone %q", keyName, tc.name, err, want)
+			}
+			if hint, ok := apperr.HintOf(err); !ok || hint.Run != nil || !strings.Contains(hint.Text, "enver decrypt with an earlier release") {
+				t.Fatalf("%s, %s: the next step must name the migration, got %+v", keyName, tc.name, hint)
 			}
 			if n != 0 {
 				t.Errorf("%s, %s: n = %d, want 0", keyName, tc.name, n)
