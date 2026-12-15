@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/neiromaster/enver/internal/apperr"
 )
 
 func TestEncryptDecryptRoundTrip(t *testing.T) {
@@ -470,23 +472,39 @@ func TestForeignEncError(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "unsupported encrypted value") {
 		t.Fatalf("err = %v, want unsupported encrypted value", err)
 	}
+	// Only the retired format has a step of its own. Another prefix keeps its
+	// advice inside its one line, so it carries no step apart from the text:
+	// the two steps of enc:v3 would send this reader in a circle.
+	if hint, ok := apperr.HintOf(err); ok {
+		t.Fatalf("the refusal of another prefix must carry no step apart from its text, got %+v", hint)
+	}
 }
 
 // TestForeignEncErrorNamesTheRetiredFormatStep: a release that reads enc:v3
 // cannot write enc:v4, so "re-encrypt with a compatible version" would send
-// the reader in a circle. The enc:v3 refusal names the two steps that work.
+// the reader in a circle. The enc:v3 refusal states the fact alone — the
+// value it cannot read — and carries the two steps that work as its next
+// step, a sentence since they are two and one of them is another release.
 func TestForeignEncErrorNamesTheRetiredFormatStep(t *testing.T) {
 	err := ForeignEncError("enc:v3:")
 	if err == nil {
 		t.Fatal("ForeignEncError(enc:v3:) = nil")
 	}
-	for _, want := range []string{`unsupported encrypted value "enc:v3:"`, "no longer reads enc:v3", "`enver decrypt` with an earlier release", "`enver encrypt`"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("err = %q, want it to contain %q", err, want)
-		}
+	typed, ok := errors.AsType[*apperr.Error](err)
+	if !ok || typed.Code != apperr.Config {
+		t.Fatalf("err = %v (%T), want a refusal of the configuration class", err, err)
 	}
-	if strings.Contains(err.Error(), "compatible version") {
-		t.Errorf("err = %q, must not point at a version that cannot write the current format", err)
+	if got, want := typed.Msg, `unsupported encrypted value "enc:v3:"`; got != want {
+		t.Errorf("fact = %q, want %q", got, want)
+	}
+	if typed.Hint.Run != nil {
+		t.Errorf("the step must be a sentence, got a command: %v", typed.Hint.Run)
+	}
+	if got, want := typed.Hint.Text, "this enver version no longer reads enc:v3; run enver decrypt with an earlier release, then enver encrypt with this one"; got != want {
+		t.Errorf("step = %q, want %q", got, want)
+	}
+	if strings.Contains(err.Error()+" "+typed.Hint.Text, "compatible version") {
+		t.Errorf("the refusal must not point at a version that cannot write the current format: %v, %s", err, typed.Hint.Text)
 	}
 }
 

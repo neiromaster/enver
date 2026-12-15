@@ -288,6 +288,34 @@
 
   The exit code (3) and stdout are unchanged. A missing profile that no file
   defines is still refused with `did you mean` or `available:`, as before.
+- **Changed:** a value in a format this version does not read (`enc:v3:`) is
+  now refused in two lines: what happened on the first, the two steps that
+  work on a line of their own. The steps used to follow the fact on the same
+  line, as commands in back quotes:
+
+  ```console
+  enver: unsupported encrypted value "enc:v3:"; this enver version no longer reads enc:v3 — run `enver decrypt` with an earlier release, then `enver encrypt` with this one
+  ```
+
+  and are now:
+
+  ```console
+  enver: unsupported encrypted value "enc:v3:"
+    hint: this enver version no longer reads enc:v3; run enver decrypt with an earlier release, then enver encrypt with this one
+  ```
+
+  `show`, `x`, `export`, `dotenv`, `encrypt` and `decrypt` all refuse this
+  way. The step is two steps and not one command, so it repeats no global
+  flags. A report of `enver validate` is still one line per finding, so there
+  the two steps follow the fact on the same line:
+
+  ```console
+  global: error: work: "TOKEN": unsupported encrypted value "enc:v3:"; this enver version no longer reads enc:v3; run enver decrypt with an earlier release, then enver encrypt with this one
+  ```
+
+  The exit code (3) and stdout are unchanged. A script or a git hook that
+  matched the old text exactly, for example `grep 'run `enver decrypt`'`,
+  must match the new wording.
 - **Fixed:** the value of a global flag in a suggested command is now quoted
   whenever a shell would not read it back as it was typed. It used to be
   quoted only when it held a space, so a copied hint broke or did something

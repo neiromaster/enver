@@ -419,13 +419,13 @@ func ForeignEncPrefix(v string) string {
 // ForeignEncError describes an enc-family value this build cannot read. The
 // enc:v3 format gets its own advice: a release that reads it cannot write
 // enc:v4, so "a compatible version" would send the reader in a circle. The
-// two steps that work are decrypting with a release that reads the value,
-// then encrypting with this one.
+// refusal states the fact alone and carries the two steps that work as its
+// next step, a sentence since they are two and one of them is another release.
 // It is a problem in the user's files — no key would open the value — so it
 // leaves as a configuration error.
 func ForeignEncError(prefix string) error {
 	if prefix == retiredPrefixV3 {
-		return apperr.New(apperr.Config, fmt.Sprintf("unsupported encrypted value %q; this enver version no longer reads enc:v3 — run `enver decrypt` with an earlier release, then `enver encrypt` with this one", prefix))
+		return apperr.New(apperr.Config, fmt.Sprintf("unsupported encrypted value %q", prefix)).WithHint(apperr.Hint{Text: "this enver version no longer reads enc:v3; run enver decrypt with an earlier release, then enver encrypt with this one"})
 	}
 	return apperr.New(apperr.Config, fmt.Sprintf("unsupported encrypted value %q; this enver build cannot read it — re-encrypt with a compatible version", prefix))
 }

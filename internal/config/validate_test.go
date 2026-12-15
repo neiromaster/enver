@@ -719,10 +719,12 @@ func TestMarkedPlaintextNamesTheDecidingLayer(t *testing.T) {
 // cannot read is neither plaintext nor ciphertext to it. It is an error — no
 // key opens it, so the profile does not load — under the ~ mark as without
 // it, and the finding carries the advice for that format instead of the
-// encrypt hint, which this build cannot carry out.
+// encrypt hint, which this build cannot carry out. A report line is one line,
+// so the advice joins the fact on it: the next step the refusal carries apart
+// from its text follows the fact after a semicolon.
 func TestValidateNamesValuesThisBuildCannotRead(t *testing.T) {
-	for name, tc := range map[string]struct{ value, advice string }{
-		"the retired format": {retiredV3, `unsupported encrypted value "enc:v3:"; this enver version no longer reads enc:v3 — run ` + "`enver decrypt`" + ` with an earlier release, then ` + "`enver encrypt`" + ` with this one`},
+	for name, tc := range map[string]struct{ value, text string }{
+		"the retired format": {retiredV3, `unsupported encrypted value "enc:v3:"; this enver version no longer reads enc:v3; run enver decrypt with an earlier release, then enver encrypt with this one`},
 		"an older format":    {"enc:v2:YWJj", `unsupported encrypted value "enc:v2:"; this enver build cannot read it — re-encrypt with a compatible version`},
 	} {
 		for _, marked := range []bool{false, true} {
@@ -738,8 +740,11 @@ func TestValidateNamesValuesThisBuildCannotRead(t *testing.T) {
 			if got.Kind != KindUnreadableValue || got.Severity != SeverityError || got.Target != "K" {
 				t.Fatalf("%s, marked %t: issue = %+v, want an unreadable-value error for K", name, marked, got)
 			}
-			if want := `work: "K": ` + tc.advice; got.String() != want {
+			if want := `work: "K": ` + tc.text; got.String() != want {
 				t.Errorf("%s, marked %t: issue text = %q, want %q", name, marked, got.String(), want)
+			}
+			if strings.Contains(got.String(), "\n") {
+				t.Errorf("%s, marked %t: a report line must stay one line: %q", name, marked, got.String())
 			}
 		}
 	}
