@@ -316,6 +316,25 @@
   The exit code (3) and stdout are unchanged. A script or a git hook that
   matched the old text exactly, for example `grep 'run `enver decrypt`'`,
   must match the new wording.
+- **Changed:** a write to a `./.enver.yaml` you have not allowed (`enver add`,
+  `enver edit`, `enver import --local`, `enver pull --local` …) is now refused
+  in two lines: what was not done on the first, what to do about it on the
+  second. It used to be one line with the command in back quotes:
+
+  ```console
+  enver: ./.enver.yaml is not trusted, so enver will not write to it; review it and run `enver allow` first
+  ```
+
+  Now:
+
+  ```console
+  enver: ./.enver.yaml is not trusted, so enver will not write to it
+    hint: review it, then run enver allow
+  ```
+
+  The second line is review first and then a command, so it is a sentence and
+  repeats no global flags. The exit code (3) is unchanged, and the refused
+  write still leaves the file as it was.
 - **Fixed:** the value of a global flag in a suggested command is now quoted
   whenever a shell would not read it back as it was typed. It used to be
   quoted only when it held a space, so a copied hint broke or did something

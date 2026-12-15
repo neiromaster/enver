@@ -27,13 +27,20 @@ type TrustAsk func(path string, data []byte, changed bool) (bool, error)
 var trustHint = apperr.Hint{Run: &apperr.Command{Verb: "allow"}}
 
 // UntrustedError refuses a write to a local config file the user has not
-// allowed; it leaves as a configuration error.
+// allowed; it leaves as a configuration error. It states the fact alone; the
+// next step is review first and then the command that lets the file load, so
+// it is a sentence, not a command to run.
 type UntrustedError struct{ Path string }
 
 func (e *UntrustedError) ExitCode() int { return int(apperr.Config) }
 
 func (e *UntrustedError) Error() string {
-	return fmt.Sprintf("./%s is not trusted, so enver will not write to it; review it and run `enver allow` first", store.LocalFilename)
+	return fmt.Sprintf("./%s is not trusted, so enver will not write to it", store.LocalFilename)
+}
+
+// NextStep is what to do about the refusal.
+func (e *UntrustedError) NextStep() apperr.Hint {
+	return apperr.Hint{Text: "review it, then run enver allow"}
 }
 
 // untrustedNotice is what a load says of a local file it skips: the fact, and

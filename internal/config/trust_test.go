@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/neiromaster/enver/internal/apperr"
@@ -151,10 +150,16 @@ func TestLoadStackTrustSkipsNoLocalAndFile(t *testing.T) {
 func TestWriteToUntrustedLocalFileIsRefused(t *testing.T) {
 	_, local := trustSandbox(t)
 	before, _ := os.ReadFile(local)
+	// The refusal says what was not done and why; what to do about it is
+	// kept apart from that, as a sentence: it is review first, then a
+	// command, so it is not one command to run.
 	err := UpsertProfile(local, "mine", Profile{Env: map[string]string{"A": "2"}}, false, false)
 	var ue *UntrustedError
-	if !errors.As(err, &ue) || !strings.Contains(err.Error(), "enver allow") {
-		t.Fatalf("err = %v, want an UntrustedError with the allow hint", err)
+	if !errors.As(err, &ue) || err.Error() != "./.enver.yaml is not trusted, so enver will not write to it" {
+		t.Fatalf("err = %v, want an UntrustedError that states the fact alone", err)
+	}
+	if step, ok := apperr.HintOf(err); !ok || step.Text != "review it, then run enver allow" || step.Run != nil {
+		t.Fatalf("next step = %+v, want the sentence about reviewing and allowing", step)
 	}
 	if after, _ := os.ReadFile(local); string(after) != string(before) {
 		t.Fatal("a refused write must leave the file as it was")
