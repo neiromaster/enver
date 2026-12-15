@@ -364,18 +364,21 @@ func (v StackView) Resolve(names []string) (Resolved, error) {
 	return out, nil
 }
 
+// notFound refuses name, which no profile that loads defines. A skipped local
+// file may define it: then the refusal is the fact alone with the command that
+// lets the file load as its next step, since a near miss among the profiles
+// that do load is not what was asked for.
 func (v StackView) notFound(name string) error {
+	for _, l := range v.Ignored {
+		if _, ok := l.Doc.Profiles[model.ProfileName(name)]; ok {
+			return apperr.New(apperr.Config, fmt.Sprintf("profile %q not found", name)).WithHint(trustHint)
+		}
+	}
 	view := Config{Profiles: map[string]Profile{}, Remotes: v.Records(), Store: v.Store}
 	for _, n := range v.ProfileNames() {
 		view.Profiles[n] = Profile{}
 	}
-	err := view.profileNotFound(name)
-	for _, l := range v.Ignored {
-		if _, ok := l.Doc.Profiles[model.ProfileName(name)]; ok {
-			return fmt.Errorf("%w; ./%s defines it but is not trusted (%s)", err, store.LocalFilename, trustHintText)
-		}
-	}
-	return err
+	return view.profileNotFound(name)
 }
 
 // layerLabel names a source's layer the way provenance has always read.

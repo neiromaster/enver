@@ -26,10 +26,6 @@ type TrustAsk func(path string, data []byte, changed bool) (bool, error)
 // trustHint is the next step of every message about an untrusted local file.
 var trustHint = apperr.Hint{Run: &apperr.Command{Verb: "allow"}}
 
-// trustHintText spells the next step inside a sentence, for a message whose
-// shape still carries it as words.
-const trustHintText = "hint: enver allow"
-
 // UntrustedError refuses a write to a local config file the user has not
 // allowed; it leaves as a configuration error.
 type UntrustedError struct{ Path string }

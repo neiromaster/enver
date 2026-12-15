@@ -32,7 +32,10 @@ func TestUntrustedLocalFileIsSkipped(t *testing.T) {
 			t.Errorf("stderr %q misses %q", r.Stderr, want)
 		}
 	}
-	if r := s.run("show", "mine"); r.ExitCode == 0 || !strings.Contains(r.Stderr, "not trusted") || !strings.Contains(r.Stderr, "enver allow") {
+	// The refusal names the profile as not found and takes the command that
+	// lets the file load as its next step: the file is the thing to allow, so
+	// the refusal does not also describe it.
+	if r := s.run("show", "mine"); r.ExitCode != 3 || !strings.Contains(r.Stderr, `profile "mine" not found`) || !strings.Contains(r.Stderr, "enver allow") {
 		t.Fatalf("a profile only the untrusted file defines must point at allow: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 
