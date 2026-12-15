@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 )
@@ -335,13 +336,18 @@ func TestGateRejectsForeignEraCiphertext(t *testing.T) {
 		{"v3", []string{"TOKEN", gateV3}, []string{"cannot read", "enc:v3:"}},
 		{"v3 under the ~ mark", []string{"~TOKEN", gateV3}, []string{"cannot read", "enc:v3:"}},
 		{"two foreign eras", []string{"TOKEN", "enc:v1:YWJj", "API_KEY", "enc:v2:YWJj"}, []string{"cannot read", "enc:v1:", "enc:v2:"}},
-		{"mixed eras", []string{"TOKEN", "enc:v2:YWJj", "API_KEY", current}, []string{"mixes ciphertext eras", "enc:v2:", "encrypted values this build reads"}},
-		{"v3 beside a current value", []string{"TOKEN", gateV3, "API_KEY", current}, []string{"mixes ciphertext eras", "enc:v3:", "encrypted values this build reads"}},
+		{"mixed eras", []string{"TOKEN", "enc:v2:YWJj", "API_KEY", current}, []string{"mixes ciphertext eras", "enc:v2:", "encrypted values this build reads", "re-encrypt every value with this enver build"}},
+		{"v3 beside a current value", []string{"TOKEN", gateV3, "API_KEY", current}, []string{"mixes ciphertext eras", "enc:v3:", "encrypted values this build reads", "re-encrypt every value with this enver build"}},
 	}
+	// A pull prints the refusal on one line, so Gate states any step inside
+	// the text and carries none beside it.
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := Gate(gateEnvFile("a", tc.pairs...), GateOpts{Record: "llm"})
 			gateRequireError(t, err, tc.want...)
+			if step, has := apperr.HintOf(err); has {
+				t.Fatalf("Gate error %q carries a next step %+v; a pull prints it on one line", err, step)
+			}
 		})
 	}
 }
@@ -743,23 +749,100 @@ func TestCheckCiphertextNotesByMode(t *testing.T) {
 	}
 }
 
-// A foreign-era value is a refusal in local mode too, but the text addresses
-// the author: which values this build cannot read, and the two steps that fix
-// them — this build cannot decrypt what it cannot read, so the author needs a
-// release that reads the old format first — not the consumer's rule about what
-// remote content carries.
+// A foreign-era value is a refusal in local mode too, but the finding
+// addresses the author: which values this build cannot read, and the two
+// steps that fix them — this build cannot decrypt what it cannot read, so the
+// author needs a release that reads the old format first — not the consumer's
+// rule about what remote content carries. The steps are the typed step of the
+// finding, not words of its text.
 func TestCheckLocalForeignEraError(t *testing.T) {
 	for name, value := range map[string]string{"v1": "enc:v1:YWJj", "v3": gateV3} {
-		_, findings, err := Check(gateEnvFile("a", "TOKEN", value), Local, "")
+		f := gateEraFinding(t, gateEnvFile("a", "TOKEN", value), Local)
 		prefix := value[:7]
-		if err != nil || !gateFinding(findings, config.SeverityError, "a/TOKEN", prefix, "cannot read", "run `enver decrypt` with a release that reads that format", "`enver encrypt` with this build") {
-			t.Fatalf("%s: findings = %+v, err = %v; want the local foreign-era error", name, findings, err)
+		if !strings.HasPrefix(f.Text, "a/TOKEN carries "+prefix+", which this enver build cannot read") {
+			t.Fatalf("%s: finding = %+v; want the local foreign-era error", name, f)
 		}
-		for _, f := range findings {
-			if strings.Contains(f.Text, "remote content must carry") || strings.Contains(f.Text, "re-encrypt them with this enver build") {
-				t.Fatalf("%s: the local error must address the author with steps this build can take part in: %q", name, f.Text)
+		if step, has := apperr.HintOf(f.errOf()); !has || step.Text != gateEraStep {
+			t.Fatalf("%s: next step = %+v (found %v), want %q", name, step, has, gateEraStep)
+		}
+		if strings.Contains(f.Text, "remote content must carry") || strings.Contains(f.Text, "re-encrypt them with this enver build") {
+			t.Fatalf("%s: the local error must address the author, not with the consumer's rule: %q", name, f.Text)
+		}
+	}
+}
+
+// gateEraStep is the step the author of a file is given for ciphertext this
+// build cannot read: a sentence, since no release both reads an old format
+// and writes the current one.
+const gateEraStep = "run enver decrypt with a release that reads that format, then enver encrypt with this build"
+
+// gateEraFinding is the one error finding of a file that carries ciphertext
+// this build cannot read.
+func gateEraFinding(t *testing.T, content []byte, mode Mode) Finding {
+	t.Helper()
+	_, findings, err := Check(content, mode, "")
+	if err != nil {
+		t.Fatalf("Check returned %v; the refusal is a finding", err)
+	}
+	for _, f := range findings {
+		if f.Severity == config.SeverityError {
+			return f
+		}
+	}
+	t.Fatalf("no error finding in %+v", findings)
+	return Finding{}
+}
+
+// A file holding ciphertext this build cannot read is one refusal. Judged as
+// the local file it is, its text is the fact alone and what to do about it
+// travels beside it, as a typed step the report places after the fact. Judged
+// as remote content, the refusal keeps its text whole: a pull prints it on
+// one line, and what remote content must carry is no step.
+func TestCheckForeignEraStatesTheStepApartFromTheFact(t *testing.T) {
+	for name, value := range map[string]string{"v1": "enc:v1:YWJj", "v3": gateV3} {
+		t.Run("local "+name, func(t *testing.T) {
+			f := gateEraFinding(t, gateEnvFile("a", "TOKEN", value), Local)
+			if want := "a/TOKEN carries " + value[:7] + ", which this enver build cannot read"; f.Text != want {
+				t.Fatalf("fact = %q, want %q", f.Text, want)
 			}
+			step, has := apperr.HintOf(f.errOf())
+			if !has || step.Run != nil || step.Text != gateEraStep {
+				t.Fatalf("next step = %+v (found %v), want the sentence %q", step, has, gateEraStep)
+			}
+		})
+	}
+	t.Run("publish", func(t *testing.T) {
+		f := gateEraFinding(t, gateEnvFile("a", "TOKEN", gateV3), Publish)
+		if want := "a/TOKEN carries enc:v3:, which this enver build cannot read; remote content must carry enc:v4 values"; f.Text != want {
+			t.Fatalf("text = %q, want %q", f.Text, want)
 		}
+		if _, has := apperr.HintOf(f.errOf()); has {
+			t.Fatalf("remote content carries a next step; a pull prints it on one line: %+v", f)
+		}
+	})
+}
+
+// A file mixing ciphertext of a past era with values this build reads is
+// reported as the one refusal about the mix, and its step is the single thing
+// that fixes it: apart from the fact for the local file, inside the text for
+// remote content.
+func TestCheckMixedEraStatesTheStepApartFromTheFact(t *testing.T) {
+	current := gateSeal(t, crypto.CurrentParams)
+	content := gateEnvFile("a", "TOKEN", gateV3, "API_KEY", current)
+	f := gateEraFinding(t, content, Local)
+	if want := "mixes ciphertext eras: a/TOKEN carries enc:v3: beside encrypted values this build reads"; f.Text != want {
+		t.Fatalf("local: fact = %q, want %q", f.Text, want)
+	}
+	step, has := apperr.HintOf(f.errOf())
+	if !has || step.Run != nil || step.Text != "re-encrypt every value with this enver build" {
+		t.Fatalf("local: next step = %+v (found %v), want the sentence about re-encrypting", step, has)
+	}
+	f = gateEraFinding(t, content, Publish)
+	if want := "mixes ciphertext eras: a/TOKEN carries enc:v3: beside encrypted values this build reads; re-encrypt every value with this enver build"; f.Text != want {
+		t.Fatalf("publish: text = %q, want %q", f.Text, want)
+	}
+	if _, has := apperr.HintOf(f.errOf()); has {
+		t.Fatalf("publish: the refusal carries a next step; a pull prints it on one line: %+v", f)
 	}
 }
 

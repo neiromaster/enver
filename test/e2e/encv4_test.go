@@ -181,6 +181,8 @@ func TestEncryptUpgradeFlagIsGone(t *testing.T) {
 
 // TestValidateNamesARetiredValue: the file check tells an author which value
 // this build cannot read, in the words the pull will use for the same file.
+// The step is a sentence and prints as written: commands without backquotes,
+// and no flags of the session inside the sentence.
 func TestValidateNamesARetiredValue(t *testing.T) {
 	s := newSandbox(t)
 	s.writeFile(filepath.Join(s.project, "f.yaml"), "profiles:\n  a:\n    env:\n      TOKEN: "+retiredPass+"\n")
@@ -189,7 +191,7 @@ func TestValidateNamesARetiredValue(t *testing.T) {
 	if r.ExitCode != 3 {
 		t.Fatalf("validate: exit %d, stdout %q, stderr %q", r.ExitCode, r.Stdout, r.Stderr)
 	}
-	for _, want := range []string{"a/TOKEN", "enc:v3:", "cannot read", "run `enver decrypt` with a release that reads that format", "`enver encrypt` with this build"} {
+	for _, want := range []string{"a/TOKEN", "enc:v3:", "cannot read", gateEraStep} {
 		if !strings.Contains(out, want) {
 			t.Errorf("validate misses %q:\n%s", want, out)
 		}

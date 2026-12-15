@@ -12,6 +12,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/store"
 )
 
@@ -729,6 +730,61 @@ func TestPullGateFailureAtomic(t *testing.T) {
 			t.Fatal("failed update changed content or sidecar")
 		}
 	})
+}
+
+// retiredV3 is a well-formed value in the format releases before enc:v4
+// wrote, which this build does not read.
+const retiredV3 = "enc:v3:argon2id:1:8:1:MDEyMzQ1Njc4OWFiY2RlZgAAAAAAAAAAAAAAAH2P1qzQWBVc8e0kGquSH9SP1VpTdBQ="
+
+// mixedEraContent is remote content the gate refuses for mixing a retired
+// value with one this build reads. The sealed value needs no key: the gate
+// never decrypts, so it only has to be well-formed.
+func mixedEraContent(t *testing.T) string {
+	t.Helper()
+	sealed, err := crypto.EncryptValue("secret", "K", make([]byte, 32), make([]byte, crypto.SaltSize), crypto.CurrentParams)
+	if err != nil {
+		t.Fatalf("seal a value of the current format: %v", err)
+	}
+	return "profiles:\n  a:\n    env:\n      TOKEN: " + retiredV3 + "\n      API_KEY: " + sealed + "\n"
+}
+
+// A pull refuses content the gate turns down on one line: the gate's fact,
+// then the step it carries. The refusal states no step of its own, so the
+// shell prints no second line for it.
+func TestPullGateRefusalIsOneLine(t *testing.T) {
+	f := newPullFixture(t)
+	opts := f.options(t, true, func(string, string) ([]byte, string, error) {
+		return []byte(mixedEraContent(t)), "", nil
+	})
+	_, err := Pull("https://example.com/new.yaml", "llm", opts)
+	want := `remote "llm": mixes ciphertext eras: a/TOKEN carries enc:v3: beside encrypted values this build reads; re-encrypt every value with this enver build`
+	if err == nil || err.Error() != want {
+		t.Fatalf("Pull err = %v, want the one line %q", err, want)
+	}
+	if step, has := apperr.HintOf(err); has {
+		t.Fatalf("the gate's refusal states its step inside the line; found %+v, which would print a line of its own", step)
+	}
+	if apperr.CodeOf(err) != apperr.Remote {
+		t.Fatalf("CodeOf = %v, want the remote class", apperr.CodeOf(err))
+	}
+}
+
+// The summary of a pull over every remote reports a refused record the same
+// way: the fact and the step on the line of that record.
+func TestPullAllReportsAGateRefusalOnOneLine(t *testing.T) {
+	f := newPullFixture(t)
+	f.write(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/llm.yaml\n")
+	opts := f.options(t, true, func(string, string) ([]byte, string, error) {
+		return []byte(mixedEraContent(t)), "", nil
+	})
+	summary, err := PullAll(opts)
+	want := "\n✗ remote \"llm\": mixes ciphertext eras: a/TOKEN carries enc:v3: beside encrypted values this build reads; re-encrypt every value with this enver build\n"
+	if err == nil || summary != want {
+		t.Fatalf("PullAll summary = %q, err = %v; want %q", summary, err, want)
+	}
+	if step, has := apperr.HintOf(err); has {
+		t.Fatalf("the joined refusal states a step of its own: %+v", step)
+	}
 }
 
 func TestPullRemoveScopesContent(t *testing.T) {

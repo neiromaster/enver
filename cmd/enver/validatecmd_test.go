@@ -266,6 +266,17 @@ func TestCheckFileVerdictDanglingDefault(t *testing.T) {
 	}
 }
 
+// TestCheckFileVerdictStatesAStepAfterItsFact: a finding whose refusal
+// carries a typed step keeps the report to one line per finding: the step
+// follows the fact on the finding's own line.
+func TestCheckFileVerdictStatesAStepAfterItsFact(t *testing.T) {
+	v := checkFileVerdict("f.yaml", []byte("profiles:\n  a:\n    env:\n      TOKEN: enc:v1:YWJj\n"), false)
+	want := "f.yaml: error: a/TOKEN carries enc:v1:, which this enver build cannot read; run enver decrypt with a release that reads that format, then enver encrypt with this build"
+	if !v.failed || len(v.lines) != 1 || v.lines[0] != want {
+		t.Fatalf("failed = %v, lines = %q, want the one line %q", v.failed, v.lines, want)
+	}
+}
+
 // TestCheckFileVerdictPublishIgnoresDefault pins the publish file's exemption:
 // a marked file is judged by what a consumer's pull applies, so the local-file
 // default check stays out of it.

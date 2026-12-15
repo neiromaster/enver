@@ -259,7 +259,13 @@ func checkFileVerdict(path string, data []byte, strict bool) fileVerdict {
 		refused := false
 		for _, f := range findings {
 			refused = refused || f.Severity == config.SeverityError
-			emit(f.Severity, f.Text)
+			text := f.Text
+			// The report stays one line per finding, so a step the refusal
+			// carries follows its fact on the same line.
+			if step, ok := f.NextStep(); ok {
+				text += "; " + step.Text
+			}
+			emit(f.Severity, text)
 		}
 		for _, is := range config.ValidateOwn(cfg) {
 			// A value this build cannot read was refused above, in the words

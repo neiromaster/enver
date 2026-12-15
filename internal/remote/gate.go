@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"gopkg.in/yaml.v3"
@@ -108,7 +109,8 @@ const (
 // Finding is one refusal or advisory a check of a file produced. Severity
 // grades it. Profile and Target name the profile and the extends target the
 // finding is about, when it is about one. Text is the message, already
-// carrying the label prefix the caller passed to Check.
+// carrying the label prefix the caller passed to Check. A refusal that keeps
+// its next step apart from its text hands it out through NextStep.
 type Finding struct {
 	Severity config.Severity
 	Profile  string
@@ -119,6 +121,16 @@ type Finding struct {
 	// so Gate can return an error a caller matches with errors.Is. Findings a
 	// caller builds have no cause.
 	cause error
+}
+
+// NextStep is what to do about the finding, when the refusal it was rendered
+// from states one apart from its text. A finding whose text carries its own
+// advice states none.
+func (f Finding) NextStep() (apperr.Hint, bool) {
+	if f.cause == nil {
+		return apperr.Hint{}, false
+	}
+	return apperr.HintOf(f.cause)
 }
 
 // Check validates one enver document by the rules its mode declares and
@@ -544,19 +556,45 @@ func checkRemoteCiphertext(cfg config.Config, mode Mode, prefix string) []Findin
 // both foreign-era and current-era values is reported as mixed, since that is
 // the more specific breakage: no single era rule can serve it. Every distinct
 // foreign prefix is named, so a file spanning more than one past era says so.
-// The advice follows the mode: publish addresses the consumer, whose only
-// recourse is that the upstream must carry current-era values, while local
-// addresses the author holding the key, who can re-encrypt in place.
+// The advice follows the mode. Publish addresses the consumer, whose only
+// recourse is that the upstream must carry current-era values: a pull prints
+// the refusal on one line, so the advice stays inside the text there. Local
+// addresses the author holding the key, who can re-encrypt in place: the
+// report of a file prints one line per finding, so the step is stated apart
+// from the fact, for the report to place after it. It is a sentence, since no
+// release both reads an old format and writes the current one.
 func foreignEraError(foreign []encRef, mixed bool, mode Mode) error {
 	prefixes := foreignPrefixes(foreign)
+	refs := joinRefs(foreign, false)
 	if mixed {
-		return fmt.Errorf("mixes ciphertext eras: %s carries %s beside encrypted values this build reads; re-encrypt every value with this enver build", joinRefs(foreign, false), prefixes)
+		if mode == Local {
+			return &eraError{
+				fact: fmt.Sprintf("mixes ciphertext eras: %s carries %s beside encrypted values this build reads", refs, prefixes),
+				step: apperr.Hint{Text: "re-encrypt every value with this enver build"},
+			}
+		}
+		return fmt.Errorf("mixes ciphertext eras: %s carries %s beside encrypted values this build reads; re-encrypt every value with this enver build", refs, prefixes)
 	}
 	if mode == Local {
-		return fmt.Errorf("%s carries %s, which this enver build cannot read; run `enver decrypt` with a release that reads that format, then `enver encrypt` with this build", joinRefs(foreign, false), prefixes)
+		return &eraError{
+			fact: fmt.Sprintf("%s carries %s, which this enver build cannot read", refs, prefixes),
+			step: apperr.Hint{Text: "run enver decrypt with a release that reads that format, then enver encrypt with this build"},
+		}
 	}
-	return fmt.Errorf("%s carries %s, which this enver build cannot read; remote content must carry enc:v4 values", joinRefs(foreign, false), prefixes)
+	return fmt.Errorf("%s carries %s, which this enver build cannot read; remote content must carry enc:v4 values", refs, prefixes)
 }
+
+// eraError is the refusal about ciphertext this build cannot read when there
+// is something to do about it: the fact, and the step that fixes it.
+type eraError struct {
+	fact string
+	step apperr.Hint
+}
+
+func (e *eraError) Error() string { return e.fact }
+
+// NextStep is what to do about the refusal.
+func (e *eraError) NextStep() apperr.Hint { return e.step }
 
 // foreignPrefixes renders the distinct enc-family prefixes found in sorted
 // order.

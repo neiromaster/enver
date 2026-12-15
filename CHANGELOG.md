@@ -335,6 +335,24 @@
   The second line is review first and then a command, so it is a sentence and
   repeats no global flags. The exit code (3) is unchanged, and the refused
   write still leaves the file as it was.
+- **Changed:** the error `enver validate <file>` reports for a value in a
+  format this version cannot read now states what to do as a plain sentence:
+  the commands of the step come without back quotes, and the sentence repeats
+  no flags of the run, even when `--chdir`, `--config` or `--file` was given.
+  The step used to be spelled inside the line as commands in back quotes, and
+  each of them repeated the flags of the run. The report is still one line
+  per finding, with the step after the fact on the finding's own line:
+
+  ```console
+  $ enver validate --chdir /work f.yaml
+  f.yaml: error: a/TOKEN carries enc:v3:, which this enver build cannot read; run enver decrypt with a release that reads that format, then enver encrypt with this build
+  ```
+
+  The same report for a file that mixes such a value with one this version
+  reads states its step the same way (`re-encrypt every value with this
+  enver build`). The line of a file marked for publication does not change,
+  and neither does what `enver pull` prints when it refuses such content: one
+  line, as before. The exit codes are unchanged.
 - **Fixed:** the value of a global flag in a suggested command is now quoted
   whenever a shell would not read it back as it was typed. It used to be
   quoted only when it held a space, so a copied hint broke or did something
