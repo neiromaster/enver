@@ -185,6 +185,29 @@
   `enver x dev`, `enver x` or `enver x --` — the refusal is one line,
   ``enver x: a command is required after `--` ``, without the sample line it
   used to carry. The exit code (2) and stdout are unchanged.
+- **Changed:** a command that falls back to the default profile now refuses
+  in two lines when no default is set: what happened on the first, the
+  command that sets the default on a line of its own. It used to be one line
+  with that command in back quotes after the fact:
+
+  ```console
+  enver: no default profile set; set one with `enver default <profile>`
+  ```
+
+  and is now:
+
+  ```console
+  enver: no default profile set
+    hint: enver default <profile>
+  ```
+
+  `enver show`, `enver export`, `enver dotenv` and `enver x` without a profile
+  work the same way, with `no profile specified and no default set in config`
+  as the fact. The suggested command repeats `--chdir`, `--config`, `--file`
+  and `--key` right after its verb, as the other suggested commands do. The
+  exit code (3) and stdout are unchanged. A script or a git hook that matched
+  the old text exactly, for example `grep 'set one with'`, must match the two
+  lines now.
 - **Fixed:** the value of a global flag in a suggested command is now quoted
   whenever a shell would not read it back as it was typed. It used to be
   quoted only when it held a space, so a copied hint broke or did something

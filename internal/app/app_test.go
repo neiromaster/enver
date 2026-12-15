@@ -744,11 +744,14 @@ func TestRunNoProfileNoDefault(t *testing.T) {
 	if err == nil {
 		t.Fatal("Run returned nil, want an error")
 	}
-	if !strings.Contains(err.Error(), "no profile specified and no default set") {
-		t.Fatalf("unexpected error: %v", err)
+	// The refusal states the fact alone; the command that sets the default is
+	// its next step, apart from the text.
+	typed, ok := errors.AsType[*apperr.Error](err)
+	if !ok || typed.Msg != "no profile specified and no default set in config" {
+		t.Fatalf("err = %v, want the fact alone", err)
 	}
-	if !strings.Contains(err.Error(), "enver default") {
-		t.Fatalf("error should hint the fix, got: %v", err)
+	if typed.Hint.Text != "" || typed.Hint.Run == nil || typed.Hint.Run.Verb != "default" || strings.Join(typed.Hint.Run.Args, " ") != "<profile>" {
+		t.Fatalf("the next step must be one command, got %+v", typed.Hint)
 	}
 }
 

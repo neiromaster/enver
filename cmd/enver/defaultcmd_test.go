@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/render"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -15,6 +17,10 @@ import (
 // surfaces its parse error instead of masquerading as a missing profile.
 // Reachable only when reading skips the target: under --no-local app.Load
 // never opens the local file, so the target reload is the first to trip.
+
+// TestDefaultShowWithoutDefaultHintsTheFix pins that with no default set a bare
+// `enver default` refuses with the fact alone and carries the next step apart
+// from it, as the one command that sets the default.
 func TestDefaultShowWithoutDefaultHintsTheFix(t *testing.T) {
 	en := newCLI()
 	global := writeTempConfig(t, "prod", map[string]string{"A": "1"}, nil, false)
@@ -25,8 +31,15 @@ func TestDefaultShowWithoutDefaultHintsTheFix(t *testing.T) {
 	if err == nil {
 		t.Fatal("showing with no default set must error")
 	}
-	if !strings.Contains(err.Error(), "enver default") {
-		t.Fatalf("error should hint the fix, got: %v", err)
+	if err.Error() != "no default profile set" {
+		t.Fatalf("error = %q, want the fact alone", err.Error())
+	}
+	hint, ok := apperr.HintOf(err)
+	if !ok || hint.Run == nil || hint.Text != "" {
+		t.Fatalf("the next step must be one command, got %+v", hint)
+	}
+	if got, want := render.Command(hint.Run, render.Session{}), "enver default <profile>"; got != want {
+		t.Fatalf("step = %q, want %q", got, want)
 	}
 }
 
