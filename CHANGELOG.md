@@ -159,6 +159,36 @@
 
   The exit codes are unchanged (3 for the refusals, 0 for `enver list`), and
   `enver list --format json` still prints a bare empty array.
+
+- **Changed:** the lead to encrypting, the one `enver show` and `enver validate`
+  print while a `~`-marked value is stored in plaintext, is now a warning: how
+  many values are in plaintext on the first line, and the next step on a line
+  of its own. It used to be one line that counted the values inside the step
+  and spelled each command in double quotes:
+
+  ```console
+  $ enver show work
+  hint: run "enver encrypt -g" to encrypt 1 marked value(s)
+  ```
+
+  ```console
+  $ enver show work
+  warning: 1 marked value is stored in plaintext
+    hint: enver encrypt -g
+  ```
+
+  When a key has to be created first, or both the global and the local file
+  hold one, the step is a sentence, and each command of it repeats the flags of
+  the run (`--chdir`, `--config`, `--file`, `--key`) the way the one command
+  does, so that following it writes the files that were shown:
+
+  ```console
+  warning: 2 marked values are stored in plaintext
+    hint: run enver keygen, then enver encrypt and enver encrypt -g
+  ```
+
+  It is a warning, not a refusal: the exit codes are unchanged.
+
 - **Changed:** `enver import` with a wrong number of arguments now prints its
   usage line, `usage: enver import <file> [profile]`, instead of an argument
   count. The full table of exit codes is in `docs/cli.md`.
