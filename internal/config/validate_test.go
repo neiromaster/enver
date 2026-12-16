@@ -719,13 +719,16 @@ func TestMarkedPlaintextNamesTheDecidingLayer(t *testing.T) {
 // cannot read is neither plaintext nor ciphertext to it. It is an error — no
 // key opens it, so the profile does not load — under the ~ mark as without
 // it, and the finding carries the advice for that format instead of the
-// encrypt hint, which this build cannot carry out. A report line is one line,
-// so the advice joins the fact on it: the next step the refusal carries apart
-// from its text follows the fact after a semicolon.
+// encrypt hint, which this build cannot carry out. Whatever the format, the
+// advice is the two steps that work — no release that reads the value writes
+// the current format — and the retired one also says that it is no longer
+// read. A report line is one line, so the advice joins the fact on it: the
+// next step the refusal carries apart from its text follows the fact after a
+// semicolon.
 func TestValidateNamesValuesThisBuildCannotRead(t *testing.T) {
 	for name, tc := range map[string]struct{ value, text string }{
 		"the retired format": {retiredV3, `unsupported encrypted value "enc:v3:"; this enver version no longer reads enc:v3; run enver decrypt with an earlier release, then enver encrypt with this one`},
-		"an older format":    {"enc:v2:YWJj", `unsupported encrypted value "enc:v2:"; this enver build cannot read it — re-encrypt with a compatible version`},
+		"an older format":    {"enc:v2:YWJj", `unsupported encrypted value "enc:v2:"; run enver decrypt with a release that reads that format, then enver encrypt with this build`},
 	} {
 		for _, marked := range []bool{false, true} {
 			profile := Profile{Env: map[string]string{"K": tc.value}}

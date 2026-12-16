@@ -353,6 +353,43 @@
   enver build`). The line of a file marked for publication does not change,
   and neither does what `enver pull` prints when it refuses such content: one
   line, as before. The exit codes are unchanged.
+- **Changed:** a value in a format this version does not read, other than
+  `enc:v3:` (for example `enc:v2:`), is now refused in the same two lines:
+  what happened on the first, the two steps that work on a line of their
+  own. The advice used to follow the fact on the same line, and it sent the
+  reader in a circle: a release that reads the value cannot write the format
+  this version reads. The refusal used to be one line:
+
+  ```console
+  enver: unsupported encrypted value "enc:v2:"; this enver build cannot read it — re-encrypt with a compatible version
+  ```
+
+  and is now:
+
+  ```console
+  enver: unsupported encrypted value "enc:v2:"
+    hint: run enver decrypt with a release that reads that format, then enver encrypt with this build
+  ```
+
+  `show`, `x`, `export`, `dotenv`, `encrypt` and `decrypt` all refuse this
+  way. The step is two commands, the first of them run by another release, so
+  it is spelled as a sentence and not as one command to copy. A report of
+  `enver validate` is still one line per finding, so there the step follows
+  the fact on the same line. The report line used to be:
+
+  ```console
+  global: error: dev: "OLD": unsupported encrypted value "enc:v2:"; this enver build cannot read it — re-encrypt with a compatible version
+  ```
+
+  and is now:
+
+  ```console
+  global: error: dev: "OLD": unsupported encrypted value "enc:v2:"; run enver decrypt with a release that reads that format, then enver encrypt with this build
+  ```
+
+  The exit code (3) and stdout are unchanged. A script that matched the old
+  text exactly, for example `grep 'compatible version'`, must move to the
+  new wording.
 - **Fixed:** the value of a global flag in a suggested command is now quoted
   whenever a shell would not read it back as it was typed. It used to be
   quoted only when it held a space, so a copied hint broke or did something
