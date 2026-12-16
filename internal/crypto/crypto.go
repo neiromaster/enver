@@ -416,18 +416,21 @@ func ForeignEncPrefix(v string) string {
 	return boundEcho(v)
 }
 
-// ForeignEncError describes an enc-family value this build cannot read. The
-// enc:v3 format gets its own advice: a release that reads it cannot write
-// enc:v4, so "a compatible version" would send the reader in a circle. The
-// refusal states the fact alone and carries the two steps that work as its
-// next step, a sentence since they are two and one of them is another release.
+// ForeignEncError describes an enc-family value this build cannot read. A
+// release that reads the value cannot write enc:v4, so "a compatible version"
+// would send the reader in a circle. Whatever the format, the refusal states
+// the fact alone and carries the two steps that work as its next step, a
+// sentence since they are two and one of them is another release. The retired
+// enc:v3 format says so in its step: that value was readable until recently,
+// so the reader may not know it no longer is.
 // It is a problem in the user's files — no key would open the value — so it
 // leaves as a configuration error.
 func ForeignEncError(prefix string) error {
+	fact := fmt.Sprintf("unsupported encrypted value %q", prefix)
 	if prefix == retiredPrefixV3 {
-		return apperr.New(apperr.Config, fmt.Sprintf("unsupported encrypted value %q", prefix)).WithHint(apperr.Hint{Text: "this enver version no longer reads enc:v3; run enver decrypt with an earlier release, then enver encrypt with this one"})
+		return apperr.New(apperr.Config, fact).WithHint(apperr.Hint{Text: "this enver version no longer reads enc:v3; run enver decrypt with an earlier release, then enver encrypt with this one"})
 	}
-	return apperr.New(apperr.Config, fmt.Sprintf("unsupported encrypted value %q; this enver build cannot read it — re-encrypt with a compatible version", prefix))
+	return apperr.New(apperr.Config, fact).WithHint(apperr.Hint{Text: "run enver decrypt with a release that reads that format, then enver encrypt with this build"})
 }
 
 // boundEcho truncates a string to 16 bytes plus "..." to avoid leaking

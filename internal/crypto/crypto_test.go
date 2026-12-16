@@ -467,16 +467,30 @@ func TestForeignEncPrefix(t *testing.T) {
 	}
 }
 
-func TestForeignEncError(t *testing.T) {
+// TestForeignEncErrorNamesTheStepOfAnyOtherFormat: a release that reads an
+// older format cannot write the current one, so whatever format the value is
+// in, the two steps that work are the same — decrypt with a release that
+// reads it, encrypt with this one — and they are a sentence, not a command.
+func TestForeignEncErrorNamesTheStepOfAnyOtherFormat(t *testing.T) {
 	err := ForeignEncError("enc:v2:")
-	if err == nil || !strings.Contains(err.Error(), "unsupported encrypted value") {
-		t.Fatalf("err = %v, want unsupported encrypted value", err)
+	if err == nil {
+		t.Fatal("ForeignEncError(enc:v2:) = nil")
 	}
-	// Only the retired format has a step of its own. Another prefix keeps its
-	// advice inside its one line, so it carries no step apart from the text:
-	// the two steps of enc:v3 would send this reader in a circle.
-	if hint, ok := apperr.HintOf(err); ok {
-		t.Fatalf("the refusal of another prefix must carry no step apart from its text, got %+v", hint)
+	typed, ok := errors.AsType[*apperr.Error](err)
+	if !ok || typed.Code != apperr.Config {
+		t.Fatalf("err = %v (%T), want a refusal of the configuration class", err, err)
+	}
+	if got, want := typed.Msg, `unsupported encrypted value "enc:v2:"`; got != want {
+		t.Errorf("fact = %q, want %q", got, want)
+	}
+	if typed.Hint.Run != nil {
+		t.Errorf("the step must be a sentence, got a command: %v", typed.Hint.Run)
+	}
+	if got, want := typed.Hint.Text, "run enver decrypt with a release that reads that format, then enver encrypt with this build"; got != want {
+		t.Errorf("step = %q, want %q", got, want)
+	}
+	if strings.Contains(err.Error()+" "+typed.Hint.Text, "compatible version") {
+		t.Errorf("the refusal must not point at a version that cannot write the current format: %v, %s", err, typed.Hint.Text)
 	}
 }
 

@@ -250,6 +250,14 @@ enver: unsupported encrypted value "enc:v3:"
   hint: this enver version no longer reads enc:v3; run enver decrypt with an earlier release, then enver encrypt with this one
 ```
 
+A value in a still older format, such as `enc:v2:`, is refused the same way.
+The step names no format, because it is the same for every one of them:
+
+```console
+enver: unsupported encrypted value "enc:v2:"
+  hint: run enver decrypt with a release that reads that format, then enver encrypt with this build
+```
+
 So decrypt **before** upgrading, with the release you have now, and encrypt
 again after:
 
