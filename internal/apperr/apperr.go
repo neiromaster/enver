@@ -21,17 +21,25 @@ const (
 	Remote Code = 5
 )
 
-// Command is an enver command worth running next.
+// Command is one command worth running next: an enver command, or another
+// program when Program names it. File is the config file the command is about
+// when it names one: the step of a finding belongs to the file the finding is
+// about, which the flags of the session may name another one than.
 type Command struct {
-	Verb string
-	Args []string
+	Program string
+	Verb    string
+	Args    []string
+	File    string
 }
 
 // Hint is the next step. Run is one command, rendered with the flags of the
-// session; Text is a sentence, for when the next step is not one command.
+// session. Run with Or is a choice of two commands that do as well, such as
+// making a file private or encrypting the values it holds. Text is a
+// sentence, for when the next step is not one command.
 type Hint struct {
 	Text string
 	Run  *Command
+	Or   *Command
 }
 
 // IsZero reports whether h names no next step.

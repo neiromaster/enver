@@ -17,15 +17,23 @@ import (
 )
 
 // wantStep fails the test unless got is the next step want names: one command,
-// verb and arguments, or one sentence.
+// verb, arguments and the file it is about, a choice of two commands, or one
+// sentence.
 func wantStep(t *testing.T, got, want apperr.Hint) {
 	t.Helper()
-	if got.Text != want.Text || (got.Run == nil) != (want.Run == nil) {
+	if got.Text != want.Text || (got.Run == nil) != (want.Run == nil) || (got.Or == nil) != (want.Or == nil) {
 		t.Fatalf("next step = %+v, want %+v", got, want)
 	}
-	if want.Run != nil && (got.Run.Verb != want.Run.Verb || !slices.Equal(got.Run.Args, want.Run.Args)) {
+	if want.Run != nil && !sameCommand(got.Run, want.Run) {
 		t.Fatalf("next step = %+v, want %+v", got, want)
 	}
+	if want.Or != nil && !sameCommand(got.Or, want.Or) {
+		t.Fatalf("next step = %+v, want %+v", got, want)
+	}
+}
+
+func sameCommand(got, want *apperr.Command) bool {
+	return got.Program == want.Program && got.Verb == want.Verb && got.File == want.File && slices.Equal(got.Args, want.Args)
 }
 
 // TestRemotesRecordsFoldByName pins how the user files' records combine: the
@@ -1028,16 +1036,25 @@ remotes:
 	})
 }
 
-// TestPullHintVerbatimPaths pins the unpulled-profile hint's exact spelling:
-// the command sits in backticks with no flags (the CLI inserts the
-// invocation's own when it prints it) and the record name keeps its quotes —
-// %q would wrap the line in double quotes and double every backslash.
+// TestPullHintVerbatimPaths pins what a dangling parent of an unpulled record
+// carries: the fact says the record is declared but not pulled, and the pull
+// that would supply the parent is the finding's step, as data. This layer
+// spells no command line: the shell prints the step on a line of its own with
+// the flags of the invocation, and the record name reaches it verbatim — it is
+// an argument, not a word inside a sentence, so nothing quotes or escapes it.
 func TestPullHintVerbatimPaths(t *testing.T) {
-	cfg := Config{Remotes: map[string]RemoteRecord{"llm": {URL: "https://example.com/llm.yaml"}}}
-	want := "remote \"llm\" is declared but its content is not pulled, so run `enver pull llm` to fetch it"
-	if got := pullHint(cfg.Remotes, cfg.Store, "llm/base"); got != want {
-		t.Fatalf("pullHint(llm/base) = %q, want %q", got, want)
+	cfg := Config{
+		Profiles: map[string]Profile{"p": {Extends: Extends{"llm/base"}}},
+		Remotes:  map[string]RemoteRecord{"llm": {URL: "https://example.com/llm.yaml"}},
 	}
+	issues := Validate(cfg)
+	if len(issues) != 1 {
+		t.Fatalf("issues = %+v, want one dangling error", issues)
+	}
+	if got, want := issues[0].Reason(), `extends "llm/base" which does not exist (remote "llm" is declared but its content is not pulled)`; got != want {
+		t.Fatalf("fact = %q, want %q", got, want)
+	}
+	wantStep(t, issues[0].Step, apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"llm"}}})
 }
 
 // Prefix math across the no_prefix rule: a no-prefix child of a prefixed parent

@@ -83,7 +83,7 @@ closest declaration.`,
 				if err != nil {
 					return err
 				}
-				_, err = fmt.Fprint(cmd.OutOrStdout(), withHintFlags(summary, hintFlagsFor(ws)))
+				_, err = fmt.Fprint(cmd.OutOrStdout(), summary)
 				return err
 			}
 			opts, err := en.pullOptions(ws)
@@ -92,7 +92,7 @@ closest declaration.`,
 			}
 			summary, err := en.dispatchPull(ws, opts, args)
 			if err != nil {
-				_, _ = fmt.Fprint(cmd.OutOrStdout(), withHintFlags(summary, hintFlagsFor(ws)))
+				_, _ = fmt.Fprint(cmd.OutOrStdout(), summary)
 				return err
 			}
 			if summary == "" {
@@ -101,7 +101,7 @@ closest declaration.`,
 				}
 				return aborted(cmd.OutOrStdout())
 			}
-			_, err = fmt.Fprint(cmd.OutOrStdout(), withHintFlags(summary, hintFlagsFor(ws)))
+			_, err = fmt.Fprint(cmd.OutOrStdout(), summary)
 			return err
 		},
 	}
@@ -118,7 +118,8 @@ func (en *cli) dispatchPull(ws *workspace.Workspace, opts app.PullOptions, args 
 	}
 	if len(args) == 0 {
 		if en.pullAs != "" {
-			return "", usage("--as names the record for a source; run %s", hint(ws, "pull", "<source>", "--as", "<name>"))
+			register := &apperr.Command{Verb: "pull", Args: []string{"<source>", "--as", "<name>"}}
+			return "", apperr.New(apperr.Usage, "--as names the record for a source").WithHint(apperr.Hint{Run: register})
 		}
 		return app.PullAll(opts)
 	}
@@ -165,6 +166,7 @@ func (en *cli) pullOptions(ws *workspace.Workspace) (app.PullOptions, error) {
 		Fetch:          en.pullFetch,
 		GistHead:       en.pullGistHead,
 		Confirm:        ui.Confirm,
+		Command:        commandOf(ws),
 		TargetPath:     target,
 		OtherPath:      other,
 	}

@@ -76,12 +76,13 @@ type Issue struct {
 	Profile  string
 	Kind     IssueKind
 	Severity Severity
-	Target   string // dangling target, unset key
-	Detail   string // kind-specific detail (cycle chain path, what makes a plaintext value a secret)
-	Hint     string // actionable lead on a report line: which remote expects a missing parent, the pull that supplies it, the next step for a value this build cannot read
-	Layer    string // the copy a layer-semantics finding concerns, by layer label
-	Parent   string // the parent whose value an unset now hides
-	File     string // source scope when known (e.g. "global"); "" means the merged view
+	Target   string      // dangling target, unset key
+	Detail   string      // kind-specific detail (cycle chain path, what makes a plaintext value a secret)
+	Hint     string      // actionable lead on a report line: which remote expects a missing parent, the pull that supplies it, the next step for a value this build cannot read
+	Step     apperr.Hint // the next step apart from the fact, as a refusal carries it: one command, or a sentence
+	Layer    string      // the copy a layer-semantics finding concerns, by layer label
+	Parent   string      // the parent whose value an unset now hides
+	File     string      // source scope when known (e.g. "global"); "" means the merged view
 }
 
 func (i Issue) String() string {
@@ -92,7 +93,10 @@ func (i Issue) String() string {
 }
 
 // Reason renders the finding without the profile name, so a caller that names
-// the profile itself does not repeat it.
+// the profile itself does not repeat it. It is the fact, and a sentence step
+// after it on the same line; a command step is not spelled here: the shell
+// that prints the report puts it on a line of its own, with the flags of the
+// session, which this layer does not know.
 func (i Issue) Reason() string {
 	switch i.Kind {
 	case KindDanglingExtends:
@@ -115,21 +119,26 @@ func (i Issue) Reason() string {
 	case KindMarkedEmpty:
 		return "marked for publication but declares neither profiles nor remotes"
 	case KindRemotePolicy:
-		if i.Hint != "" {
-			return i.Detail + "; " + i.Hint
-		}
-		return i.Detail
+		return i.Detail + i.sentenceStep()
 	case KindUnreadableValue:
-		if i.Hint != "" {
-			return fmt.Sprintf("%q: %s; %s", i.Target, i.Detail, i.Hint)
-		}
-		return fmt.Sprintf("%q: %s", i.Target, i.Detail)
+		return fmt.Sprintf("%q: %s%s", i.Target, i.Detail, i.sentenceStep())
 	case KindDanglingDefault:
 		return fmt.Sprintf("default %q names no profile", i.Target)
 	case KindReadableSecrets:
-		return fmt.Sprintf("%s is readable by other users (mode %s) and holds plaintext secrets; run `chmod 600 %s` or `%s`", i.Target, i.Detail, i.Target, HintCommand("encrypt"))
+		return fmt.Sprintf("%s is readable by other users (mode %s) and holds plaintext secrets", i.Target, i.Detail)
 	}
 	return string(i.Kind)
+}
+
+// sentenceStep is the step of the finding when it is a sentence: after the
+// fact, on the same line. A sentence is not one command to copy, so it is
+// read where it stands; a command goes on a line of its own and prints as
+// nothing here.
+func (i Issue) sentenceStep() string {
+	if i.Step.Text == "" {
+		return ""
+	}
+	return "; " + i.Step.Text
 }
 
 // ValidateOwn reports the health findings that concern one file's own
@@ -151,14 +160,10 @@ func ValidateOwn(cfg Config) []Issue {
 			if prefix := crypto.ForeignEncPrefix(p.Env[k]); prefix != "" {
 				refusal := crypto.ForeignEncError(prefix)
 				issue := Issue{Profile: n, Kind: KindUnreadableValue, Severity: SeverityError, Target: k, Detail: refusal.Error()}
-				// A report line is one line, so the next step the refusal
-				// carries apart from its text joins the fact on that line. Only
-				// a sentence has text to join: a command would have to be
-				// spelled as a command line here, which this layer does not do,
-				// so a command step leaves the line with the fact alone.
-				if hint, ok := apperr.HintOf(refusal); ok {
-					issue.Hint = hint.Text
-				}
+				// The finding carries the step the way the refusal does,
+				// apart from the fact. The report prints a sentence after the
+				// fact on the same line and a command on a line of its own.
+				issue.Step, _ = apperr.HintOf(refusal)
 				issues = append(issues, issue)
 				continue
 			}
@@ -186,12 +191,34 @@ func ValidateOwn(cfg Config) []Issue {
 // does not count.
 // label names the file in the report ("global", "local", or "" for a named
 // file). Never reported on Windows, where mode bits say nothing about access.
+// The step the finding carries is a choice of two commands, each about this
+// file and no other. Making the file private is a chmod of its path. Encrypt
+// writes one file: the global one takes -g, the local one no flag, and a
+// named file is named by the command, since an encrypt without a file writes
+// the local one and leaves a named file as it is.
 func ValidateFileAccess(path, label string, cfg Config) []Issue {
 	mode, open := store.OthersCanRead(path)
 	if !open || !hasMarkedPlaintext(cfg) {
 		return nil
 	}
-	return []Issue{{Kind: KindReadableSecrets, Severity: SeverityWarning, Target: path, Detail: fmt.Sprintf("%04o", uint32(mode)), File: label}}
+	var encrypt apperr.Command
+	switch label {
+	case "global":
+		encrypt = apperr.Command{Verb: "encrypt", Args: []string{"-g"}}
+	case "local":
+		encrypt = apperr.Command{Verb: "encrypt"}
+	default:
+		encrypt = apperr.Command{Verb: "encrypt", File: path}
+	}
+	chmod := apperr.Command{Program: "chmod", Args: []string{"600", path}}
+	return []Issue{{
+		Kind:     KindReadableSecrets,
+		Severity: SeverityWarning,
+		Target:   path,
+		Detail:   fmt.Sprintf("%04o", uint32(mode)),
+		Step:     apperr.Hint{Run: &chmod, Or: &encrypt},
+		File:     label,
+	}}
 }
 
 func hasMarkedPlaintext(cfg Config) bool {
@@ -319,15 +346,11 @@ func (v StackView) remotePolicyIssues(name string) []Issue {
 	if err == nil {
 		return nil
 	}
-	// A finding of the report keeps one line: the fact, then the step the
-	// refusal carries, read the way a refusal's second line is.
+	// The finding carries the step the way the refusal does, apart from the
+	// fact: a command is printed by the shell that knows the flags of the
+	// session, a sentence after the fact on the same line.
 	issue := Issue{Profile: name, Kind: KindRemotePolicy, Severity: SeverityWarning, Detail: err.Error()}
-	if step, ok := apperr.HintOf(err); ok {
-		issue.Hint = step.Text
-		if step.Run != nil {
-			issue.Hint = "run `" + HintCommand(step.Run.Verb, step.Run.Args...) + "`"
-		}
-	}
+	issue.Step, _ = apperr.HintOf(err)
 	return []Issue{issue}
 }
 
@@ -484,18 +507,12 @@ func ValidateGlobal(globalPath string) ([]Issue, error) {
 // file cannot name a parent outside its own namespace, so a reference no
 // profile defines is a concrete breakage whoever declared it.
 func (v StackView) danglingIssue(profile, parent string) Issue {
-	return Issue{Profile: profile, Kind: KindDanglingExtends, Severity: SeverityError, Target: parent, Hint: pullHint(v.Records(), v.Store, parent)}
-}
-
-// pullHint is the lead a finding carries to the pull that would supply parent:
-// a report is one line per finding, so the command is spelled inside the text.
-// It stays empty when no pull can help.
-func pullHint(records map[string]RemoteRecord, rs store.Remotes, parent string) string {
-	name, ok := unpulledRecord(records, rs, parent)
-	if !ok {
-		return ""
+	issue := Issue{Profile: profile, Kind: KindDanglingExtends, Severity: SeverityError, Target: parent}
+	if name, ok := unpulledRecord(v.Records(), v.Store, parent); ok {
+		issue.Hint = fmt.Sprintf("remote %q is declared but its content is not pulled", name)
+		issue.Step = apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{name}}}
 	}
-	return fmt.Sprintf("remote %q is declared but its content is not pulled, so run `%s` to fetch it", name, PullCommand(name))
+	return issue
 }
 
 // unpulledRecord names the record whose pull would supply parent: its prefix

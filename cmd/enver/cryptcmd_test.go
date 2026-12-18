@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -601,10 +602,16 @@ func TestCryptRefusesRemoteOnly(t *testing.T) {
 			if err == nil {
 				t.Fatalf("%s on a remote-only name must refuse", tt.verb)
 			}
-			for _, want := range []string{`remote "llm"`, "add a patch copy first", hint(en.wsOf(nil), "add", name)} {
+			// The refusal names the remote in its fact and carries the add of
+			// the patch copy as its next step, apart from the fact.
+			for _, want := range []string{`remote "llm"`, "add a patch copy first"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Fatalf("error = %q, want it to carry %q", err, want)
 				}
+			}
+			step, ok := apperr.HintOf(err)
+			if !ok || step.Run == nil || step.Run.Verb != "add" || !slices.Contains(step.Run.Args, name) {
+				t.Fatalf("%s: next step = %+v, want the add of %s", tt.verb, step, name)
 			}
 		})
 	}

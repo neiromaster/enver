@@ -50,7 +50,10 @@ const globalParentOnly = "profiles:\n  base:\n    env:\n      ~GH_TOKEN: parent\
 
 // TestImportSummaryPlaintextHint pins the summary's closing hint: an import
 // never seals, so it must say the values landed as plaintext and name both
-// ways to protect them — marking the keys, or sealing the whole profile.
+// ways to protect them — marking the keys, or sealing the whole profile. The
+// commands are spelled by the shell, which alone knows the flags of the
+// session; without it they are spelled bare, and never in quotes, so each is
+// ready to copy.
 func TestImportSummaryPlaintextHint(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	writeFile(t, path, "profiles:\n  p:\n    env:\n      A: old\n")
@@ -60,16 +63,42 @@ func TestImportSummaryPlaintextHint(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Imported values are stored in plaintext",
-		"`enver edit p` Secrets menu",
-		"`~KEY` in the config file",
-		"`enver encrypt p --all`",
+		"(enver edit p Secrets menu, or `~KEY` in the config file), or seal the whole profile with enver encrypt p --all.",
 	} {
 		if !strings.Contains(summary, want) {
 			t.Fatalf("summary must mention %q:\n%s", want, summary)
 		}
 	}
+	if strings.Contains(summary, "`enver ") {
+		t.Fatalf("a command is printed ready to copy, with no quotes around it:\n%s", summary)
+	}
 	if strings.Contains(summary, "Run `enver encrypt p` to encrypt secrets.") {
 		t.Fatalf("summary must not send the reader to a command that seals nothing:\n%s", summary)
+	}
+}
+
+// TestImportSummarySpellsCommandsThroughTheShell: a run started with a flag
+// that names the config suggests commands that see the same config; the
+// shell's builder puts the flag in, once, right after the verb.
+func TestImportSummarySpellsCommandsThroughTheShell(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	writeFile(t, path, "profiles:\n  p:\n    env:\n      A: old\n")
+	var calls [][]string
+	summary, err := ImportEnv(strings.NewReader("A=1\n"), path, "p", "", ImportOptions{
+		Command: func(verb string, args ...string) string {
+			calls = append(calls, append([]string{verb}, args...))
+			return "enver " + verb + " --config c.yaml " + strings.Join(args, " ")
+		},
+	})
+	if err != nil {
+		t.Fatalf("ImportEnv: %v", err)
+	}
+	want := "(enver edit --config c.yaml p Secrets menu, or `~KEY` in the config file), or seal the whole profile with enver encrypt --config c.yaml p --all."
+	if !strings.Contains(summary, want) {
+		t.Fatalf("summary misses %q:\n%s", want, summary)
+	}
+	if len(calls) != 2 || strings.Join(calls[0], " ") != "edit p" || strings.Join(calls[1], " ") != "encrypt p --all" {
+		t.Fatalf("the commands handed to the shell = %q, want edit p and encrypt p --all", calls)
 	}
 }
 

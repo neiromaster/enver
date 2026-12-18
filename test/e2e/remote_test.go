@@ -281,6 +281,19 @@ func TestPullEmptyShowsRegistrationHint(t *testing.T) {
 	}
 }
 
+// TestPullAsWithoutASourceStatesTheCommandOnItsOwnLine pins the refusal of a
+// --as with nothing to register: the fact on one line with the usage code, and
+// the command that registers a source on the line after it, as a sample with
+// its placeholders spelled as written, and with no quotes around it.
+func TestPullAsWithoutASourceStatesTheCommandOnItsOwnLine(t *testing.T) {
+	s := newSandbox(t)
+	r := s.run("--config", s.configPath(), "pull", "--as", "llm")
+	want := "enver: --as names the record for a source\n  hint: enver pull --config " + s.configPath() + " <source> --as <name>\n"
+	if r.ExitCode != 2 || r.Stderr != want {
+		t.Fatalf("pull: exit %d\nstderr:\n%s\nwant:\n%s", r.ExitCode, r.Stderr, want)
+	}
+}
+
 // TestPullDeclaredRemoteIsNotTheEmptyState pins the other side of the
 // empty-state branch: a declared record makes an argument-less pull fetch, so
 // the registration hint must never print over a real run. The record points at

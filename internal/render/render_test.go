@@ -327,3 +327,108 @@ func TestCommandLeavesOutAFlagWithoutAValue(t *testing.T) {
 		t.Fatalf("Command = %q, want %q", got, want)
 	}
 }
+
+// A command of a step can name its own file: the finding it belongs to is
+// about that file. The flag of the session then gives way to it, and the path
+// is spelled by the rule every value of a flag follows. The session's flag
+// named another file, and a line carrying both read as whichever came last,
+// which is not the one the finding is about.
+func TestCommandNamesItsOwnFileInsteadOfTheSessionFlag(t *testing.T) {
+	cmd := &apperr.Command{Verb: "encrypt", File: "named.yaml"}
+	s := Session{File: "other.yaml", Config: "/tmp/c.yaml"}
+	if got, want := Command(cmd, s), "enver encrypt --config /tmp/c.yaml --file named.yaml"; got != want {
+		t.Fatalf("Command = %q, want %q", got, want)
+	}
+	// Every other flag of the session still comes along.
+	s = Session{File: "named.yaml"}
+	if got, want := Command(cmd, s), "enver encrypt --file named.yaml"; got != want {
+		t.Fatalf("Command = %q, want %q", got, want)
+	}
+	cmd = &apperr.Command{Verb: "encrypt", File: "/tmp/with space/named.yaml"}
+	if got, want := Command(cmd, Session{}), `enver encrypt --file "/tmp/with space/named.yaml"`; got != want {
+		t.Fatalf("Command = %q, want %q", got, want)
+	}
+}
+
+// The arguments of a command are a sample: a placeholder in angle brackets
+// for the reader to replace, or a plain name. They are spelled as written.
+func TestCommandPrintsItsArgumentsAsWritten(t *testing.T) {
+	cmd := &apperr.Command{Verb: "pull", Args: []string{"<source>", "--as", "team"}}
+	if got, want := Command(cmd, Session{}), "enver pull <source> --as team"; got != want {
+		t.Fatalf("Command = %q, want %q", got, want)
+	}
+}
+
+// Word spells one argument of a suggested command for the shell that will
+// read it: bare while every character of it is read as itself, quoted
+// otherwise. It is how a command the shell does not spell itself, such as
+// chmod, gets its path.
+func TestWordIsQuotedOnlyWhenAShellWouldReadItOtherwise(t *testing.T) {
+	if got, want := Word("/tmp/config.yaml"), "/tmp/config.yaml"; got != want {
+		t.Fatalf("Word = %q, want %q", got, want)
+	}
+	if got, want := Word("/tmp/with space/config.yaml"), `"/tmp/with space/config.yaml"`; got != want {
+		t.Fatalf("Word = %q, want %q", got, want)
+	}
+	if got, want := Word(`say "hi"`), `"say \"hi\""`; got != want {
+		t.Fatalf("Word = %q, want %q", got, want)
+	}
+	if got, want := Word(""), `""`; got != want {
+		t.Fatalf("Word of the empty word = %q, want %q", got, want)
+	}
+}
+
+// A word and the value of a flag are spelled by one rule, so a step that
+// carries both reads the same way twice.
+func TestWordAndTheFlagValueAreSpelledAlike(t *testing.T) {
+	value := "/tmp/with space/config.yaml"
+	if Word(value) != `"`+value+`"` {
+		t.Fatalf("Word = %q", Word(value))
+	}
+	got := Command(&apperr.Command{Verb: "encrypt", File: value}, Session{})
+	if want := "enver encrypt --file " + Word(value); got != want {
+		t.Fatalf("Command = %q, want %q", got, want)
+	}
+}
+
+// Step is the text of the second line for a report that prints a finding
+// and its step under a label of its own: the command with the flags of the
+// session, a choice of two commands behind run, or the sentence as written.
+func TestStepIsTheTextOfTheSecondLine(t *testing.T) {
+	session := Session{Config: "c.yaml"}
+	if got, want := Step(apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"team"}}}, session), "enver pull --config c.yaml team"; got != want {
+		t.Fatalf("Step of one command = %q, want %q", got, want)
+	}
+	chmod := &apperr.Command{Program: "chmod", Args: []string{"600", "/p with space/x.yaml"}}
+	if got, want := Step(apperr.Hint{Run: chmod, Or: &apperr.Command{Verb: "encrypt"}}, session), `run chmod 600 "/p with space/x.yaml", or enver encrypt --config c.yaml`; got != want {
+		t.Fatalf("Step of a choice = %q, want %q", got, want)
+	}
+	if got, want := Step(apperr.Hint{Text: "patch the key in your layer"}, session), "patch the key in your layer"; got != want {
+		t.Fatalf("Step of a sentence = %q, want %q", got, want)
+	}
+}
+
+// A command of another program is spelled by its name and its arguments as
+// written, and gets none of the flags of the session: they are enver's, and
+// another program would take them for its own.
+func TestCommandOfAnotherProgramGetsNoSessionFlags(t *testing.T) {
+	chmod := &apperr.Command{Program: "chmod", Args: []string{"600", "/p with space/x.yaml"}}
+	if got, want := Command(chmod, Session{Config: "c.yaml", File: "f.yaml"}), `chmod 600 "/p with space/x.yaml"`; got != want {
+		t.Fatalf("Command = %q, want %q", got, want)
+	}
+}
+
+// A step that is a choice of two commands prints both behind run, the one
+// after the other, and each by its own rule: the command of another program
+// bare of the flags of the session, the enver command with them.
+func TestAChoiceOfTwoCommandsPrintsBothOnTheHintLine(t *testing.T) {
+	o := &out{}
+	chmod := &apperr.Command{Program: "chmod", Args: []string{"600", "/p with space/x.yaml"}}
+	encrypt := &apperr.Command{Verb: "encrypt"}
+	err := apperr.New(apperr.Config, "x.yaml is readable by other users").WithHint(apperr.Hint{Run: chmod, Or: encrypt})
+	Error(o, err, "enver", Session{Config: "/p with space/config.yaml"})
+	want := "enver: x.yaml is readable by other users\n  hint: run chmod 600 \"/p with space/x.yaml\", or enver encrypt --config \"/p with space/config.yaml\"\n"
+	if got := o.text(); got != want {
+		t.Fatalf("Error = %q, want %q", got, want)
+	}
+}

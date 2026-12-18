@@ -810,13 +810,36 @@ func TestPullRemoveScopesContent(t *testing.T) {
 		if _, ok := readOrMissing(t, store.DefaultRemotes().ContentPath("llm")); !ok {
 			t.Fatal("content must survive while a visible layer declares the record")
 		}
-		for _, want := range []string{`remote "llm"`, "local", "still declared in the global config", "https://example.com/global.yaml", "enver pull llm"} {
+		// The command that refreshes the content is spelled by the shell, which
+		// alone knows the flags of the session: this layer hands it the verb and
+		// the arguments. Without the shell it is spelled bare.
+		for _, want := range []string{`remote "llm"`, "local", "still declared in the global config", "https://example.com/global.yaml", "run enver pull llm to refresh its content"} {
 			if !strings.Contains(summary, want) {
 				t.Errorf("summary misses %q:\n%s", want, summary)
 			}
 		}
+		if strings.Contains(summary, "`") {
+			t.Errorf("a command is printed ready to copy, with no quotes around it:\n%s", summary)
+		}
 		if strings.Contains(summary, "no longer inherits") {
 			t.Errorf("a surviving declaration means the patch is not orphaned:\n%s", summary)
+		}
+	})
+
+	t.Run("the shell spells the command with the flags of its session", func(t *testing.T) {
+		f := newPullFixture(t)
+		f.write(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/global.yaml\n")
+		f.write(t, f.localPath, "remotes:\n  llm:\n    url: https://example.com/local.yaml\n")
+		opts := f.options(t, false, nil)
+		opts.Command = func(verb string, args ...string) string {
+			return "enver " + verb + " --config c.yaml " + strings.Join(args, " ")
+		}
+		summary, err := PullRemove("llm", opts)
+		if err != nil {
+			t.Fatalf("PullRemove: %v", err)
+		}
+		if want := "run enver pull --config c.yaml llm to refresh its content"; !strings.Contains(summary, want) {
+			t.Fatalf("summary misses %q:\n%s", want, summary)
 		}
 	})
 

@@ -352,9 +352,11 @@ func TestValidateRemoteDanglingErrors(t *testing.T) {
 		}
 		if got := issues[0]; got.Severity != SeverityError {
 			t.Errorf("severity = %q, want error", got.Severity)
-		} else if !strings.Contains(got.String(), `enver pull other`) {
-			t.Errorf("issue text %q lacks the pull that would supply the parent", got.String())
 		}
+		// The pull is no longer a word of the text: the finding carries it as
+		// its step, apart from the fact, and the shell prints it on a line of
+		// its own with the flags of the invocation.
+		wantStep(t, issues[0].Step, apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"other"}}})
 	})
 
 	t.Run("a pulled provider adds no pull hint", func(t *testing.T) {
@@ -376,8 +378,10 @@ func TestValidateRemoteDanglingErrors(t *testing.T) {
 		if len(issues) != 1 {
 			t.Fatalf("issues = %+v, want one dangling error", issues)
 		}
-		if got := issues[0].String(); strings.Contains(got, "enver pull") {
-			t.Errorf("issue text %q promises a pull that cannot supply a missing upstream profile", got)
+		// The pull is no longer spelled in the text, so its absence there says
+		// nothing: what must be missing is the step itself.
+		if got := issues[0]; !got.Step.IsZero() || strings.Contains(got.String(), "enver pull") {
+			t.Errorf("issue %+v promises a pull that cannot supply a missing upstream profile", got)
 		}
 	})
 
@@ -394,9 +398,9 @@ func TestValidateRemoteDanglingErrors(t *testing.T) {
 		if got.Severity != SeverityError {
 			t.Fatalf("severity = %q, want error: the user's own declaration is theirs to fix", got.Severity)
 		}
-		if !strings.Contains(got.String(), `enver pull other`) {
-			t.Errorf("issue text %q lacks the pull that would supply the unpulled parent", got.String())
-		}
+		// The pull that would supply the parent is the step of the finding,
+		// carried apart from the fact like every command step.
+		wantStep(t, got.Step, apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"other"}}})
 	})
 }
 
@@ -790,5 +794,102 @@ func TestMarkedPlaintextSkipsUnreadableCiphertext(t *testing.T) {
 	want := []MarkedValue{{Profile: "dev", Key: "TOKEN", Layer: LayerGlobal}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("MarkedPlaintext = %+v, want %+v", got, want)
+	}
+}
+
+// TestIssueCarriesItsStepAsData: a finding does not spell a command inside
+// its text. It carries the step apart from the fact, as a refusal does, so
+// the shell that prints the report can put it on a line of its own with the
+// flags of the session. This layer knows no such flags and builds no command
+// line.
+func TestIssueCarriesItsStepAsData(t *testing.T) {
+	cfg := Config{
+		Profiles: map[string]Profile{
+			"llm/qwen": {Extends: Extends{"other/base"}},
+		},
+		Remotes: map[string]RemoteRecord{"other": {URL: "https://example.com/other.yaml"}},
+	}
+	issues := Validate(cfg)
+	if len(issues) != 1 {
+		t.Fatalf("issues = %+v, want one dangling error", issues)
+	}
+	got := issues[0]
+	wantStep(t, got.Step, apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"other"}}})
+	if text := got.Reason(); strings.Contains(text, "enver pull") {
+		t.Errorf("the fact must not spell the command; it goes on a line of its own: %q", text)
+	}
+	if want := `extends "other/base" which does not exist (remote "other" is declared but its content is not pulled)`; got.Reason() != want {
+		t.Errorf("fact = %q, want %q", got.Reason(), want)
+	}
+}
+
+// TestIssueKeepsASentenceStepOnItsLine: a sentence is not one command to
+// copy, so it stays on the line of the fact, after it, as before. The step
+// of a value this build cannot read is such a sentence.
+func TestIssueKeepsASentenceStepOnItsLine(t *testing.T) {
+	cfg := Config{Profiles: map[string]Profile{"p": {Env: map[string]string{"K": retiredV3}}}}
+	issues := Validate(cfg)
+	var found *Issue
+	for i := range issues {
+		if issues[i].Kind == KindUnreadableValue {
+			found = &issues[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("issues = %+v, want the unreadable-value error", issues)
+	}
+	if found.Step.Run != nil || found.Step.Text == "" {
+		t.Fatalf("step = %+v, want a sentence", found.Step)
+	}
+	if !strings.HasSuffix(found.Reason(), "; "+found.Step.Text) {
+		t.Errorf("fact = %q, want it to end with the sentence step %q", found.Reason(), found.Step.Text)
+	}
+}
+
+// TestReadableSecretsNamesBothWaysToItsOwnFile: the file-mode warning offers
+// two ways, and each is carried as data with the file the warning is about.
+// Making the file private is a command of another program, chmod, with the
+// path as its argument; encrypt writes one file, the one the warning is
+// about: the global file with -g, the local one without a flag, and a file
+// named on the command line with --file. This layer builds no command line,
+// so neither way is spelled inside the fact.
+func TestReadableSecretsNamesBothWaysToItsOwnFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mode bits say nothing about access on Windows")
+	}
+	cfg := Config{Profiles: map[string]Profile{
+		"p": {Env: map[string]string{"K": "plain"}, Marked: map[string]bool{"K": true}},
+	}}
+	for _, tc := range []struct {
+		what    string
+		label   string
+		encrypt *apperr.Command
+	}{
+		{"the global file", "global", &apperr.Command{Verb: "encrypt", Args: []string{"-g"}}},
+		{"the local file", "local", &apperr.Command{Verb: "encrypt"}},
+		// A file named on the command line is neither the global nor the
+		// local one, so the command names it: an encrypt without a file
+		// writes the local one and leaves this file as it is.
+		{"a named file", "", &apperr.Command{Verb: "encrypt", File: "<path>"}},
+	} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte("profiles: {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		issues := ValidateFileAccess(path, tc.label, cfg)
+		if len(issues) != 1 {
+			t.Fatalf("%s: issues = %+v, want one warning", tc.what, issues)
+		}
+		want := tc.encrypt
+		if want.File == "<path>" {
+			want = &apperr.Command{Verb: "encrypt", File: path}
+		}
+		wantStep(t, issues[0].Step, apperr.Hint{
+			Run: &apperr.Command{Program: "chmod", Args: []string{"600", path}},
+			Or:  want,
+		})
+		if want := path + " is readable by other users (mode 0644) and holds plaintext secrets"; issues[0].Reason() != want {
+			t.Errorf("%s: fact = %q, want %q", tc.what, issues[0].Reason(), want)
+		}
 	}
 }

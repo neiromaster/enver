@@ -2,14 +2,18 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/render"
 	"github.com/neiromaster/enver/internal/store"
+	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -110,7 +114,7 @@ func TestRunFileValidateDeduplicatesPaths(t *testing.T) {
 	alt := filepath.Dir(p) + "/./" + filepath.Base(p)
 
 	var out bytes.Buffer
-	if err := runFileValidate(&out, []string{p, p, alt}, false); err != nil {
+	if err := runFileValidate(&out, []string{p, p, alt}, false, render.Session{}); err != nil {
 		t.Fatalf("runFileValidate = %v, stdout:\n%s", err, out.String())
 	}
 	if got := strings.Count(out.String(), "✓ valid as a local config"); got != 1 {
@@ -139,7 +143,7 @@ func TestRunFileValidateSummary(t *testing.T) {
 	all := []string{good, skipped, warn, bad, missing}
 
 	var out bytes.Buffer
-	err := runFileValidate(&out, all, false)
+	err := runFileValidate(&out, all, false, render.Session{})
 	if err == nil || err.Error() != "2 of 4 files failed" || strings.Contains(err.Error(), "treated as errors") {
 		t.Fatalf("lax summary = %v", err)
 	}
@@ -159,17 +163,17 @@ func TestRunFileValidateSummary(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := runFileValidate(&out, all, true); err == nil || err.Error() != "3 of 4 files failed (warnings treated as errors)" {
+	if err := runFileValidate(&out, all, true, render.Session{}); err == nil || err.Error() != "3 of 4 files failed (warnings treated as errors)" {
 		t.Fatalf("strict summary = %v", err)
 	}
 
 	out.Reset()
-	if err := runFileValidate(&out, []string{bad, missing}, true); err == nil || err.Error() != "2 of 2 files failed" || strings.Contains(err.Error(), "treated as errors") {
+	if err := runFileValidate(&out, []string{bad, missing}, true, render.Session{}); err == nil || err.Error() != "2 of 2 files failed" || strings.Contains(err.Error(), "treated as errors") {
 		t.Fatalf("errors-only strict summary = %v", err)
 	}
 
 	out.Reset()
-	if err := runFileValidate(&out, []string{good, skipped}, false); err != nil {
+	if err := runFileValidate(&out, []string{good, skipped}, false, render.Session{}); err != nil {
 		t.Fatalf("a run without a failing file = %v", err)
 	}
 	if got := out.String(); !strings.Contains(got, "skipped: not an enver config") || !strings.Contains(got, "✓ valid as a local config") || strings.Contains(got, "failed") {
@@ -257,7 +261,7 @@ func TestValidateHelpNamesDanglingDefault(t *testing.T) {
 // default naming no profile is an error, so the file fails without --strict,
 // and the line carries no profile prefix to misread as one.
 func TestCheckFileVerdictDanglingDefault(t *testing.T) {
-	v := checkFileVerdict("ci.yaml", []byte("profiles:\n  dev:\n    env:\n      K: v\ndefault: ghost\n"), false)
+	v := checkFileVerdict("ci.yaml", []byte("profiles:\n  dev:\n    env:\n      K: v\ndefault: ghost\n"), false, render.Session{})
 	if !v.failed {
 		t.Fatalf("failed = false without --strict, lines: %q", v.lines)
 	}
@@ -266,11 +270,12 @@ func TestCheckFileVerdictDanglingDefault(t *testing.T) {
 	}
 }
 
-// TestCheckFileVerdictStatesAStepAfterItsFact: a finding whose refusal
-// carries a typed step keeps the report to one line per finding: the step
-// follows the fact on the finding's own line.
+// TestCheckFileVerdictStatesAStepAfterItsFact: a finding whose next step is
+// a sentence keeps one line: the step follows the fact on the finding's own
+// line. A sentence is printed as written, so the flags of the run stay out of
+// it; only a step that is one command gets a line of its own.
 func TestCheckFileVerdictStatesAStepAfterItsFact(t *testing.T) {
-	v := checkFileVerdict("f.yaml", []byte("profiles:\n  a:\n    env:\n      TOKEN: enc:v1:YWJj\n"), false)
+	v := checkFileVerdict("f.yaml", []byte("profiles:\n  a:\n    env:\n      TOKEN: enc:v1:YWJj\n"), false, render.Session{Config: "c.yaml"})
 	want := "f.yaml: error: a/TOKEN carries enc:v1:, which this enver build cannot read; run enver decrypt with a release that reads that format, then enver encrypt with this build"
 	if !v.failed || len(v.lines) != 1 || v.lines[0] != want {
 		t.Fatalf("failed = %v, lines = %q, want the one line %q", v.failed, v.lines, want)
@@ -281,7 +286,7 @@ func TestCheckFileVerdictStatesAStepAfterItsFact(t *testing.T) {
 // a marked file is judged by what a consumer's pull applies, so the local-file
 // default check stays out of it.
 func TestCheckFileVerdictPublishIgnoresDefault(t *testing.T) {
-	v := checkFileVerdict("team.yaml", []byte("publish: true\nprofiles:\n  dev:\n    env:\n      K: v\ndefault: ghost\n"), false)
+	v := checkFileVerdict("team.yaml", []byte("publish: true\nprofiles:\n  dev:\n    env:\n      K: v\ndefault: ghost\n"), false, render.Session{})
 	if v.failed {
 		t.Fatalf("a publish file must not fail on its default, lines: %q", v.lines)
 	}
@@ -291,3 +296,78 @@ func TestCheckFileVerdictPublishIgnoresDefault(t *testing.T) {
 		}
 	}
 }
+
+// TestCheckFileStatesACommandStepOnItsOwnLine: when the next step of a
+// finding is a command, the report states the fact on the finding's line and
+// the command on the line after it, with the flags of the run after its verb.
+// A command spelled inside a report line was neither told from the words
+// around it nor given the flags of the run, and a line with a path to a file
+// in it is not one a shell runs as it is.
+func TestCheckFileStatesACommandStepOnItsOwnLine(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mode bits say nothing about access on Windows")
+	}
+	path := filepath.Join(t.TempDir(), "with space", "f.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("profiles:\n  a:\n    env:\n      ~TOKEN: plain\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := checkFileVerdict(path, data, false, render.Session{Config: "c.yaml", File: "other.yaml"})
+	// The marked plaintext value is a warning of its own, and it comes first.
+	want := []string{
+		path + `: warning: a: "TOKEN" is marked secret but stored in plaintext`,
+		path + ": warning: " + path + " is readable by other users (mode 0644) and holds plaintext secrets",
+		`  hint: run chmod 600 "` + path + `", or enver encrypt --config c.yaml --file "` + path + `"`,
+	}
+	if v.failed || v.strictOnly || !slices.Equal(v.lines, want) {
+		t.Fatalf("failed = %v, strictOnly = %v, lines = %q, want %q", v.failed, v.strictOnly, v.lines, want)
+	}
+	for _, line := range v.lines {
+		if strings.Contains(line, "\n") {
+			t.Fatalf("line %q carries a newline; the step is a line of the report, not part of another", line)
+		}
+		if strings.Contains(line, "`") {
+			t.Fatalf("line %q carries backquotes; a command is printed ready to copy", line)
+		}
+	}
+}
+
+// TestValidateMergedReturnsAFailedWriteOfTheReport: the findings printed
+// before a load error are the report, and a report that cannot be written
+// fails the command with the write error. The load error is returned only
+// when the report reached its writer.
+func TestValidateMergedReturnsAFailedWriteOfTheReport(t *testing.T) {
+	en := newCLI()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	body := "profiles:\n  p:\n    env:\n      A: \"1\"\n    unset: [A]\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := workspace.New(workspace.Flags{ConfigPath: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &strings.Builder{}
+	errW := &strings.Builder{}
+	_ = en.validateMerged(ws, r, errW)
+	if len(r.String()) == 0 {
+		t.Fatalf("the report must state the set-and-unset copy before the load error")
+	}
+	failed := en.validateMerged(ws, &failingWriter{}, errW)
+	if failed == nil || !errors.Is(failed, errWriteFailed) {
+		t.Fatalf("a report that cannot be written must fail the command with the write error, got %v", failed)
+	}
+}
+
+var errWriteFailed = errors.New("write failed")
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errWriteFailed }

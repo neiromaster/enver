@@ -13,6 +13,7 @@ import (
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/render"
 	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/workspace"
 )
@@ -108,7 +109,7 @@ func TestExitStatusInteractiveOutsideTerminal(t *testing.T) {
 // TestExitStatusValidate: validate's own failure is a configuration problem,
 // in both of its forms.
 func TestExitStatusValidate(t *testing.T) {
-	for _, err := range []error{validateMergedError(t, true), runFileValidate(&bytes.Buffer{}, []string{filepath.Join(t.TempDir(), "none.yaml")}, false)} {
+	for _, err := range []error{validateMergedError(t, true), runFileValidate(&bytes.Buffer{}, []string{filepath.Join(t.TempDir(), "none.yaml")}, false, render.Session{})} {
 		if err == nil {
 			t.Fatal("validate passed a config with errors")
 		}

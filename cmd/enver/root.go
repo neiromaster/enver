@@ -45,11 +45,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/apperr"
@@ -170,7 +168,7 @@ func (en *cli) renderWarnings(w io.Writer, warnings ...config.Warning) {
 // renderNotice prints a one-line note from app on stderr (loadWarningsOut),
 // prefixed like the CLI's own errors.
 func (en *cli) renderNotice(msg string) {
-	render.Fprintln(en.loadWarningsOut, "enver: "+withHintFlags(msg, en.hintFlags()))
+	render.Fprintln(en.loadWarningsOut, "enver: "+msg)
 }
 
 // renderNoticeWithHint prints a note that has a next step: the fact under
@@ -178,7 +176,7 @@ func (en *cli) renderNotice(msg string) {
 // refusal spells it. The fact and the step are two lines by construction, so
 // no line break carried inside either can start a line without its prefix.
 func (en *cli) renderNoticeWithHint(msg string, hint apperr.Hint) {
-	render.Note(en.loadWarningsOut, "enver:", withHintFlags(msg, en.hintFlags()), en.hintSession(), &hint)
+	render.Note(en.loadWarningsOut, "enver:", msg, en.hintSession(), &hint)
 }
 
 func (en *cli) main() {
@@ -196,25 +194,22 @@ func (en *cli) main() {
 
 // fail prints a refusal and is the only place one reaches the user: the
 // package that prints sanitizes what it is given, so a control character in a
-// name read from a file cannot drive the terminal. A command the text still
-// holds as words gets the flags of the session before the text is printed; a
-// next step the error carries as data gets its own line, with the same flags
-// after its verb. Every refusal of the command that runs a child is printed
-// under its name, so a caller tells it from the output of that child.
+// name read from a file cannot drive the terminal. A next step the error
+// carries as data gets its own line, with the flags of the session after its
+// verb; the fact is printed as the layer that raised it wrote it, and nothing
+// reads the words of it to find a command in them. Every refusal of the
+// command that runs a child is printed under its name, so a caller tells it
+// from the output of that child.
 func (en *cli) fail(err error, cmd *cobra.Command) {
-	flags := ""
 	var session render.Session
 	prefix := "enver"
 	if cmd != nil {
-		ws := en.wsOf(cmd)
-		flags = hintFlagsFor(ws)
-		session = sessionOf(ws)
+		session = sessionOf(en.wsOf(cmd))
 		if cmd == en.xCmd {
 			prefix = xName
 		}
 	}
-	shown := errorWithText(err, withHintFlags(err.Error(), flags))
-	render.Error(en.errorOut, shown, prefix, session)
+	render.Error(en.errorOut, err, prefix, session)
 }
 
 // hintSession is the flags of the invocation as a suggested command repeats
@@ -224,29 +219,6 @@ func (en *cli) hintSession() render.Session { return sessionOf(en.wsOf(nil)) }
 func sessionOf(ws *workspace.Workspace) render.Session {
 	return render.Session{Chdir: ws.Chdir, Config: ws.ConfigPath, File: ws.File, Key: ws.KeyPath}
 }
-
-// errorWithText is err as it is shown: the same refusal with its text
-// replaced, so a refusal keeps the next step it carries.
-func errorWithText(err error, text string) error {
-	var typed *apperr.Error
-	if errors.As(err, &typed) {
-		shown := *typed
-		shown.Msg = text
-		return &shown
-	}
-	return &shownError{err: err, text: text}
-}
-
-// shownError is a refusal whose text was rewritten: it prints the new text
-// and unwraps to the refusal it was made from, so the next step that refusal
-// states is still found through it.
-type shownError struct {
-	err  error
-	text string
-}
-
-func (e *shownError) Error() string { return e.text }
-func (e *shownError) Unwrap() error { return e.err }
 
 // exitStatus is the one place a refusal becomes an exit status: the class
 // of the error, except for the documented codes of the one command that
@@ -480,50 +452,10 @@ func requireReadableFile(cmd *cobra.Command, ws *workspace.Workspace) error {
 		return nil
 	}
 	if _, err := os.Stat(ws.File); errors.Is(err, os.ErrNotExist) {
-		return apperr.New(apperr.Config, fmt.Sprintf("config file %s does not exist; create it with `%s`", ws.File, hint(ws, "add")))
+		add := &apperr.Command{Verb: "add", File: ws.File}
+		return apperr.New(apperr.Config, fmt.Sprintf("config file %s does not exist", ws.File)).WithHint(apperr.Hint{Run: add})
 	}
 	return nil
-}
-
-// hintFlags reproduces the invocation's relocation flags in a hint line, in the
-// order applyGlobalFlags applies them, so a hint copied back into the original
-// shell addresses the same config file. Layer-selecting flags stay out: -g and
-// --no-local pick the command's own layer rather than replaying the view.
-func (en *cli) hintFlags() string { return hintFlagsFor(en.wsOf(nil)) }
-
-func hintFlagsFor(ws *workspace.Workspace) string {
-	var parts []string
-	for _, f := range []struct {
-		name  string
-		value string
-	}{
-		{"--chdir", ws.Chdir},
-		{"--config", ws.ConfigPath},
-		{"--file", ws.File},
-	} {
-		if f.value != "" {
-			parts = append(parts, f.name+" "+hintPath(f.value))
-		}
-	}
-	return strings.Join(parts, " ")
-}
-
-// hintPath spells a path inside a hint line: quoted only when it contains
-// whitespace, so the common case stays bare. Backslash is a literal in cmd.exe,
-// PowerShell and Go's own Windows argv parsing, so a Windows path goes into the
-// hint verbatim inside plain quotes, except that its trailing separator run
-// doubles: one backslash before the closing quote escapes that quote under the
-// Windows argv rules and the argument would swallow the rest of the line.
-// strconv.Quote stays for POSIX shells.
-func hintPath(p string) string {
-	if strings.IndexFunc(p, unicode.IsSpace) < 0 {
-		return p
-	}
-	if runtime.GOOS == "windows" {
-		trimmed := strings.TrimRight(p, `\`)
-		return `"` + p + strings.Repeat(`\`, len(p)-len(trimmed)) + `"`
-	}
-	return strconv.Quote(p)
 }
 
 // interactiveOnly refuses an interactive command started where it cannot ask.
@@ -676,19 +608,19 @@ func notFoundInTarget(ws *workspace.Workspace, name, target, verb string) error 
 }
 
 // remoteOnlyRefusal names the remedy for a profile only remote content provides.
-// A delete cannot patch anything, so it points at the pull that removes the
-// content; every other verb points at the patch copy that claims the name.
+// The command is the next step of the refusal, apart from the fact, so it is
+// printed on the line after it with the flags of the session. A delete cannot
+// patch anything, so it points at the pull that removes the content; every
+// other verb points at the patch copy that claims the name.
 func remoteOnlyRefusal(ws *workspace.Workspace, name, remote, verb string) error {
 	// A name only remote content provides is still a name the user's own files
 	// do not hold: a configuration problem.
-	noCopy := func(remedy string) error {
-		return apperr.New(apperr.Config, fmt.Sprintf("profile %q comes from remote %q and has no copy here; %s", name, remote, remedy))
+	fact := fmt.Sprintf("profile %q comes from remote %q and has no copy here", name, remote)
+	if verb == "remove" || verb == "rename" || verb == "duplicate" {
+		pull := &apperr.Command{Verb: "pull", Args: []string{"--rm", topRecord(remote)}}
+		return apperr.New(apperr.Config, fact).WithHint(apperr.Hint{Run: pull})
 	}
-	switch verb {
-	case "remove", "rename", "duplicate":
-		return noCopy("remove the remote content with `" + hint(ws, "pull", "--rm", topRecord(remote)) + "`")
-	}
-	return noCopy("add a patch copy first (`" + addCommandLine(ws, name) + "`)")
+	return apperr.New(apperr.Config, fact+"; add a patch copy first").WithHint(apperr.Hint{Run: addCommand(ws, name)})
 }
 
 // topRecord is the record a nested record hangs off: pull --rm takes top-level
@@ -698,19 +630,19 @@ func topRecord(record string) string {
 	return parent
 }
 
-// addCommandLine is the command a scope hint points at: the patch copy lands in
+// addCommand is the command a scope hint points at: the patch copy lands in
 // the write target, so it needs the same scope flag the refused write carried.
-// The relocation flags come through the hint seam; -g rides along as an
-// argument, since cobra accepts persistent flags in any position.
-func addCommandLine(ws *workspace.Workspace, name string) string {
+// The relocation flags come with the step when it is printed; -g rides along
+// as an argument, since cobra accepts persistent flags in any position.
+func addCommand(ws *workspace.Workspace, name string) *apperr.Command {
 	switch {
 	case ws.Resolved:
 	case ws.Global:
-		return hint(ws, "add", "-g", name)
+		return &apperr.Command{Verb: "add", Args: []string{"-g", name}}
 	case ws.Local:
-		return hint(ws, "add", "--local", name)
+		return &apperr.Command{Verb: "add", Args: []string{"--local", name}}
 	}
-	return hint(ws, "add", name)
+	return &apperr.Command{Verb: "add", Args: []string{name}}
 }
 
 func (en *cli) targetProfiles(cmd *cobra.Command, toComplete string) []string {

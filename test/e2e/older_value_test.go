@@ -43,8 +43,9 @@ func TestOlderValueStatesTheStepOnItsOwnLine(t *testing.T) {
 }
 
 // TestValidateKeepsTheStepOfAnOlderValueOnItsReportLine pins the report of
-// the merged config: one line per finding, so the next step follows the fact
-// on that same line.
+// the merged config: the next step is a sentence of two steps, so it follows
+// the fact on that same line. Only a step that is one command gets a line of
+// its own.
 func TestValidateKeepsTheStepOfAnOlderValueOnItsReportLine(t *testing.T) {
 	s := newSandbox(t)
 	s.writeGlobal("profiles:\n  work:\n    env:\n      TOKEN: \"" + olderV2 + "\"\n")

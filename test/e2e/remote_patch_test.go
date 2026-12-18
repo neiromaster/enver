@@ -939,10 +939,12 @@ func TestPatchBootstrapIsModeBlind(t *testing.T) {
 // TestOtherMutatorsRefuseRemoteOnlyNames pins the refusals the bootstrap leaves
 // unchanged: every mutator that cannot write the patch copy still exits non-zero
 // on a remote-only name with the message its verb calls for, the --file spelling
-// of the hint included, and none of them leaves the target file changed by a
-// byte. Deleting intents — remove, rename, duplicate — point at the pull that
-// removes the remote content; the rest point at the patch copy. Every verb is
-// checked even when an earlier one fails, so one run proves all six.
+// of the suggested command included, and none of them leaves the target file
+// changed by a byte. The command is the next step, so it goes on the line after
+// the fact, ready to copy, with no quotes around it. Deleting intents — remove,
+// rename, duplicate — point at the pull that removes the remote content; the
+// rest point at the patch copy. Every verb is checked even when an earlier one
+// fails, so one run proves all six.
 //
 // The code is the configuration code: a name the user's own files do not hold
 // is a problem in the configuration, the same as any other missing profile,
@@ -952,8 +954,10 @@ func TestOtherMutatorsRefuseRemoteOnlyNames(t *testing.T) {
 	s.plantBootstrapFile(t, false)
 	target := filepath.Join(s.project, "team.yaml")
 	before := s.readFile(target)
-	const want = "enver: profile \"llm/ollama\" comes from remote \"llm\" and has no copy here; add a patch copy first (`enver add --file team.yaml llm/ollama`)\n"
-	const wantPull = "enver: profile \"llm/ollama\" comes from remote \"llm\" and has no copy here; remove the remote content with `enver pull --file team.yaml --rm llm`\n"
+	const want = "enver: profile \"llm/ollama\" comes from remote \"llm\" and has no copy here; add a patch copy first\n" +
+		"  hint: enver add --file team.yaml llm/ollama\n"
+	const wantPull = "enver: profile \"llm/ollama\" comes from remote \"llm\" and has no copy here\n" +
+		"  hint: enver pull --file team.yaml --rm llm\n"
 	for _, c := range []struct {
 		verb string
 		args []string
@@ -996,7 +1000,7 @@ func TestRemoteOnlyRefusalNamesTopLevelRecord(t *testing.T) {
 	if r.ExitCode != 3 {
 		t.Fatalf("exit = %d, stdout: %s, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
 	}
-	if !strings.Contains(r.Stderr, "`enver pull --rm team`") {
+	if !strings.Contains(r.Stderr, "  hint: enver pull --rm team\n") {
 		t.Fatalf("the refusal must name the top-level record a pull removes:\n%s", r.Stderr)
 	}
 	if strings.Contains(r.Stderr, "--rm team/llm") {

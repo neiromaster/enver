@@ -3,11 +3,14 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/render"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/spf13/cobra"
@@ -158,22 +161,32 @@ func TestNotFoundInTargetHintsRemotePatch(t *testing.T) {
 	if err == nil {
 		t.Fatal("a remote-only name must not resolve in the write target")
 	}
-	for _, want := range []string{`remote "llm"`, "add a patch copy first", hint(en.wsOf(nil), "add", name)} {
+	// The refusal names the remote in its fact and carries the command that
+	// makes a patch copy as its next step, apart from the fact.
+	for _, want := range []string{`remote "llm"`, "add a patch copy first"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error = %q, want it to carry %q", err, want)
 		}
+	}
+	if text := err.Error(); strings.Contains(text, "enver ") {
+		t.Fatalf("the command is the next step, not part of the fact: %q", text)
+	}
+	step, ok := apperr.HintOf(err)
+	if !ok || step.Run == nil || !strings.HasPrefix(render.Command(step.Run, sessionOf(en.wsOf(nil))), "enver add ") || step.Run.Args[0] != name {
+		t.Fatalf("next step = %+v, want the add of %s", step, name)
 	}
 
 	if err := notFoundInTarget(en.wsOf(nil), "ghost", store.LocalPath(), "default"); err == nil || err.Error() != `profile "ghost" not found` {
 		t.Fatalf("a name no layer provides must keep the plain miss, got %v", err)
 	}
 
-	// The patch copy lands in the write target, so the hint carries the scope
+	// The patch copy lands in the write target, so the step carries the scope
 	// flag the refused write carried.
 	en.globalFlags.global = true
 	err = notFoundInTarget(en.wsOf(nil), name, store.GlobalPath(en.globalFlags.configPath), "default")
-	if err == nil || !strings.Contains(err.Error(), hint(en.wsOf(nil), "add", "-g", name)) {
-		t.Fatalf("a global-scope miss must hint the scoped patch copy, got %v", err)
+	step, ok = apperr.HintOf(err)
+	if err == nil || !ok || !slices.Equal(step.Run.Args, []string{"-g", name}) {
+		t.Fatalf("a global-scope miss must point at the scoped patch copy, got %v (step %+v)", err, step)
 	}
 }
 

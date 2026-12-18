@@ -267,7 +267,7 @@ func TestValidateWarnsOnRemotePolicy(t *testing.T) {
 		name   string
 		remote Profile
 		global Profile
-		// A report keeps one line per finding, so the finding states the
+		// The step is a sentence of two steps, so the finding states the
 		// fact and the step together, the way a person reads them in a list.
 		want string
 	}{

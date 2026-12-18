@@ -193,9 +193,11 @@ func TestFileHintsNameTheFile(t *testing.T) {
 	if listed.ExitCode != 0 || !strings.Contains(listed.Stdout, "register one with enver pull --file team.yaml <source> --as <name>") {
 		t.Fatalf("the empty-registry hint does not name the file: exit %d, stdout: %s, stderr: %s", listed.ExitCode, listed.Stdout, listed.Stderr)
 	}
+	// A sample with placeholders is a command to copy, so it stands on the
+	// line after the fact, under the flags of the session.
 	r = empty.run("pull", "--file", "team.yaml", "--as", "x")
-	if r.ExitCode != 2 || !strings.Contains(r.Stderr, "run enver pull --file team.yaml <source> --as <name>") {
-		t.Fatalf("the as-without-source hint does not name the file: exit %d, stderr: %s", r.ExitCode, r.Stderr)
+	if want := "enver: --as names the record for a source\n  hint: enver pull --file team.yaml <source> --as <name>\n"; r.ExitCode != 2 || r.Stderr != want {
+		t.Fatalf("the as-without-source hint does not name the file: exit %d, stderr: %q", r.ExitCode, r.Stderr)
 	}
 }
 

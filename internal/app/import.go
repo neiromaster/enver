@@ -33,6 +33,19 @@ type ImportOptions struct {
 	// FileLabel names the written file in the summary, as the CLI spells it;
 	// empty leaves the file out.
 	FileLabel string
+	// Command spells the enver commands the summary suggests, with the flags
+	// of the session, which only the shell knows; nil spells them with no
+	// flags.
+	Command func(verb string, args ...string) string
+}
+
+// command is the builder the shell passed, or the one that spells a command
+// bare.
+func (o ImportOptions) command(verb string, args ...string) string {
+	if o.Command != nil {
+		return o.Command(verb, args...)
+	}
+	return strings.Join(append([]string{"enver", verb}, args...), " ")
 }
 
 // ImportEnv parses .env data from r into profile name at target. Imported
@@ -129,7 +142,7 @@ func ImportEnv(r io.Reader, target, name, extendsFlag string, opts ImportOptions
 			mode = "merge"
 		}
 	}
-	summary := formatImportSummary(name, opts.FileLabel, len(imported), mode, d, extendsToWrite, oldExtends, fencedImportedKeys(opts.Resolve, name, imported), opts.RemoteBase)
+	summary := formatImportSummary(name, opts.FileLabel, len(imported), mode, d, extendsToWrite, oldExtends, fencedImportedKeys(opts.Resolve, name, imported), opts.RemoteBase, opts.command)
 	if mode == "merge" {
 		summary += liftedUnsetNote(existingProf.Unset, imported)
 	}
@@ -281,7 +294,7 @@ func extLabel(e config.Extends) string {
 // so masking would hide exactly what the diff is meant to confirm. A profile
 // remote content provides is patched, and the line under the import says so:
 // the diff alone reads as a whole new profile.
-func formatImportSummary(name, file string, n int, mode string, d importDiff, extendsToWrite, oldExtends config.Extends, fenced map[string]bool, patchRemote string) string {
+func formatImportSummary(name, file string, n int, mode string, d importDiff, extendsToWrite, oldExtends config.Extends, fenced map[string]bool, patchRemote string, command func(verb string, args ...string) string) string {
 	var b strings.Builder
 	vars := "1 var"
 	if n != 1 {
@@ -315,7 +328,7 @@ func formatImportSummary(name, file string, n int, mode string, d importDiff, ex
 	if !slices.Equal(extendsToWrite, oldExtends) {
 		fmt.Fprintf(&b, "  extends: %s → %s\n", extLabel(oldExtends), extLabel(extendsToWrite))
 	}
-	fmt.Fprintf(&b, "Imported values are stored in plaintext: mark the keys to protect with ~ (`%s` Secrets menu, or `~KEY` in the config file), or seal the whole profile with `%s`.\n", config.HintCommand("edit", name), config.HintCommand("encrypt", name, "--all"))
+	fmt.Fprintf(&b, "Imported values are stored in plaintext: mark the keys to protect with ~ (%s Secrets menu, or `~KEY` in the config file), or seal the whole profile with %s.\n", command("edit", name), command("encrypt", name, "--all"))
 	return b.String()
 }
 

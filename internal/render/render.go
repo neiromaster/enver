@@ -33,7 +33,7 @@ func Error(w io.Writer, err error, prefix string, session ...Session) {
 	s := firstSession(session)
 	if hint, ok := apperr.HintOf(err); ok {
 		Fprintln(w, prefix+": "+err.Error())
-		Fprintln(w, "  hint: "+nextStep(hint, s))
+		Fprintln(w, "  hint: "+Step(hint, s))
 		return
 	}
 	Fprintln(w, prefix+": "+err.Error())
@@ -45,7 +45,7 @@ func Error(w io.Writer, err error, prefix string, session ...Session) {
 func Note(w io.Writer, prefix, text string, session Session, hint *apperr.Hint) {
 	Fprintln(w, prefix+" "+text)
 	if hint != nil && !hint.IsZero() {
-		Fprintln(w, "  hint: "+nextStep(*hint, session))
+		Fprintln(w, "  hint: "+Step(*hint, session))
 	}
 }
 
@@ -55,9 +55,25 @@ func Warning(w io.Writer, text string, session Session, hint *apperr.Hint) {
 	Note(w, "warning:", text, session, hint)
 }
 
-// Command is the line a hint suggests, ready to be copied into a shell: the
-// flags of the session right after the verb, then the arguments.
+// Command is the line a hint suggests, ready to be copied into a shell. A
+// command of enver carries the flags of the session right after the verb,
+// then the arguments; the arguments are a sample, a placeholder or a plain
+// name, and are spelled as written. A command that names a file of its own
+// states it in place of the session's file, so the line leads to the file the
+// step is about. A command of another program is its name and its arguments,
+// each spelled by Word: such a command carries what it acts on, a path most
+// often, and gets none of the flags of the session, which are enver's.
 func Command(cmd *apperr.Command, session Session) string {
+	if cmd.Program != "" {
+		words := []string{cmd.Program}
+		for _, arg := range cmd.Args {
+			words = append(words, Word(arg))
+		}
+		return strings.Join(words, " ")
+	}
+	if cmd.File != "" {
+		session.File = cmd.File
+	}
 	parts := []string{"enver", cmd.Verb}
 	parts = append(parts, sessionFlags(session)...)
 	parts = append(parts, cmd.Args...)
@@ -119,10 +135,15 @@ func firstSession(list []Session) Session {
 	return Session{}
 }
 
-// nextStep is the second line of a hint: the command when it is one, the
-// sentence as it is otherwise.
-func nextStep(h apperr.Hint, session Session) string {
-	if h.Run != nil {
+// Step is the text of the second line of a hint, for output that prints the
+// line itself under a label of its own, as a report does: the command with
+// the flags of the session, a choice of two commands behind run, or the
+// sentence as written. Error, Note and Warning print the same text.
+func Step(h apperr.Hint, session Session) string {
+	switch {
+	case h.Run != nil && h.Or != nil:
+		return "run " + Command(h.Run, session) + ", or " + Command(h.Or, session)
+	case h.Run != nil:
 		return Command(h.Run, session)
 	}
 	return h.Text
@@ -164,6 +185,19 @@ func plainWordRune(r rune) bool {
 		return runtime.GOOS == "windows"
 	}
 	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+// Word spells one argument of a suggested command for the shell that reads
+// it: bare when every character of it is read as itself, quoted otherwise. A
+// command the line spells without Command, such as chmod, gets its arguments
+// from here, so they are quoted by the rule the flags follow.
+func Word(value string) string {
+	if value == "" {
+		// An empty word would vanish on the way through a shell: the
+		// argument has to reach the command.
+		return `""`
+	}
+	return quote(value)
 }
 
 // quote spells the value of a flag inside a suggested command: bare when
