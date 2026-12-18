@@ -100,6 +100,7 @@ func (en *cli) newImportCmd() *cobra.Command {
 				Replace:    en.importReplace,
 				Force:      en.importForce,
 				Confirm:    ui.Confirm,
+				Command:    commandOf(ws),
 				Resolve:    func(profile string) (config.Resolved, error) { return effectiveResolve(ws, profile) },
 				View:       st.view,
 				Target:     st.target,
@@ -109,7 +110,7 @@ func (en *cli) newImportCmd() *cobra.Command {
 				return err
 			}
 			if summary != "" {
-				_, err := fmt.Fprint(cmd.OutOrStdout(), withHintFlags(summary, hintFlagsFor(ws)))
+				_, err := fmt.Fprint(cmd.OutOrStdout(), summary)
 				return err
 			}
 			return aborted(cmd.OutOrStdout())

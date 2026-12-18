@@ -17,6 +17,7 @@ import (
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/render"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -267,7 +268,7 @@ func TestUnpulledRemoteReferenceNamesPull(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chdir(wd) })
 
-	pull := "enver pull --chdir " + hintPath(dir) + " --config " + hintPath(cfgPath) + " other"
+	pull := "enver pull --chdir " + render.Word(dir) + " --config " + render.Word(cfgPath) + " other"
 	for _, c := range []struct {
 		args []string
 		cmd  *cobra.Command

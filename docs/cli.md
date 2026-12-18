@@ -144,8 +144,16 @@ enver: profile "glmm" not found
 A hint that names an `enver` command is printed as a command line you can copy
 and run as it is, and it repeats the global flags the command was started
 with, right after its verb, so it reads the same files:
-`enver pull --chdir DIR --config FILE llm`. Not every message is in this form
-yet: some still say what to do on the same line.
+`enver pull --chdir DIR --config FILE llm`. When the next step is one
+command, it gets a `hint:` line of its own, in a refusal and in a finding of
+the `enver validate` report alike. When the next step is reasoning, or two
+steps that are not one command to copy, it is a sentence printed as written
+after the fact on the same line:
+
+```
+global: error: dev: extends "team/base" which does not exist (remote "team" is declared but its content is not pulled)
+  hint: enver pull team
+```
 
 The text form of `enver show` still prints a profile whose values cannot be
 decrypted and names those values; the JSON form, `export`, `dotenv` and `x`

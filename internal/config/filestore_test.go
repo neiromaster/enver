@@ -62,33 +62,10 @@ func TestLoadStandalone(t *testing.T) {
 	}
 }
 
-// TestHintCommand pins the flag-free command a hint names; the CLI adds the
-// invocation's relocation flags when it prints the hint.
-func TestHintCommand(t *testing.T) {
-	if got := HintCommand("default", "<profile>"); got != "enver default <profile>" {
-		t.Fatalf("HintCommand with one arg = %q", got)
-	}
-	if got := HintCommand("decrypt"); got != "enver decrypt" {
-		t.Fatalf("HintCommand with no args = %q", got)
-	}
-	if got := HintCommand("x", "p", "--", "cmd sub"); got != "enver x p -- cmd sub" {
-		t.Fatalf("HintCommand with several args = %q", got)
-	}
-}
-
-func TestPullCommand(t *testing.T) {
-	if got := PullCommand("claude"); got != "enver pull claude" {
-		t.Fatalf("PullCommand = %q", got)
-	}
-	if got := PullCommand("--rm", "base"); got != "enver pull --rm base" {
-		t.Fatalf("PullCommand with several args = %q", got)
-	}
-}
-
-// TestHintsSpellCommandsInBackticks fails on any format string that renders a
-// suggested command with %q: on Windows %q doubles every path separator, the
-// defect the backtick hint convention avoids.
-func TestHintsSpellCommandsInBackticks(t *testing.T) {
+// TestAMessageDoesNotQuoteACommandWithPercentQ fails on any format string that
+// renders a suggested command with %q: on Windows %q doubles every path
+// separator, and the command copied from the message would name no file.
+func TestAMessageDoesNotQuoteACommandWithPercentQ(t *testing.T) {
 	_, thisFile, _, _ := runtime.Caller(0)
 	root := filepath.Join(filepath.Dir(thisFile), "..", "..")
 	for _, dir := range []string{"internal/config", "internal/app", "cmd/enver"} {
@@ -115,7 +92,7 @@ func TestHintsSpellCommandsInBackticks(t *testing.T) {
 					continue
 				}
 				rel, _ := filepath.Rel(root, f)
-				t.Errorf("%s:%d spells a suggested command with %%q; spell it in backticks with %%s", rel, i+1)
+				t.Errorf("%s:%d spells a suggested command with %%q; the command is spelled with %%s", rel, i+1)
 			}
 		}
 	}

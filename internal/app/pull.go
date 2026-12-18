@@ -62,6 +62,19 @@ type PullOptions struct {
 	// GistHead resolves the revision a gist head serves; nil means remote.GistHead.
 	// Tests inject it so a pull never reaches the network.
 	GistHead func(rawURL string) (pinned, revision string)
+	// Command spells the enver command a summary of this run suggests, with the
+	// flags of the session, which only the shell knows; nil spells it with no
+	// flags.
+	Command func(verb string, args ...string) string
+}
+
+// command spells one enver command for a summary through the builder the
+// shell passed, or bare when none was passed.
+func (o PullOptions) command(verb string, args ...string) string {
+	if o.Command != nil {
+		return o.Command(verb, args...)
+	}
+	return strings.Join(append([]string{"enver", verb}, args...), " ")
 }
 
 // Pull registers a source under name in the target layer and fetches it. A name
@@ -224,8 +237,8 @@ func PullRemove(name string, opts PullOptions) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n✓ removed remote %q from the %s\n", name, from.layerName())
 	if rec, ok := into.cfg.Remotes[name]; ok {
-		fmt.Fprintf(&b, "  remote %q is still declared in the %s and now resolves to %s; run `%s` to refresh its content\n",
-			name, into.layerName(), recordSource(rec), config.PullCommand(name))
+		fmt.Fprintf(&b, "  remote %q is still declared in the %s and now resolves to %s; run %s to refresh its content\n",
+			name, into.layerName(), recordSource(rec), opts.command("pull", name))
 		return b.String(), nil
 	}
 	if err := config.RemoveRemoteContent(opts.View.Store, name); err != nil {

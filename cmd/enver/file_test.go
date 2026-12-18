@@ -3,12 +3,12 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"runtime"
-	"strconv"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/render"
 )
 
 // File-flag tests: --file points every command at one config file as the whole
@@ -26,55 +26,51 @@ func (en *cli) resetFile(t *testing.T, file string) string {
 	return file
 }
 
-func TestHintFlags(t *testing.T) {
+// TestASuggestedCommandCarriesTheFlagsOfTheSession: a command enver suggests
+// repeats the flags of the run after its verb, in the order they were given,
+// so a line copied into a shell sees the same config as the run that printed
+// it. Layer-selecting flags stay out: -g and --no-local pick the command's
+// own layer rather than replay the view.
+func TestASuggestedCommandCarriesTheFlagsOfTheSession(t *testing.T) {
 	en := newCLI()
-	cases := []struct {
+	for _, c := range []struct {
 		name string
 		g    globalOptions
 		want string
 	}{
-		{"plain", globalOptions{}, ""},
-		{"chdir", globalOptions{chdir: "sub"}, "--chdir sub"},
-		{"config", globalOptions{configPath: "c.yaml"}, "--config c.yaml"},
-		{"file", globalOptions{file: "x.yaml"}, "--file x.yaml"},
-		{"chdir+file", globalOptions{chdir: "sub", file: "x.yaml"}, "--chdir sub --file x.yaml"},
-		{"chdir+config", globalOptions{chdir: "sub", configPath: "c.yaml"}, "--chdir sub --config c.yaml"},
-		{"whitespace", globalOptions{chdir: "my dir", file: "team.yaml"}, `--chdir "my dir" --file team.yaml`},
-	}
-	for _, c := range cases {
+		{"plain", globalOptions{}, "enver pull team"},
+		{"chdir", globalOptions{chdir: "sub"}, "enver pull --chdir sub team"},
+		{"config", globalOptions{configPath: "c.yaml"}, "enver pull --config c.yaml team"},
+		{"file", globalOptions{file: "x.yaml"}, "enver pull --file x.yaml team"},
+		{"chdir+file", globalOptions{chdir: "sub", file: "x.yaml"}, "enver pull --chdir sub --file x.yaml team"},
+		{"chdir+config", globalOptions{chdir: "sub", configPath: "c.yaml"}, "enver pull --chdir sub --config c.yaml team"},
+		{"whitespace", globalOptions{chdir: "my dir", file: "team.yaml"}, `enver pull --chdir "my dir" --file team.yaml team`},
+	} {
 		t.Run(c.name, func(t *testing.T) {
 			old := en.globalFlags
 			t.Cleanup(func() { en.globalFlags = old })
 			en.globalFlags = c.g
-			if got := en.hintFlags(); got != c.want {
-				t.Fatalf("hintFlags() = %q, want %q", got, c.want)
+			if got := hint(en.wsOf(nil), "pull", "team"); got != c.want {
+				t.Fatalf("hint() = %q, want %q", got, c.want)
 			}
 		})
 	}
 }
 
-// TestHintPath pins the spelling of a path inside a hint line: bare without
-// whitespace, otherwise double-quoted. The quoted text is the path verbatim on
-// Windows, where backslash is a literal in every shell and in Go's own argv
-// parsing; strconv.Quote's escaping stays for POSIX shells. The backslash
-// whitespace path distinguishes the branches: Quote alone would double every
-// separator on Windows.
-func TestHintPath(t *testing.T) {
-	if got := hintPath("sub/x.yaml"); got != "sub/x.yaml" {
-		t.Fatalf("hintPath(%q) = %q, want it bare", "sub/x.yaml", got)
-	}
-	p := `C:\Users\my dir`
-	want := `"` + p + `"`
-	if runtime.GOOS != "windows" {
-		want = strconv.Quote(p)
-	}
-	if got := hintPath(p); got != want {
-		t.Fatalf("hintPath(%q) = %q, want %q", p, got, want)
-	}
-	if runtime.GOOS == "windows" {
-		if got, want := hintPath(`C:\my dir\`), `"C:\my dir\\"`; got != want {
-			t.Fatalf("hintPath with a trailing separator = %q, want %q", got, want)
-		}
+// TestASuggestedCommandQuotesAPathThatIsNotAPlainWord: the value of a flag is
+// spelled by one rule in every suggested command, the rule the package that
+// prints follows. A path with an apostrophe in it used to come out bare from
+// the commands the shell built itself, and a shell ends the word at the
+// apostrophe.
+func TestASuggestedCommandQuotesAPathThatIsNotAPlainWord(t *testing.T) {
+	en := newCLI()
+	old := en.globalFlags
+	t.Cleanup(func() { en.globalFlags = old })
+	en.globalFlags = globalOptions{file: "it's.yaml"}
+	// An apostrophe is not a separator or an escape on any platform, so the
+	// word is quoted the same way under both rules of the shell.
+	if got, want := hint(en.wsOf(nil), "pull", "team"), `enver pull --file "it's.yaml" team`; got != want {
+		t.Fatalf("hint() = %q, want %q", got, want)
 	}
 }
 
@@ -166,7 +162,7 @@ func TestAppOptsUnderFile(t *testing.T) {
 	}
 }
 
-func TestWriteTargetAndAddCommandLineUnderFile(t *testing.T) {
+func TestWriteTargetAndAddCommandUnderFile(t *testing.T) {
 	en := newCLI()
 	en.resetFile(t, "x.yaml")
 	if err := en.applyGlobalFlags(); err != nil {
@@ -175,22 +171,32 @@ func TestWriteTargetAndAddCommandLineUnderFile(t *testing.T) {
 	if got := en.wsOf(nil).WriteTarget(); got != "x.yaml" {
 		t.Fatalf("wsOf(nil).WriteTarget() = %q", got)
 	}
-	if got := addCommandLine(en.wsOf(nil), "p"); got != "enver add --file x.yaml p" {
-		t.Fatalf("addCommandLine(wsOf(nil)) = %q", got)
+	// The command is carried as its verb and arguments; the file it is about
+	// is the one the run names, and the line printed from it says so.
+	if got := render.Command(addCommand(en.wsOf(nil), "p"), sessionOf(en.wsOf(nil))); got != "enver add --file x.yaml p" {
+		t.Fatalf("the add command under --file = %q", got)
 	}
 }
 
-func TestAddCommandLineCarriesRelocationFlags(t *testing.T) {
+// TestAddCommandCarriesTheScopeFlag: the patch copy lands in the write target,
+// so the command that makes one carries the scope flag the refused write had.
+// The relocation flags come with the line printed from the command, not with
+// the command itself.
+func TestAddCommandCarriesTheScopeFlag(t *testing.T) {
 	en := newCLI()
 	old := en.globalFlags
 	t.Cleanup(func() { en.globalFlags = old })
 	en.globalFlags = globalOptions{chdir: "sub", configPath: "c.yaml", global: true}
-	if got := addCommandLine(en.wsOf(nil), "p"); got != "enver add --chdir sub --config c.yaml -g p" {
-		t.Fatalf("addCommandLine(wsOf(nil)) = %q", got)
+	if got := render.Command(addCommand(en.wsOf(nil), "p"), sessionOf(en.wsOf(nil))); got != "enver add --chdir sub --config c.yaml -g p" {
+		t.Fatalf("the add command under relocation flags = %q", got)
+	}
+	en.globalFlags = globalOptions{local: true}
+	if got := addCommand(en.wsOf(nil), "p"); got.Verb != "add" || !slices.Equal(got.Args, []string{"--local", "p"}) || got.File != "" {
+		t.Fatalf("the add command under --local = %+v", got)
 	}
 	en.globalFlags = globalOptions{global: true}
-	if got := addCommandLine(en.wsOf(nil), "p"); got != "enver add -g p" {
-		t.Fatalf("addCommandLine(wsOf(nil)) without relocation flags = %q", got)
+	if got := render.Command(addCommand(en.wsOf(nil), "p"), sessionOf(en.wsOf(nil))); got != "enver add -g p" {
+		t.Fatalf("the add command without relocation flags = %q", got)
 	}
 }
 

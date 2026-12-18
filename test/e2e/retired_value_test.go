@@ -45,9 +45,10 @@ func TestRetiredValueStatesTheStepOnItsOwnLine(t *testing.T) {
 }
 
 // TestValidateKeepsTheStepOfARetiredValueOnItsReportLine pins the report of
-// the merged config: one line per finding, so the next step the refusal
-// carries apart from its text follows the fact on that same line. The step
-// is not lost with the two-line form of the refusals, and it names the
+// the merged config: the next step the refusal carries apart from its text is
+// a sentence of two steps, so it follows the fact on that same line. Only a
+// step that is one command gets a line of its own. The step is not lost with
+// the two-line form of the refusals, and it names the
 // release that reads the value.
 func TestValidateKeepsTheStepOfARetiredValueOnItsReportLine(t *testing.T) {
 	s := newSandbox(t)

@@ -1,5 +1,6 @@
 $ enver --file missing.yaml show p
 --- stdout
 --- stderr
-enver: config file missing.yaml does not exist; create it with `enver add --file missing.yaml`
+enver: config file missing.yaml does not exist
+  hint: enver add --file missing.yaml
 --- exit 3

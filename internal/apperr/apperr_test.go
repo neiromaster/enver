@@ -33,6 +33,29 @@ func TestHintIsData(t *testing.T) {
 	}
 }
 
+// A step can be a choice of two commands, and one of them can be a command
+// other than enver's: a file others can read is made private by chmod, or
+// its values are encrypted. Both are carried as data, apart from each other,
+// so the shell spells each the way its own rules ask. The choice is the two
+// together: the second command names another way of the step the first one
+// is, so it is no step on its own.
+func TestHintCarriesAChoiceOfTwoCommands(t *testing.T) {
+	t.Parallel()
+	chmod := &Command{Program: "chmod", Args: []string{"600", "/p with space/x.yaml"}}
+	encrypt := &Command{Verb: "encrypt"}
+	both := Hint{Run: chmod, Or: encrypt}
+	if both.Run != chmod || both.Or != encrypt {
+		t.Fatalf("a choice of two commands lost one of them: %+v", both)
+	}
+	got, ok := HintOf(New(Config, "m").WithHint(both))
+	if !ok || got.Run != chmod || got.Or != encrypt {
+		t.Fatalf("HintOf lost the choice: %+v, found %v", got, ok)
+	}
+	if !(Hint{Or: encrypt}).IsZero() {
+		t.Fatalf("the second command alone is no step: %+v", Hint{Or: encrypt})
+	}
+}
+
 func TestCodeOf(t *testing.T) {
 	t.Parallel()
 	plain := errors.New("plain")

@@ -87,24 +87,6 @@ type RemoteState struct {
 	PulledAt time.Time `yaml:"pulled-at"`
 }
 
-// HintCommand renders the enver command line a hint suggests: the verb and
-// the arguments, with no flags. Hints always appear in backquotes, and the
-// CLI inserts the invocation's own --chdir, --config and --file flags after
-// the verb when it prints them, so the suggestion reproduces the view the
-// user is in. Neither config nor app knows those flags.
-func HintCommand(verb string, args ...string) string {
-	line := "enver " + verb
-	if len(args) > 0 {
-		line += " " + strings.Join(args, " ")
-	}
-	return line
-}
-
-// PullCommand is HintCommand for the pull verb.
-func PullCommand(args ...string) string {
-	return HintCommand("pull", args...)
-}
-
 // ReadRemoteState reads the fetch provenance recorded for name. ok is false when
 // no state can be trusted: the remote was never pulled, the sidecar is
 // unreadable or records no source URL, or name falls outside the record-path

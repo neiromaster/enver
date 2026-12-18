@@ -218,9 +218,9 @@
   The exit codes and stdout are unchanged, and `--format json` still prints
   nothing on stdout when a command refuses. Other messages that spell the
   next step inside the line keep their wording (apart from that `enver x:`
-  name), and the report of `enver validate` is still one line per finding. A
-  script or a git hook that matched the old text exactly, for example
-  `grep 'not found; did you mean'`, must match the two lines now.
+  name); the report of `enver validate` gained its own `hint:` lines later
+  in this section. A script or a git hook that matched the old text exactly,
+  for example `grep 'not found; did you mean'`, must match the two lines now.
 - **Changed:** `enver x` without the `--` that ends the profile list is now
   refused in two lines: what is missing on the first, the shape of the line
   on the second:
@@ -428,6 +428,76 @@
   lines at its end stay. A control character in it is shown as its escape of
   a fixed width, the same as in every other message, so a bell is `\x07` and
   a carriage return is `\x0d`; they used to be shown as `\a` and `\r`.
+- **Changed:** `enver` no longer looks for one of its own commands inside the
+  words of a message, to rewrite the text and add the global flags of the
+  run: the next step is carried as data and printed as it is. In the report
+  of `enver validate`, a finding whose next step is a command now takes two
+  lines: the fact on the report line, then the command on the next line,
+  starting with two spaces and `hint: `. The command repeats the global flags
+  the run was started with, right after its verb. A finding whose next step
+  is a sentence (reasoning, or two steps that are not one command to copy)
+  keeps its one line, with the sentence after the fact on the same line.
+  A profile that extends a parent in a remote whose content was never pulled
+  used to report:
+
+  ```console
+  global: error: dev: extends "team/base" which does not exist (remote "team" is declared but its content is not pulled, so run `enver pull team` to fetch it)
+  ```
+
+  and is now:
+
+  ```console
+  global: error: dev: extends "team/base" which does not exist (remote "team" is declared but its content is not pulled)
+    hint: enver pull team
+  ```
+
+  The exit code (3) and stderr (`enver: config has errors`) are unchanged.
+
+  Three refusals that used to spell their command inside the first line do
+  the same: a `--file` that names a file that does not exist, a profile that
+  comes from pulled content and has no copy in your own files (for `remove`,
+  `rename` and `duplicate`), and `pull --as` given without a source. A
+  missing config file used to refuse with:
+
+  ```console
+  enver: config file missing.yaml does not exist; create it with `enver add --file missing.yaml`
+  ```
+
+  and now prints:
+
+  ```console
+  enver: config file missing.yaml does not exist
+    hint: enver add --file missing.yaml
+  ```
+
+  For other commands that refuse such a profile, the fact line keeps its
+  second half and only the command moves to the `hint:` line. The last line
+  of the summary of `enver pull --rm` and of `enver import` no longer puts
+  the commands in backquotes; the text and the flags are the same. A script
+  or a git hook that matched the old one-line text of these messages exactly
+  must match the two lines now.
+- **Fixed:** the file-mode warning of `enver validate` (a config file readable
+  by other users that holds marked values in plaintext) used to offer
+  `chmod 600 <path>` with the path unquoted, so with a space in the path the
+  copied command addressed other files; the path is now quoted by the same
+  rule as the value of a global flag (quoted only when a shell would not read
+  it back as typed). The same warning also offered a bare `enver encrypt`,
+  which encrypts the local `./.enver.yaml`; the encrypt of the step now
+  addresses the file the finding is about: `-g` when the finding is about the
+  global config, `--file <path>` when it is about a named file. The two
+  commands are printed as a choice. A named file under a path with a space
+  used to warn:
+
+  ```console
+  /home/me/with space/x.yaml: warning: /home/me/with space/x.yaml is readable by other users (mode 0644) and holds plaintext secrets; run `chmod 600 /home/me/with space/x.yaml` or `enver encrypt`
+  ```
+
+  and now prints:
+
+  ```console
+  /home/me/with space/x.yaml: warning: /home/me/with space/x.yaml is readable by other users (mode 0644) and holds plaintext secrets
+    hint: run chmod 600 "/home/me/with space/x.yaml", or enver encrypt --file "/home/me/with space/x.yaml"
+  ```
 
 ## v0.20.0 - 2026-12-07
 

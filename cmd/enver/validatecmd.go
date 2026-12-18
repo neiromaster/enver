@@ -51,7 +51,9 @@ such; it never fails the run, so one hook over *.yaml leaves the repository's
 other YAML alone.
 
 Each finding is one line prefixed with the path as given — <file>: error: ...,
-<file>: warning: ..., <file>: note: ... A clean file prints "<file>: ✓ valid
+<file>: warning: ..., <file>: note: ... A finding whose next step is one
+command gets a second line under it, starting with "  hint: ", with that
+command ready to copy. A clean file prints "<file>: ✓ valid
 for publication" or "<file>: ✓ valid as a local config", and the summary is the
 command's error: N of M files failed. Notes never fail. --strict makes warnings
 fail, in this mode and the merged one — a ~-marked key left in plaintext is a
@@ -72,9 +74,9 @@ file the way a consumer's pull will.`,
 			}
 			paths = append(paths, args...)
 			if len(paths) == 0 {
-				return en.validateMerged(ws, hintWriter{cmd.OutOrStdout(), hintFlagsFor(ws)}, hintWriter{cmd.ErrOrStderr(), hintFlagsFor(ws)})
+				return en.validateMerged(ws, cmd.OutOrStdout(), cmd.ErrOrStderr())
 			}
-			return runFileValidate(hintWriter{cmd.OutOrStdout(), hintFlagsFor(ws)}, paths, en.validateStrict)
+			return runFileValidate(cmd.OutOrStdout(), paths, en.validateStrict, sessionOf(ws))
 		},
 	}
 }
@@ -89,10 +91,13 @@ func (en *cli) initValidatecmd() {
 // refuses because one copy sets and unsets a key is explained first, so the
 // user upgrading from a release that ignored the unset learns what to fix.
 func (en *cli) validateMerged(ws *workspace.Workspace, w, errW io.Writer) error {
+	session := sessionOf(ws)
 	view, err := app.LoadStack(ws.Opts)
 	if err != nil {
 		for _, is := range setAndUnsetIssues(ws) {
-			_, _ = fmt.Fprintf(w, "%s: %s: %s\n", is.File, is.Severity, is)
+			if printErr := printIssue(w, is, session); printErr != nil {
+				return printErr
+			}
 		}
 		return err
 	}
@@ -118,14 +123,8 @@ func (en *cli) validateMerged(ws *workspace.Workspace, w, errW io.Writer) error 
 		case config.SeverityWarning:
 			hasWarn = true
 		}
-		if is.File != "" {
-			if _, err := fmt.Fprintf(w, "%s: %s: %s\n", is.File, is.Severity, is); err != nil {
-				return err
-			}
-		} else {
-			if _, err := fmt.Fprintf(w, "%s: %s\n", is.Severity, is); err != nil {
-				return err
-			}
+		if err := printIssue(w, is, session); err != nil {
+			return err
 		}
 	}
 	if len(issues) == 0 {
@@ -142,6 +141,28 @@ func (en *cli) validateMerged(ws *workspace.Workspace, w, errW io.Writer) error 
 	}
 	if en.validateStrict && hasWarn {
 		return apperr.New(apperr.Config, "config has warnings treated as errors (--strict)")
+	}
+	return nil
+}
+
+// printIssue states one finding of the merged report on stdout, and the step
+// of it on the line after the fact when the step is a command. A sentence
+// step is part of the fact's line. The label of the finding goes on the line
+// of the fact alone: the step belongs to the finding, and under a label it
+// would read as a finding of its own.
+func printIssue(w io.Writer, is config.Issue, session render.Session) error {
+	label := string(is.Severity)
+	if is.File != "" {
+		label = is.File + ": " + label
+	}
+	lines := issueLines(is, session)
+	if _, err := fmt.Fprintln(w, label+": "+lines[0]); err != nil {
+		return err
+	}
+	for _, line := range lines[1:] {
+		if _, err := fmt.Fprintln(w, line); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -203,19 +224,23 @@ type fileVerdict struct {
 	strictOnly bool
 }
 
-// checkFile checks one file's bytes by the rules its own content declares: the
+// checkFile is one file's bytes by the rules its own content declares: the
 // lines to print for it, and whether it failed — an error, or a warning under
-// strict.
+// strict. The report is read, not copied after a failure, so it carries no
+// flags of a session.
 func checkFile(path string, data []byte, strict bool) (lines []string, failed bool) {
-	v := checkFileVerdict(path, data, strict)
+	v := checkFileVerdict(path, data, strict, render.Session{})
 	return v.lines, v.failed
 }
 
 // checkFileVerdict is the full per-file check. The content picks its rule set:
 // a publish mark is judged as the content a pull would fetch, an unmarked file
 // with an enver section as its own local config, and a file that is neither is
-// skipped. Findings render under the path, ordered errors, warnings, notes.
-func checkFileVerdict(path string, data []byte, strict bool) fileVerdict {
+// skipped. Findings render under the path, ordered errors, warnings, notes. A
+// finding whose next step is a command states it on the line after the fact,
+// with the flags of the session: the command is about the file the finding is
+// about, which a flag of the session may name another one than.
+func checkFileVerdict(path string, data []byte, strict bool, session render.Session) fileVerdict {
 	kind, unknownKeys, err := config.InspectFile(data)
 	if err != nil {
 		return fileVerdict{failed: true, lines: []string{fmt.Sprintf("%s: error: %s", path, checkErrLine(err))}}
@@ -231,23 +256,37 @@ func checkFileVerdict(path string, data []byte, strict bool) fileVerdict {
 		errs, warns, notes []string
 		hadErr, hadWarn    bool
 	)
-	emit := func(sev config.Severity, text string) {
-		line := fmt.Sprintf("%s: %s: %s", path, sev, oneLine(text))
+	// emit states one finding under the path. fact carries a sentence step
+	// after the fact already; a step that is a command goes on the line after
+	// the fact, under no label: it belongs to the finding, and the label would
+	// read as a finding of its own. Both lines go to the list of the finding's
+	// severity together, so the step stays under its fact.
+	emit := func(sev config.Severity, fact string, step apperr.Hint) {
+		line := fmt.Sprintf("%s: %s: %s", path, sev, oneLine(fact))
+		var hintLine string
+		if step.Run != nil {
+			hintLine = "  hint: " + render.Step(step, session)
+		}
+		var to *[]string
 		switch sev {
 		case config.SeverityError:
-			errs, hadErr = append(errs, line), true
+			to, hadErr = &errs, true
 		case config.SeverityWarning:
-			warns, hadWarn = append(warns, line), true
+			to, hadWarn = &warns, true
 		default:
-			notes = append(notes, line)
+			to = &notes
+		}
+		*to = append(*to, line)
+		if hintLine != "" {
+			*to = append(*to, hintLine)
 		}
 	}
 	for _, key := range unknownKeys {
-		emit(config.SeverityError, fmt.Sprintf("unknown top-level key %q", key))
+		emit(config.SeverityError, fmt.Sprintf("unknown top-level key %q", key), apperr.Hint{})
 	}
 	cfg, findings, err := remote.Check(data, mode, "")
 	if err != nil {
-		emit(config.SeverityError, checkErrLine(err))
+		emit(config.SeverityError, checkErrLine(err), apperr.Hint{})
 	} else {
 		// Publish mode adds one rule of its own: the pull refuses an extends
 		// target naming a declared no-prefix record one stage later, with its
@@ -259,13 +298,12 @@ func checkFileVerdict(path string, data []byte, strict bool) fileVerdict {
 		refused := false
 		for _, f := range findings {
 			refused = refused || f.Severity == config.SeverityError
-			text := f.Text
-			// The report stays one line per finding, so a step the refusal
-			// carries follows its fact on the same line.
-			if step, ok := f.NextStep(); ok {
-				text += "; " + step.Text
+			fact := f.Text
+			step, _ := f.NextStep()
+			if step.Text != "" {
+				fact += "; " + step.Text
 			}
-			emit(f.Severity, text)
+			emit(f.Severity, fact, step)
 		}
 		for _, is := range config.ValidateOwn(cfg) {
 			// A value this build cannot read was refused above, in the words
@@ -273,24 +311,24 @@ func checkFileVerdict(path string, data []byte, strict bool) fileVerdict {
 			if is.Kind == config.KindUnreadableValue {
 				continue
 			}
-			emit(config.SeverityWarning, is.String())
+			emit(config.SeverityWarning, is.String(), is.Step)
 		}
 		for _, is := range config.ValidateFileAccess(path, "", cfg) {
-			emit(is.Severity, is.String())
+			emit(is.Severity, is.String(), is.Step)
 		}
 		// A default governs the commands that fall back to it, so only a local
 		// config is judged by it: Project drops a remote's default, so a publish
 		// file's default has no effect.
 		if kind == config.FileLocal {
 			for _, is := range config.ValidateDefault(cfg) {
-				emit(is.Severity, is.String())
+				emit(is.Severity, is.String(), is.Step)
 			}
 		}
 		// A parse the check refused decodes to an empty view, which would read
 		// as declaring nothing; only a completed check may say that.
 		if kind == config.FilePublish && !refused && len(cfg.Profiles) == 0 && len(cfg.Remotes) == 0 {
 			marked := config.Issue{Kind: config.KindMarkedEmpty, Severity: config.SeverityWarning}
-			emit(config.SeverityWarning, marked.Reason())
+			emit(config.SeverityWarning, marked.Reason(), apperr.Hint{})
 		}
 	}
 	lines := slices.Concat(errs, warns, notes)
@@ -351,7 +389,7 @@ func dedupPaths(paths []string) []string {
 // nothing can be read from counts as checked and failed; a skipped file counts
 // toward neither total. The returned error is the run's summary, so main exits
 // 1 with it on stderr.
-func runFileValidate(w io.Writer, paths []string, strict bool) error {
+func runFileValidate(w io.Writer, paths []string, strict bool, session render.Session) error {
 	paths = dedupPaths(paths)
 	checked, failed := 0, 0
 	warnFailed := false
@@ -375,7 +413,7 @@ func runFileValidate(w io.Writer, paths []string, strict bool) error {
 			failed++
 			continue
 		}
-		v := checkFileVerdict(path, data, strict)
+		v := checkFileVerdict(path, data, strict, session)
 		for _, line := range v.lines {
 			if _, err := fmt.Fprintln(w, line); err != nil {
 				return err

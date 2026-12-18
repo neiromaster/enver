@@ -33,13 +33,31 @@ func commandNamed(en *cli, name string) *cobra.Command {
 	return nil
 }
 
-// TestFailCarriesTheSessionFlags: a refusal whose text holds a suggested
-// command comes out with the flags of the session after the verb.
+// TestFailCarriesTheSessionFlags: a refusal that carries a suggested command
+// as its next step prints the fact on one line and the command on the line
+// after it, with the flags of the session after the verb. The command is not
+// spelled inside the fact: read off the words around it, it would carry no
+// flag and come out in quotes that a shell would not.
 func TestFailCarriesTheSessionFlags(t *testing.T) {
 	en := newCLI()
 	en.globalFlags.file = "team.yaml"
+	refusal := apperr.New(apperr.Config, "config file team.yaml does not exist").WithHint(apperr.Hint{Run: &apperr.Command{Verb: "add"}})
+	got := failInto(en, refusal, commandNamed(en, "show"))
+	want := "enver: config file team.yaml does not exist\n  hint: enver add --file team.yaml\n"
+	if got != want {
+		t.Fatalf("fail = %q, want %q", got, want)
+	}
+}
+
+// TestFailPrintsTheTextOfARefusalAsItIs: a command named in the text of a
+// refusal is printed as written. Nothing reads the words of a message to find
+// a command in them: the flags of the session come only with a step the
+// refusal carries as data.
+func TestFailPrintsTheTextOfARefusalAsItIs(t *testing.T) {
+	en := newCLI()
+	en.globalFlags.file = "team.yaml"
 	got := failInto(en, apperr.New(apperr.Config, "config file team.yaml does not exist; create it with `enver add`"), commandNamed(en, "show"))
-	want := "enver: config file team.yaml does not exist; create it with `enver add --file team.yaml`\n"
+	want := "enver: config file team.yaml does not exist; create it with `enver add`\n"
 	if got != want {
 		t.Fatalf("fail = %q, want %q", got, want)
 	}

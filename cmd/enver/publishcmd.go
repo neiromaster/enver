@@ -56,7 +56,7 @@ keys alias, cannot be rewritten in place and is refused.`,
 			case en.publishClear:
 				return runPublishClear(cmd.OutOrStdout(), path)
 			case en.publishSet:
-				return runPublishSet(ws, hintWriter{cmd.OutOrStdout(), hintFlagsFor(ws)}, path)
+				return runPublishSet(ws, cmd.OutOrStdout(), path)
 			}
 			return runPublishShow(cmd.OutOrStdout(), path)
 		},
@@ -128,13 +128,14 @@ func runPublishSet(ws *workspace.Workspace, w io.Writer, path string) error {
 	if err != nil {
 		return err
 	}
-	verdict := checkFileVerdict(path, candidate, false)
+	verdict := checkFileVerdict(path, candidate, false, sessionOf(ws))
 	warned := false
 	for _, line := range verdict.lines {
 		if _, err := fmt.Fprintln(w, line); err != nil {
 			return err
 		}
-		warned = warned || strings.Contains(line, "warning:")
+		// A step of a warning is not a warning of its own.
+		warned = warned || (strings.Contains(line, "warning:") && !strings.HasPrefix(line, "  hint: "))
 	}
 	if verdict.failed {
 		return fmt.Errorf("the file was left unchanged; make sure it is intact and is a valid enver config")

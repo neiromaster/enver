@@ -560,8 +560,8 @@ func checkRemoteCiphertext(cfg config.Config, mode Mode, prefix string) []Findin
 // recourse is that the upstream must carry current-era values: a pull prints
 // the refusal on one line, so the advice stays inside the text there. Local
 // addresses the author holding the key, who can re-encrypt in place: the
-// report of a file prints one line per finding, so the step is stated apart
-// from the fact, for the report to place after it. It is a sentence, since no
+// report of a file places a sentence step after the fact on the line of the
+// finding. It is a sentence, since no
 // release both reads an old format and writes the current one.
 func foreignEraError(foreign []encRef, mixed bool, mode Mode) error {
 	prefixes := foreignPrefixes(foreign)
