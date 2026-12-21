@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -95,7 +96,15 @@ func TestPublishSetWritesMarkAndValidatesSoftly(t *testing.T) {
 // does, is not a file with warnings. The line that says what to do about
 // warnings is printed for a warning of the file alone: the path opens every
 // line of the report, so the word is looked for behind it and not anywhere.
+//
+// Windows refuses a colon in the name of a directory, so there the word
+// cannot be put in a path. The other words of a report line come from the
+// file, and a colon in the name of a profile, of a record or of an extends
+// target is an error, which ends the command before the line about warnings.
 func TestPublishSetSeesAWarningByItsPlaceInTheLine(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no directory can hold a colon in its name there, so no path carries the word")
+	}
 	en := newCLI()
 	dir := filepath.Join(t.TempDir(), "warning: dir")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
