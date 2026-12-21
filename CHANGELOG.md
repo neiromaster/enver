@@ -477,26 +477,29 @@
   or a git hook that matched the old one-line text of these messages exactly
   must match the two lines now.
 - **Fixed:** the file-mode warning of `enver validate` (a config file readable
-  by other users that holds marked values in plaintext) used to offer
-  `chmod 600 <path>` with the path unquoted, so with a space in the path the
-  copied command addressed other files; the path is now quoted by the same
-  rule as the value of a global flag (quoted only when a shell would not read
-  it back as typed). The same warning also offered a bare `enver encrypt`,
-  which encrypts the local `./.enver.yaml`; the encrypt of the step now
-  addresses the file the finding is about: `-g` when the finding is about the
-  global config, `--file <path>` when it is about a named file. The two
-  commands are printed as a choice. A named file under a path with a space
-  used to warn:
+  by other users that holds marked values in plaintext) used to spell its two
+  commands inside the report line, with `chmod 600 <path>` bare, so with a
+  space in the path the copied command addressed other files. The commands
+  are now printed as a choice on the `hint:` line, and the path is quoted by
+  the same rule as the value of a global flag (quoted only when a shell would
+  not read it back as typed). The encrypt of the step now addresses the file
+  the finding is about: `-g` when the finding is about the global config, as
+  a bare `enver encrypt` encrypts the local `./.enver.yaml` and would leave
+  the global file as it was; `--file <path>` when it is about a named file,
+  which the step named before as well. A named file under a path with a
+  space used to warn:
 
   ```console
-  /home/me/with space/x.yaml: warning: /home/me/with space/x.yaml is readable by other users (mode 0644) and holds plaintext secrets; run `chmod 600 /home/me/with space/x.yaml` or `enver encrypt`
+  /home/me/project/with space/x.yaml: warning: dev: "TOKEN" is marked secret but stored in plaintext
+  /home/me/project/with space/x.yaml: warning: /home/me/project/with space/x.yaml is readable by other users (mode 0644) and holds plaintext secrets; run `chmod 600 /home/me/project/with space/x.yaml` or `enver encrypt --file "/home/me/project/with space/x.yaml"`
   ```
 
   and now prints:
 
   ```console
-  /home/me/with space/x.yaml: warning: /home/me/with space/x.yaml is readable by other users (mode 0644) and holds plaintext secrets
-    hint: run chmod 600 "/home/me/with space/x.yaml", or enver encrypt --file "/home/me/with space/x.yaml"
+  /home/me/project/with space/x.yaml: warning: dev: "TOKEN" is marked secret but stored in plaintext
+  /home/me/project/with space/x.yaml: warning: /home/me/project/with space/x.yaml is readable by other users (mode 0644) and holds plaintext secrets
+    hint: run chmod 600 "/home/me/project/with space/x.yaml", or enver encrypt --file "/home/me/project/with space/x.yaml"
   ```
 - **Fixed:** `enver publish --set` printed the line about warnings under a
   file that has none, when the path of the file holds the word `warning:`
