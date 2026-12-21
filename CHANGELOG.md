@@ -498,6 +498,26 @@
   /home/me/with space/x.yaml: warning: /home/me/with space/x.yaml is readable by other users (mode 0644) and holds plaintext secrets
     hint: run chmod 600 "/home/me/with space/x.yaml", or enver encrypt --file "/home/me/with space/x.yaml"
   ```
+- **Fixed:** `enver publish --set` printed the line about warnings under a
+  file that has none, when the path of the file holds the word `warning:`
+  followed by a space, as a directory of that name does. The line was
+  printed when any line of the report held that word, and the path opens
+  every line of the report. A clean file under such a path used to print:
+
+  ```console
+  /home/me/project/warning: dir/clean.yaml: ✓ valid for publication
+  ✓ publish mark set
+  fix the warnings, then run: enver validate --file "/home/me/project/warning: dir/clean.yaml"
+  ```
+
+  and now prints:
+
+  ```console
+  /home/me/project/warning: dir/clean.yaml: ✓ valid for publication
+  ✓ publish mark set
+  ```
+
+  A file with warnings keeps the line.
 
 ## v0.20.0 - 2026-12-07
 

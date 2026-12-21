@@ -90,6 +90,33 @@ func TestPublishSetWritesMarkAndValidatesSoftly(t *testing.T) {
 	})
 }
 
+// TestPublishSetSeesAWarningByItsPlaceInTheLine: a clean file whose path
+// holds the word "warning:" followed by a space, as a directory of that name
+// does, is not a file with warnings. The line that says what to do about
+// warnings is printed for a warning of the file alone: the path opens every
+// line of the report, so the word is looked for behind it and not anywhere.
+func TestPublishSetSeesAWarningByItsPlaceInTheLine(t *testing.T) {
+	en := newCLI()
+	dir := filepath.Join(t.TempDir(), "warning: dir")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "team.yaml")
+	if err := os.WriteFile(path, []byte("profiles:\n  base:\n    env:\n      K: v\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := en.runPublish(t, path, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "✓ valid for publication") || !strings.Contains(out, "✓ publish mark set") {
+		t.Fatalf("stdout misses the verdict or the success line:\n%s", out)
+	}
+	if strings.Contains(out, "fix the warnings") {
+		t.Fatalf("a clean file must not carry the line about warnings, whatever its path is:\n%s", out)
+	}
+}
+
 func TestPublishSetRefusesErrorsAndLeavesFileUnchanged(t *testing.T) {
 	en := newCLI()
 	content := "profiles:\n  \"a/b\":\n    env:\n      K: v\n"

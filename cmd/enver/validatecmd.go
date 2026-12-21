@@ -222,6 +222,11 @@ type fileVerdict struct {
 	// --strict fails it. The summary names the flag as the cause through these
 	// files alone.
 	strictOnly bool
+	// warned marks a file with a warning among its findings, whatever else
+	// it has. A caller that says what to do about warnings asks here and not
+	// of the lines: the path opens every line, so a word in the path would
+	// read as a finding.
+	warned bool
 }
 
 // checkFile is one file's bytes by the rules its own content declares: the
@@ -342,6 +347,7 @@ func checkFileVerdict(path string, data []byte, strict bool, session render.Sess
 		lines:      lines,
 		failed:     hadErr || (strict && hadWarn),
 		strictOnly: strict && hadWarn && !hadErr,
+		warned:     hadWarn,
 	}
 }
 
