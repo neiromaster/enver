@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
@@ -129,13 +128,10 @@ func runPublishSet(ws *workspace.Workspace, w io.Writer, path string) error {
 		return err
 	}
 	verdict := checkFileVerdict(path, candidate, false, sessionOf(ws))
-	warned := false
 	for _, line := range verdict.lines {
 		if _, err := fmt.Fprintln(w, line); err != nil {
 			return err
 		}
-		// A step of a warning is not a warning of its own.
-		warned = warned || (strings.Contains(line, "warning:") && !strings.HasPrefix(line, "  hint: "))
 	}
 	if verdict.failed {
 		return fmt.Errorf("the file was left unchanged; make sure it is intact and is a valid enver config")
@@ -146,7 +142,7 @@ func runPublishSet(ws *workspace.Workspace, w io.Writer, path string) error {
 	if _, err := fmt.Fprintln(w, "✓ publish mark set"); err != nil {
 		return err
 	}
-	if warned {
+	if verdict.warned {
 		_, err := fmt.Fprintf(w, "fix the warnings, then run: %s\n", hint(ws, "validate"))
 		return err
 	}
