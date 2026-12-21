@@ -452,7 +452,9 @@ func requireReadableFile(cmd *cobra.Command, ws *workspace.Workspace) error {
 		return nil
 	}
 	if _, err := os.Stat(ws.File); errors.Is(err, os.ErrNotExist) {
-		add := &apperr.Command{Verb: "add", File: ws.File}
+		// The file of the run names the file to create, so the flags of the
+		// session carry it to the command.
+		add := &apperr.Command{Verb: "add"}
 		return apperr.New(apperr.Config, fmt.Sprintf("config file %s does not exist", ws.File)).WithHint(apperr.Hint{Run: add})
 	}
 	return nil
