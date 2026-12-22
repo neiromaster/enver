@@ -288,3 +288,98 @@ func TestClearDefaultOfADocumentWithoutOneHasNothingToWrite(t *testing.T) {
 		t.Fatalf("there was no default and a write was asked: %+v", edits)
 	}
 }
+
+// fullDocument is a document whose profiles hold every field a profile has,
+// so a result that shares any of them with the document handed in is seen.
+func fullDocument() model.Document {
+	doc := document()
+	app := doc.Profiles["app"]
+	app.Unset = []string{"LEGACY"}
+	app.Requires = []model.Requirement{{Name: "TOKEN", Secret: true}}
+	app.Description = "the application"
+	doc.Profiles["app"] = app
+	return doc
+}
+
+// changeEverything changes on the result every slice and map a profile holds.
+// A result that shares one of them with the document handed in changes it too.
+func changeEverything(doc model.Document) {
+	for _, name := range profileNames(doc) {
+		profile := doc.Profiles[name]
+		if len(profile.Extends) > 0 {
+			profile.Extends[0] = "changed"
+		}
+		if len(profile.Unset) > 0 {
+			profile.Unset[0] = "CHANGED"
+		}
+		if len(profile.Requires) > 0 {
+			profile.Requires[0].Secret = !profile.Requires[0].Secret
+		}
+		if k := profile.Env.Keys(); len(k) > 0 {
+			entry, _ := profile.Env.Get(k[0])
+			entry.Value = "changed"
+			profile.Env.Set(k[0], entry)
+		}
+		doc.Profiles[name] = profile
+	}
+}
+
+// untouched fails when doc no longer holds what the document it was built
+// from holds.
+func untouched(t *testing.T, doc model.Document) {
+	t.Helper()
+	want := fullDocument()
+	if !reflect.DeepEqual(doc, want) {
+		t.Fatalf("the document handed in was changed by a change to the result:\ngot  %+v\nwant %+v", doc, want)
+	}
+}
+
+func TestRenameSharesNothingWithTheDocumentHandedIn(t *testing.T) {
+	doc := fullDocument()
+	edits, err := Rename(doc, "base", "origin", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changeEverything(edits.Document)
+	untouched(t, doc)
+}
+
+func TestDeleteSharesNothingWithTheDocumentHandedIn(t *testing.T) {
+	doc := fullDocument()
+	edits, err := DeleteProfile(doc, "web", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changeEverything(edits.Document)
+	untouched(t, doc)
+}
+
+func TestDuplicateSharesNothingWithTheDocumentHandedIn(t *testing.T) {
+	doc := fullDocument()
+	edits, err := Duplicate(doc, "app", "app-copy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changeEverything(edits.Document)
+	untouched(t, doc)
+}
+
+func TestSetDefaultSharesNothingWithTheDocumentHandedIn(t *testing.T) {
+	doc := fullDocument()
+	edits, err := SetDefault(doc, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changeEverything(edits.Document)
+	untouched(t, doc)
+}
+
+func TestClearDefaultSharesNothingWithTheDocumentHandedIn(t *testing.T) {
+	doc := fullDocument()
+	edits, err := ClearDefault(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changeEverything(edits.Document)
+	untouched(t, doc)
+}
