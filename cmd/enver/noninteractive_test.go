@@ -209,3 +209,18 @@ func TestDuplicateNonInteractiveCopiesExtends(t *testing.T) {
 		t.Fatalf("dev-copy extends = %q, want %q (duplicate must copy extends)", prof.Extends, "base")
 	}
 }
+
+// TestDuplicateRefusesATakenNameBeforeTheSourceIsLookedUp pins the order of
+// the two refusals: the new name is asked of the rule over the document
+// before the source is looked up, so a taken name is refused with that fact
+// even when the source is not there to copy.
+func TestDuplicateRefusesATakenNameBeforeTheSourceIsLookedUp(t *testing.T) {
+	en := newCLI()
+	en.setNonInteractive(t)
+	en.withGlobalConfig(t, writeTempConfig(t, "p", map[string]string{"A": "1"}, nil, false))
+
+	err := en.duplicateCmd.RunE(&cobra.Command{}, []string{"ghost", "p"})
+	if err == nil || !strings.Contains(err.Error(), `profile "p" already exists`) {
+		t.Fatalf("a taken name must be refused first, got: %v", err)
+	}
+}

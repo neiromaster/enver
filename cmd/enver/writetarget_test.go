@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/spf13/cobra"
@@ -113,6 +114,47 @@ func TestDuplicateWriteTarget(t *testing.T) {
 	}
 }
 
+// TestDuplicateSourceInOtherLayerHintsAtIt pins that a source only the other
+// layer holds is refused with the layer that holds it, whatever decides the
+// absence: with the layer pinned the file asked holds no copy, and a bare
+// "not found" would send the user looking in the file they named.
+func TestDuplicateSourceInOtherLayerHintsAtIt(t *testing.T) {
+	en := newCLI()
+	en.setNonInteractive(t)
+	for _, global := range []bool{false, true} {
+		name := "local pinned, source global"
+		if global {
+			name = "global pinned, source local"
+		}
+		t.Run(name, func(t *testing.T) {
+			gPath, lPath := en.twoLayers(t)
+			_, source := targetAndOther(global, gPath, lPath)
+			if err := config.UpsertProfile(source, "origin", config.Profile{Env: map[string]string{"A": "1"}}, false, false); err != nil {
+				t.Fatalf("upsert origin into %s: %v", source, err)
+			}
+			en.globalFlags.global, en.globalFlags.local = global, !global
+
+			err := en.duplicateCmd.RunE(&cobra.Command{}, []string{"origin", "copy"})
+			if err == nil {
+				t.Fatal("a source the pinned file does not hold must be refused")
+			}
+			if got := apperr.CodeOf(err); got != apperr.Config {
+				t.Fatalf("the refusal is a configuration problem: code %d, want %d (err: %v)", got, apperr.Config, err)
+			}
+			want := `profile "origin" not found in local .enver.yaml; it is global — pass --global (-g)`
+			if global {
+				want = `profile "origin" not found in global config; it is local — run without --global`
+			}
+			if err.Error() != want {
+				t.Fatalf("the refusal must name the layer that holds the source:\n got: %v\nwant: %s", err, want)
+			}
+			if profileExists(source, "copy") {
+				t.Fatalf("nothing may be written into the layer that holds the source: %s", source)
+			}
+		})
+	}
+}
+
 func TestRenameWriteTarget(t *testing.T) {
 	en := newCLI()
 	en.setNonInteractive(t)
@@ -161,6 +203,53 @@ func TestRemoveWriteTarget(t *testing.T) {
 			}
 			if !profileExists(other, "p") {
 				t.Fatalf("p must remain in the other layer %s", other)
+			}
+		})
+	}
+}
+
+// TestRemoveRefusesWhenExtendedFromOtherLayer pins that a profile another
+// layer extends is not removed while that child still names it: the file is
+// rewritten alone, so the child would be left pointing at nothing.
+func TestRemoveRefusesWhenExtendedFromOtherLayer(t *testing.T) {
+	en := newCLI()
+	en.setNonInteractive(t)
+	prev := en.removeYes
+	en.removeYes = true
+	t.Cleanup(func() { en.removeYes = prev })
+	for _, global := range []bool{false, true} {
+		name := "parent local, child global"
+		if global {
+			name = "parent global, child local"
+		}
+		t.Run(name, func(t *testing.T) {
+			gPath, lPath := en.twoLayers(t)
+			parent, childFile := targetAndOther(global, gPath, lPath)
+			if err := config.UpsertProfile(childFile, "kid", config.Profile{Extends: config.Extends{"p"}}, false, false); err != nil {
+				t.Fatalf("upsert kid into %s: %v", childFile, err)
+			}
+			en.globalFlags.global, en.globalFlags.local = global, !global
+			// Both layers are read: the child that extends the profile is in the other one.
+			en.globalFlags.noLocal = false
+			before, err := os.ReadFile(parent)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			err = en.removeCmd.RunE(&cobra.Command{}, []string{"p"})
+			if err == nil {
+				t.Fatal("a profile another layer extends must not be removed")
+			}
+			want := `refusing to remove "p": extended by [kid]; repoint or remove those first`
+			if err.Error() != want {
+				t.Fatalf("the refusal must name the profiles that extend it:\n got: %v\nwant: %s", err, want)
+			}
+			after, err := os.ReadFile(parent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(after) != string(before) {
+				t.Fatalf("the file was rewritten despite the refusal:\n%s", after)
 			}
 		})
 	}

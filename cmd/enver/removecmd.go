@@ -1,11 +1,14 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/model/change"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -49,9 +52,12 @@ func (en *cli) newRemoveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := guardRemovable(view, name, "remove"); err != nil {
-				return err
+			edits, err := change.DeleteProfile(targetCfg.Model(), model.ProfileName(name), view.ExtendedBy(name))
+			if err != nil {
+				return refused(err, "remove")
 			}
+			// The rule clears the default when it named the profile removed.
+			clearedDefault := targetCfg.Default != "" && edits.Document.Default == ""
 			if !en.removeYes {
 				if !en.interactive() {
 					return apperr.New(apperr.Usage, "non-interactive; pass --yes to confirm removal")
@@ -61,7 +67,6 @@ func (en *cli) newRemoveCmd() *cobra.Command {
 					return aborted(cmd.OutOrStdout())
 				}
 			}
-			clearedDefault := targetCfg.Default == name
 			if err := config.DeleteProfile(path, name); err != nil {
 				return err
 			}
@@ -75,11 +80,23 @@ func (en *cli) newRemoveCmd() *cobra.Command {
 	}
 }
 
+// refused turns what a rule over a document refused into the message of the
+// command that asked: a profile another one extends is not removed or renamed
+// until those profiles point elsewhere. Any other refusal stands as it is.
+// verb names the refused action ("remove", "rename").
+func refused(err error, verb string) error {
+	var extended *change.Extended
+	if errors.As(err, &extended) {
+		return fmt.Errorf("refusing to %s %q: extended by %v; repoint or remove those first", verb, extended.Name, extended.By)
+	}
+	return err
+}
+
 // guardRemovable blocks deletion when other profiles extend name (full view —
-// a local child can depend on a global parent). Deleting the file's default is
-// allowed: DeleteProfile clears the default key along with the profile. Callers
-// pre-check existence so DeleteProfile's missing-file no-op cannot mask a wrong
-// scope. verb names the refused action ("remove", "rename") in the error.
+// a local child can depend on a global parent). It is the question of the
+// editor, which holds the view of the stack and not the document of the file
+// it will write. Deleting the file's default is allowed: the removal clears the
+// default key along with the profile. verb names the refused action in the error.
 func guardRemovable(view config.StackView, name, verb string) error {
 	if extendedBy := view.ExtendedBy(name); len(extendedBy) > 0 {
 		return fmt.Errorf("refusing to %s %q: extended by %v; repoint or remove those first", verb, name, extendedBy)

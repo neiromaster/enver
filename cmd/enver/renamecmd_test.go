@@ -41,8 +41,10 @@ func TestRenameDifferentNameMissingProfileErrors(t *testing.T) {
 	}
 }
 
-// TestRenameToExistingNameErrors pins that the refusal comes from
-// config.RenameProfile itself — the command adds no duplicate pre-check.
+// TestRenameToExistingNameErrors pins that the command refuses a rename onto
+// a name the file already holds, before anything is written. The refusal is
+// decided by the rule over the document; the writer that renames in place
+// keeps its own check as the last step.
 func TestRenameToExistingNameErrors(t *testing.T) {
 	en := newCLI()
 	path := writeTempConfig(t, "prod", map[string]string{"A": "1"}, nil, true)

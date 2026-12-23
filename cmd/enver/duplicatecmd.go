@@ -1,9 +1,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/model/change"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -52,13 +55,21 @@ func (en *cli) newDuplicateCmd() *cobra.Command {
 				}
 				newName = n
 			}
-			// The copy goes into the file the source lives in.
+			// The copy goes into the file the source lives in. The rule asks
+			// the new name before the source: a taken name is refused as taken
+			// whatever the source is, and an absent source gets the hint at
+			// the other layer.
 			ws, path, targetCfg, err := en.loadTargetFor(ws, src)
 			if err != nil {
 				return err
 			}
-			if _, ok := targetCfg.Profiles[newName]; ok {
-				return fmt.Errorf("profile %q already exists", newName)
+			_, err = change.Duplicate(targetCfg.Model(), model.ProfileName(src), model.ProfileName(newName))
+			var missing *change.Missing
+			if errors.As(err, &missing) && missing.Name == model.ProfileName(src) {
+				return notFoundInTarget(ws, src, path, "duplicate")
+			}
+			if err != nil {
+				return err
 			}
 			prof, _, ok, err := config.ReadProfile(path, src)
 			if err != nil {

@@ -6,6 +6,8 @@ import (
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/model/change"
 	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -33,7 +35,11 @@ func (en *cli) newDefaultCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if targetCfg.Default == "" {
+				cleared, err := change.ClearDefault(targetCfg.Model())
+				if err != nil {
+					return err
+				}
+				if cleared.Empty() {
 					// Reads print the merged default, so a default the other layer
 					// holds is the one the user saw; the clear cannot reach it from
 					// here, and the note names the command that can.
@@ -77,6 +83,9 @@ func (en *cli) newDefaultCmd() *cobra.Command {
 				return err
 			}
 			if err := requireTargetProfile(ws, targetCfg, path, name, "default"); err != nil {
+				return err
+			}
+			if _, err := change.SetDefault(targetCfg.Model(), model.ProfileName(name)); err != nil {
 				return err
 			}
 			if err := config.SetDefault(path, name); err != nil {
