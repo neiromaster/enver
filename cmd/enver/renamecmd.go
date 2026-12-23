@@ -5,6 +5,8 @@ import (
 
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/model/change"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -60,18 +62,20 @@ func (en *cli) newRenameCmd() *cobra.Command {
 			if err := requireTargetProfile(ws, targetCfg, path, oldName, "rename"); err != nil {
 				return err
 			}
-			if newName == oldName {
-				fmt.Printf("%q is already named that; nothing to rename\n", newName)
-				return nil
-			}
-			// RenameProfile rewrites extends refs in the target file only, so a
-			// profile extended from the other layer would dangle its children.
+			// The file is rewritten without the other layers, so a profile
+			// extended from another layer would dangle its children: the rule
+			// is told every profile of the stack that extends this one.
 			view, err := app.LoadStack(ws.Opts)
 			if err != nil {
 				return err
 			}
-			if err := guardRemovable(view, oldName, "rename"); err != nil {
-				return err
+			renamed, err := change.Rename(targetCfg.Model(), model.ProfileName(oldName), model.ProfileName(newName), view.ExtendedBy(oldName))
+			if err != nil {
+				return refused(err, "rename")
+			}
+			if renamed.Empty() {
+				fmt.Printf("%q is already named that; nothing to rename\n", newName)
+				return nil
 			}
 			if err := config.RenameProfile(path, oldName, newName); err != nil {
 				return err
