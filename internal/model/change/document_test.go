@@ -151,6 +151,38 @@ func TestRenameRefusesAProfileAnotherOneExtends(t *testing.T) {
 	}
 }
 
+// When more than one thing is wrong, the answers come in one order, the order
+// the command always had: a name that is not a name, a profile the document
+// does not hold, the same name, a profile another one extends, a name that is
+// taken.
+func TestRenameAnswersInTheSameOrderWhateverIsWrong(t *testing.T) {
+	cases := []struct {
+		what       string
+		from, to   model.ProfileName
+		extendedBy []string
+		want       string
+	}{
+		{"a missing profile and a name that is not a name", "ghost", "not a name", nil, `invalid profile name "not a name"`},
+		{"a missing profile and a taken name", "ghost", "web", nil, `profile "ghost" not found`},
+		{"a missing profile and its own name", "ghost", "ghost", nil, `profile "ghost" not found`},
+		{"an extended profile and a name that is not a name", "app", "not a name", []string{"web"}, `invalid profile name "not a name"`},
+		{"an extended profile and its own name", "app", "app", []string{"web"}, ""},
+		{"an extended profile and a taken name", "app", "web", []string{"web"}, `profile "app" is extended by [web]`},
+	}
+	for _, c := range cases {
+		_, err := Rename(document(), c.from, c.to, c.extendedBy)
+		if c.want == "" {
+			if err != nil {
+				t.Fatalf("%s: refused with %v, want nothing to do", c.what, err)
+			}
+			continue
+		}
+		if err == nil || err.Error() != c.want {
+			t.Fatalf("%s: got %v, want %s", c.what, err, c.want)
+		}
+	}
+}
+
 func TestDeleteRemovesTheProfileAndTheDefaultThatNamedIt(t *testing.T) {
 	doc := document()
 	edits, err := DeleteProfile(doc, "app", nil)
@@ -229,6 +261,35 @@ func TestDuplicateRefusesASourceTheDocumentDoesNotHold(t *testing.T) {
 	_, err := Duplicate(document(), "ghost", "g")
 	if err == nil || !strings.Contains(err.Error(), `profile "ghost" not found`) {
 		t.Fatalf("a source that is not there was copied: %v", err)
+	}
+}
+
+// The new name is asked first: a name that is taken is refused as taken even
+// when the source is not there to copy.
+func TestDuplicateRefusesATakenNameBeforeAMissingSource(t *testing.T) {
+	_, err := Duplicate(document(), "ghost", "web")
+	if err == nil || !strings.Contains(err.Error(), `profile "web" already exists`) {
+		t.Fatalf("a taken name was not refused first: %v", err)
+	}
+}
+
+// A profile the document does not hold is reported as such, so a caller that
+// knows the other layers can answer with their hint instead.
+func TestAMissingProfileIsToldApart(t *testing.T) {
+	calls := map[string]func() error{
+		"Rename":     func() error { _, err := Rename(document(), "ghost", "g", nil); return err },
+		"Duplicate":  func() error { _, err := Duplicate(document(), "ghost", "g"); return err },
+		"SetDefault": func() error { _, err := SetDefault(document(), "ghost"); return err },
+	}
+	for name, call := range calls {
+		err := call()
+		var missing *Missing
+		if !errors.As(err, &missing) {
+			t.Fatalf("%s: a missing profile is not told apart: %v", name, err)
+		}
+		if missing.Name != "ghost" || err.Error() != `profile "ghost" not found` {
+			t.Fatalf("%s: the refusal names the wrong profile or changed its text: %+v, %q", name, missing, err.Error())
+		}
 	}
 }
 
