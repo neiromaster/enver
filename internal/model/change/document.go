@@ -35,26 +35,40 @@ func (e *Extended) Error() string {
 	return fmt.Sprintf("profile %q is extended by %v", e.Name, e.By)
 }
 
+// Missing reports that the document holds no profile of the name asked for.
+// The caller may know a layer that holds it and answer with a hint instead.
+type Missing struct {
+	Name model.ProfileName
+}
+
+func (e *Missing) Error() string {
+	return fmt.Sprintf("profile %q not found", e.Name)
+}
+
 // Rename renames a profile of the document to a name nothing holds, and
 // rewrites what the document refers to: every extends that names the profile,
 // and the default when it names it. extendedBy lists the profiles of the stack
 // that extend it, outside this document too: a profile another one extends is
 // not renamed. A profile renamed to its own name is left alone.
+//
+// When more than one thing is wrong, the answers come in one order: a name
+// that is not a name, a profile the document does not hold, the same name, a
+// profile another one extends, a name that is taken.
 func Rename(doc model.Document, from, to model.ProfileName, extendedBy []string) (Edits, error) {
+	if !model.ValidProfileName(string(to)) {
+		return Edits{}, invalidName(to)
+	}
 	if _, ok := doc.Profiles[from]; !ok {
 		return Edits{}, notFound(from)
 	}
 	if from == to {
 		return Edits{Document: doc}, nil
 	}
-	if !model.ValidProfileName(string(to)) {
-		return Edits{}, invalidName(to)
+	if len(extendedBy) > 0 {
+		return Edits{}, &Extended{Name: from, By: slices.Clone(extendedBy)}
 	}
 	if _, taken := doc.Profiles[to]; taken {
 		return Edits{}, alreadyExists(to)
-	}
-	if len(extendedBy) > 0 {
-		return Edits{}, &Extended{Name: from, By: slices.Clone(extendedBy)}
 	}
 	next := cloneDocument(doc)
 	renamed := next.Profiles[from]
@@ -99,17 +113,19 @@ func DeleteProfile(doc model.Document, name model.ProfileName, extendedBy []stri
 
 // Duplicate copies a profile of the document under a name nothing holds. The
 // copy keeps the extends, the variables and their comments of its source. A
-// copy does not become the default, whatever its source is.
+// copy does not become the default, whatever its source is. The new name is
+// asked before the source, so a taken name is refused as taken even when the
+// source is not there to copy.
 func Duplicate(doc model.Document, src, as model.ProfileName) (Edits, error) {
-	profile, ok := doc.Profiles[src]
-	if !ok {
-		return Edits{}, notFound(src)
-	}
 	if !model.ValidProfileName(string(as)) {
 		return Edits{}, invalidName(as)
 	}
 	if _, taken := doc.Profiles[as]; taken {
 		return Edits{}, alreadyExists(as)
+	}
+	profile, ok := doc.Profiles[src]
+	if !ok {
+		return Edits{}, notFound(src)
 	}
 	next := cloneDocument(doc)
 	next.Profiles[as] = cloneProfile(profile)
@@ -163,7 +179,7 @@ func cloneProfile(p model.Profile) model.Profile {
 }
 
 func notFound(name model.ProfileName) error {
-	return fmt.Errorf("profile %q not found", name)
+	return &Missing{Name: name}
 }
 
 func alreadyExists(name model.ProfileName) error {
