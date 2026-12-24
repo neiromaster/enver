@@ -192,6 +192,21 @@
 - **Changed:** `enver import` with a wrong number of arguments now prints its
   usage line, `usage: enver import <file> [profile]`, instead of an argument
   count. The full table of exit codes is in `docs/cli.md`.
+- **Changed:** `enver import` refuses to add a new key to a profile whose
+  `extends` chain cannot be walked — a parent no layer holds, or a cycle —
+  and leaves with exit code 3, writing nothing. On such a chain nothing can
+  say whether the key comes from a parent, where it may be stored encrypted.
+  A key the profile already holds is still imported. The import used to write
+  the key and leave with 0:
+
+  ```console
+  $ enver import app.env app
+  enver: cannot set B, NEW in app: its extends chain cannot be walked (profile "missing-parent" not found)
+    hint: fix the extends chain of the profile, then set the key
+  ```
+
+  To import anyway, point `extends` at a profile that exists first, for
+  example with `enver import app.env app --extends real`.
 - **Changed:** a missing profile is now refused in two lines: what happened
   on the first, what to do next on a line of its own, with a suggested
   command that can be copied into the shell as it is. It used to be one line,
