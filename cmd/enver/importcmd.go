@@ -8,7 +8,9 @@ import (
 	"strings"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/app/profiles"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/model/change"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
@@ -105,6 +107,10 @@ func (en *cli) newImportCmd() *cobra.Command {
 				View:       st.view,
 				Target:     st.target,
 				RemoteBase: patchRemote,
+				Plan: func(changes []change.Change) ([]string, error) {
+					res, err := profiles.Plan(ws, name, profiles.Options{}, changes...)
+					return res.Unfenced, err
+				},
 			})
 			if err != nil {
 				return err

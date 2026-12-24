@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/dotenv"
 	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/model/change"
 	"github.com/neiromaster/enver/internal/resolve"
 )
 
@@ -366,6 +368,175 @@ func TestImportSummaryNamesTheRemoteBase(t *testing.T) {
 	}
 	if strings.Contains(summary, "patches remote") {
 		t.Errorf("a local profile must not get the note:\n%s", summary)
+	}
+}
+
+// TestImportAsksThePlanWithWhatItIsAboutToWrite pins the seam to the change
+// set: the import hands the plan the changes it is about to make, in order —
+// the parents first when --extends sets them, then a variable per imported
+// key, with the comment its line carries — and asks once, before the file
+// changes.
+func TestImportAsksThePlanWithWhatItIsAboutToWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	writeFile(t, path, "profiles:\n  a:\n    env:\n      A: old\n")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked [][]change.Change
+	plan := func(changes []change.Change) ([]string, error) {
+		asked = append(asked, changes)
+		onDisk, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(onDisk) != string(before) {
+			t.Errorf("the plan is asked after the file changed:\n%s", onDisk)
+		}
+		return nil, nil
+	}
+
+	if _, err := ImportEnv(strings.NewReader("# the port\nPORT=8080\nA=new\n"), path, "a", "base,other", ImportOptions{Plan: plan}); err != nil {
+		t.Fatalf("ImportEnv: %v", err)
+	}
+
+	if len(asked) != 1 {
+		t.Fatalf("the plan is asked %d times, want once", len(asked))
+	}
+	got := asked[0]
+	if len(got) != 3 {
+		t.Fatalf("the plan is handed %d changes, want 3: %#v", len(got), got)
+	}
+	parents, ok := got[0].(change.SetExtends)
+	if !ok || len(parents.Parents) != 2 || parents.Parents[0] != "base" || parents.Parents[1] != "other" {
+		t.Fatalf("the first change = %#v, want the parents base, other", got[0])
+	}
+	if port, ok := got[1].(change.SetVar); !ok || port != (change.SetVar{Key: "PORT", Value: "8080", Comment: "the port"}) {
+		t.Fatalf("the second change = %#v, want PORT with its comment", got[1])
+	}
+	if a, ok := got[2].(change.SetVar); !ok || a != (change.SetVar{Key: "A", Value: "new"}) {
+		t.Fatalf("the third change = %#v, want A", got[2])
+	}
+}
+
+// TestImportHandsThePlanTheFencesARelaceLifts: a --replace drops the unset
+// list like the profile's own env. The plan is told so, ahead of the keys,
+// because whether a key is new is judged on the profile as the write leaves
+// it — and only a fence that stands could be lifted by a key.
+func TestImportHandsThePlanTheFencesARelaceLifts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	writeFile(t, path, "profiles:\n  a:\n    unset: [Y, X]\n    env:\n      A: old\n")
+	var asked []change.Change
+	plan := func(changes []change.Change) ([]string, error) {
+		asked = changes
+		return []string{"Y"}, nil
+	}
+
+	if _, err := ImportEnv(strings.NewReader("X=1\n"), path, "a", "", ImportOptions{Replace: true, Force: true, Plan: plan}); err != nil {
+		t.Fatalf("ImportEnv: %v", err)
+	}
+
+	if len(asked) != 3 {
+		t.Fatalf("the plan is handed %d changes, want the two fences and the key: %#v", len(asked), asked)
+	}
+	if u, ok := asked[0].(change.Unfence); !ok || u != (change.Unfence{Key: "Y"}) {
+		t.Fatalf("the first change = %#v, want the fence Y lifted", asked[0])
+	}
+	if u, ok := asked[1].(change.Unfence); !ok || u != (change.Unfence{Key: "X"}) {
+		t.Fatalf("the second change = %#v, want the fence X lifted", asked[1])
+	}
+	if v, ok := asked[2].(change.SetVar); !ok || v != (change.SetVar{Key: "X", Value: "1"}) {
+		t.Fatalf("the third change = %#v, want X", asked[2])
+	}
+}
+
+// TestImportHandsThePlanNoFenceOnAMerge: a merge keeps the unset list, so the
+// plan is told about no fence. A key that is imported lifts the fence of that
+// key by itself; a fence of a key the import leaves out stands, and is not
+// the plan's to lift.
+func TestImportHandsThePlanNoFenceOnAMerge(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	writeFile(t, path, "profiles:\n  a:\n    unset: [Y, X]\n    env:\n      A: old\n")
+	var asked []change.Change
+	plan := func(changes []change.Change) ([]string, error) {
+		asked = changes
+		return []string{"X"}, nil
+	}
+
+	if _, err := ImportEnv(strings.NewReader("X=1\n"), path, "a", "", ImportOptions{Plan: plan}); err != nil {
+		t.Fatalf("ImportEnv: %v", err)
+	}
+
+	if len(asked) != 1 {
+		t.Fatalf("the plan is handed %d changes, want the imported key alone: %#v", len(asked), asked)
+	}
+	if v, ok := asked[0].(change.SetVar); !ok || v != (change.SetVar{Key: "X", Value: "1"}) {
+		t.Fatalf("the change = %#v, want X", asked[0])
+	}
+}
+
+// TestImportStopsAtThePlansRefusal: a refusal of the plan is the import's
+// own. Nothing is written and nothing is asked: not the --replace
+// confirmation, which would be about a write that cannot happen.
+func TestImportStopsAtThePlansRefusal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	writeFile(t, path, "profiles:\n  a:\n    env:\n      A: old\n")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusal := errors.New("cannot set B in a")
+	plan := func([]change.Change) ([]string, error) { return nil, refusal }
+	confirm := func(string, bool) (bool, error) {
+		t.Error("the confirmation is asked although the plan refused")
+		return true, nil
+	}
+
+	summary, err := ImportEnv(strings.NewReader("B=2\n"), path, "a", "", ImportOptions{Replace: true, Plan: plan, Confirm: confirm})
+
+	if !errors.Is(err, refusal) {
+		t.Fatalf("err = %v, want the plan's refusal", err)
+	}
+	if summary != "" {
+		t.Fatalf("a refused import returns a summary: %q", summary)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != string(before) {
+		t.Fatalf("the refused import changed the file:\n%s (%v)", got, err)
+	}
+}
+
+// TestImportNotesTheFencesThePlanNames pins that the lifted-fence notes come
+// from the plan, in its order, and only on a merge: a --replace clears the
+// unset list on purpose, and its confirmation already named what goes.
+func TestImportNotesTheFencesThePlanNames(t *testing.T) {
+	tests := []struct {
+		name    string
+		replace bool
+		want    string
+	}{
+		{name: "a merge", want: "  unset Z lifted: a profile cannot both set and unset a key\n  unset X lifted: a profile cannot both set and unset a key\n"},
+		{name: "a replace", replace: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			writeFile(t, path, "profiles:\n  a:\n    env:\n      A: old\n")
+			plan := func([]change.Change) ([]string, error) { return []string{"Z", "X"}, nil }
+
+			summary, err := ImportEnv(strings.NewReader("B=2\n"), path, "a", "", ImportOptions{Replace: tt.replace, Force: true, Plan: plan})
+			if err != nil {
+				t.Fatalf("ImportEnv: %v", err)
+			}
+
+			const notice = "or seal the whole profile with enver encrypt a --all.\n"
+			at := strings.Index(summary, notice)
+			if at < 0 {
+				t.Fatalf("the summary must carry the plaintext notice, got: %q", summary)
+			}
+			if rest := summary[at+len(notice):]; rest != tt.want {
+				t.Fatalf("after the notice = %q, want %q", rest, tt.want)
+			}
+		})
 	}
 }
 

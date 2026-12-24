@@ -9,6 +9,8 @@ import (
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/dotenv"
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/model/change"
 	"github.com/neiromaster/enver/internal/resolve"
 )
 
@@ -37,6 +39,12 @@ type ImportOptions struct {
 	// of the session, which only the shell knows; nil spells them with no
 	// flags.
 	Command func(verb string, args ...string) string
+	// Plan is asked, before anything is written, with the changes the import
+	// is about to make. Its error refuses the import; the names it returns are
+	// the fences the changes lifted. The shell hands it the plan of the change
+	// set: that package is built on this one, so this package cannot import
+	// it. nil means nobody can answer, and a lifted fence is not noted.
+	Plan func(changes []change.Change) ([]string, error)
 }
 
 // command is the builder the shell passed, or the one that spells a command
@@ -116,6 +124,15 @@ func ImportEnv(r io.Reader, target, name, extendsFlag string, opts ImportOptions
 	})
 	written := config.Profile{Extends: extendsToWrite, Unset: nil, Env: imported, Comments: comments, Marked: marked}
 
+	var lifted []string
+	if opts.Plan != nil {
+		changes := importChanges(keys, imported, comments, extendsToWrite, oldExtends, existingProf.Unset, opts.Replace && exists)
+		var err error
+		if lifted, err = opts.Plan(changes); err != nil {
+			return "", err
+		}
+	}
+
 	var mode string
 	if exists && opts.Replace {
 		d.removed = removedKeys(oldEnv, imported)
@@ -144,20 +161,42 @@ func ImportEnv(r io.Reader, target, name, extendsFlag string, opts ImportOptions
 	}
 	summary := formatImportSummary(name, opts.FileLabel, len(imported), mode, d, extendsToWrite, oldExtends, fencedImportedKeys(opts.Resolve, name, imported), opts.RemoteBase, opts.command)
 	if mode == "merge" {
-		summary += liftedUnsetNote(existingProf.Unset, imported)
+		summary += liftedUnsetNote(lifted)
 	}
 	return summary + skippedLineNote(skips), nil
 }
 
-// liftedUnsetNote names the profile's own unsets a merge lifted: the write
-// drops an unset of a key it now sets, since one copy may not both set and
-// unset a key.
-func liftedUnsetNote(unset config.Unsets, imported map[string]string) string {
-	var b strings.Builder
-	for _, u := range unset {
-		if envname.Has(imported, u) {
-			fmt.Fprintf(&b, "  unset %s lifted: a profile cannot both set and unset a key\n", u)
+// importChanges is what the import does to the profile, as the rules of the
+// change set take it: the parents when they change, then the fences a
+// --replace drops, then a variable per imported key in the order of the file
+// it came from.
+func importChanges(keys []string, imported, comments map[string]string, extendsToWrite, oldExtends config.Extends, unset []string, replace bool) []change.Change {
+	var changes []change.Change
+	if !slices.Equal(extendsToWrite, oldExtends) {
+		parents := make([]model.ProfileName, len(extendsToWrite))
+		for i, p := range extendsToWrite {
+			parents[i] = model.ProfileName(p)
 		}
+		changes = append(changes, change.SetExtends{Parents: parents})
+	}
+	if replace {
+		for _, u := range unset {
+			changes = append(changes, change.Unfence{Key: u})
+		}
+	}
+	for _, k := range keys {
+		changes = append(changes, change.SetVar{Key: k, Value: imported[k], Comment: comments[k]})
+	}
+	return changes
+}
+
+// liftedUnsetNote names the fences the import lifted, in the order the plan
+// listed them: the write drops an unset of a key it now sets, since one copy
+// may not both set and unset a key.
+func liftedUnsetNote(lifted []string) string {
+	var b strings.Builder
+	for _, u := range lifted {
+		fmt.Fprintf(&b, "  unset %s lifted: a profile cannot both set and unset a key\n", u)
 	}
 	return b.String()
 }

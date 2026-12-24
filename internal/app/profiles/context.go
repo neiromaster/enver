@@ -93,10 +93,15 @@ func contextOf(view config.StackView, target resolve.LayerKind, name string) *ed
 // such a chain it says nothing. A parent that is there may store the key
 // sealed; taken for the plain new key the rules see, its value would reach
 // the file in plaintext. Nothing can tell a key of the profile's own from
-// one of those, so both are refused, with the resolution's own error, which
-// names the parent that is not there, or the loop. A key the file already
-// held is not among them: its own entry says what it is, and setting the
-// parents is not a key — which is how the chain gets fixed.
+// one of those, so both are refused. The first line names every key at once
+// and why nothing can be known about them — the resolution's own error, which
+// names the parent that is not there, or the loop — and the repair of the
+// chain is the refusal's next step. That step is the refusal's own: the
+// walk's failure would suggest what to do about the missing profile (a
+// guess, or the record to pull), and that is not what repairs the chain of
+// this edit. A key the file already held is not among them: its own entry
+// says what it is, and setting the parents is not a key — which is how the
+// chain gets fixed.
 func newKeys(ctx *editContext, d *change.Draft, before config.Profile) error {
 	var keys []string
 	for key := range d.Env.All() {
@@ -112,10 +117,13 @@ func newKeys(ctx *editContext, d *change.Draft, before config.Profile) error {
 		return nil
 	}
 	slices.Sort(keys)
-	// The refusal names every key at once and says why nothing can be known
-	// about them: the shell prints a refusal's text and nothing below it.
-	return apperr.New(apperr.Config, fmt.Sprintf("cannot set %s in %s: its extends chain cannot be walked (%s); fix the chain first",
-		strings.Join(keys, ", "), d.Name, err))
+	// The step is a sentence, not a command: the parent may be a name to
+	// correct, a record to pull, or one to drop from extends, and nothing
+	// here can say which.
+	return apperr.New(apperr.Config, fmt.Sprintf("cannot set %s in %s: its extends chain cannot be walked (%s)",
+		strings.Join(keys, ", "), d.Name, err)).
+		WithCause(err).
+		WithHint(apperr.Hint{Text: "fix the extends chain of the profile, then set the key"})
 }
 
 func extendsOf(parents []model.ProfileName) config.Extends {
