@@ -52,7 +52,7 @@ layers.
 | `internal/config` | mixed | A thin façade: loads the layer stack, decodes and writes config files, the remotes store and health checks; resolution lives in `resolve`, the document model in `model` |
 | `internal/remote` | mixed | Fetching plus remote rules |
 | `internal/app` | use cases | |
-| `internal/app/profiles` | use cases | Applies changes to a profile and writes the result: where a write goes, whether anything changed, and what must be sealed before anything reaches the disk; not called by any command yet |
+| `internal/app/profiles` | use cases | Applies changes to a profile and writes the result: where a write goes, whether anything changed, and what must be sealed before anything reaches the disk; its plan is asked by the import command, for the fences its keys lift and for the keys it may set; no command writes through it yet |
 | `internal/workspace` | use cases | The session one invocation runs in: root flags resolved into the files to read and write |
 | `cmd/enver` | shell | Commands are built by a `cli` value that holds the parsed flags and test seams; still carries some domain logic |
 | `internal/ui` | shell | |

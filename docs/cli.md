@@ -124,7 +124,7 @@ on stderr.
 | 0 | Success | |
 | 1 | Failure | A file could not be written; an internal error |
 | 2 | Usage mistake | Unknown command or flag; a flag without its value or with a value it does not take; a wrong number of arguments; flags that cannot go together; `x` without `--`; `add` or `edit` outside a terminal |
-| 3 | Problem in the config | A file that cannot be read or parsed; a profile that is not there; an `extends` cycle; a remote value that breaks the rules for pulled content; a write to a `./.enver.yaml` you have not allowed; a value in a format this version cannot read; `validate` found errors, or warnings under `--strict` |
+| 3 | Problem in the config | A file that cannot be read or parsed; a profile that is not there; an `extends` cycle; an import that would add a new key to a profile whose `extends` chain cannot be walked; a remote value that breaks the rules for pulled content; a write to a `./.enver.yaml` you have not allowed; a value in a format this version cannot read; `validate` found errors, or warnings under `--strict` |
 | 4 | Key problem | No key when a profile holds encrypted values; a wrong key; a value encrypted for another key name; a `--key` file or `ENVER_KEY` that cannot be used |
 | 5 | Remote problem | A fetch that failed; content the pull refused; a declaration tree that cannot be walked |
 | 126, 127 | Only `x` | The command was found but cannot run (126), or was not found (127) |

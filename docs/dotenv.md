@@ -44,6 +44,10 @@ keys or clears unset entries (decline to abort; `--force` skips the prompt;
 non-interactive pipes without `--force` error out).
 `--extends <profile>` sets or overrides `extends` (otherwise it is preserved,
 including across `--replace`); an empty import without `--extends` is refused.
+An import that would add a key the profile does not hold is refused while
+the profile's `extends` chain cannot be walked — a dangling `extends` or a
+cycle: nothing can then say whether the key comes from a parent, where it may
+be stored encrypted.
 The summary prints a diff of what changed: `+` added, `~` overridden,
 `-` removed (values shown in full — the data came from your own .env file).
 Keys the profile's own `unset` list fences are marked `!` — written, though
