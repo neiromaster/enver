@@ -1082,6 +1082,62 @@ func TestApplyRefusesAKeyTheProfileDoesNotHoldWhileItsChainCannotBeWalked(t *tes
 	}
 }
 
+// TestPlanStatesTheFixOfAnUnwalkableChainAsItsOwnStep pins the two lines of
+// the refusal a command prints when a change asks for a key the profile does
+// not hold while its chain cannot be walked. The first line is the fact: the
+// keys, the profile and why the chain fails. What to do about it is the
+// second line, as for every refusal that has a next step. There is no one
+// command to suggest — the parent may be a name to correct, a record to pull
+// or one to drop from extends — so the step is a sentence, and it is the
+// refusal's own: the step of the walk's failure is about the missing
+// profile, not about the chain of this edit.
+func TestPlanStatesTheFixOfAnUnwalkableChainAsItsOwnStep(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, f.global, "profiles:\n  dev:\n    extends: ghost\n    env: {DEV: d}\n")
+
+	_, err := Plan(f.scoped(true), "dev", Options{}, set("OWN", "1"))
+	if err == nil {
+		t.Fatal("Plan added a key while the chain of the profile could not be walked")
+	}
+	const fact = `cannot set OWN in dev: its extends chain cannot be walked (profile "ghost" not found)`
+	if err.Error() != fact {
+		t.Fatalf("the refusal's first line = %q, want the fact alone %q", err.Error(), fact)
+	}
+	hint, ok := apperr.HintOf(err)
+	if !ok || hint.Text == "" || hint.Run != nil {
+		t.Fatalf("the refusal's next step = %+v, %v; want a sentence, since no one command repairs every such chain", hint, ok)
+	}
+	if apperr.CodeOf(err) != apperr.Config {
+		t.Fatalf("the refusal's class = %v, want the config class: %v", apperr.CodeOf(err), err)
+	}
+	// The first line keeps the walk's failure as its cause. That failure has
+	// a next step of its own — what to do about the missing profile: a guess,
+	// or the record to pull — which is not what repairs the chain of this
+	// edit, so it must stay under the step of the refusal.
+	cause := errors.Unwrap(err)
+	if cause == nil || !strings.Contains(cause.Error(), `profile "ghost" not found`) {
+		t.Fatalf("the reason the walk failed is not kept as the refusal's cause: %v", err)
+	}
+	if _, causeHasStep := apperr.HintOf(cause); !causeHasStep {
+		t.Fatalf("the scene no longer has a step under the refusal to cover: the cause has none (%v)", cause)
+	}
+	if own, _ := apperr.HintOf(err); own.Text != "fix the extends chain of the profile, then set the key" {
+		t.Fatalf("the step printed with the refusal = %q; want the repair of the chain, not the step of the missing profile", own.Text)
+	}
+
+	// A loop is the other reason a chain cannot be walked; its step is the
+	// same repair, and the loop is still told apart through the cause.
+	f.write(t, f.global, "profiles:\n  dev:\n    extends: dev\n    env: {DEV: d}\n")
+	_, err = Plan(f.scoped(true), "dev", Options{}, set("OWN", "1"))
+	if !errors.Is(err, config.ErrExtendsCycle) {
+		t.Fatalf("the refusal of a loop does not carry the cycle as its reason: %v", err)
+	}
+	hint, ok = apperr.HintOf(err)
+	if !ok || hint.Text == "" || hint.Run != nil {
+		t.Fatalf("the next step of the refusal of a loop = %+v, %v; want the sentence about the chain", hint, ok)
+	}
+}
+
 func TestApplyRefusesWhenALayerTheLoadSkippedMayHoldASealedParent(t *testing.T) {
 	f := newFixture(t)
 	s := newSealer()

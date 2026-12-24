@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/app/profiles"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/model/change"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -495,19 +497,30 @@ func TestImportReplaceDeclinedUnsetConfirmPreservesFence(t *testing.T) {
 
 // TestImportMergeLiftsTheOwnUnset resolves against the real file the import
 // just wrote. One copy may not both set and unset a key, so the import lifts
-// the profile's own unset of an imported key and says so; the file still
-// loads and the key reaches the resolved env.
+// the profile's own unset of an imported key; the change-set plan is what
+// counts the lifted fences, so the import is handed the plan of the change
+// set here, as the command hands it. The summary notes the lift, the file
+// still loads, and the key reaches the resolved env.
 func TestImportMergeLiftsTheOwnUnset(t *testing.T) {
-	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
-	_ = config.UpsertProfile(cfgPath, "p", config.Profile{Unset: []string{"A"}}, false, false)
+	en := newCLI()
+	global := en.importFixtureLayers(t)
+	_ = config.UpsertProfile(global, "p", config.Profile{Unset: []string{"A"}}, false, false)
+	en.globalFlags.configPath = global
+	en.globalFlags.global = true
+	en.globalFlags.noLocal = true
+	ws := en.wsOf(nil)
+	plan := func(changes []change.Change) ([]string, error) {
+		res, err := profiles.Plan(ws, "p", profiles.Options{}, changes...)
+		return res.Unfenced, err
+	}
 	resolve := func(name string) (config.Resolved, error) {
-		view, err := config.LoadStack("", false, cfgPath)
+		view, err := config.LoadStack("", false, global)
 		if err != nil {
 			return config.Resolved{}, err
 		}
 		return view.Resolve([]string{name})
 	}
-	summary, err := app.ImportEnv(bytes.NewReader([]byte("A=1\nB=2\n")), cfgPath, "p", "", app.ImportOptions{Resolve: resolve})
+	summary, err := app.ImportEnv(bytes.NewReader([]byte("A=1\nB=2\n")), global, "p", "", app.ImportOptions{Resolve: resolve, Plan: plan})
 	if err != nil {
 		t.Fatal(err)
 	}
