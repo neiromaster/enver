@@ -15,6 +15,7 @@ import (
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/model/change"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/workspace"
@@ -85,6 +86,37 @@ func Apply(ws *workspace.Workspace, name string, opts Options, changes ...change
 	return p.result, nil
 }
 
+// Save writes a working copy the caller changed itself, and does with it
+// what Apply does: the checks a copy from outside has to pass, the count of
+// what differs from the file, and the write — which a copy that changes
+// nothing does not reach.
+func Save(ws *workspace.Workspace, name string, opts Options, d change.Draft) (Result, error) {
+	if d.Name != model.ProfileName(name) {
+		return Result{}, fmt.Errorf("the working copy is of %q, not of %q", d.Name, name)
+	}
+	if err := d.Validate(nil); err != nil {
+		return Result{}, err
+	}
+	l, err := locate(ws, name, opts)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := newKeys(l.ctx, &d, l.before); err != nil {
+		return Result{}, err
+	}
+	p, err := finish(d, l.before, l.path, l.layer, l.existed, nil, opts)
+	if err != nil {
+		return Result{}, err
+	}
+	if !p.result.Changed {
+		return p.result, nil
+	}
+	if err := config.WriteProfile(p.result.Path, name, p.profile, false, false); err != nil {
+		return Result{}, err
+	}
+	return p.result, nil
+}
+
 // prepared is a plan with what the write needs: the profile as it will be
 // written.
 type prepared struct {
@@ -93,6 +125,33 @@ type prepared struct {
 }
 
 func plan(ws *workspace.Workspace, name string, opts Options, changes []change.Change) (*prepared, error) {
+	l, err := locate(ws, name, opts)
+	if err != nil {
+		return nil, err
+	}
+	d := draftOf(name, l.before)
+	notes, err := d.Apply(&l.ctx.Context, changes...)
+	if err != nil {
+		return nil, err
+	}
+	if err := newKeys(l.ctx, &d, l.before); err != nil {
+		return nil, err
+	}
+	return finish(d, l.before, l.path, l.layer, l.existed, notes, opts)
+}
+
+// placed is a profile placed for a plan or a save: the file it goes to, what
+// the file holds of it now, and the rule the plan and the save judge by.
+type placed struct {
+	path    string
+	layer   string
+	before  config.Profile
+	existed bool
+	ctx     *editContext
+}
+
+// locate answers where a profile is written and what the file holds of it.
+func locate(ws *workspace.Workspace, name string, opts Options) (*placed, error) {
 	target, err := ws.TargetFor(name, opts.Choose)
 	if err != nil {
 		return nil, err
@@ -102,28 +161,35 @@ func plan(ws *workspace.Workspace, name string, opts Options, changes []change.C
 	if err != nil {
 		return nil, err
 	}
-	d := draftOf(name, before)
 	view, err := viewOf(ws)
 	if err != nil {
 		return nil, err
 	}
-	ctx := contextOf(view, config.KindOf(target.TargetLayer()), name)
-	notes, err := d.Apply(&ctx.Context, changes...)
-	if err != nil {
-		return nil, err
-	}
-	if err := newKeys(ctx, &d, before); err != nil {
-		return nil, err
-	}
+	return &placed{
+		path:    path,
+		layer:   target.TargetLayer(),
+		before:  before,
+		existed: existed,
+		ctx:     contextOf(view, config.KindOf(target.TargetLayer()), name),
+	}, nil
+}
+
+// finish counts what the working copy says that the file does not, and builds
+// the profile as the write will lay it out.
+//
+// A value sealed on the way is a change of the file as much as another value
+// is: the file holds it in plaintext, and would go on holding it so if the
+// count looked at the copy alone.
+func finish(d change.Draft, before config.Profile, path, layer string, existed bool, notes []change.Note, opts Options) (*prepared, error) {
 	sealed, profile, err := written(d, opts)
 	if err != nil {
 		return nil, err
 	}
-	changed := !existed || !sameProfile(d, before)
+	changed := !existed || len(sealed) > 0 || !sameProfile(d, before)
 	return &prepared{
 		result: Result{
 			Path:     path,
-			Layer:    target.TargetLayer(),
+			Layer:    layer,
 			Created:  !existed,
 			Changed:  changed,
 			Set:      setKeys(d, before),

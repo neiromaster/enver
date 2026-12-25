@@ -1,0 +1,348 @@
+package profiles
+
+import (
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/neiromaster/enver/internal/apperr"
+	"github.com/neiromaster/enver/internal/envmap"
+	"github.com/neiromaster/enver/internal/model/change"
+)
+
+// Save takes a working copy a screen changed and writes it. Plan and Apply
+// build their own working copy from the file and apply a list of changes; a
+// screen holds one copy and changes it as the user goes, so at the end it has
+// the copy and nothing else to hand over.
+
+// copyOf is the working copy of a profile as the file holds it.
+func copyOf(t *testing.T, f fixture, name string) change.Draft {
+	t.Helper()
+	return draftOf(name, f.read(t, f.global, name))
+}
+
+// vars builds the variables of a working copy from key-value pairs.
+func vars(pairs ...string) (m envmap.Map[change.Var]) {
+	for i := 0; i+1 < len(pairs); i += 2 {
+		m.Set(pairs[i], change.Var{Value: pairs[i+1]})
+	}
+	return m
+}
+
+func TestSaveWritesTheWorkingCopy(t *testing.T) {
+	f := newFixture(t)
+
+	d := copyOf(t, f, "dev")
+	if _, err := d.Apply(nil, set("NEW", "1")); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Save(f.merged(), "dev", Options{}, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Changed {
+		t.Fatalf("Changed = false for a working copy that differs from the file; result %+v", res)
+	}
+	if res.Set == nil || strings.Join(res.Set, ",") != "NEW" {
+		t.Fatalf("Set = %v, want [NEW]", res.Set)
+	}
+	if got := f.read(t, f.global, "dev").Env["NEW"]; got != "1" {
+		t.Fatalf("NEW = %q in the file, want \"1\"", got)
+	}
+}
+
+func TestSaveLeavesTheFileAloneWhenTheWorkingCopyIsTheFile(t *testing.T) {
+	f := newFixture(t)
+	old := backdate(t, f.global)
+
+	res, err := Save(f.merged(), "dev", Options{}, copyOf(t, f, "dev"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Changed {
+		t.Fatalf("Changed = true for the working copy as the file holds it; result %+v", res)
+	}
+	if got := f.modTime(t, f.global); !got.Equal(old) {
+		t.Fatalf("the file was rewritten: modtime %v, want %v", got, old)
+	}
+	if f.file(t, f.global) != globalConfig {
+		t.Fatal("the file's bytes changed under a working copy that repeats the file")
+	}
+}
+
+// A working copy that added and removed the same key is the file again: the
+// save says so and writes nothing.
+func TestSaveCountsWhatTheCopyHoldsNotWhatWasDoneToIt(t *testing.T) {
+	f := newFixture(t)
+	old := backdate(t, f.global)
+
+	d := copyOf(t, f, "dev")
+	if _, err := d.Apply(nil, set("NEW", "1"), change.DeleteVar{Key: "NEW"}, set("DEV", "d")); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Save(f.merged(), "dev", Options{}, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Changed {
+		t.Fatalf("Changed = true for a working copy that is the file; result %+v", res)
+	}
+	if got := f.modTime(t, f.global); !got.Equal(old) {
+		t.Fatalf("the file was rewritten: modtime %v, want %v", got, old)
+	}
+}
+
+// The operations never leave a copy setting and unsetting one key, so Apply
+// does not have to ask. A copy from outside may be anything: the save asks.
+func TestSaveRefusesACopyThatSetsAndUnsetsAKey(t *testing.T) {
+	f := newFixture(t)
+	before := f.file(t, f.global)
+
+	d := copyOf(t, f, "dev")
+	d.Unset = append(d.Unset, "DEV")
+	res, err := Save(f.merged(), "dev", Options{}, d)
+	if err == nil {
+		t.Fatal("Save wrote a copy that both sets and unsets a key")
+	}
+	if !strings.Contains(err.Error(), `profile "dev" both sets and unsets "DEV"; keep one`) {
+		t.Fatalf("the refusal says %q", err)
+	}
+	if !reflect.ValueOf(res).IsZero() {
+		t.Fatalf("a refused save answered a result: %+v", res)
+	}
+	if f.file(t, f.global) != before {
+		t.Fatal("the refused save touched the file")
+	}
+}
+
+func TestSaveRefusesAnEmptyCopy(t *testing.T) {
+	f := newFixture(t)
+	before := f.file(t, f.global)
+
+	res, err := Save(f.merged(), "dev", Options{}, change.Draft{Name: "dev"})
+	if err == nil {
+		t.Fatal("Save wrote a profile without a variable, a parent or a fence")
+	}
+	if !strings.Contains(err.Error(), "a profile needs at least one env var, an extends, or an unset") {
+		t.Fatalf("the refusal says %q", err)
+	}
+	if !reflect.ValueOf(res).IsZero() {
+		t.Fatalf("a refused save answered a result: %+v", res)
+	}
+	if f.file(t, f.global) != before {
+		t.Fatal("the refused save touched the file")
+	}
+}
+
+// The check of a new key on a chain that cannot be walked is the save's as
+// much as the plan's: the copy does not say where a key came from.
+func TestSaveRefusesANewKeyWhileTheChainCannotBeWalked(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, f.global, "profiles:\n  dev:\n    extends: [ghost]\n    env:\n      DEV: d\n")
+	before := f.file(t, f.global)
+
+	d := copyOf(t, f, "dev")
+	d.Env.Set("NEW", change.Var{Value: "1"})
+	res, err := Save(f.merged(), "dev", Options{}, d)
+	if err == nil {
+		t.Fatal("Save wrote a new key into a profile whose chain cannot be walked")
+	}
+	if !strings.Contains(err.Error(), "cannot set NEW in dev: its extends chain cannot be walked") {
+		t.Fatalf("the refusal says %q", err)
+	}
+	if !reflect.ValueOf(res).IsZero() {
+		t.Fatalf("a refused save answered a result: %+v", res)
+	}
+	if apperr.CodeOf(err) != apperr.Config {
+		t.Fatalf("the refusal's class = %v, want the config class: %v", apperr.CodeOf(err), err)
+	}
+	if f.file(t, f.global) != before {
+		t.Fatal("the refused save touched the file")
+	}
+}
+
+// A key the file already held is not new: on the same chain the save takes it.
+func TestSaveTakesAKeyTheFileHeldWhileTheChainCannotBeWalked(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, f.global, "profiles:\n  dev:\n    extends: [ghost]\n    env:\n      DEV: d\n")
+
+	d := copyOf(t, f, "dev")
+	d.Env.Set("DEV", change.Var{Value: "changed"})
+	res, err := Save(f.merged(), "dev", Options{}, d)
+	if err != nil {
+		t.Fatalf("a key the file held was refused: %v", err)
+	}
+	if strings.Join(res.Set, ",") != "DEV" {
+		t.Fatalf("Set = %v, want [DEV]", res.Set)
+	}
+	if got := f.read(t, f.global, "dev").Env["DEV"]; got != "changed" {
+		t.Fatalf("DEV = %q in the file, want \"changed\"", got)
+	}
+}
+
+// The invariant of encryption is the save's as well: a value the file stores
+// sealed, handed over in plaintext, is sealed under a sealer and refused
+// without one.
+func TestSaveSealsASealedValueHandedOverInPlaintext(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, f.global, "profiles:\n  dev:\n    env:\n      ~TOKEN: plain\n")
+	s := withSealed(t, f, "dev", "TOKEN", "plain")
+
+	d := copyOf(t, f, "dev")
+	v, _ := d.Env.Get("TOKEN")
+	v.Value = "edited"
+	d.Env.Set("TOKEN", v)
+
+	res, err := Save(f.merged(), "dev", Options{Sealer: s}, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(res.Sealed, ",") != "TOKEN" {
+		t.Fatalf("Sealed = %v, want [TOKEN]", res.Sealed)
+	}
+	sealed := f.read(t, f.global, "dev").Env["TOKEN"]
+	if plain, err := s.open("TOKEN", sealed); err != nil || plain != "edited" {
+		t.Fatalf("TOKEN in the file does not read back as \"edited\": %q, %v", sealed, err)
+	}
+	if strings.Contains(f.file(t, f.global), "edited") {
+		t.Fatal("the edited plaintext reached the file")
+	}
+}
+
+func TestSaveRefusesASealedValueInPlaintextWithoutASealer(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, f.global, "profiles:\n  dev:\n    env:\n      ~TOKEN: plain\n")
+	withSealed(t, f, "dev", "TOKEN", "plain")
+	before := f.file(t, f.global)
+
+	d := copyOf(t, f, "dev")
+	v, _ := d.Env.Get("TOKEN")
+	v.Value = "edited"
+	d.Env.Set("TOKEN", v)
+
+	_, err := Save(f.merged(), "dev", Options{}, d)
+	if err == nil {
+		t.Fatal("Save wrote a sealed value in plaintext")
+	}
+	if !strings.Contains(err.Error(), "refusing to write TOKEN in plaintext: no key is available") {
+		t.Fatalf("the refusal says %q", err)
+	}
+	if apperr.CodeOf(err) != apperr.Key {
+		t.Fatalf("the refusal's class = %v, want the key class: %v", apperr.CodeOf(err), err)
+	}
+	if f.file(t, f.global) != before {
+		t.Fatal("the refused save touched the file")
+	}
+}
+
+// Seal is the caller's decision: with a sealer and Seal set, a marked value in
+// plaintext is sealed, and that alone is a change the file has to receive.
+func TestSaveSealsAMarkedValueWhenAsked(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, f.global, "profiles:\n  dev:\n    env:\n      ~TOKEN: t\n")
+	s := newSealer()
+
+	res, err := Save(f.merged(), "dev", Options{Seal: true, Sealer: s}, copyOf(t, f, "dev"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Changed || strings.Join(res.Sealed, ",") != "TOKEN" {
+		t.Fatalf("a marked value was not sealed when asked; result %+v", res)
+	}
+	if strings.Contains(f.file(t, f.global), "~TOKEN: t\n") {
+		t.Fatal("the marked value is still in plaintext in the file")
+	}
+}
+
+// Without a key there is nothing to seal with: a marked value typed in
+// plaintext is written as it stands and the save does not fail.
+func TestSaveLeavesAMarkedValueInPlaintextWithoutAKey(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, f.global, "profiles:\n  dev:\n    env:\n      DEV: d\n")
+
+	d := copyOf(t, f, "dev")
+	if _, err := d.Apply(nil, set("TOKEN", "typed"), change.Mark{Key: "TOKEN", Marked: true}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Save(f.merged(), "dev", Options{Seal: true}, d)
+	if err != nil {
+		t.Fatalf("a marked value without a key failed the save: %v", err)
+	}
+	if !res.Changed || len(res.Sealed) != 0 {
+		t.Fatalf("the save without a key: result %+v", res)
+	}
+	if !strings.Contains(f.file(t, f.global), "~TOKEN: typed\n") {
+		t.Fatalf("the marked value is not in the file in plaintext:\n%s", f.file(t, f.global))
+	}
+}
+
+// A value sealed on the way to the file is a change of the file, even when
+// the edit repeats what the file says: otherwise the plaintext would stay on
+// disk while the result names the key as sealed. Plan answers the same.
+func TestApplyCountsASealedValueAsAChange(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, f.global, "profiles:\n  dev:\n    env:\n      ~TOKEN: t\n")
+	s := newSealer()
+
+	plan, err := Plan(f.merged(), "dev", Options{Seal: true, Sealer: s}, set("TOKEN", "t"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.Changed || !slices.Equal(plan.Sealed, []string{"TOKEN"}) {
+		t.Fatalf("Plan: result %+v; want Changed with TOKEN sealed", plan)
+	}
+	res, err := Apply(f.merged(), "dev", Options{Seal: true, Sealer: s}, set("TOKEN", "t"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Changed || !slices.Equal(res.Sealed, []string{"TOKEN"}) {
+		t.Fatalf("Apply: result %+v; want Changed with TOKEN sealed", res)
+	}
+	if plain, err := s.open("TOKEN", f.read(t, f.global, "dev").Env["TOKEN"]); err != nil || plain != "t" {
+		t.Fatalf("TOKEN in the file is not the sealed value; opened %q, %v", plain, err)
+	}
+}
+
+// The save answers where it wrote and whether the profile is new, as Apply
+// does.
+func TestSaveNamesTheLayerAndACreatedProfile(t *testing.T) {
+	f := newFixture(t)
+
+	created, err := Save(f.scoped(true), "fresh", Options{}, change.Draft{Name: "fresh", Env: vars("A", "1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !created.Created || created.Layer != "global" {
+		t.Fatalf("a new profile: result %+v", created)
+	}
+	if f.read(t, f.global, "fresh").Env["A"] != "1" {
+		t.Fatal("the new profile is not in the file")
+	}
+
+	kept, err := Save(f.merged(), "dev", Options{}, copyOf(t, f, "dev"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.Created {
+		t.Fatalf("an existing profile answered Created = true; result %+v", kept)
+	}
+	if kept.Layer != "global" {
+		t.Fatalf("Layer = %q, want global", kept.Layer)
+	}
+}
+
+// A copy of a name other than the one asked for is not written under the name
+// asked for.
+func TestSaveRefusesACopyOfAnotherProfile(t *testing.T) {
+	f := newFixture(t)
+	before := f.file(t, f.global)
+
+	_, err := Save(f.merged(), "dev", Options{}, copyOf(t, f, "base"))
+	if err == nil {
+		t.Fatal("Save wrote the working copy of base under the name dev")
+	}
+	if f.file(t, f.global) != before {
+		t.Fatal("the refused save touched the file")
+	}
+}
