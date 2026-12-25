@@ -9,6 +9,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/app/profiles"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/model/change"
 	"github.com/neiromaster/enver/internal/ui"
@@ -48,7 +49,9 @@ func (en *cli) newImportCmd() *cobra.Command {
 			} else {
 				f, err := os.Open(file)
 				if err != nil {
-					return err
+					// The file the user named to import is theirs: one that
+					// cannot be opened is a problem in their files.
+					return apperr.Wrap(err, apperr.Config, err.Error())
 				}
 				defer func() { _ = f.Close() }()
 				r = f

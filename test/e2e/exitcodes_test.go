@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -304,6 +305,75 @@ func TestExitCodeKey(t *testing.T) {
 	absent := encryptedProfile(t, "profiles:\n  p:\n    env:\n      ~TOKEN: s3cr3t\n")
 	absent.setEnv("ENVER_KEY", "")
 	wantExit(t, "a missing --key file", absent.run("x", "p", "--key", filepath.Join(absent.home, "nokey"), "--", "true"), 4, "nokey")
+}
+
+// TestExitCodeKeyOfTheCryptCommands: what encrypt and decrypt refuse about the
+// key is a key problem too. Each refusal used to leave with the general code.
+func TestExitCodeKeyOfTheCryptCommands(t *testing.T) {
+	// A key passed inline carries no salt, so nothing can be sealed under it.
+	saltless := newSandbox(t)
+	saltless.writeGlobal("profiles:\n  p:\n    env:\n      ~TOKEN: s3cr3t\n")
+	requireKeygen(t, saltless)
+	saltless.setEnv("ENVER_KEY", cachedKey(t, saltless.readFile(saltless.keyPath())))
+	if err := os.Remove(saltless.keyPath()); err != nil {
+		t.Fatal(err)
+	}
+	wantExit(t, "encrypt under a key that carries no salt", saltless.run("encrypt", "p"), 4, "carries no salt")
+
+	// Values sealed under one key, and another key at hand. decrypt refuses the
+	// same way whichever way the wrong key is brought. encrypt answers the key
+	// it cannot seal under before it looks at the values when that key is
+	// inline, and finds the other key in the values when it is a file.
+	for _, c := range []struct {
+		what         string
+		bring        func(s *sandbox, other *sandbox) []string
+		encryptFacts []string
+	}{
+		{"given in ENVER_KEY", func(s, other *sandbox) []string {
+			s.setEnv("ENVER_KEY", cachedKey(t, other.readFile(other.keyPath())))
+			return nil
+		}, []string{"carries no salt"}},
+		{"given as a --key file", func(s, other *sandbox) []string {
+			path := filepath.Join(s.home, "other-key")
+			s.writeFile(path, other.readFile(other.keyPath()))
+			return []string{"--key", path}
+		}, []string{"use a different key"}},
+	} {
+		other := newSandbox(t)
+		requireKeygen(t, other)
+		sealed := encryptedProfile(t, "profiles:\n  p:\n    env:\n      ~TOKEN: s3cr3t\n")
+		flags := c.bring(sealed, other)
+		wantExit(t, "decrypt with a wrong key "+c.what, sealed.run(append(flags, "decrypt", "p")...), 4, "does not decrypt the existing values")
+		for _, fact := range c.encryptFacts {
+			wantExit(t, "encrypt with a wrong key "+c.what, sealed.run(append(flags, "encrypt", "p")...), 4, fact)
+		}
+	}
+}
+
+// cachedKey is the key a key cache holds, as ENVER_KEY spells it.
+func cachedKey(t *testing.T, cache string) string {
+	t.Helper()
+	var c struct {
+		Key string `json:"key"`
+	}
+	if err := json.Unmarshal([]byte(cache), &c); err != nil {
+		t.Fatalf("read the key cache: %v", err)
+	}
+	return c.Key
+}
+
+// TestExitCodeOfARefusedConfigWrite: a named config file that cannot be edited
+// as it stands, and an import whose file is not there, are problems in the
+// user's files. Each used to leave with the general code.
+func TestExitCodeOfARefusedConfigWrite(t *testing.T) {
+	s := newSandbox(t)
+	s.writeFile(filepath.Join(s.project, "two-docs.yaml"), "profiles:\n  p:\n    env:\n      A: \"1\"\n---\nremotes: {}\n")
+	wantExit(t, "publish --set on a file of two documents", s.run("publish", "--file", "two-docs.yaml", "--set"), 3, "holds more than one YAML document")
+
+	s.writeFile(filepath.Join(s.project, "broken.yaml"), "profiles: [\n")
+	wantExit(t, "publish --set on a file that does not parse", s.run("publish", "--file", "broken.yaml", "--set"), 3, "did not find expected node content")
+
+	wantExit(t, "import of a file that is not there", s.run("import", "no-such-file.env", "p"), 3, "no such file or directory")
 }
 
 // TestExitCodeRemote: a fetch that fails and content the gate refuses are
