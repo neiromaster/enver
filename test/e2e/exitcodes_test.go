@@ -373,7 +373,9 @@ func TestExitCodeOfARefusedConfigWrite(t *testing.T) {
 	s.writeFile(filepath.Join(s.project, "broken.yaml"), "profiles: [\n")
 	wantExit(t, "publish --set on a file that does not parse", s.run("publish", "--file", "broken.yaml", "--set"), 3, "did not find expected node content")
 
-	wantExit(t, "import of a file that is not there", s.run("import", "no-such-file.env", "p"), 3, "no such file or directory")
+	// The system words the missing file its own way on each platform, so the
+	// fact pinned is the part enver writes: the file it could not open.
+	wantExit(t, "import of a file that is not there", s.run("import", "no-such-file.env", "p"), 3, "open no-such-file.env:")
 }
 
 // TestExitCodeRemote: a fetch that fails and content the gate refuses are
