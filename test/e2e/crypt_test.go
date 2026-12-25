@@ -3,6 +3,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -525,6 +526,13 @@ func TestAddRefusesToClobberSealedValueWithoutKey(t *testing.T) {
 	<-done
 	if werr == nil || ctx.Err() != nil {
 		t.Fatalf("add did not fail: err=%v ctx=%v\n%s", werr, ctx.Err(), screen.String())
+	}
+	// No key when a profile holds an encrypted value is a key problem: the
+	// refusal leaves with the code of that class, like the ones of the commands
+	// that read.
+	var exitErr *exec.ExitError
+	if !errors.As(werr, &exitErr) || exitErr.ExitCode() != 4 {
+		t.Errorf("add must leave with the code of a key problem: err=%v, exit code %d\n%s", werr, exitErr.ExitCode(), screen.String())
 	}
 	out := screen.String()
 	for _, want := range []string{"refusing to overwrite the encrypted value of TOKEN", "no key is available"} {

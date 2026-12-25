@@ -104,7 +104,7 @@ func EncryptFile(path string, key, salt []byte, profile string, all bool) (int, 
 	}
 	fileSalt, fileParams, _ := scan.Result()
 	if scan.Found() && !bytes.Equal(fileSalt, salt) {
-		return 0, apperr.WithHint(fmt.Errorf("existing encrypted values in %s use a different key", path), apperr.Hint{Text: crypto.WrongKeyHint})
+		return 0, apperr.New(apperr.Key, fmt.Sprintf("existing encrypted values in %s use a different key", path)).WithHint(apperr.Hint{Text: crypto.WrongKeyHint})
 	}
 	params := crypto.CurrentParams
 	if scan.Found() {
@@ -179,8 +179,8 @@ func DecryptFile(path string, key []byte, profile string) (int, error) {
 	}
 	if verify.Found() {
 		if _, _, sample := verify.Result(); !sample.Opens(key) {
-			fact := fmt.Errorf("the key does not decrypt the existing values in %s (or %s was encrypted for a different key name)", path, strings.TrimPrefix(sample.Name, "~"))
-			return 0, apperr.WithHint(fact, apperr.Hint{Text: crypto.WrongKeyHint})
+			fact := fmt.Sprintf("the key does not decrypt the existing values in %s (or %s was encrypted for a different key name)", path, strings.TrimPrefix(sample.Name, "~"))
+			return 0, apperr.New(apperr.Key, fact).WithHint(apperr.Hint{Text: crypto.WrongKeyHint})
 		}
 	}
 	count := 0

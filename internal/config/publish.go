@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
 )
@@ -18,11 +19,11 @@ import (
 func PublishState(path string) (bool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return false, err
+		return false, publishRefusal(err)
 	}
 	kind, _, err := InspectFile(data)
 	if err != nil {
-		return false, err
+		return false, publishRefusal(err)
 	}
 	switch kind {
 	case FilePublish:
@@ -30,7 +31,7 @@ func PublishState(path string) (bool, error) {
 	case FileLocal:
 		return false, nil
 	default:
-		return false, fmt.Errorf("config file %s is not an enver config", path)
+		return false, publishRefusal(fmt.Errorf("config file %s is not an enver config", path))
 	}
 }
 
@@ -45,34 +46,45 @@ func PublishState(path string) (bool, error) {
 func PublishCandidate(path string, mark bool) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, publishRefusal(err)
 	}
 	kind, _, err := InspectFile(data)
 	if err != nil {
-		return nil, err
+		return nil, publishRefusal(err)
 	}
 	doc, err := singleDocument(path, data)
 	if err != nil {
-		return nil, err
+		return nil, publishRefusal(err)
 	}
 	root := yamldoc.FirstRoot(*doc)
 	if root == nil || root.Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("config file %s is not a mapping", path)
+		return nil, publishRefusal(fmt.Errorf("config file %s is not a mapping", path))
 	}
 	if kind == FilePublish && yamldoc.FindIndex(root, "publish") < 0 {
-		return nil, mergeKeyMarkError(path)
+		return nil, publishRefusal(mergeKeyMarkError(path))
 	}
 	if err := writePublishMark(path, doc, root, mark); err != nil {
-		return nil, err
+		return nil, publishRefusal(err)
 	}
 	out, err := yaml.Marshal(doc)
 	if err != nil {
 		return nil, err
 	}
 	if err := checkPublishCandidate(path, out, mark); err != nil {
-		return nil, err
+		return nil, publishRefusal(err)
 	}
 	return out, nil
+}
+
+// publishRefusal gives err the class of a problem in the user's files and
+// keeps its text: the file is what the publish commands were asked to read or
+// to change, and the error came from reading or changing it. An error that
+// already names its class keeps it.
+func publishRefusal(err error) error {
+	if apperr.CodeOf(err) != apperr.General {
+		return err
+	}
+	return apperr.Wrap(err, apperr.Config, err.Error())
 }
 
 // singleDocument parses data as exactly one YAML document. yaml.Unmarshal reads

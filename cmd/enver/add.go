@@ -348,10 +348,8 @@ func ciphertextClobberError(ws *workspace.Workspace, cfgPath, name string, entri
 	}
 	// The refusal states the fact alone: a key holder brings the key the way a
 	// missing key is brought, so the next step is the one of a missing key.
-	return apperr.WithHint(
-		fmt.Errorf("refusing to overwrite the encrypted value of %s: no key is available", strings.Join(keys, ", ")),
-		apperr.Hint{Text: app.NoKeyHint},
-	)
+	return apperr.New(apperr.Key, fmt.Sprintf("refusing to overwrite the encrypted value of %s: no key is available", strings.Join(keys, ", "))).
+		WithHint(apperr.Hint{Text: app.NoKeyHint})
 }
 
 // upsertEntry appends entry, or replaces the existing entry with the same key.

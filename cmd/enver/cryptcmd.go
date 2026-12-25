@@ -106,7 +106,7 @@ func (en *cli) newEncryptCmd() *cobra.Command {
 				return err
 			}
 			if salt == nil {
-				return apperr.WithHint(errors.New("ENVER_KEY carries no salt, so it cannot encrypt"), apperr.Hint{Text: app.SaltlessKeyHint})
+				return apperr.New(apperr.Key, "ENVER_KEY carries no salt, so it cannot encrypt").WithHint(apperr.Hint{Text: app.SaltlessKeyHint})
 			}
 			n, err := config.EncryptFile(path, key, salt, profile, all)
 			if err != nil {
