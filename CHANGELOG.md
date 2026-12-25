@@ -83,6 +83,17 @@
   A key that cannot be used at all, one of the wrong length or not in the
   form a key is written in, still prints its first line alone. The next step
   is a sentence, not a command line, so it repeats no flags of the session.
+- **Fixed:** seven refusals left with exit code 1 although the documentation
+  already promises the code of their class. They now leave with that code;
+  the messages did not change. Code 3 (a problem in the config) instead of
+  1: `enver publish --set` on a file that holds more than one YAML document
+  or one that cannot be parsed, and `enver import` when the file to import
+  does not exist. Code 4 (a key problem) instead of 1: `enver encrypt` when
+  `ENVER_KEY` is set, since it carries no salt and nothing can be encrypted
+  under it; `enver encrypt` or `enver decrypt` when the key does not open
+  the values already encrypted in the file; and `enver add` when a typed value
+  would overwrite an encrypted value and no key is available. A script that
+  matched 1 for one of these must match 3 or 4 now, or simply non-zero.
 - **Changed:** refusals and warnings about pulled content state what happened on
   the first line and carry what to do next on a line of their own, as other
   refusals do. The next step used to follow the fact after a semicolon. It covers
