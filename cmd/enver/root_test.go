@@ -12,7 +12,7 @@ import (
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/render"
 	"github.com/neiromaster/enver/internal/store"
-	"github.com/neiromaster/enver/internal/ui"
+	"github.com/neiromaster/enver/internal/tui"
 	"github.com/spf13/cobra"
 )
 
@@ -228,8 +228,7 @@ func TestPatchRemoteForSeesTheRemoteUnderACopy(t *testing.T) {
 		t.Fatalf("bootstrap: remote = %q err = %v, want llm", remote, err)
 	}
 
-	under := stageFor(en.wsOf(nil), merged)
-	if err := commitAdd(en.wsOf(nil), target, name, nil, []ui.EnvEntry{{Key: "MODEL", Value: "llama3"}}, under, targetCfg, false); err != nil {
+	if err := config.UpsertProfile(target, name, config.Profile{Env: map[string]string{"MODEL": "llama3"}}, false, true); err != nil {
 		t.Fatal(err)
 	}
 	merged, err = app.LoadStack(en.wsOf(nil).Opts)
@@ -312,7 +311,7 @@ func TestRemoteBackdropResolvesPatchedParents(t *testing.T) {
 		t.Fatalf("control: the copy must own llm/prod in the merged view, layer = %q", got)
 	}
 	view := underViewFor(stageFor(en.wsOf(nil), merged), "llm/prod", false)
-	env, marked, warns := remoteBackdrop(en.wsOf(nil), view, "llm/prod")
+	env, marked, warns := tui.RemoteBackdrop(en.wsOf(nil), view, "llm/prod")
 	if env["HOST"] != "http://patched" || env["MODEL"] != "glm" {
 		t.Fatalf("backdrop = %v, want the patched parent's HOST under the remote's MODEL, the copy dropped", env)
 	}
