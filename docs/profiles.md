@@ -91,7 +91,22 @@ are shown read-only (marked `(inherited)`) — change those in the profile they
 come from. Nothing is written until you select **Done**, so you can experiment
 freely; a session that changes nothing leaves the file untouched. Press
 **ESC** at any time to cancel the current prompt and return to
-the menu:
+the menu. While the cursor is on a variable row, single keys act on that row:
+`e` (or Enter) opens its card, `d` deletes the variable, `~` toggles the
+secret mark, and `u` toggles the
+[unset fence](./glossary.md#fence-unset). An inherited row has no `d`; `~`
+takes it over with its value, comment and sealed flag and the mark flipped
+(the same takeover the **Secrets** menu makes) — a degraded row whose value
+is a note is refused with `cannot decrypt: no key` — and `u` fences or
+unfences it at once. On the profile's own row, `u` first asks the question
+**Manage unsets** asks (answering yes deletes the variable and keeps the
+fence), and deleting a variable whose fence stands prints the notice the
+**Delete variable** picker prints. The cursor row shows its keys beside its
+label, e.g. `enter/e edit · d delete · ~ mark · u fence`, in words that
+follow the row's state (`~ unmark` when marked, `u unfence` when fenced, no
+`d delete` on an inherited row). Everything is staged in the working copy
+until **Done**; while the `/` filter is being typed these keys are plain
+filter text, and in a multi-select picker they do nothing.
 
 - **Add or edit a variable** — select an existing var to change its value or
   comment, or add a new one (name, value, optional comment, as in `add`).
@@ -104,16 +119,19 @@ the menu:
 - **Toggle default** — set or clear this profile as the default.
 - **Secrets** — lists the profile's own variables (its marks open checked)
   plus the inherited ones it can take over. Selecting a parent's key
-  materializes it as an own entry with its value, comment, and mark, and a mark
-  is cleared only here: a plain name carries no information, so typing the key
-  without `~` keeps the mark. Marks are staged like every other edit — they
+  materializes it as an own entry with its value, comment, and mark. A mark can
+  be toggled here or with `~` on the row; typing the key without `~` into the
+  card keeps the mark, since a plain name carries no information. Marks are
+  staged like every other edit — they
   land on **Done**, and Cancel discards them — and marked rows show their `~`.
   An own encrypted value is masked in its row (and decrypted first when a key
   resolves), while an inherited row carries no decryption state, so it may show
   the stored ciphertext. One row, **Encrypt now**, schedules the encrypt step to
-  run once the commit has written the file; without a key it notes the
-  plaintext and leaves the marks in place. The lifecycle and the local-override
-  idiom live in
+  run once the commit has written the file; with no key at all a terminal is
+  asked whether to create one on the spot (the passphrase `enver keygen`), and
+  the encrypt step then continues — declining, or a run without a terminal,
+  notes the plaintext and leaves the marks in place. The lifecycle and the
+  local-override idiom live in
   [`secrets.md`](./secrets.md#marking-arbitrary-values).
 - **Delete variable** — remove one or more of the profile's own variables.
   Keys whose [fence](./glossary.md#fence-unset) would outlive them carry a

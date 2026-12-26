@@ -127,12 +127,17 @@ profiles:
 
 `add` and `edit` accept a leading `~` in the variable-name field, and `edit`
 sets marks through its **Secrets…** menu, which covers own and inherited
-variables; confirming stages the toggles and only **Done** writes them. The
+variables; the `~` key on a variable row toggles the same mark, and on an
+inherited row it takes the row over with the inherited value and flips the
+mark. Confirming stages the toggles and only **Done** writes them. The
 menus spell a marked key as `~KEY`, so the mark is visible where it is set: the
 file keeps the spelled key, while the runtime name stays bare in `x`, `export`,
 `dotenv` and `show`. A mark saved this way is still only a mark — the value
 stays plaintext until `encrypt` runs. The menu's **Encrypt now** runs after that
-commit, against the file the commit just wrote.
+commit, against the file the commit just wrote; when no key exists at all, a
+terminal is offered to create one on the spot, the passphrase keygen runs and
+the encrypt step then continues, while declining, or a run without a terminal,
+leaves the marks and the note.
 
 `enver edit` decrypts encrypted values when a key resolves and re-encrypts them
 on save, so changing a sealed value no longer needs an `enver decrypt` round
