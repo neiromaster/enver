@@ -164,6 +164,38 @@ key comes from a parent that stores it encrypted. The editor stays open and
 prints the same refusal `enver import` gives; a key the profile already held
 is saved as usual.
 
+### Editing the file in `$EDITOR`
+
+`enver edit --editor` opens the file itself in `$EDITOR`, the way
+`crontab -e` does, instead of the menu, and needs no terminal beyond the
+editor's. With a profile named, the file is the one the profile lives in — or would
+land in (see [Where changes are written](#where-changes-are-written)); with
+no profile named, it is the default user config: the global config, or
+`--local` / `--file` as pinned. That second form also repairs a config file
+that no longer loads: `enver edit --editor` with no profile opens it anyway.
+
+The editor works on a temporary copy, so the file stays as it was until the
+document is accepted. When the editor exits 0, the saved document must pass
+the check a load gives a user file and — when a profile was named — still
+define that profile: removing or renaming a profile by hand is refused,
+since `enver remove` and `enver rename` are the commands for it and also
+rewrite what refers to the profile. A document that fails shows the reason
+and, on a terminal, asks `Edit again? [y/N]`: `y` reopens the editor on the
+same copy, with the refused edits in it so they can be fixed; anything else
+cancels. Without a terminal there is nobody to ask, and the run ends at the
+reason. A cancelled edit writes nothing and leaves with the code of the
+problem (3 for a document that does not load or lost its profile); an
+editor that exits non-zero or cannot be started saves nothing either.
+
+A session that saves the bytes it was given changes nothing:
+`no changes were made to ~/.config/enver/config.yaml`. A successful edit
+prints `✓ saved ~/.config/enver/config.yaml`; the document is written
+exactly as edited, comments and ordering included. `EDITOR` may carry the
+program's arguments, split on white space with single or double quotes
+holding a word together (`EDITOR="code --wait"`). Without `EDITOR` set the
+command is a usage error (code 2) with a hint. A `./.enver.yaml` you have
+not allowed is refused before the editor starts.
+
 ## Remote-projected profiles
 
 A pulled remote contributes profiles under its record prefix (`llm/ollama`,

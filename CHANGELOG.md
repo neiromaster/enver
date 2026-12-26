@@ -634,6 +634,17 @@
   layers and descriptions (`\xNN` / `\uNNNN`), so a YAML scalar that spells
   ESC or a bidi override reaches the terminal as text. JSON, `export` and
   `dotenv` keep their bytes.
+- **New:** `enver edit --editor` opens the file a profile lives in in
+  `$EDITOR`, the way `crontab -e` does, instead of the interactive menu.
+  With no profile named it opens the default user config (global, or
+  `--local` / `--file`), which repairs a file that no longer loads. The
+  editor works on a temporary copy; the saved document must pass the same
+  check as a load and, when a profile was named, still define it. A refused
+  document names the reason and, on a terminal, offers `Edit again? [y/N]`:
+  `y` reopens the editor on the same copy, anything else leaves the file as
+  it was with exit code 3. A session that changes nothing does not rewrite
+  the file. `EDITOR` may carry arguments (`EDITOR="code --wait"`); without it
+  the command is a usage error (code 2) with a hint.
 
 ## v0.20.0 - 2026-12-07
 
