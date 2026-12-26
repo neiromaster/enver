@@ -547,6 +547,24 @@
   ```
 
   A file with warnings keeps the line.
+- **Changed:** `enver edit` now leaves the file alone when the session changed
+  nothing: no variable, comment, mark, sealed flag, `extends`, `unset`, default
+  toggle or profile deletion was touched. The file's bytes and its modification
+  time stay as they were, and the closing line still reports the profile as
+  updated. It used to rewrite the file (and so the layout of unchanged keys)
+  whenever the session closed with Done, including a session that only opened
+  a profile whose values are held encrypted and closed it again.
+- **Changed:** `enver edit` now refuses to save a new key into a profile whose
+  `extends` chain cannot be walked — a parent no layer holds, or a cycle. The
+  editor stays open on the menu with the refusal printed above it and writes
+  nothing; the wording is the one `enver import` prints for the same profile:
+
+  ```console
+  cannot set NEW in work: its extends chain cannot be walked (profile "ghost" not found)
+  ```
+
+  A key the profile already held is still saved. The edit used to write the key
+  and leave a profile that would not load again.
 
 ## v0.20.0 - 2026-12-07
 
