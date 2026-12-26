@@ -361,10 +361,10 @@ From then on `enver x` runs without prompting.
   prefixes (older formats) are rejected. The key cache lives at
   `~/.config/enver/key` (mode `0600`) — **never commit the key**.
 - **Preview masking** — `enver show` redacts a value whose key is marked with
-  `~`, whose value is encrypted at rest, or which embeds credentials in a URL;
-  use `--no-mask` or `enver export` to reveal them. Masking is display only —
-  the file stays as it is — so a marked key still in plaintext is flagged, not
-  fixed.
+  `~`, whose value is encrypted at rest, or which embeds credentials in a URL,
+  in text and in `--format json`; use `--no-mask` or `enver export` to reveal
+  them. Masking is display only — the file stays as it is — so a marked key
+  still in plaintext is flagged, not fixed.
 - **Scope** — encryption protects against accidental leaks (git, dotfiles,
   casual disk access), not against an attacker with read access to both the
   config and the key on the same machine. For stronger key storage, keep the

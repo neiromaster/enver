@@ -224,10 +224,12 @@ shape, so a machine reader can tell a deliberately unset key from an
 accidental absence. A key whose ciphertext this key cannot read is reported
 per key instead of rendered: `show` shows `(cannot decrypt: …)` on its row,
 `--format json` carries an `undecryptable` map (`key → reason`) and leaves
-those keys out of `env` entirely. No key at all is a refusal in both formats,
-with nothing on stdout. A key that is present but cannot read a value a remote
-supplied is the exception — it degrades per key in both formats (see
-[`secrets.md`](./secrets.md#ciphertext-someone-else-wrote)).
+those keys out of `env` entirely. Values are masked as in text — a `~`-marked
+value, ciphertext at rest and credentials in a URL — unless `--no-mask` is
+passed; `enver export` and `enver dotenv` stay unmasked. No key at all is a
+refusal in both formats, with nothing on stdout. A key that is present but
+cannot read a value a remote supplied is the exception — it degrades per key in
+both formats (see [`secrets.md`](./secrets.md#ciphertext-someone-else-wrote)).
 `enver list` marks a profile whose chain cannot resolve the same way — its
 TOTAL cell reads `?` — while `--format json` errors instead of listing a
 partial config.
@@ -249,8 +251,10 @@ key's name never matters (see
 those values and `enver encrypt` seals them (use `--no-mask` to reveal); a
 value already stored encrypted (`enc:v4:`) stays masked and is skipped by `encrypt`.
 Plain URLs without credentials (`https://api.example.com`) are left alone.
-Masking is text-only: a marked key whose value is still plaintext is masked and
-annotated `~ marked, not encrypted`, while the file itself stays as it is.
+Masking applies to both `show` formats: the text listing and `--format json`
+print the same mask, and `--no-mask` reveals the value in either; a marked
+key whose value is still plaintext is masked and, in text, annotated
+`~ marked, not encrypted`, while the file itself stays as it is.
 `enver validate` reports a URL credential stored in plaintext the same way it
 reports such a marked key — a `plaintext-secret` warning, which `--strict`
 turns into a failure.
@@ -262,8 +266,9 @@ to the current shell. `--format fish` emits `set -gx K 'V'` for fish
 (`enver export <profile> --format fish | source`); `--format powershell`
 emits `$env:K = 'V'` for PowerShell
 (`enver export <profile> --format powershell | iex`); `bash` is the default.
-`show`/`list` also accept `--format json` for machine-readable output (`show`
-still honors `--no-mask`).
+`show`/`list` also accept `--format json` for machine-readable output;
+`show --format json` masks the same values as text unless `--no-mask` is
+given, while `export` and `dotenv` are always unmasked.
 
 Profile names may collide with subcommand verbs (`x`, `show`, `export`,
 `dotenv`, `import`, `list`, `add`, `edit`, `remove`, `rename`, `duplicate`,

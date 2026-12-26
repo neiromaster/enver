@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Breaking:** `enver show --format json` now masks values marked with `~`,
+  values encrypted at rest and credentials in a URL by default, with the same
+  mask the text output prints. Pass `--no-mask` to print the real values, as
+  before. `enver export` and `enver dotenv` stay unmasked.
 - **Breaking:** every refusal now has its own exit code. Apart from a
   config/trust refusal (3) and a decrypt failure (4), refusals used to exit 1:
   usage mistakes, problems in the config (`enver validate` included), key
