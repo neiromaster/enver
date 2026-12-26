@@ -72,6 +72,7 @@ func TestGolden(t *testing.T) {
 		{name: "show-chain-unset", args: []string{"show", "prod"}},
 		{name: "show-composition", args: []string{"show", "prod", "extra"}},
 		{name: "show-json", args: []string{"show", "--format", "json", "prod"}},
+		{name: "show-json-no-mask", args: []string{"show", "--format", "json", "--no-mask", "prod"}},
 		{name: "show-only", args: []string{"show", "--only", "API_URL", "--only", "DEBUG", "prod"}},
 		{name: "show-only-marked", args: []string{"show", "-k", "TOKEN", "prod"}},
 		{name: "show-keys-only", args: []string{"show", "--keys-only", "prod"}},

@@ -96,26 +96,71 @@ func TestChdirReadsLocalFromGivenDir(t *testing.T) {
 	}
 }
 
-func TestShowJSONUnmasked(t *testing.T) {
+// TestShowJSONMasksMarkedValue: a marked value is masked in JSON as it is in
+// text. The mask is the same one text prints, --no-mask reveals the value,
+// and a key without the mark stays in clear: the name alone never masks.
+func TestShowJSONMasksMarkedValue(t *testing.T) {
 	s := newSandbox(t)
-	s.writeLocal("profiles:\n  p:\n    env:\n      ~TOKEN: secretvalue1\n")
-	var payload struct {
-		Profile string            `json:"profile"`
-		Env     map[string]string `json:"env"`
+	s.writeLocal("profiles:\n  p:\n    env:\n      ~TOKEN: secretvalue1\n      PLAIN: visible\n")
+	env := func(args ...string) map[string]string {
+		t.Helper()
+		r := s.run(append([]string{"show", "--format", "json"}, args...)...)
+		if r.ExitCode != 0 {
+			t.Fatalf("show --format json %v: exit = %d, stderr: %s", args, r.ExitCode, r.Stderr)
+		}
+		var payload struct {
+			Env map[string]string `json:"env"`
+		}
+		if err := json.Unmarshal([]byte(r.Stdout), &payload); err != nil {
+			t.Fatalf("show json is not valid JSON: %v\n%s", err, r.Stdout)
+		}
+		return payload.Env
 	}
-	r := s.run("show", "--format", "json", "p")
-	if r.ExitCode != 0 {
-		t.Fatalf("exit = %d, stderr: %s", r.ExitCode, r.Stderr)
+	masked := env("p")
+	if masked["TOKEN"] != "secr…(len=12)" || strings.Contains(masked["TOKEN"], "secretvalue1") {
+		t.Fatalf("JSON must mask a marked value, got: %v", masked)
 	}
-	if err := json.Unmarshal([]byte(r.Stdout), &payload); err != nil {
-		t.Fatalf("show json is not valid JSON: %v\n%s", err, r.Stdout)
+	if masked["PLAIN"] != "visible" {
+		t.Fatalf("JSON must keep an unmarked value in clear, got: %v", masked)
 	}
-	if payload.Env["TOKEN"] != "secretvalue1" {
-		t.Fatalf("json output must be unmasked, got: %v", payload.Env)
+	revealed := env("--no-mask", "p")
+	if revealed["TOKEN"] != "secretvalue1" {
+		t.Fatalf("--no-mask must reveal the value in JSON too, got: %v", revealed)
 	}
 	text := s.run("show", "p")
 	if !strings.Contains(text.Stdout, "secr…(len=12)") || strings.Contains(text.Stdout, "secretvalue1") {
 		t.Fatalf("text output must mask the secret, got: %q", text.Stdout)
+	}
+}
+
+// TestShowJSONMasksEncryptedValue: a value encrypted at rest masks in JSON
+// like a marked one — neither the plaintext nor the ciphertext is handed out —
+// and --no-mask prints the decrypted value.
+func TestShowJSONMasksEncryptedValue(t *testing.T) {
+	s := newSandbox(t)
+	s.writeLocal("profiles:\n  p:\n    env:\n      ~TOKEN: secretvalue1\n")
+	requireKeygen(t, s)
+	if r := s.run("encrypt", "p"); r.ExitCode != 0 {
+		t.Fatalf("encrypt: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
+	}
+	show := func(args ...string) string {
+		t.Helper()
+		r := s.run(append([]string{"show", "--format", "json"}, args...)...)
+		if r.ExitCode != 0 {
+			t.Fatalf("show --format json %v: exit = %d, stderr: %s", args, r.ExitCode, r.Stderr)
+		}
+		return r.Stdout
+	}
+	masked := show("p")
+	if !strings.Contains(masked, `"TOKEN": "secr…(len=12)"`) {
+		t.Fatalf("JSON must mask an encrypted value, got:\n%s", masked)
+	}
+	if strings.Contains(masked, "secretvalue1") || strings.Contains(masked, "enc:v4:") {
+		t.Fatalf("JSON leaked the plaintext or the ciphertext:\n%s", masked)
+	}
+	revealed := show("--no-mask", "p")
+	if !strings.Contains(revealed, `"TOKEN": "secretvalue1"`) {
+		t.Fatalf("--no-mask must print the decrypted value, got:\n%s", revealed)
 	}
 }
 

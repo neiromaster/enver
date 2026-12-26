@@ -57,7 +57,7 @@ func (en *cli) newShowCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if en.showFormat == "json" {
-				return render.EnvJSON(out, listing, render.EnvOptions{File: ws.File != ""})
+				return render.EnvJSON(out, listing, render.EnvOptions{File: ws.File != "", Unmasked: en.showNoMask})
 			}
 			if err := render.Env(out, listing, render.EnvOptions{File: ws.File != "", Unmasked: en.showNoMask, Color: en.colorEnabled(out), KeysOnly: en.showKeysOnly}); err != nil {
 				return err
