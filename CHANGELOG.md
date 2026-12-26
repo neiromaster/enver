@@ -649,6 +649,13 @@
   it was with exit code 3. A session that changes nothing does not rewrite
   the file. `EDITOR` may carry arguments (`EDITOR="code --wait"`); without it
   the command is a usage error (code 2) with a hint.
+- **New:** `enver diff <a> <b>` shows what differs between two resolved
+  profiles: keys only one of them sets (`-K=V` for the first, `+K=V` for the
+  second) and keys both set to different values (both lines). Profiles that
+  resolve to the same env print nothing and exit 0. Values are masked as in
+  `enver show` unless `--no-mask` is passed; `--format json` carries the
+  same differences in structured form (`a`, `b`, `only_in_a`, `only_in_b`,
+  `changed`).
 
 ## v0.20.0 - 2026-12-07
 
