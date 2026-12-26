@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -296,7 +297,7 @@ func TestEditEditorFailureLeavesTheFile(t *testing.T) {
 	planEditor(t, s, "fail")
 
 	r := s.run("edit", "p", "--editor")
-	want := "enver: editor \"" + testBinary(t) + "\" failed (exit status 3); nothing was saved\n"
+	want := fmt.Sprintf("enver: editor %q failed (exit status 3); nothing was saved\n", testBinary(t))
 	if r.ExitCode != 1 || r.Stdout != "" || r.Stderr != want {
 		t.Fatalf("exit %d, stdout %q, stderr %q, want stderr %q", r.ExitCode, r.Stdout, r.Stderr, want)
 	}
