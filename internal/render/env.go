@@ -90,19 +90,22 @@ const markNote = "~ marked, not encrypted"
 // (`# KEY — unset by "anth"`), mirroring the dotenv export: the deliberately
 // absent variables stay visible next to the live ones. A live key wins its row
 // — Resolved keeps env and unsets disjoint, and the sorted union collapses any
-// violation rather than rendering it.
+// violation rather than rendering it. Every piece of data — a key, a value, a
+// name in a comment — is shown with its control and format characters escaped,
+// so a value written in a config file cannot drive the terminal; the styling
+// wraps the escaped text, never the other way round.
 func Env(w io.Writer, l EnvListing, opts EnvOptions) error {
 	var dim, bold lipgloss.Style
 	if opts.Color {
 		dim, bold = dimStyle, boldStyle
 	}
-	if _, err := fmt.Fprintln(w, dim.Render("# profile: "+strings.Join(l.Chain, " → "))); err != nil {
+	if _, err := fmt.Fprintln(w, dim.Render("# profile: "+Text(strings.Join(l.Chain, " → ")))); err != nil {
 		return err
 	}
 	for _, k := range envname.SortedUnion(l.Env, l.Unsets) {
 		v, live := l.Env[k]
 		if !live {
-			if _, err := fmt.Fprintln(w, dim.Render(fmt.Sprintf("# %s — unset by %q", k, l.Unsets[k].Profile))); err != nil {
+			if _, err := fmt.Fprintln(w, dim.Render(Text(fmt.Sprintf("# %s — unset by %q", k, l.Unsets[k].Profile)))); err != nil {
 				return err
 			}
 			continue
@@ -120,9 +123,9 @@ func Env(w io.Writer, l EnvListing, opts EnvOptions) error {
 		if marked && !encrypted {
 			comment = strings.TrimSpace(comment + " " + markNote)
 		}
-		line := bold.Render(k) + "=" + v
+		line := bold.Render(Text(k)) + "=" + Text(v)
 		if comment != "" {
-			line += "  " + dim.Render(comment)
+			line += "  " + dim.Render(Text(comment))
 		}
 		if _, err := fmt.Fprintln(w, line); err != nil {
 			return err
