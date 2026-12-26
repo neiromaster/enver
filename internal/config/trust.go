@@ -83,25 +83,38 @@ func isLocalFile(path string) bool {
 	return errA == nil && errB == nil && a == b
 }
 
+// CheckWritable refuses a write to path when it is the local file and
+// exists untrusted: enver never signs off content it did not review. Every
+// write of a config file goes through this rule; a command that edits a copy
+// of the file checks it before opening the copy, so the refusal comes before
+// the work.
+func CheckWritable(path string) error {
+	if !isLocalFile(path) {
+		return nil
+	}
+	current, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		state, err := store.DefaultTrust().Check(path, current)
+		if err != nil {
+			return err
+		}
+		if state != store.Trusted {
+			return &UntrustedError{Path: path}
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		return err
+	}
+	return nil
+}
+
 // writeConfigFile writes a config file through the common writer. A write to
 // the local file is refused while the file exists and is not trusted, and
 // records the new bytes as trusted once it lands.
 func writeConfigFile(path string, data []byte, kind store.Kind) error {
 	local := isLocalFile(path)
-	if local {
-		current, err := os.ReadFile(path)
-		switch {
-		case err == nil:
-			state, err := store.DefaultTrust().Check(path, current)
-			if err != nil {
-				return err
-			}
-			if state != store.Trusted {
-				return &UntrustedError{Path: path}
-			}
-		case !errors.Is(err, os.ErrNotExist):
-			return err
-		}
+	if err := CheckWritable(path); err != nil {
+		return err
 	}
 	if err := store.Write(path, data, kind); err != nil {
 		return err

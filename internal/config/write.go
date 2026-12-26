@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/remote/source"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/yamldoc"
@@ -112,6 +113,17 @@ func writeProfileEnv(prof *yaml.Node, p Profile, keyMarks map[string]bool) {
 			env.Content = append(env.Content, keyNode, valNode)
 		}
 	}
+}
+
+// WriteDocument writes an edited config document to path: data must pass the
+// decode a load gives a user file, and the write goes through the common
+// writer, so a local file is written only while trusted and its new bytes
+// are recorded as trusted once they land.
+func WriteDocument(path string, data []byte) error {
+	if _, err := model.Decode(data, path); err != nil {
+		return err
+	}
+	return writeConfigFile(path, data, store.Config)
 }
 
 // WriteRemotes replaces the config file's remotes: section wholesale: records

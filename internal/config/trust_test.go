@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/neiromaster/enver/internal/apperr"
@@ -215,5 +216,76 @@ func allowLocal(t *testing.T, path string) {
 	}
 	if err := store.DefaultTrust().Allow(path, data); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// WriteDocument is the write of edit --editor: the same decode a load gives
+// a user file gates it, and the local trust rule holds exactly as for every
+// other config write.
+func TestWriteDocumentRefusesWhatALoadRefuses(t *testing.T) {
+	global, _ := trustSandbox(t)
+	before, _ := os.ReadFile(global)
+	err := WriteDocument(global, []byte("profiles:\n  p:\n    env:\n      A B: \"1\"\n"))
+	if apperr.CodeOf(err) != apperr.Config || !strings.Contains(err.Error(), `parse `+global+`: profile "p" defines invalid env key name "A B"`) {
+		t.Fatalf("err = %v, want the load refusal naming the file", err)
+	}
+	if after, _ := os.ReadFile(global); string(after) != string(before) {
+		t.Fatal("a refused document must leave the file as it was")
+	}
+}
+
+func TestWriteDocumentWritesWhatALoadAccepts(t *testing.T) {
+	global, _ := trustSandbox(t)
+	const doc = "profiles:\n  dev:\n    env:\n      URL: https://new\n"
+	if err := WriteDocument(global, []byte(doc)); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.ReadFile(global); string(after) != doc {
+		t.Fatalf("the file holds %q, want the edited document", after)
+	}
+}
+
+func TestWriteDocumentFollowsTheLocalTrustRule(t *testing.T) {
+	_, local := trustSandbox(t)
+	before, _ := os.ReadFile(local)
+	const doc = "profiles:\n  mine:\n    env:\n      A: \"2\"\n"
+	var ue *UntrustedError
+	if err := WriteDocument(local, []byte(doc)); !errors.As(err, &ue) {
+		t.Fatalf("err = %v, want UntrustedError", err)
+	}
+	if after, _ := os.ReadFile(local); string(after) != string(before) {
+		t.Fatal("a refused write must leave the file as it was")
+	}
+	allowLocal(t, local)
+	if err := WriteDocument(local, []byte(doc)); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(local)
+	if string(after) != doc {
+		t.Fatalf("the local file holds %q, want the edited document", after)
+	}
+	if st, _ := store.DefaultTrust().Check(local, after); st != store.Trusted {
+		t.Fatalf("after enver's own write the file stays trusted, state %v", st)
+	}
+}
+
+func TestCheckWritableFollowsTheLocalTrustRule(t *testing.T) {
+	global, local := trustSandbox(t)
+	if err := CheckWritable(global); err != nil {
+		t.Fatalf("a write to the user config is not gated by trust: %v", err)
+	}
+	var ue *UntrustedError
+	if err := CheckWritable(local); !errors.As(err, &ue) {
+		t.Fatalf("err = %v, want UntrustedError for the untrusted local file", err)
+	}
+	allowLocal(t, local)
+	if err := CheckWritable(local); err != nil {
+		t.Fatalf("an allowed local file may be written: %v", err)
+	}
+	if err := os.Remove(local); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckWritable(local); err != nil {
+		t.Fatalf("a missing local file may be created: %v", err)
 	}
 }
