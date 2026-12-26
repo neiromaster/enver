@@ -8,7 +8,7 @@ All commands and global flags. Behavior details: [`config.md`](./config.md),
 
 ```
 enver x [profiles...] -- <command> [args...]  Run command with the composed profiles' env
-enver show [profiles...] [--no-mask] [--format text|json]  Preview resolved env (masked by default)
+enver show [profiles...] [-k key ...] [--keys-only] [--no-mask] [--format text|json]  Preview resolved env (masked by default)
 enver export [profiles...] [--format bash|fish|powershell] Print `export K=V` (unmasked, for eval)
 enver dotenv [profiles...] [-o file] [--no-header] [--force]  Write the composed profiles to a .env file (with comments)
 enver import <file> [profile] [--replace]              Import a .env file into a profile (--extends, --force)
@@ -155,14 +155,34 @@ global: error: dev: extends "team/base" which does not exist (remote "team" is d
   hint: enver pull team
 ```
 
-The text form of `enver show` still prints a profile whose values cannot be
-decrypted and names those values; the JSON form, `export`, `dotenv` and `x`
-stop with code 4.
+A value your own layers hold that the current key cannot read stops every
+command that needs it — text and JSON `show` alike, `export`, `dotenv` and `x`
+— with code 4. A value a remote supplied that your key was never meant to open
+is reported per key instead: `show` carries a `(cannot decrypt: …)` row in
+text and an `undecryptable` entry in JSON, while `x`, `export` and `dotenv`
+refuse (see [`secrets.md`](./secrets.md#ciphertext-someone-else-wrote)).
 
 ## Preview and masking
 
 With no profile arguments, the config's `default` is used. `enver show`
 previews the resolved env (masked by default); `enver list` lists profiles.
+
+### Choosing keys
+
+`enver show` can answer for single keys: `-k KEY` (or `--only KEY`,
+repeatable) narrows the listing to the named keys, in text and JSON alike.
+A key the profile neither sets nor unsets is refused before anything is
+printed, with the nearest key or the list of keys there are as its next
+step. The plaintext-secret warning counts only the keys shown.
+`--keys-only` prints the names of the keys the profile sets, one per line
+(sorted, no header, no unset rows, no warning) — a script can ask what a
+profile carries without reading a value. `--keys-only` with `--format json`
+is a usage mistake.
+
+Text output escapes control and format characters in a key, value, comment,
+reason or chain as `\xNN` / `\uNNNN`, so a YAML scalar spelling ESC or a
+bidi override reaches the terminal as text. JSON, `export` and `dotenv`
+keep their bytes: a parser or a shell reads them.
 
 ### Provenance
 
@@ -174,6 +194,25 @@ global config `(global)`, and one a pulled remote supplied `(remote:<name>)`,
 which is how a swapped endpoint becomes visible. Keys the chain deliberately
 excludes render as comment rows (`# DEBUG — unset by "prod"`, detailed in
 [`dotenv.md`](./dotenv.md)).
+
+### Listing profiles
+
+`enver list` prints one row per profile, two spaces between columns:
+
+```text
+     PROFILE  EXTENDS  LAYER          OWN  TOTAL  DESCRIPTION
+*    base     -        local, global  4    4      Base settings
+     prod     base     local          1    3
+```
+
+`EXTENDS` lists the parents (`-` for none). `LAYER` names every layer the
+profile has a copy in, topmost first: `local`, `global`, `remote:<name>`, or
+`file` under `--file`. `OWN` counts the keys the profile sets itself, after
+its unsets; `TOTAL` is the resolved profile's key count — `?` when the chain
+does not resolve. `DESCRIPTION` is the profile's `description:` as resolution
+folds it: the topmost copy that has one. A long `EXTENDS` list keeps the
+whole parents that fit and ends with `…`. In `--format json` the same listing
+carries `layers` and `description` beside the counts.
 
 ### JSON output
 
@@ -188,8 +227,8 @@ with nothing on stdout. A key that is present but cannot read a value a remote
 supplied is the exception — it degrades per key in both formats (see
 [`secrets.md`](./secrets.md#ciphertext-someone-else-wrote)).
 `enver list` marks a profile whose chain cannot resolve the same way — its
-vars cell reads `N (→?)` instead of a resolved count — while `--format json`
-errors instead of listing a partial config.
+TOTAL cell reads `?` — while `--format json` errors instead of listing a
+partial config.
 
 ### Styling
 

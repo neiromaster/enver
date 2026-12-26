@@ -29,6 +29,8 @@ profiles:
       ANTHROPIC_BASE_URL: http://localhost:8082
 ```
 
+A profile may carry a `description:`, shown by `enver list`.
+
 ## Layers
 
 enver resolves against a fixed stack, lowest first:
