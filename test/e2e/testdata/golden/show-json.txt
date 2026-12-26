@@ -9,7 +9,7 @@ $ enver show --format json prod
   "env": {
     "API_URL": "https://prod.example.com",
     "LOCAL_ONLY": "here",
-    "TOKEN": "plain-secret-1"
+    "TOKEN": "plai…(len=14)"
   },
   "sources": {
     "API_URL": {

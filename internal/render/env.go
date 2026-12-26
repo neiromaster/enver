@@ -162,24 +162,42 @@ type showJSON struct {
 	Undecryptable map[string]string `json:"undecryptable,omitempty"`
 }
 
-// EnvJSON writes the resolved env as JSON, always unmasked: JSON is a machine
-// contract (export, piping to tools), so masking would corrupt the values a
-// consumer reads back. Provenance rides along per key, as do the unset
-// tombstones — omitted entirely when there are none, so profiles without unsets
-// keep their previous shape. A key whose ciphertext stayed unread is reported
-// instead of rendered: handing out ciphertext where a value belongs is the trap
-// the report exists to avoid.
+// EnvJSON writes the resolved env as JSON. A value the text listing masks —
+// marked with ~, ciphertext at rest, or credentials inside a URL — is printed
+// with the same mask unless opts.Unmasked is set (--no-mask), so the machine
+// payload does not hand out a secret the text would hide. Provenance rides
+// along per key, as do the unset tombstones — omitted entirely when there are
+// none, so profiles without unsets keep their previous shape. A key whose
+// ciphertext stayed unread is reported instead of rendered: handing out
+// ciphertext where a value belongs is the trap the report exists to avoid.
 func EnvJSON(w io.Writer, l EnvListing, opts EnvOptions) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(showJSON{
 		Profile:       l.Profile,
 		Chain:         l.Chain,
-		Env:           readableOnly(l.Env, l.Undecryptable),
+		Env:           jsonEnv(l, opts.Unmasked),
 		Sources:       relabelSources(opts.File, l.Sources),
 		Unsets:        relabelSources(opts.File, l.Unsets),
 		Undecryptable: l.Undecryptable,
 	})
+}
+
+// jsonEnv is the env of the JSON payload: unreadable keys dropped and, unless
+// unmasked, every value the text listing masks replaced by its mask.
+func jsonEnv(l EnvListing, unmasked bool) map[string]string {
+	env := readableOnly(l.Env, l.Undecryptable)
+	if unmasked || len(env) == 0 {
+		return env
+	}
+	out := make(map[string]string, len(env))
+	for k, v := range env {
+		if config.ShouldMask(v, l.Marked[k], l.Encrypted[k]) {
+			v = config.MaskValue(v, true)
+		}
+		out[k] = v
+	}
+	return out
 }
 
 // readableOnly drops the keys reported unreadable from a machine payload: the

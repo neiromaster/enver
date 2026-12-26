@@ -91,9 +91,9 @@ func TestEnvMarkedAnnotation(t *testing.T) {
 	}
 }
 
-// TestEnvJSON pins the JSON contract: machine-readable output is always
-// unmasked. Text masking is for human eyes; a consumer piping JSON to a tool
-// needs the real values, and --no-mask stays a text-output concern.
+// TestEnvJSON pins the JSON shape of a composition: an unmarked value whose
+// name only sounds secret prints in clear, because the name never decides
+// masking.
 func TestEnvJSON(t *testing.T) {
 	env := map[string]string{
 		"API_KEY":         "sk-ant-secret-1234567890",
@@ -119,10 +119,84 @@ func TestEnvJSON(t *testing.T) {
 		t.Errorf("plain value = %q, want claude-sonnet-5", got.Env["ANTHROPIC_MODEL"])
 	}
 	if got.Env["API_KEY"] != "sk-ant-secret-1234567890" {
-		t.Error("JSON must always carry the full secret value")
+		t.Error("an unmarked value must print in clear whatever its name is")
 	}
-	if strings.Contains(out.String(), "len=") {
-		t.Errorf("JSON must not contain masking hints:\n%s", out.String())
+}
+
+// TestEnvJSONMasksLikeText pins the JSON masking rule: a value the text
+// listing masks — marked with ~, ciphertext at rest, or credentials inside a
+// URL — is printed with the same mask in JSON too, and EnvOptions.Unmasked
+// (the --no-mask flag) reveals it. The other values, and the provenance, ride
+// along unchanged.
+func TestEnvJSONMasksLikeText(t *testing.T) {
+	env := map[string]string{
+		"MARKED": "sk-ant-secret-1234567890",
+		"SHORT":  "abc",
+		"CIPHER": "enc:v4:secretcipher",
+		"DB_URL": "postgres://user:pass@host/db",
+		"PLAIN":  "visible",
+	}
+	sources := map[string]config.Source{"MARKED": {Profile: "dev", Layer: config.LayerLocal}}
+	l := EnvListing{
+		Profile:   "dev",
+		Chain:     []string{"dev"},
+		Env:       env,
+		Sources:   sources,
+		Marked:    map[string]bool{"MARKED": true, "SHORT": true},
+		Encrypted: map[string]bool{"CIPHER": true},
+	}
+
+	var out bytes.Buffer
+	if err := EnvJSON(&out, l, EnvOptions{}); err != nil {
+		t.Fatalf("EnvJSON: %v", err)
+	}
+	var got showJSON
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, out.String())
+	}
+	want := map[string]string{
+		"MARKED": "sk-a…(len=24)",
+		"SHORT":  "(len=3)",
+		"CIPHER": "enc:…(len=19)",
+		"DB_URL": "post…(len=28)",
+		"PLAIN":  "visible",
+	}
+	if !reflect.DeepEqual(got.Env, want) {
+		t.Errorf("masked JSON env = %v, want %v", got.Env, want)
+	}
+	for _, secret := range []string{"sk-ant-secret-1234567890", "enc:v4:secretcipher", "postgres://user:pass@host/db"} {
+		if strings.Contains(out.String(), secret) {
+			t.Errorf("JSON leaked %q:\n%s", secret, out.String())
+		}
+	}
+	if got.Sources["MARKED"] != sources["MARKED"] {
+		t.Errorf("sources = %v, want provenance untouched", got.Sources)
+	}
+
+	var revealed bytes.Buffer
+	if err := EnvJSON(&revealed, l, EnvOptions{Unmasked: true}); err != nil {
+		t.Fatalf("EnvJSON unmasked: %v", err)
+	}
+	var open showJSON
+	if err := json.Unmarshal(revealed.Bytes(), &open); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, revealed.String())
+	}
+	if !reflect.DeepEqual(open.Env, env) {
+		t.Errorf("unmasked JSON env = %v, want the real values %v", open.Env, env)
+	}
+}
+
+// TestEnvJSONEmptyEnv pins the payload's empty shape: a listing with no values
+// keeps env as it came — null when there is no map — whether masked or not.
+func TestEnvJSONEmptyEnv(t *testing.T) {
+	for _, opts := range []EnvOptions{{}, {Unmasked: true}} {
+		var out bytes.Buffer
+		if err := EnvJSON(&out, EnvListing{Profile: "p", Chain: []string{"p"}}, opts); err != nil {
+			t.Fatalf("EnvJSON: %v", err)
+		}
+		if !strings.Contains(out.String(), `"env": null`) {
+			t.Errorf("empty env with %+v = %s, want null", opts, out.String())
+		}
 	}
 }
 
