@@ -346,3 +346,51 @@ func TestSaveRefusesACopyOfAnotherProfile(t *testing.T) {
 		t.Fatal("the refused save touched the file")
 	}
 }
+
+// A comment the screen cleared is a change of the file like another one: the
+// value, the mark and the fences stay as they were, and the comment is gone.
+func TestSaveWritesAClearedComment(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, f.global, "profiles:\n  dev:\n    extends: [base]\n    env:\n      # the dev one\n      DEV: d\n")
+
+	d := copyOf(t, f, "dev")
+	if _, err := d.Apply(nil, change.ClearComment{Key: "DEV"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Save(f.merged(), "dev", Options{}, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Changed {
+		t.Fatalf("Changed = false for a copy whose comment the file still holds; result %+v", res)
+	}
+	p := f.read(t, f.global, "dev")
+	if p.Env["DEV"] != "d" || len(p.Extends) != 1 {
+		t.Fatalf("the cleared comment took more than the comment: %+v", p)
+	}
+	if _, has := p.Comments["DEV"]; has || strings.Contains(f.file(t, f.global), "the dev one") {
+		t.Fatalf("the comment is still in the file:\n%s", f.file(t, f.global))
+	}
+}
+
+// A copy that cleared the comment of a key that had none says what the file
+// says: nothing is written.
+func TestSaveLeavesTheFileAloneWhenAClearedCommentWasNotThere(t *testing.T) {
+	f := newFixture(t)
+	old := backdate(t, f.global)
+
+	d := copyOf(t, f, "dev")
+	if _, err := d.Apply(nil, change.ClearComment{Key: "DEV"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Save(f.merged(), "dev", Options{}, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Changed {
+		t.Fatalf("Changed = true for the working copy as the file holds it; result %+v", res)
+	}
+	if got := f.modTime(t, f.global); !got.Equal(old) {
+		t.Fatalf("the file was rewritten: modtime %v, want %v", got, old)
+	}
+}
