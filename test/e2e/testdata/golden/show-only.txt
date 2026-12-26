@@ -1,0 +1,7 @@
+$ enver show --only API_URL --only DEBUG prod
+--- stdout
+# profile: prod → base
+API_URL=https://prod.example.com  # from prod (local)
+# DEBUG — unset by "prod"
+--- stderr
+--- exit 0

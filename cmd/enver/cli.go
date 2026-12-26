@@ -85,6 +85,8 @@ type cli struct {
 	exportCmd       *cobra.Command
 	showNoMask      bool
 	showFormat      string
+	showOnly        []string
+	showKeysOnly    bool
 	exportFormat    string
 	writerIsTTY     func(w io.Writer) bool
 	updateCmd       *cobra.Command

@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/envname"
 )
@@ -50,6 +53,10 @@ type EnvOptions struct {
 	// destination being a terminal (never under NO_COLOR or TERM=dumb) so pipes
 	// stay clean.
 	Color bool
+	// KeysOnly prints the names of the live keys alone, one per line: no
+	// header, no values, no tombstones. It applies to the text listing; the
+	// JSON shape always carries the values.
+	KeysOnly bool
 }
 
 // layerName is the layer a provenance render shows: under --file a
@@ -93,8 +100,16 @@ const markNote = "~ marked, not encrypted"
 // violation rather than rendering it. Every piece of data — a key, a value, a
 // name in a comment — is shown with its control and format characters escaped,
 // so a value written in a config file cannot drive the terminal; the styling
-// wraps the escaped text, never the other way round.
+// wraps the escaped text, never the other way round. With opts.KeysOnly the
+// listing is the names of the live keys alone, one per line, for a script that
+// asks what a profile sets without reading a value.
 func Env(w io.Writer, l EnvListing, opts EnvOptions) error {
+	if opts.KeysOnly {
+		for _, k := range slices.Sorted(maps.Keys(l.Env)) {
+			Fprintln(w, k)
+		}
+		return nil
+	}
 	var dim, bold lipgloss.Style
 	if opts.Color {
 		dim, bold = dimStyle, boldStyle
@@ -177,6 +192,80 @@ func readableOnly(env map[string]string, undecryptable map[string]string) map[st
 	out := make(map[string]string, len(env))
 	for k, v := range env {
 		if _, unread := undecryptable[k]; !unread {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// maxListedKeys caps the "available:" list an unknown key carries in its next
+// step; a longer list is noise.
+const maxListedKeys = 10
+
+// Select narrows a listing to the keys asked for, in the spelling the profile
+// gives them; an empty only keeps the listing as it was. A key the profile
+// neither sets nor unsets is refused before anything is printed, with the
+// next step a mistyped name gets: the nearest key, or the keys there are. The
+// label and the chain stay the ones of the whole composition — the keys were
+// chosen from it, not resolved from something smaller.
+func Select(l EnvListing, only []string) (EnvListing, error) {
+	if len(only) == 0 {
+		return l, nil
+	}
+	keys := envname.SortedUnion(l.Env, l.Unsets)
+	keep := make(map[string]bool, len(only))
+	for _, want := range only {
+		found := false
+		for _, k := range keys {
+			if envname.Equal(k, want) {
+				keep[k], found = true, true
+			}
+		}
+		if !found {
+			return EnvListing{}, missingKey(l.Profile, want, keys)
+		}
+	}
+	env := make(map[string]string, len(keep))
+	for k := range keep {
+		if v, ok := l.Env[k]; ok {
+			env[k] = v
+		}
+	}
+	return EnvListing{
+		Profile:       l.Profile,
+		Chain:         l.Chain,
+		Env:           env,
+		Sources:       subset(l.Sources, keep),
+		Unsets:        subset(l.Unsets, keep),
+		Marked:        subset(l.Marked, keep),
+		Encrypted:     subset(l.Encrypted, keep),
+		Undecryptable: subset(l.Undecryptable, keep),
+	}, nil
+}
+
+// missingKey refuses a key no copy of the composition sets or unsets: a name
+// that is not there is a problem in the configuration, so the error carries
+// that exit class.
+func missingKey(profile, name string, keys []string) error {
+	fact := fmt.Sprintf("key %q not found in profile %q", name, profile)
+	if guess := config.ClosestName(name, keys); guess != "" {
+		return apperr.New(apperr.Config, fact).WithHint(apperr.Hint{Text: fmt.Sprintf("did you mean %q?", guess)})
+	}
+	if len(keys) > 0 && len(keys) <= maxListedKeys {
+		return apperr.New(apperr.Config, fact).WithHint(apperr.Hint{Text: "available: " + strings.Join(keys, ", ")})
+	}
+	return apperr.New(apperr.Config, fact)
+}
+
+// subset keeps the entries of m whose key is in keep, nil when none is, so an
+// omitted part of a machine payload stays omitted.
+func subset[V any](m map[string]V, keep map[string]bool) map[string]V {
+	var out map[string]V
+	for k, v := range m {
+		if keep[k] {
+			if out == nil {
+				out = make(map[string]V, len(m))
+			}
 			out[k] = v
 		}
 	}

@@ -3,10 +3,13 @@ package render
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 )
 
@@ -413,5 +416,186 @@ func TestEnvColor(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("colored output missing %s row:\nwant %q\ngot  %q", name, want, s)
 		}
+	}
+}
+
+// TestSelectKeepsTheChosenKeys pins the key filter: a selected key keeps its
+// value and the copy it came from, a selected unset keeps its tombstone, and
+// everything about the keys that were not asked for — the value, the source,
+// the unset, the mark, the encryption state, the unreadable report — is gone,
+// so a listing filtered to one key says nothing about the others.
+func TestSelectKeepsTheChosenKeys(t *testing.T) {
+	l := EnvListing{
+		Profile: "work",
+		Chain:   []string{"work", "base"},
+		Env:     map[string]string{"API_KEY": "secret-value-1234", "PORT": "8080", "DEBUG": "1"},
+		Sources: map[string]config.Source{
+			"API_KEY": {Profile: "work", Layer: config.LayerLocal},
+			"PORT":    {Profile: "base", Layer: config.LayerGlobal},
+			"DEBUG":   {Profile: "base", Layer: config.LayerGlobal},
+		},
+		Unsets:        map[string]config.Source{"TRACE": {Profile: "work", Layer: config.LayerLocal}, "GONE": {Profile: "work", Layer: config.LayerLocal}},
+		Marked:        map[string]bool{"API_KEY": true, "PORT": true, "DEBUG": true},
+		Encrypted:     map[string]bool{"API_KEY": true, "DEBUG": true},
+		Undecryptable: map[string]string{"API_KEY": "wrong key (remote)", "DEBUG": "no key"},
+	}
+
+	got, err := Select(l, []string{"PORT", "TRACE"})
+	if err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	if !reflect.DeepEqual(got.Env, map[string]string{"PORT": "8080"}) {
+		t.Errorf("env = %v, want only PORT", got.Env)
+	}
+	if !reflect.DeepEqual(got.Sources, map[string]config.Source{"PORT": {Profile: "base", Layer: config.LayerGlobal}}) {
+		t.Errorf("sources = %v, want only PORT's", got.Sources)
+	}
+	if !reflect.DeepEqual(got.Unsets, map[string]config.Source{"TRACE": {Profile: "work", Layer: config.LayerLocal}}) {
+		t.Errorf("unsets = %v, want only TRACE", got.Unsets)
+	}
+	if !reflect.DeepEqual(got.Marked, map[string]bool{"PORT": true}) {
+		t.Errorf("marked = %v, want only PORT", got.Marked)
+	}
+	if len(got.Encrypted) != 0 {
+		t.Errorf("encrypted = %v, want none of the unselected keys", got.Encrypted)
+	}
+	if len(got.Undecryptable) != 0 {
+		t.Errorf("undecryptable = %v, want none of the unselected keys", got.Undecryptable)
+	}
+	if got.Profile != l.Profile || !reflect.DeepEqual(got.Chain, l.Chain) {
+		t.Errorf("profile/chain = %q/%v, want the composition unchanged", got.Profile, got.Chain)
+	}
+
+	// An empty filter keeps the listing as it was.
+	same, err := Select(l, nil)
+	if err != nil || !reflect.DeepEqual(same, l) {
+		t.Errorf("Select with no key = %+v, %v; want the listing itself", same, err)
+	}
+}
+
+// TestSelectJSON pins what a filtered JSON listing carries: the env, sources,
+// unsets and the undecryptable report of the chosen keys, under the label and
+// chain of the whole composition, and the same for the text listing.
+func TestSelectJSON(t *testing.T) {
+	l := EnvListing{
+		Profile: "work",
+		Chain:   []string{"work", "base"},
+		Env:     map[string]string{"API_KEY": "secret-value-1234", "PORT": "8080"},
+		Sources: map[string]config.Source{
+			"API_KEY": {Profile: "work", Layer: config.LayerLocal},
+			"PORT":    {Profile: "base", Layer: config.LayerGlobal},
+		},
+		Unsets: map[string]config.Source{"TRACE": {Profile: "work", Layer: config.LayerLocal}},
+	}
+	got, err := Select(l, []string{"API_KEY"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var jout bytes.Buffer
+	if err := EnvJSON(&jout, got, EnvOptions{}); err != nil {
+		t.Fatalf("EnvJSON: %v", err)
+	}
+	var doc showJSON
+	if err := json.Unmarshal(jout.Bytes(), &doc); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, jout.String())
+	}
+	if !reflect.DeepEqual(doc.Env, map[string]string{"API_KEY": "secret-value-1234"}) {
+		t.Errorf("JSON env = %v, want only API_KEY", doc.Env)
+	}
+	if len(doc.Sources) != 1 || len(doc.Unsets) != 0 {
+		t.Errorf("JSON sources/unsets = %v/%v, want only API_KEY's source", doc.Sources, doc.Unsets)
+	}
+	if doc.Profile != "work" || !reflect.DeepEqual(doc.Chain, []string{"work", "base"}) {
+		t.Errorf("JSON profile/chain = %q/%v, want the composition unchanged", doc.Profile, doc.Chain)
+	}
+
+	var out bytes.Buffer
+	if err := Env(&out, got, EnvOptions{}); err != nil {
+		t.Fatalf("Env: %v", err)
+	}
+	if strings.Contains(out.String(), "PORT") || strings.Contains(out.String(), "TRACE") {
+		t.Errorf("text listing shows a key that was not asked for:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "API_KEY=secret-value-1234") {
+		t.Errorf("text listing lost the chosen key:\n%s", out.String())
+	}
+}
+
+// TestSelectRefusesAnUnknownKey pins the refusal of a key the profile neither
+// sets nor unsets: the class of a config problem, the fact naming the key and
+// the profile, and the next step a near miss or the list of keys there are —
+// the same two steps a mistyped profile name gets.
+func TestSelectRefusesAnUnknownKey(t *testing.T) {
+	l := EnvListing{
+		Profile: "work",
+		Env:     map[string]string{"API_KEY": "v", "PORT": "8080"},
+		Unsets:  map[string]config.Source{"TRACE": {Profile: "work", Layer: config.LayerLocal}},
+	}
+	for _, c := range []struct {
+		name string
+		only []string
+		fact string
+		hint string
+	}{
+		{"a transposed name", []string{"API_KYE"}, `key "API_KYE" not found in profile "work"`, `did you mean "API_KEY"?`},
+		{"a shared prefix", []string{"API"}, `key "API" not found in profile "work"`, `did you mean "API_KEY"?`},
+		{"nothing close", []string{"ZZZ"}, `key "ZZZ" not found in profile "work"`, "available: API_KEY, PORT, TRACE"},
+		{"the second name of the list", []string{"API_KEY", "NOPE"}, `key "NOPE" not found in profile "work"`, "available: API_KEY, PORT, TRACE"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Select(l, c.only)
+			var coded *apperr.Error
+			if !errors.As(err, &coded) || coded.Code != apperr.Config {
+				t.Fatalf("Select(%v) must refuse with the class of a config problem, got %v", c.only, err)
+			}
+			if err.Error() != c.fact {
+				t.Errorf("fact = %q, want %q", err.Error(), c.fact)
+			}
+			if coded.Hint.Text != c.hint {
+				t.Errorf("hint = %q, want %q", coded.Hint.Text, c.hint)
+			}
+		})
+	}
+
+	// An unset key is a key of the profile: selecting it shows its tombstone.
+	if got, err := Select(l, []string{"TRACE"}); err != nil || len(got.Env) != 0 || len(got.Unsets) != 1 {
+		t.Errorf("Select(TRACE) = %+v, %v; want the tombstone alone", got, err)
+	}
+}
+
+// TestSelectUnknownKeyWithoutAList pins the hint for a profile with too many
+// keys to list: a name nothing is close to stays a bare refusal, since the
+// list would be noise.
+func TestSelectUnknownKeyWithoutAList(t *testing.T) {
+	env := map[string]string{}
+	for i := range maxListedKeys + 1 {
+		env[fmt.Sprintf("KEY_%02d", i)] = "v"
+	}
+	_, err := Select(EnvListing{Profile: "work", Env: env}, []string{"ZZZZZZ"})
+	var coded *apperr.Error
+	if !errors.As(err, &coded) || coded.Code != apperr.Config {
+		t.Fatalf("got %v, want a config-class refusal", err)
+	}
+	if !coded.Hint.IsZero() {
+		t.Errorf("hint = %+v, want none for a list longer than %d", coded.Hint, maxListedKeys)
+	}
+}
+
+// TestEnvKeysOnlyPrintsTheNames pins the names-only listing: the live keys in
+// sort order, one name per line, no header, no values, no tombstones, and a
+// name that carries control characters escaped like anywhere else.
+func TestEnvKeysOnlyPrintsTheNames(t *testing.T) {
+	l := EnvListing{
+		Profile: "work",
+		Chain:   []string{"work", "base"},
+		Env:     map[string]string{"B\x07": "2", "API_KEY": "secret-value-1234", "A": "1"},
+		Unsets:  map[string]config.Source{"TRACE": {Profile: "work", Layer: config.LayerLocal}},
+	}
+	var out bytes.Buffer
+	if err := Env(&out, l, EnvOptions{KeysOnly: true}); err != nil {
+		t.Fatalf("Env: %v", err)
+	}
+	if got, want := out.String(), "A\nAPI_KEY\nB\\x07\n"; got != want {
+		t.Errorf("keys-only listing = %q, want %q", got, want)
 	}
 }
