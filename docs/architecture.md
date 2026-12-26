@@ -39,6 +39,7 @@ layers.
 | `internal/envmap` | core | Env map with the platform's name rule |
 | `internal/model` | core | Config document types and their YAML decoding |
 | `internal/model/change` | core | The rules of editing one profile: a working copy and the operations that change it; knows nothing about files, layers or keys |
+| `internal/remote/plan` | core | Builds what a pull of one record would do: the steps to fetch or keep, stored records to sweep, hosts contacted and advisories; walks the declaration tree against the saved side and the network as interfaces, writing nothing |
 | `internal/remote/project` | core | Moves a remote's document into its record's namespace; the namespace rule the pull gate shares |
 | `internal/remote/source` | core | |
 | `internal/resolve` | core | Resolves profiles over a stack of documents, with provenance |
