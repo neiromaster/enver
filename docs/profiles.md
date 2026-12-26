@@ -77,7 +77,8 @@ candidates), so completion keeps working at every step of a composed run line.
 variables are listed and editable, while variables inherited through `extends`
 are shown read-only (marked `(inherited)`) — change those in the profile they
 come from. Nothing is written until you select **Done**, so you can experiment
-freely. Press **ESC** at any time to cancel the current prompt and return to
+freely; a session that changes nothing leaves the file untouched. Press
+**ESC** at any time to cancel the current prompt and return to
 the menu:
 
 - **Add or edit a variable** — select an existing var to change its value or
@@ -114,9 +115,10 @@ the menu:
   alike stay listed, just visibly muted instead of active, while the value it
   no longer resolves to stays hidden from everywhere else (`show`, `x`,
   export). Fencing a key the profile also defines asks for confirmation —
-  declining drops just that fence, not the rest of the pass — and so does
-  adding or renaming a variable onto an already-fenced key, where declining
-  lifts the fence instead. Confirming with nothing checked removes every
+  declining drops just that fence, not the rest of the pass. Adding or
+  renaming a variable onto an already-fenced key lifts the fence with no
+  question and says so (`unset KEY lifted: a profile cannot both set and
+  unset a key`). Confirming with nothing checked removes every
   declared fence, behind its own confirmation. Leaving mid-edit offers to
   resume the toggles rather than discarding them. A fence outlives the
   variable it names — delete both separately if that is what you mean.
@@ -126,6 +128,11 @@ the menu:
 
 Cancelling exits without writing. A profile must keep at least one variable,
 an `extends`, or an `unset`, so **Done** is rejected on an empty profile.
+**Done** also refuses a new key in a profile whose `extends` chain cannot be
+walked (a parent no layer holds, or a cycle) — nothing can say whether the
+key comes from a parent that stores it encrypted. The editor stays open and
+prints the same refusal `enver import` gives; a key the profile already held
+is saved as usual.
 
 ## Remote-projected profiles
 
