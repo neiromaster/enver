@@ -593,6 +593,26 @@
   silently. A new profile left empty is now refused with the same wording the
   editor uses — `a profile needs at least one env var, an extends, or an
   unset` — instead of `a profile needs at least one env var or an extends`.
+- **New:** rows of the `enver edit` menu answer to single keys: `e` (or
+  Enter) opens the row's card, `d` deletes the variable (own rows only), `~`
+  toggles the secret mark, and `u` toggles the unset fence. The cursor row
+  shows its keys beside its label, e.g.
+  `enter/e edit · d delete · ~ mark · u fence`, with the words following its
+  state (`~ unmark`, `u unfence`, no `d delete` on an inherited row). `~` and
+  `u` on an inherited row take it over the way the **Secrets…** menu does,
+  and deleting an own variable whose fence stands keeps the fence and prints
+  the notice the **Delete variable** picker prints.
+- **New:** when **Encrypt now** in `enver edit` finds no key at all (no key
+  cache, no `--key`, no `ENVER_KEY`) and a terminal is there, it now asks
+  `No encryption key found. Create one now?` (default Yes) and, on yes, runs
+  the passphrase keygen and goes on to encrypt once the key is written.
+  Declining, or a run without a terminal, notes the plaintext and leaves the
+  marks in place as before.
+- **Changed:** the one-variable card of `enver edit` (Add variable, or an own
+  or inherited row) now says `blank name finishes without changes` — and
+  `(blank finishes without changes)` after the invalid-name rule — because a
+  blank name leaves the profile as it was. The collection card of `enver add`
+  keeps `blank name finishes`.
 
 ## v0.20.0 - 2026-12-07
 
