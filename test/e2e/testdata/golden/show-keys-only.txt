@@ -1,0 +1,7 @@
+$ enver show --keys-only prod
+--- stdout
+API_URL
+LOCAL_ONLY
+TOKEN
+--- stderr
+--- exit 0

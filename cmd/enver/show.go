@@ -23,6 +23,9 @@ func (en *cli) newShowCmd() *cobra.Command {
 			default:
 				return apperr.New(apperr.Usage, fmt.Sprintf("unsupported show format %q (use text or json)", en.showFormat))
 			}
+			if en.showKeysOnly && en.showFormat == "json" {
+				return apperr.New(apperr.Usage, "--keys-only cannot be combined with --format json")
+			}
 			opts := ws.Opts
 			// Remote ciphertext is the one value a key holder may legitimately not
 			// read either way: both formats report it per key, and JSON keeps it out
@@ -36,7 +39,10 @@ func (en *cli) newShowCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			listing := render.EnvListing{
+			// The key filter narrows the listing before anything prints, so an
+			// unknown key is refused with nothing on stdout, and the plaintext
+			// warning below counts the keys the listing actually shows.
+			listing, err := render.Select(render.EnvListing{
 				Profile:       p,
 				Chain:         r.Chain,
 				Env:           r.Env,
@@ -45,16 +51,21 @@ func (en *cli) newShowCmd() *cobra.Command {
 				Marked:        r.Marked,
 				Encrypted:     r.Encrypted,
 				Undecryptable: r.Undecryptable,
+			}, en.showOnly)
+			if err != nil {
+				return err
 			}
 			out := cmd.OutOrStdout()
 			if en.showFormat == "json" {
 				return render.EnvJSON(out, listing, render.EnvOptions{File: ws.File != ""})
 			}
-			if err := render.Env(out, listing, render.EnvOptions{File: ws.File != "", Unmasked: en.showNoMask, Color: en.colorEnabled(out)}); err != nil {
+			if err := render.Env(out, listing, render.EnvOptions{File: ws.File != "", Unmasked: en.showNoMask, Color: en.colorEnabled(out), KeysOnly: en.showKeysOnly}); err != nil {
 				return err
 			}
-			if hint := encryptHint(r.Marked, r.Encrypted, r.Sources, keyAvailable(ws), en.hintSession()); hint.Text != "" {
-				en.showHint(hint)
+			if !en.showKeysOnly {
+				if hint := encryptHint(listing.Marked, listing.Encrypted, listing.Sources, keyAvailable(ws), en.hintSession()); hint.Text != "" {
+					en.showHint(hint)
+				}
 			}
 			return nil
 		},
@@ -95,6 +106,8 @@ func (en *cli) newExportCmd() *cobra.Command {
 func (en *cli) initShow() {
 	en.showCmd.Flags().BoolVar(&en.showNoMask, "no-mask", false, "show full secret values")
 	en.showCmd.Flags().StringVar(&en.showFormat, "format", "text", "output format: text or json")
+	en.showCmd.Flags().StringArrayVarP(&en.showOnly, "only", "k", nil, "show only this key (repeatable)")
+	en.showCmd.Flags().BoolVar(&en.showKeysOnly, "keys-only", false, "print only the key names")
 	en.exportCmd.Flags().StringVar(&en.exportFormat, "format", "bash", "output format: bash, fish, or powershell")
 	_ = en.showCmd.RegisterFlagCompletionFunc("format", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		return []string{"text", "json"}, cobra.ShellCompDirectiveNoFileComp

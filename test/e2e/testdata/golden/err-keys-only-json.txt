@@ -1,0 +1,5 @@
+$ enver show --keys-only --format json prod
+--- stdout
+--- stderr
+enver: --keys-only cannot be combined with --format json
+--- exit 2

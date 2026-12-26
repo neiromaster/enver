@@ -1,0 +1,6 @@
+$ enver show --only NOPE prod
+--- stdout
+--- stderr
+enver: key "NOPE" not found in profile "prod"
+  hint: available: API_URL, DEBUG, LOCAL_ONLY, TOKEN
+--- exit 3

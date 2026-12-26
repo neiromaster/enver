@@ -304,7 +304,7 @@ func (c Config) profileNotFound(name string) error {
 		return notFound("profile %q not found", name).WithHint(apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{record}}})
 	}
 	names := c.ProfileNames()
-	if guess := closestProfile(name, names); guess != "" {
+	if guess := ClosestName(name, names); guess != "" {
 		return notFound("profile %q not found", name).WithHint(apperr.Hint{Text: fmt.Sprintf("did you mean %q?", guess)})
 	}
 	if len(names) > 0 && len(names) <= maxListedProfiles {
@@ -317,11 +317,12 @@ func (c Config) profileNotFound(name string) error {
 // longer list is noise, and enver list shows it in full.
 const maxListedProfiles = 10
 
-// closestProfile picks the profile name a mistyped name most likely meant:
-// one within two edits, or one sharing a prefix of at least three
-// characters. The fewest edits wins, then the name that sorts first; "" when
-// nothing is close.
-func closestProfile(name string, names []string) string {
+// ClosestName picks the name a mistyped one most likely meant: one within
+// two edits, or one sharing a prefix of at least three characters. The fewest
+// edits wins, then the name that sorts first; "" when nothing is close. The
+// "did you mean" step of a mistyped profile name and of a mistyped key name
+// both read it.
+func ClosestName(name string, names []string) string {
 	best, bestDist := "", -1
 	for _, cand := range names {
 		d := editDistance(name, cand)
