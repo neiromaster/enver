@@ -613,6 +613,27 @@
   `(blank finishes without changes)` after the invalid-name rule — because a
   blank name leaves the profile as it was. The collection card of `enver add`
   keeps `blank name finishes`.
+- **New:** `enver show` answers for single keys: `-k` / `--only KEY`
+  (repeatable) shows just those keys, in text and JSON; the plaintext-secret
+  warning then counts only the keys shown. An unknown key is refused before
+  anything is printed, with the nearest key or the list of keys there are as
+  its next step. `--keys-only` prints the names of the keys the profile sets,
+  one per line, without values or a warning; it cannot be combined with
+  `--format json`.
+- **New:** `enver list` now shows every layer a profile has a copy in
+  (`local, global`, `remote:<name>`, `file` under `--file`), how many keys the
+  profile sets itself and how many its resolved chain carries (`?` in TOTAL
+  when the chain does not resolve), and the profile's `description:`. In
+  `--format json` the listing gains `layers` and `description` fields.
+- **Changed:** the text table of `enver list` replaces the `VARS` column with
+  `LAYER`, `OWN` and `TOTAL` columns and adds a `DESCRIPTION` column, with two
+  spaces between columns: `PROFILE EXTENDS LAYER OWN TOTAL DESCRIPTION`. A
+  long `EXTENDS` list is cut with `…`.
+- **Security:** the text output of `enver show` and `enver list` now escapes
+  control and format characters in keys, values, comments, profile names,
+  layers and descriptions (`\xNN` / `\uNNNN`), so a YAML scalar that spells
+  ESC or a bidi override reaches the terminal as text. JSON, `export` and
+  `dotenv` keep their bytes.
 
 ## v0.20.0 - 2026-12-07
 
