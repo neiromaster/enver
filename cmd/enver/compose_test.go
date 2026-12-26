@@ -77,7 +77,7 @@ func TestShowJSONComposedLabel(t *testing.T) {
 	en.withGlobalConfig(t, composeConfig(t))
 
 	s := en.runRoot(t, "show", "base", "slotA", "--format", "json")
-	var doc showJSON
+	var doc showDoc
 	if err := json.Unmarshal([]byte(s), &doc); err != nil {
 		t.Fatalf("json: %v\n%s", err, s)
 	}
