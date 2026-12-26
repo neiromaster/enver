@@ -1,0 +1,600 @@
+// Package plan builds what a pull of one remote record would do with its
+// declaration tree: the steps to fetch or keep, the stored records no longer
+// declared to sweep, the hosts the plan contacts, and the advisories.
+//
+// Building a plan writes nothing. It reads the saved side through Stored,
+// contacts the network through Fetch, asks Policy about every host before
+// connecting to it, and hands each record's content to Gate, so a pull, a dry
+// run and a diff share one walk.
+package plan
+
+import (
+	"fmt"
+	"maps"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/neiromaster/enver/internal/apperr"
+	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/remote/project"
+	"github.com/neiromaster/enver/internal/remote/source"
+)
+
+// Tree limits: the unique sources one record may declare below it, the sum of
+// their content, and the length of the longest chain of declarations.
+const (
+	MaxRecords   = 64
+	MaxTreeBytes = 16 << 20
+	MaxDepth     = 8
+)
+
+// Limits caps one record's tree.
+type Limits struct {
+	Records int // unique sources
+	Bytes   int // sum of their content
+	Depth   int // longest chain of declarations
+}
+
+// DefaultLimits is the cap a zero Limits asks for.
+var DefaultLimits = Limits{Records: MaxRecords, Bytes: MaxTreeBytes, Depth: MaxDepth}
+
+func (l Limits) orDefault() Limits {
+	if l.Records <= 0 {
+		l.Records = MaxRecords
+	}
+	if l.Bytes <= 0 {
+		l.Bytes = MaxTreeBytes
+	}
+	if l.Depth <= 0 {
+		l.Depth = MaxDepth
+	}
+	return l
+}
+
+// StepKind says what applying a step does.
+type StepKind int
+
+const (
+	Fetch StepKind = iota // download and check
+	Keep                  // the saved copy stands, touch nothing
+	Sweep                 // stored content no record declares any more, remove it
+)
+
+func (k StepKind) String() string {
+	switch k {
+	case Fetch:
+		return "fetch"
+	case Keep:
+		return "keep"
+	case Sweep:
+		return "sweep"
+	}
+	return "unknown"
+}
+
+// Step is one record the plan acts on.
+type Step struct {
+	Path    string // "presets", "presets/base"
+	Kind    StepKind
+	Record  model.Record
+	Content []byte // Fetch: the bytes fetched; Keep: the saved bytes
+	Commit  string // the sha the source resolved to; "" when none is known
+	Change  string // why the step is not Keep: "new", "re-pointed from …", `renamed from "…"`
+	// RenamedFrom is the old spelling of a record whose declaration now
+	// spells the path differently; applying the step clears it before writing.
+	RenamedFrom string
+}
+
+// Plan is what a pull of the record Root would do.
+type Plan struct {
+	Root     string
+	Steps    []Step   // in walk order, parents before children; Sweep steps last
+	Hosts    []string // hosts the plan contacts, sorted, no repeats
+	NewHosts []string // hosts of Hosts no saved record knows and the user did not name
+	Warnings []string // what the gate and the fold admit with an advisory
+}
+
+// State is the sidecar a saved record carries: the resolved source it was
+// pulled from and the commit that source resolved to.
+type State struct {
+	URL    string
+	Ref    string
+	Commit string
+}
+
+// Stored is the saved side of the tree as the plan reads it. The plan imports
+// neither os nor store, so the caller answers every question about what is on
+// disk, keyed by record path.
+type Stored interface {
+	// State returns the sidecar saved for path.
+	State(path string) (State, bool)
+	// Content returns the bytes saved for path.
+	Content(path string) ([]byte, bool)
+	// Spelling reports whether the saved files for path sit spelled exactly as
+	// path spells them and, when they sit under another spelling, that old
+	// record path.
+	Spelling(path string) (exact bool, old string)
+	// Paths returns every valid record path with saved content under root.
+	Paths(root string) []string
+	// Hosts returns the fetch hosts saved sidecars record.
+	Hosts() []string
+}
+
+type noStored struct{}
+
+func (noStored) State(string) (State, bool)     { return State{}, false }
+func (noStored) Content(string) ([]byte, bool)  { return nil, false }
+func (noStored) Spelling(string) (bool, string) { return false, "" }
+func (noStored) Paths(string) []string          { return nil }
+func (noStored) Hosts() []string                { return nil }
+
+// HostPolicy decides whether the plan may contact host. A refusal reads as
+// the sentence after the record's name: the plan reports it as
+// `remote "<name>" <err>`, with the policy's class when it has one and the
+// remote class otherwise.
+type HostPolicy interface{ Check(host string) error }
+
+// GateOpts is what the gate needs to judge one record's content.
+type GateOpts struct {
+	Record    string
+	NoPrefix  bool
+	Existing  map[string]bool
+	AllowKeys []string
+}
+
+// GateFunc is the content gate: it refuses content that may not be stored and
+// returns the advisories that do not refuse it.
+type GateFunc func(content []byte, opts GateOpts) (warnings []string, err error)
+
+// Options are the seams and inputs of one Build.
+type Options struct {
+	// Stored is the saved side; nil reads as nothing saved.
+	Stored Stored
+	// Existing holds the profile names outside the subtree, for the gate's
+	// collision check. Build does not change it.
+	Existing map[string]bool
+	// Fetch downloads url at ref, returning the content and the commit it
+	// resolved to ("" when unknown).
+	Fetch func(url, ref string) (content []byte, commit string, err error)
+	// GistHead resolves a gist's current revision; nil skips the lookup.
+	GistHead func(rawURL string) (pinned, revision string)
+	// Gate admits or refuses each record's content; required.
+	Gate GateFunc
+	// Policy vets every host before the plan connects to it; nil allows all.
+	Policy HostPolicy
+	// Limits caps the tree; zero fields take DefaultLimits.
+	Limits Limits
+}
+
+type fetched struct {
+	content []byte
+	commit  string
+}
+
+type sourceKey struct{ url, ref string }
+
+type node struct {
+	path      string
+	prefix    string
+	raw       model.Document
+	projected model.Document
+}
+
+type builder struct {
+	opts       Options
+	limits     Limits
+	stored     Stored
+	rootAllow  []string
+	rootHost   string
+	existing   map[string]bool
+	knownHosts map[string]bool
+	fetchCache map[sourceKey]fetched
+	charged    map[sourceKey]int
+	totalBytes int
+	records    int
+	hostSet    map[string]bool
+	reached    map[string]bool
+	renamedOld []string
+	nodes      []*node
+	steps      []Step
+	warnings   []string
+}
+
+// Build walks the declaration tree of rec under the record name root and
+// returns what pulling it would do. A refusal leaves nothing changed: the
+// plan writes nothing at any point.
+func Build(root string, rec model.Record, opts Options) (Plan, error) {
+	if opts.Fetch == nil {
+		return Plan{}, apperr.New(apperr.General, "plan: fetch is required")
+	}
+	if opts.Gate == nil {
+		return Plan{}, apperr.New(apperr.General, "plan: gate is required")
+	}
+	st := opts.Stored
+	if st == nil {
+		st = noStored{}
+	}
+	existing := make(map[string]bool, len(opts.Existing))
+	for name, taken := range opts.Existing {
+		existing[name] = taken
+	}
+	known := map[string]bool{}
+	for _, host := range st.Hosts() {
+		known[host] = true
+	}
+	b := &builder{
+		opts:       opts,
+		limits:     opts.Limits.orDefault(),
+		stored:     st,
+		rootAllow:  rec.AllowKeys,
+		existing:   existing,
+		knownHosts: known,
+		fetchCache: map[sourceKey]fetched{},
+		charged:    map[sourceKey]int{},
+		hostSet:    map[string]bool{},
+		reached:    map[string]bool{},
+	}
+	if err := b.record(root, root, rec, childPrefix("", root, rec.NoPrefix), nil, nil, true); err != nil {
+		return Plan{}, err
+	}
+	if err := b.checkTree(); err != nil {
+		return Plan{}, err
+	}
+	b.sweep(root)
+
+	out := Plan{Root: root, Steps: b.steps, Warnings: b.warnings}
+	out.Hosts = slices.Sorted(maps.Keys(b.hostSet))
+	for _, host := range out.Hosts {
+		if host != b.rootHost && !known[host] {
+			out.NewHosts = append(out.NewHosts, host)
+		}
+	}
+	return out, nil
+}
+
+type keepInfo struct {
+	content []byte
+	commit  string
+	change  string
+	old     string
+	kept    bool
+}
+
+// classify decides whether the saved copy of path stands. A child is kept when
+// its saved files sit spelled exactly as declared and its sidecar names the
+// source the declaration resolves to. The root is the record this run is
+// about: while its ref floats it is fetched on every run, and only a pinned
+// root with a matching sidecar is kept. Without stored provenance the step is
+// new; a sidecar naming another source is re-pointed; a stored entry under
+// another spelling is a rename, fetched fresh with the old spelling cleared;
+// content that vanished refetches silently.
+func (b *builder) classify(path string, rec model.Record, url, ref string, isRoot, pinned bool) keepInfo {
+	exact, old := b.stored.Spelling(path)
+	if !exact && old != "" {
+		return keepInfo{change: fmt.Sprintf("renamed from %q", old), old: old}
+	}
+	st, ok := b.stored.State(path)
+	if !ok {
+		return keepInfo{change: "new"}
+	}
+	if st.URL != url || st.Ref != ref {
+		return keepInfo{change: fmt.Sprintf("re-pointed from %s to %s", recordSource(st.URL, st.Ref), recordSource(rec.URL, rec.Ref))}
+	}
+	if !exact {
+		return keepInfo{}
+	}
+	if isRoot && !pinned {
+		return keepInfo{}
+	}
+	content, ok := b.stored.Content(path)
+	if !ok {
+		return keepInfo{}
+	}
+	return keepInfo{content: content, commit: st.Commit, kept: true}
+}
+
+func (b *builder) record(path, name string, rec model.Record, prefix string, chainNames, chainSources []string, isRoot bool) error {
+	u, ref, err := source.ResolveRecord(rec.URL, rec.Ref)
+	if err != nil {
+		return remoteErr(fmt.Errorf("remote %q: %w", path, err))
+	}
+	src := chainSource(u, ref)
+	nextNames := append(slices.Clone(chainNames), name)
+	nextSources := append(slices.Clone(chainSources), src)
+	if len(nextNames) > b.limits.Depth {
+		return apperr.New(apperr.Remote, fmt.Sprintf("remote tree exceeds the depth limit of %d: %s", b.limits.Depth, strings.Join(nextNames, " -> ")))
+	}
+	if slices.Contains(chainSources, src) {
+		return apperr.New(apperr.Remote, fmt.Sprintf("remote %q: its declaration tree loops back to a source this pull is already fetching: %s", path, strings.Join(nextNames, " -> ")))
+	}
+	pinned := !source.Unpinned(ref)
+	info := b.classify(path, rec, u, ref, isRoot, pinned)
+	key := sourceKey{url: u, ref: ref}
+	if _, seen := b.charged[key]; !seen {
+		b.records++
+		if b.records > b.limits.Records {
+			return apperr.New(apperr.Remote, fmt.Sprintf("remote tree exceeds the %d record limit (%d)", b.limits.Records, b.records))
+		}
+	}
+	content, commit := info.content, info.commit
+	if !info.kept {
+		if cached, ok := b.fetchCache[key]; ok {
+			content, commit = cached.content, cached.commit
+		} else {
+			host := hostOf(u)
+			if b.opts.Policy != nil && host != "" {
+				if err := b.opts.Policy.Check(host); err != nil {
+					return policyErr(name, err)
+				}
+			}
+			fetchURL, hint := u, ""
+			if source.IsGist(rec.URL) {
+				if source.Unpinned(ref) {
+					if b.opts.GistHead != nil {
+						if pinnedURL, revision := b.opts.GistHead(u); revision != "" {
+							fetchURL, hint = pinnedURL, revision
+						}
+					}
+				} else {
+					hint = ref
+				}
+			}
+			data, got, err := b.opts.Fetch(fetchURL, ref)
+			if err != nil {
+				return remoteErr(fmt.Errorf("remote %q: %w", path, err))
+			}
+			if got == "" {
+				got = hint
+			}
+			content, commit = data, got
+			b.fetchCache[key] = fetched{content: content, commit: commit}
+		}
+		if host := hostOf(u); host != "" {
+			b.hostSet[host] = true
+		}
+	}
+	if isRoot {
+		b.rootHost = hostOf(u)
+	}
+	if err := b.charge(key, len(content), !info.kept); err != nil {
+		return err
+	}
+	warnings, err := b.opts.Gate(content, GateOpts{
+		Record:    path,
+		NoPrefix:  prefix == "",
+		Existing:  b.existing,
+		AllowKeys: b.rootAllow,
+	})
+	if err != nil {
+		if isGistPage(u) {
+			err = apperr.WithHint(fmt.Errorf("%w: that is the gist page, not a config", err),
+				apperr.Hint{Text: "name a file of the gist: gist:<owner>/<id>[/<file>]"})
+		}
+		return remoteErr(err)
+	}
+	b.warnings = append(b.warnings, warnings...)
+
+	doc, err := model.DecodeRemote(content, "remote content")
+	if err != nil {
+		return remoteErr(fmt.Errorf("remote %q: %w", path, err))
+	}
+	projected, err := project.Document(doc, prefix)
+	if err != nil {
+		return remoteErr(fmt.Errorf("remote %q: %w", path, err))
+	}
+	for name := range projected.Profiles {
+		b.existing[string(name)] = true
+	}
+	kind := Fetch
+	if info.kept {
+		kind = Keep
+	}
+	b.steps = append(b.steps, Step{
+		Path:        path,
+		Kind:        kind,
+		Record:      rec,
+		Content:     content,
+		Commit:      commit,
+		Change:      info.change,
+		RenamedFrom: info.old,
+	})
+	b.reached[path] = true
+	if info.old != "" {
+		b.renamedOld = append(b.renamedOld, info.old)
+	}
+	b.nodes = append(b.nodes, &node{path: path, prefix: prefix, raw: doc, projected: projected})
+	for _, childName := range slices.Sorted(maps.Keys(doc.Remotes)) {
+		child := doc.Remotes[childName]
+		name := string(childName)
+		if err := b.record(path+"/"+name, name, child, childPrefix(prefix, name, child.NoPrefix), nextNames, nextSources, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// charge accounts one unique source's bytes. A source first met through its
+// kept copy is charged the saved size; fetching the same source later replaces
+// that with the fetched size.
+func (b *builder) charge(key sourceKey, n int, fetched bool) error {
+	prev, seen := b.charged[key]
+	switch {
+	case !seen:
+		b.charged[key] = n
+		b.totalBytes += n
+	case fetched && prev != n:
+		b.charged[key] = n
+		b.totalBytes += n - prev
+	}
+	if b.totalBytes > b.limits.Bytes {
+		return apperr.New(apperr.Remote, fmt.Sprintf("remote tree exceeds the %s limit", bytesLabel(b.limits.Bytes)))
+	}
+	return nil
+}
+
+// checkTree applies the rules that see the whole tree: every projected extends
+// target of the pulled subtree must resolve inside it, and the fold's
+// duplicate-name advisories ride along as warnings.
+func (b *builder) checkTree() error {
+	defined := map[model.ProfileName]bool{}
+	for _, n := range b.nodes {
+		for name := range n.projected.Profiles {
+			defined[name] = true
+		}
+	}
+	for _, n := range b.nodes {
+		for _, name := range slices.Sorted(maps.Keys(n.projected.Profiles)) {
+			for _, target := range n.projected.Profiles[name].Extends {
+				if defined[target] {
+					continue
+				}
+				return danglingError(n.path, string(name), string(target), n.prefix, n.raw.Remotes)
+			}
+		}
+	}
+	owner := map[string]string{}
+	for _, n := range b.nodes {
+		for _, name := range slices.Sorted(maps.Keys(n.projected.Profiles)) {
+			profile := string(name)
+			if prev, taken := owner[profile]; taken {
+				b.warnings = append(b.warnings, fmt.Sprintf("remote %q: its profile %q collides with the same profile name already loaded from remote %q; the fold runs parent-first then in sorted record order, so %q wins", n.path, profile, prev, n.path))
+			}
+			owner[profile] = n.path
+		}
+	}
+	return nil
+}
+
+func danglingError(record, name, target, prefix string, declared map[model.RecordName]model.Record) error {
+	miss := fmt.Sprintf("remote %q: profile %q extends %q, which no profile in the pulled subtree defines", record, name, target)
+	raw := target
+	if prefix != "" {
+		raw = strings.TrimPrefix(target, prefix+"/")
+	}
+	head, _, _ := strings.Cut(raw, "/")
+	child, ok := declared[model.RecordName(head)]
+	if !ok {
+		return apperr.New(apperr.Remote, miss+"; a remote file resolves only its own profiles and the records in its own remotes: section")
+	}
+	if child.NoPrefix {
+		return apperr.New(apperr.Remote, fmt.Sprintf("%s; the file declares record %q without a prefix, and a no-prefix record contributes no name segment, so its profiles never sit under the record's own name", miss, head))
+	}
+	return apperr.New(apperr.Remote, fmt.Sprintf("%s; the file declares record %q, but no profile of it lands at that name", miss, head))
+}
+
+// sweep appends a Sweep step for every saved record under root the walk no
+// longer reached. Entries under an old spelling the walk renamed away are left
+// to that Fetch step, which clears them before writing the declared spelling.
+func (b *builder) sweep(root string) {
+	stale := map[string]bool{}
+	for _, path := range b.stored.Paths(root) {
+		if b.reached[path] || !strings.HasPrefix(path, root+"/") || !validRecordPath(path) {
+			continue
+		}
+		if underAny(path, b.renamedOld) {
+			continue
+		}
+		stale[path] = true
+	}
+	for _, path := range slices.Sorted(maps.Keys(stale)) {
+		b.steps = append(b.steps, Step{Path: path, Kind: Sweep})
+	}
+}
+
+func underAny(path string, prefixes []string) bool {
+	for _, old := range prefixes {
+		if path == old || strings.HasPrefix(path, old+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func validRecordPath(path string) bool {
+	if path == "" {
+		return false
+	}
+	for _, segment := range strings.Split(path, "/") {
+		if !model.ValidRecordName(segment) {
+			return false
+		}
+	}
+	return true
+}
+
+// childPrefix is the namespace a record's profiles land under inside the
+// subtree, given the namespace its parent lands under. A no-prefix record
+// contributes no segment of its own.
+func childPrefix(parent, name string, noPrefix bool) string {
+	if noPrefix {
+		return parent
+	}
+	if parent == "" {
+		return name
+	}
+	return parent + "/" + name
+}
+
+func chainSource(u, ref string) string {
+	if ref == "" {
+		return u
+	}
+	return u + "@" + ref
+}
+
+func hostOf(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
+
+func isGistPage(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	return err == nil && u.Scheme == "https" && u.Host == "gist.github.com"
+}
+
+// recordSource names a record's source the way a summary does: the spelling
+// the record holds, with the ref it resolves to when the source carries one.
+func recordSource(rawURL, ref string) string {
+	_, resolved, err := source.ResolveRecord(rawURL, ref)
+	if err != nil {
+		resolved = ref
+	}
+	if resolved == "" {
+		return rawURL
+	}
+	return rawURL + " at ref " + resolved
+}
+
+func bytesLabel(n int) string {
+	switch {
+	case n%(1<<20) == 0:
+		return fmt.Sprintf("%d MiB", n>>20)
+	case n%(1<<10) == 0:
+		return fmt.Sprintf("%d KiB", n>>10)
+	default:
+		return fmt.Sprintf("%d bytes", n)
+	}
+}
+
+// remoteErr gives err the remote class unless it already carries one: a walk
+// refusal is about the source it fetched from and the content it got.
+func remoteErr(err error) error {
+	if err == nil || apperr.CodeOf(err) != apperr.General {
+		return err
+	}
+	return apperr.Wrap(err, apperr.Remote, err.Error())
+}
+
+// policyErr reports a policy refusal under the record's name. The policy's own
+// class and hint survive; a plain error becomes a remote-class refusal.
+func policyErr(name string, err error) error {
+	code := apperr.CodeOf(err)
+	if code == apperr.General {
+		code = apperr.Remote
+	}
+	return apperr.Wrap(err, code, fmt.Sprintf("remote %q %s", name, err.Error()))
+}
