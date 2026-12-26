@@ -82,8 +82,8 @@ type sandbox struct {
 
 func newSandbox(t *testing.T) *sandbox {
 	t.Helper()
-	home := t.TempDir()
-	project := filepath.Join(t.TempDir(), "proj")
+	home := resolvedDir(t, t.TempDir())
+	project := filepath.Join(resolvedDir(t, t.TempDir()), "proj")
 	if err := os.Mkdir(project, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -99,6 +99,19 @@ func newSandbox(t *testing.T) *sandbox {
 		"XDG_CONFIG_HOME="+cfgHome,
 	)
 	return &sandbox{t: t, home: home, project: project, env: env}
+}
+
+// resolvedDir returns dir with symbolic links resolved, so the paths the
+// child derives from its working directory match the sandbox's own: on
+// macOS t.TempDir() lies under /var, whose real path is /private/var, and
+// the child's working directory is reported resolved.
+func resolvedDir(t *testing.T, dir string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
 }
 
 func (s *sandbox) configPath() string {
