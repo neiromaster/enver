@@ -88,19 +88,14 @@ func parentEnvFor(st stage, self string, extends config.Extends) (map[string]str
 }
 
 // degradedValuePrefix opens the note that stands in for a value the resolver
-// could not read. The note is display syntax, not a value: anything carrying a
-// row into an editor asks isDegradedValue first, so confirming that card can
-// never write the note into a file.
+// could not read. The note is display syntax, not a value: the editor asks
+// its own IsDegradedValue before carrying a row into a card, so confirming
+// that card can never write the note into a file.
 const degradedValuePrefix = "(cannot decrypt: "
 
 // degradedValue renders the note for an unreadable value.
 func degradedValue(reason string) string {
 	return degradedValuePrefix + reason + ")"
-}
-
-// isDegradedValue reports whether v is a degraded note rather than a value.
-func isDegradedValue(v string) bool {
-	return strings.HasPrefix(v, degradedValuePrefix) && strings.HasSuffix(v, ")")
 }
 
 // remoteBackdrop resolves the remote-provided name into the effective base a
