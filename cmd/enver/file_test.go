@@ -220,7 +220,7 @@ func TestScanCryptIncludesFile(t *testing.T) {
 	if err := os.WriteFile(en.globalFlags.file, []byte("profiles:\n  p:\n    env:\n      K: "+sealedValue(t, "K", "v")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	scan, err := scanCryptForApp(en.wsOf(nil))
+	scan, err := en.wsOf(nil).CryptScan()
 	if err != nil || scan.Salt == nil {
 		t.Fatalf("scan did not see the file's ciphertext: %+v, %v", scan, err)
 	}

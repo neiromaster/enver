@@ -313,9 +313,9 @@ func TestKeygenReusesParamsFromConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	scan, err := scanCryptForApp(en.wsOf(nil))
+	scan, err := en.wsOf(nil).CryptScan()
 	if err != nil {
-		t.Fatalf("scanCryptForApp: %v", err)
+		t.Fatalf("CryptScan: %v", err)
 	}
 	if scan.Salt == nil {
 		t.Fatal("scan should detect encrypted values")

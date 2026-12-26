@@ -8,7 +8,6 @@ import (
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
-	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -25,7 +24,7 @@ func (en *cli) newKeygenCmd() *cobra.Command {
 				Path:        keygenPath(ws),
 				Random:      en.keygenRandom,
 				Force:       force,
-				Scan:        func() (app.CryptScan, error) { return scanCryptForApp(ws) },
+				Scan:        ws.CryptScan,
 				Confirm:     en.uiConfirm,
 				Warn:        func(warning config.Warning) { en.renderWarnings(cmd.ErrOrStderr(), warning) },
 				Interactive: ws.Opts.Interactive,
@@ -52,30 +51,7 @@ func (en *cli) newKeygenCmd() *cobra.Command {
 // The guard and the write share it so a forced overwrite judges the same key it
 // replaces.
 func keygenPath(ws *workspace.Workspace) string {
-	if ws.KeyPath != "" {
-		return ws.KeyPath
-	}
-	return store.KeyPath()
-}
-
-// scanCryptForApp adapts the salt scan to the app.Keygen seam: the global and
-// local configs always take part, and a --file file joins them, because the
-// key cache is machine-wide and a new key is judged against every config's
-// ciphertext, not just the one the command names. A scan error already names
-// the configs; the wrap here would only repeat it.
-func scanCryptForApp(ws *workspace.Workspace) (app.CryptScan, error) {
-	var salts crypto.SaltScan
-	paths := []string{store.GlobalPath(ws.ConfigPath), store.LocalPath()}
-	if ws.File != "" {
-		paths = append(paths, ws.File)
-	}
-	for _, p := range paths {
-		if err := config.ScanCrypt(p, &salts); err != nil {
-			return app.CryptScan{}, err
-		}
-	}
-	salt, params, sample := salts.Result()
-	return app.CryptScan{Salt: salt, Params: params, Sample: sample}, nil
+	return app.KeyCachePath(ws.Opts)
 }
 
 func (en *cli) newEncryptCmd() *cobra.Command {

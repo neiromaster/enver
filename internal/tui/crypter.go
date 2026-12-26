@@ -115,13 +115,27 @@ func crypterFor(ws *workspace.Workspace, path string) (*valueCrypter, error) {
 
 // EncryptMarked runs the Secrets menu's Encrypt-now request against the file the
 // Done commit just wrote: the commit put the mark into the file, and the mark is
-// what ShouldEncrypt keys off. A key that cannot encrypt — none at all, a
-// declined passphrase prompt, or ENVER_KEY's saltless key — leaves the marks in
-// place and only notes the plaintext, since the mark is a hint and never a
-// condition for saving.
+// what ShouldEncrypt keys off. With no key at all and a terminal to ask on, the
+// step offers to create one right there — the passphrase keygen — and goes on
+// with the key it wrote. Any other key that cannot encrypt — a declined
+// passphrase prompt or ENVER_KEY's saltless key — leaves the marks in place and
+// only notes the plaintext, since the mark is a hint and never a condition for
+// saving.
 func EncryptMarked(ws *workspace.Workspace, path, profile string) error {
+	return encryptMarked(ws, path, profile, ui.Confirm)
+}
+
+// encryptMarked is EncryptMarked with the question seam a test can answer.
+func encryptMarked(ws *workspace.Workspace, path, profile string, confirm func(string, bool) (bool, error)) error {
 	c, err := crypterFor(ws, path)
-	if errors.Is(err, app.ErrNoKey) || errors.Is(err, ui.ErrCanceled) {
+	switch {
+	case errors.Is(err, app.ErrNoKey):
+		c, err = offerKeygen(ws, path, confirm)
+		if err == nil && c == nil {
+			fmt.Printf("  %s — no key to encrypt with; the marks are saved\n", markNote)
+			return nil
+		}
+	case errors.Is(err, ui.ErrCanceled):
 		fmt.Printf("  %s — no key to encrypt with; the marks are saved\n", markNote)
 		return nil
 	}
@@ -138,4 +152,42 @@ func EncryptMarked(ws *workspace.Workspace, path, profile string) error {
 	}
 	fmt.Printf("✓ encrypted %d value(s) in %s\n", n, path)
 	return nil
+}
+
+// offerKeygen asks before creating the encryption key and answers the crypter
+// the encrypt step goes on with, or nil when the offer was declined or could
+// not be shown at all. It runs the passphrase keygen `enver keygen` runs, with
+// the session's key cache path and passphrase prompt, so a key created here is
+// the very key the command would have written.
+func offerKeygen(ws *workspace.Workspace, path string, confirm func(string, bool) (bool, error)) (*valueCrypter, error) {
+	if ws.Opts.Interactive == nil || !ws.Opts.Interactive() || ws.Opts.Prompt == nil {
+		return nil, nil
+	}
+	ok, err := confirm("No encryption key found. Create one now?", true)
+	if err != nil || !ok {
+		return nil, nil
+	}
+	keyPath := app.KeyCachePath(ws.Opts)
+	if err := app.Keygen(app.KeygenOptions{
+		Path:        keyPath,
+		Scan:        ws.CryptScan,
+		Confirm:     confirm,
+		Warn:        printKeygenWarning,
+		Interactive: ws.Opts.Interactive,
+		Prompt:      ws.Opts.Prompt,
+	}); err != nil {
+		return nil, err
+	}
+	fmt.Printf("✓ key cache written to %s (mode 0600)\n", keyPath)
+	return crypterFor(ws, path)
+}
+
+// printKeygenWarning shows the warning keygen sends before a forced overwrite
+// would strand encrypted values. The form never forces, so there is no such
+// path here today; the seam exists so one added later cannot drop the warning.
+func printKeygenWarning(w config.Warning) {
+	fmt.Printf("  warning: %s\n", w.Text)
+	if w.Hint.Text != "" {
+		fmt.Printf("  hint: %s\n", w.Hint.Text)
+	}
 }
