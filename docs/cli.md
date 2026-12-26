@@ -9,6 +9,7 @@ All commands and global flags. Behavior details: [`config.md`](./config.md),
 ```
 enver x [profiles...] -- <command> [args...]  Run command with the composed profiles' env
 enver show [profiles...] [-k key ...] [--keys-only] [--no-mask] [--format text|json]  Preview resolved env (masked by default)
+enver diff <a> <b> [--format text|json] [--no-mask]  Show what differs between two resolved profiles (masked by default)
 enver export [profiles...] [--format bash|fish|powershell] Print `export K=V` (unmasked, for eval)
 enver dotenv [profiles...] [-o file] [--no-header] [--force]  Write the composed profiles to a .env file (with comments)
 enver import <file> [profile] [--replace]              Import a .env file into a profile (--extends, --force)
@@ -168,6 +169,45 @@ refuse (see [`secrets.md`](./secrets.md#ciphertext-someone-else-wrote)).
 
 With no profile arguments, the config's `default` is used. `enver show`
 previews the resolved env (masked by default); `enver list` lists profiles.
+
+### Comparing two profiles
+
+`enver diff a b` resolves both profiles and prints what differs between
+them: keys only one of them sets and keys both set to different values.
+Keys come in sorted order, one block per key: `-K=V` is the value the first
+profile has, `+K=V` the second's; a key only one sets shows that one line,
+and a key both set to the same value prints nothing. Two profiles that
+resolve to the same env print nothing and exit 0.
+
+```text
+-A=1
++A=2
+-ONLY_BASE=inherited
++ONLY_PROD=own
+```
+
+Values are masked as in `show` — a `~`-marked value, ciphertext at rest and
+credentials in a URL — unless `--no-mask` is passed. The comparison runs on
+the values, so two secrets that mask to the same text are still reported as
+different. A key whose ciphertext cannot be read shows
+`(cannot decrypt: …)` in place of its value, as `show` does. Keys and values
+are escaped like the `show` text listing.
+
+`--format json` carries the same differences in a structured shape:
+
+```json
+{
+  "a": "base",
+  "b": "prod",
+  "only_in_a": {"ONLY_BASE": "inherited"},
+  "only_in_b": {"ONLY_PROD": "own"},
+  "changed": {"A": {"a": "1", "b": "2"}}
+}
+```
+
+`a` and `b` are the two profile names; the three difference maps are omitted
+when empty, so identical profiles carry the labels alone. Values are masked
+in JSON as in text unless `--no-mask` is passed.
 
 ### Choosing keys
 
