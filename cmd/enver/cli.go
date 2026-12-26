@@ -93,6 +93,9 @@ type cli struct {
 	showFormat      string
 	showOnly        []string
 	showKeysOnly    bool
+	diffCmd         *cobra.Command
+	diffFormat      string
+	diffNoMask      bool
 	exportFormat    string
 	writerIsTTY     func(w io.Writer) bool
 	updateCmd       *cobra.Command
@@ -155,6 +158,7 @@ func newCLI() *cli {
 	en.osArgs = os.Args
 	en.sealCmd = en.newSealCmd()
 	en.showCmd = en.newShowCmd()
+	en.diffCmd = en.newDiffCmd()
 	en.exportCmd = en.newExportCmd()
 	en.writerIsTTY = en.defaultWriterIsTTY()
 	en.updateCmd = en.newUpdateCmd()
@@ -173,6 +177,7 @@ func newCLI() *cli {
 	en.initCompletioninstall()
 	en.initCryptcmd()
 	en.initDefaultcmd()
+	en.initDiff()
 	en.initDotenvcmd()
 	en.initEdit()
 	en.initImportcmd()
