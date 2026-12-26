@@ -45,13 +45,15 @@ func TestImportWithoutProfileArgFailsWithoutTTY(t *testing.T) {
 func TestCompleteListsProfiles(t *testing.T) {
 	s := newSandbox(t)
 	s.writeLocal("profiles:\n  p:\n    env:\n      A: \"1\"\n  q:\n    env:\n      A: \"2\"\n")
-	r := s.run("__complete", "show", "")
-	if r.ExitCode != 0 {
-		t.Fatalf("exit = %d, stderr: %s", r.ExitCode, r.Stderr)
-	}
-	tokens := completionTokens(r.Stdout)
-	if !slices.Contains(tokens, "p") || !slices.Contains(tokens, "q") {
-		t.Fatalf("completion must offer the profile tokens, got: %q", r.Stdout)
+	for _, verb := range []string{"show", "diff"} {
+		r := s.run("__complete", verb, "")
+		if r.ExitCode != 0 {
+			t.Fatalf("%s: exit = %d, stderr: %s", verb, r.ExitCode, r.Stderr)
+		}
+		tokens := completionTokens(r.Stdout)
+		if !slices.Contains(tokens, "p") || !slices.Contains(tokens, "q") {
+			t.Fatalf("%s: completion must offer the profile tokens, got: %q", verb, r.Stdout)
+		}
 	}
 }
 
@@ -112,6 +114,7 @@ func TestCompleteFormatFlagsNoFileComp(t *testing.T) {
 		want string
 	}{
 		{[]string{"show", "--format", ""}, "json"},
+		{[]string{"diff", "--format", ""}, "json"},
 		{[]string{"list", "--format", ""}, "json"},
 		{[]string{"export", "--format", ""}, "powershell"},
 	}

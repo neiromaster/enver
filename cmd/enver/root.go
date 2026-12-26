@@ -25,6 +25,8 @@
 //     takes --yes to skip its confirmation).
 //   - import converts a .env file into a profile; dotenv prints the
 //     profile back in .env form.
+//   - diff shows what differs between two resolved profiles, masked like
+//     show unless --no-mask is given.
 //   - encrypt, decrypt and keygen manage encryption of secret values; a key
 //     written with a leading ~ mark is an encrypt candidate whatever its
 //     name, and the mark stays in the file across encrypt and decrypt.
@@ -102,7 +104,7 @@ func (en *cli) initRoot() {
 	pf.StringVar(&en.globalFlags.chdir, "chdir", "", "run as if started from this directory (.enver.yaml, relative --config and relative --file resolve against it)")
 	pf.StringVarP(&en.globalFlags.file, "file", "f", "", "work on this config file as the whole config (no global or ./.enver.yaml layer); content pulled for it is stored in .enver/<file> beside it")
 
-	en.rootCmd.AddCommand(en.xCmd, en.showCmd, en.exportCmd, en.dotenvCmd, en.importCmd, en.listCmd, en.keygenCmd, en.encryptCmd, en.decryptCmd, en.addCmd, en.defaultCmd, en.validateCmd, en.publishCmd, en.removeCmd, en.renameCmd, en.duplicateCmd, en.editCmd, en.updateCmd, en.pullCmd, en.sealCmd, en.allowCmd, en.denyCmd, en.trustCmd)
+	en.rootCmd.AddCommand(en.xCmd, en.showCmd, en.diffCmd, en.exportCmd, en.dotenvCmd, en.importCmd, en.listCmd, en.keygenCmd, en.encryptCmd, en.decryptCmd, en.addCmd, en.defaultCmd, en.validateCmd, en.publishCmd, en.removeCmd, en.renameCmd, en.duplicateCmd, en.editCmd, en.updateCmd, en.pullCmd, en.sealCmd, en.allowCmd, en.denyCmd, en.trustCmd)
 
 	en.rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
 		if err := en.attachWorkspace(cmd); err != nil {
@@ -129,7 +131,7 @@ func (en *cli) classifyUsageMistakes() {
 			if err == nil {
 				return nil
 			}
-			if usage := usageMessage(c, en.importCmd); usage != "" {
+			if usage := usageMessage(c, en.importCmd, en.diffCmd); usage != "" {
 				return apperr.New(apperr.Usage, usage)
 			}
 			return apperr.Wrap(err, apperr.Usage, err.Error())
@@ -137,12 +139,16 @@ func (en *cli) classifyUsageMistakes() {
 	}
 }
 
-// usageMessage is the refusal for a wrong number of arguments of the command
-// that takes a file and an optional profile: its own usage line, which says
-// more than an argument count. Every other command keeps the parser's words.
-func usageMessage(cmd, importCmd *cobra.Command) string {
-	if cmd == importCmd {
+// usageMessage is the refusal for a wrong number of arguments of the commands
+// whose shape is fixed and short enough to spell: import takes a file and an
+// optional profile, diff takes two profiles. Its usage line says more than an
+// argument count. Every other command keeps the parser's words.
+func usageMessage(cmd, importCmd, diffCmd *cobra.Command) string {
+	switch cmd {
+	case importCmd:
 		return "usage: enver import <file> [profile]"
+	case diffCmd:
+		return "usage: enver diff <a> <b>"
 	}
 	return ""
 }

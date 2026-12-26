@@ -36,6 +36,11 @@ var commandHelp = map[string]helpEntry{
 		"enver show work --format json",
 		"enver show work --no-mask",
 	}},
+	"diff": {"run", []string{
+		"enver diff base prod",
+		"enver diff base prod --format json",
+		"enver diff base prod --no-mask",
+	}},
 	"export": {"run", []string{
 		`eval "$(enver export work)"`,
 		"enver export work --format fish | source",
