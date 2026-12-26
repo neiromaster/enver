@@ -538,4 +538,51 @@ func TestSetDescriptionReplacesTheText(t *testing.T) {
 	}
 }
 
+// A value can be edited without its comment, and a comment cannot be taken
+// away by editing the value: an empty comment on SetVar means "leave it". So
+// clearing is its own operation, and it leaves the rest of the entry alone.
+func TestClearCommentTakesTheCommentAndNothingElse(t *testing.T) {
+	d := devDraft()
+	d.Env.Set("DEV", Var{Value: "d", Comment: "the dev one", Marked: true, Sealed: true})
+	apply(t, &d, ClearComment{Key: "DEV"})
+	if v, _ := d.Env.Get("DEV"); v != (Var{Value: "d", Marked: true, Sealed: true}) {
+		t.Fatalf("DEV = %+v, want the same entry without its comment", v)
+	}
+	if d.Env.Len() != 1 {
+		t.Fatalf("%d entries, want the one", d.Env.Len())
+	}
+}
+
+// A key that has no comment is left as it is: there is nothing to clear.
+func TestClearCommentOnAKeyWithoutOneChangesNothing(t *testing.T) {
+	d := devDraft()
+	before := draftVars(d)
+	notes := apply(t, &d, ClearComment{Key: "DEV"})
+	if !reflect.DeepEqual(draftVars(d), before) || len(notes) != 0 {
+		t.Fatalf("the entry or the notes changed: %v, %v", draftVars(d), notes)
+	}
+}
+
+// An inherited key has a comment of the parent's, not of this profile's: the
+// profile has no entry to take it from, and taking the key over is SetVar's
+// or Mark's to do. So the copy is left as it was and the refusal says so.
+func TestClearCommentRefusesAKeyTheProfileDoesNotDefine(t *testing.T) {
+	d := devDraft()
+	before := draftVars(d)
+	_, err := d.Apply(context(), ClearComment{Key: "BASE"})
+	if err == nil || err.Error() != "dev does not define BASE" {
+		t.Fatalf("ClearComment = %v, want the refusal of a key the profile does not define", err)
+	}
+	if !reflect.DeepEqual(draftVars(d), before) {
+		t.Fatalf("a refused clear changed the draft: %v", draftVars(d))
+	}
+}
+
+func TestClearCommentRefusesAnInvalidName(t *testing.T) {
+	d := devDraft()
+	if _, err := d.Apply(nil, ClearComment{Key: "A B"}); err == nil || !strings.Contains(err.Error(), "invalid env key name") {
+		t.Fatalf("ClearComment = %v, want an invalid name error", err)
+	}
+}
+
 func boolPtr(b bool) *bool { return &b }

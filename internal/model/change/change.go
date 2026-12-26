@@ -116,6 +116,14 @@ type Mark struct {
 	Marked bool
 }
 
+// ClearComment takes away the comment of a key the profile defines, and
+// leaves the rest of its entry as it is. An empty Comment on SetVar means
+// that the comment stays, so this is the one way to remove one. A key the
+// profile does not define has no comment of its own to take.
+type ClearComment struct {
+	Key string
+}
+
 // SetExtends replaces the profile's parents; an empty list clears them. A
 // chain that loops back to the profile is refused.
 type SetExtends struct {
@@ -284,6 +292,23 @@ func (c Mark) apply(d *Draft, ctx *Context) ([]Note, error) {
 	v.Marked = true
 	d.Env.Set(key, v)
 	return d.liftFence(key), nil
+}
+
+func (c ClearComment) apply(d *Draft, _ *Context) ([]Note, error) {
+	key := strings.TrimSpace(c.Key)
+	if !envname.Valid(key) {
+		return nil, fmt.Errorf("invalid env key name %q", c.Key)
+	}
+	v, own := d.Env.Get(key)
+	if !own {
+		return nil, fmt.Errorf("%s does not define %s", d.Name, key)
+	}
+	if v.Comment == "" {
+		return nil, nil
+	}
+	v.Comment = ""
+	d.Env.Set(key, v)
+	return nil, nil
 }
 
 func (c SetExtends) apply(d *Draft, ctx *Context) ([]Note, error) {
