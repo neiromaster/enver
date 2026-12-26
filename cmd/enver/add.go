@@ -2,16 +2,13 @@ package main
 
 import (
 	"fmt"
-	"maps"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/neiromaster/enver/internal/app"
-	"github.com/neiromaster/enver/internal/apperr"
+	"github.com/neiromaster/enver/internal/app/profiles"
 	"github.com/neiromaster/enver/internal/config"
-	"github.com/neiromaster/enver/internal/crypto"
-	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/tui"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
@@ -43,209 +40,6 @@ func promptProfileName(title string, input func(string) (string, error)) (string
 		}
 		return n, true
 	}
-}
-
-// parentEnvFor resolves the picked extends chain as the inherited backdrop for
-// the collecting summary: the target copy stands with the picked parents and
-// neither env nor unsets of its own, so its own keys never read as inherited
-// and a declared unset cannot hide a parent key from the summary. The copies of
-// the profile below the target still contribute, since the copy overrides them
-// as it overrides its parents. The marks come from the same resolution as the
-// values, so the summary masks what a reader would mask. When the chain does
-// not resolve, each parent's subtree resolves on its own — one broken ancestor
-// must not blank every healthy parent — and the healthy ones still merge in
-// pick order, a later parent's mark travelling with its value, while the broken
-// ones come back as warnings for the caller to print.
-func parentEnvFor(st stage, self string, extends config.Extends) (map[string]string, map[string]bool, []string) {
-	if len(extends) == 0 {
-		return map[string]string{}, nil, nil
-	}
-	if r, err := st.resolveAs(self, config.Profile{Extends: extends}); err == nil {
-		return r.Env, r.Marked, nil
-	}
-	backdrop := map[string]string{}
-	var marked map[string]bool
-	var warns []string
-	for _, parent := range extends {
-		br, berr := st.resolveAs(self, config.Profile{Extends: config.Extends{parent}})
-		if berr != nil {
-			warns = append(warns, fmt.Sprintf("note: parent %q is unresolvable (%v) — its inherited keys are hidden", parent, berr))
-			continue
-		}
-		for k, v := range br.Env {
-			backdrop[k] = v
-			if br.Marked[k] {
-				if marked == nil {
-					marked = map[string]bool{}
-				}
-				marked[k] = true
-			} else {
-				delete(marked, k)
-			}
-		}
-	}
-	return backdrop, marked, warns
-}
-
-// degradedValuePrefix opens the note that stands in for a value the resolver
-// could not read. The note is display syntax, not a value: the editor asks
-// its own IsDegradedValue before carrying a row into a card, so confirming
-// that card can never write the note into a file.
-const degradedValuePrefix = "(cannot decrypt: "
-
-// degradedValue renders the note for an unreadable value.
-func degradedValue(reason string) string {
-	return degradedValuePrefix + reason + ")"
-}
-
-// remoteBackdrop resolves the remote-provided name into the effective base a
-// saved copy overrides: the full view while the copy does not exist yet — the
-// copy lands in the top user layer — and the view under it once it does, so the
-// remote keeps showing through the copy. The resolution composes the remote
-// profile under any user copies of its parents.
-// Resolution rides the display seam the show command uses: an undecryptable
-// remote value degrades to a per-key note instead of failing, which is the only
-// honest answer for ciphertext its author may have written under another key.
-// The degraded keys come back with the note in place of their value (a marked
-// value would mask the note, so the mark is dropped for display only) and one
-// warning per key. A resolution failure is a note too: the collector still
-// opens, just without a base, rather than refusing a patch the writer accepts.
-func remoteBackdrop(ws *workspace.Workspace, view config.StackView, name string) (map[string]string, map[string]bool, []string) {
-	if _, ok := config.RemoteName(view.Layer(name)); !ok {
-		return map[string]string{}, nil, nil
-	}
-	opts := ws.Opts
-	opts.TolerateMissingKey = true
-	opts.TolerateRemoteWrongKey = true
-	r, err := app.ResolveView(view, []string{name}, opts)
-	if err != nil {
-		return map[string]string{}, nil, []string{fmt.Sprintf("note: remote base for %q is unresolvable (%v) — its inherited keys are hidden", name, err)}
-	}
-	env := maps.Clone(r.Env)
-	marked := maps.Clone(r.Marked)
-	var warns []string
-	for _, k := range slices.Sorted(maps.Keys(r.Undecryptable)) {
-		reason := r.Undecryptable[k]
-		env[k] = degradedValue(reason)
-		delete(marked, k)
-		warns = append(warns, fmt.Sprintf("note: %s cannot be decrypted from the remote (%s); its value stays hidden unless you override it", k, reason))
-	}
-	return env, marked, warns
-}
-
-// buildProfile composes the profile add writes: env keyed by runtime name, and
-// the marks the entries carry — a typed ~ or the card's carried flag — which the
-// caller merges with the marks the write implies.
-func buildProfile(extends config.Extends, entries []ui.EnvEntry) (config.Profile, map[string]string) {
-	env := make(map[string]string, len(entries))
-	comments := map[string]string{}
-	var marked map[string]bool
-	for _, e := range entries {
-		name, typed := envname.SplitMarked(e.Key)
-		env[name] = e.Value
-		if e.Comment != "" {
-			comments[name] = e.Comment
-		}
-		if typed || e.Secret {
-			if marked == nil {
-				marked = map[string]bool{}
-			}
-			envname.Set(marked, name, true)
-		}
-	}
-	return config.Profile{Extends: extends, Env: env, Marked: marked}, comments
-}
-
-// mergeMarks folds the marks the user typed over the ones the write implies. The
-// typed mark is the closest authority for its own key, so it wins; a key the
-// user typed plainly carries no information, so the implied answer stands. The
-// two answers are merged for exactly that reason — letting either one win
-// outright would declassify a key the other marks.
-func mergeMarks(implied, typed map[string]bool) map[string]bool {
-	out := maps.Clone(implied)
-	for k, on := range typed {
-		if !on {
-			continue
-		}
-		if out == nil {
-			out = map[string]bool{}
-		}
-		envname.Set(out, k, true)
-	}
-	return out
-}
-
-// buildSummary builds the display summary for the collecting env-card: own entries
-// (marked Override when they shadow an inherited key) in insertion order, then the
-// inherited keys not defined as own (sorted). Values are masked via config.MaskValue
-// under the mark in play for the key — the typed one for an own entry, else the
-// one the write keeps (writeMarks) or, for an inherited row, the parent's — so the
-// summary hides what the finished profile would hide. An own row's untyped half
-// comes from writeMarks, the answer the commit itself uses: the target profile's
-// stored mark for a key it already holds, the picked chain's for a new one.
-// Reading it from the write rather than re-deriving it is what keeps the preview
-// from disagreeing with the file, in either direction. entries is not mutated.
-func buildSummary(entries []ui.EnvEntry, parentEnv map[string]string, parentMarked, writeMarks map[string]bool) []ui.SummaryEntry {
-	out := make([]ui.SummaryEntry, 0, len(entries)+len(parentEnv))
-	own := make(map[string]bool, len(entries))
-	for _, e := range entries {
-		own[e.Key] = true
-		kind := ui.EntryAdded
-		if _, ok := parentEnv[e.Key]; ok {
-			kind = ui.EntryOverride
-		}
-		marked := e.Secret || writeMarks[e.Key]
-		out = append(out, ui.SummaryEntry{
-			Key:   envname.JoinMarked(e.Key, marked),
-			Value: config.MaskValue(e.Value, config.ShouldMask(e.Value, marked, crypto.IsEncrypted(e.Value))),
-			Kind:  kind,
-		})
-	}
-	inherited := make([]string, 0, len(parentEnv))
-	for k := range parentEnv {
-		if !own[k] {
-			inherited = append(inherited, k)
-		}
-	}
-	slices.Sort(inherited)
-	for _, k := range inherited {
-		out = append(out, ui.SummaryEntry{
-			Key:   envname.JoinMarked(k, parentMarked[k]),
-			Value: config.MaskValue(parentEnv[k], config.ShouldMask(parentEnv[k], parentMarked[k], crypto.IsEncrypted(parentEnv[k]))),
-			Kind:  ui.EntryInherited,
-		})
-	}
-	return out
-}
-
-// addMarks answers the secret marks for the entries add writes: the shared
-// write-mark helper with add's picked extends, which the write sets outright,
-// and the working fences, which an upsert never clears. The query is keyed by
-// the runtime names the write actually writes.
-func addMarks(st stage, target config.Config, name string, extends config.Extends, entries []ui.EnvEntry) map[string]bool {
-	keys := make([]string, 0, len(entries))
-	for _, e := range entries {
-		key, _ := envname.SplitMarked(e.Key)
-		keys = append(keys, key)
-	}
-	return app.WriteMarks(app.WriteQuery{
-		View:    st.view,
-		Target:  st.target,
-		Copy:    target.Profiles[name],
-		Name:    name,
-		Extends: extends,
-		Keys:    keys,
-	})
-}
-
-// commitAdd writes the collected profile into the target file, carrying the
-// marks its picked chain supplies from the layers below so an inherited secret
-// stays a secret, and the ones the user typed, which outrank them.
-func commitAdd(ws *workspace.Workspace, cfgPath, name string, extends config.Extends, entries []ui.EnvEntry, st stage, target config.Config, setDefault bool) error {
-	profile, comments := buildProfile(extends, entries)
-	profile.Comments = comments
-	profile.Marked = mergeMarks(addMarks(st, target, name, extends, entries), profile.Marked)
-	return config.UpsertProfile(cfgPath, name, profile, setDefault, true)
 }
 
 // addPlacement decides what adding name into the target file means for the layers
@@ -315,49 +109,6 @@ func addSummary(ws *workspace.Workspace, name, cfgPath, patchRemote string, setD
 	return b.String()
 }
 
-// ciphertextClobberError refuses an add that would write a typed value over one
-// only a key can read: without a key the file cannot reproduce that secret, so
-// the typed value would destroy it. With a key available the overwrite proceeds —
-// the user typed the value on purpose. It reads the file as it stands at the
-// gate, not as the command found it, since the collection can run for minutes.
-func ciphertextClobberError(ws *workspace.Workspace, cfgPath, name string, entries []ui.EnvEntry) error {
-	if app.KeyAvailable(ws.Opts) {
-		return nil
-	}
-	prof, _, ok, err := config.ReadProfile(cfgPath, name)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return nil
-	}
-	var keys []string
-	for _, e := range entries {
-		key, _ := envname.SplitMarked(e.Key)
-		if v, exists := envname.Get(prof.Env, key); exists && crypto.IsEncrypted(v) {
-			keys = append(keys, key)
-		}
-	}
-	if len(keys) == 0 {
-		return nil
-	}
-	// The refusal states the fact alone: a key holder brings the key the way a
-	// missing key is brought, so the next step is the one of a missing key.
-	return apperr.New(apperr.Key, fmt.Sprintf("refusing to overwrite the encrypted value of %s: no key is available", strings.Join(keys, ", "))).
-		WithHint(apperr.Hint{Text: app.NoKeyHint})
-}
-
-// upsertEntry appends entry, or replaces the existing entry with the same key.
-func upsertEntry(entries []ui.EnvEntry, e ui.EnvEntry) []ui.EnvEntry {
-	for i := range entries {
-		if entries[i].Key == e.Key {
-			entries[i] = e
-			return entries
-		}
-	}
-	return append(entries, e)
-}
-
 func (en *cli) newAddCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:               "add [name]",
@@ -402,7 +153,6 @@ func (en *cli) doAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	names := pick.names
 	patchRemote, err := addPlacement(ws, view, targetCfg, cfgPath, name)
 	if err != nil {
 		return err
@@ -411,77 +161,25 @@ func (en *cli) doAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-
-	var extends config.Extends
-	if len(names) > 0 {
-		seed := targetCfg.Profiles[name].Extends
-		opts := seedOptions(seed, profileOptions(pick, name))
-		picked, confirmed, err := ui.MultiSelectOrdered("Extends", opts, seed)
-		if err != nil || !confirmed {
-			return nil
-		}
-		extends = picked
-	}
-	// Resolution spans every layer, so every extends judgment uses the full
-	// view: a global pick can loop through a local parent and vice versa, and
-	// the inherited backdrop must resolve through the same parents the cycle
-	// check just cleared.
-	if err := extendsCycleError(st, name, extends); err != nil {
+	opened, err := profiles.Open(ws, name, profiles.Options{})
+	if err != nil {
 		return err
 	}
-
-	var parentEnv map[string]string
-	var parentMarked map[string]bool
-	var inheritedWarns []string
-	if patchRemote != "" {
-		// The bootstrap case: the name has no copy here, so its base is the
-		// remote content itself rather than a picked extends chain.
-		parentEnv, parentMarked, inheritedWarns = remoteBackdrop(ws, view, name)
-	} else {
-		parentEnv, parentMarked, inheritedWarns = parentEnvFor(st, name, extends)
-	}
-	for _, w := range inheritedWarns {
-		fmt.Println("  " + w)
-	}
-
-	var entries []ui.EnvEntry
-	for {
-		entry, err := ui.EnvCardCollecting(ui.EnvEntry{},
-			buildSummary(entries, parentEnv, parentMarked, addMarks(st, targetCfg, name, extends, entries)))
-		if err != nil {
-			return nil
-		}
-		entry.Key = strings.TrimSpace(entry.Key)
-		if entry.Key == "" {
-			break
-		}
-		entries = upsertEntry(entries, entry)
-	}
-	if len(entries) == 0 && len(extends) == 0 {
-		return fmt.Errorf("a profile needs at least one env var or an extends")
-	}
-	if err := ciphertextClobberError(ws, cfgPath, name, entries); err != nil {
+	res, err := tui.Add(tui.AddSession{
+		WS:          ws,
+		View:        view,
+		Opened:      opened,
+		Extends:     profileOptions(pick, name),
+		Pick:        len(pick.names) > 0,
+		Remote:      patchRemote,
+		DefaultName: targetCfg.Default,
+	})
+	if err != nil {
 		return err
 	}
-
-	setDefault := false
-	if targetCfg.Default == "" {
-		ans, err := ui.Confirm(fmt.Sprintf("Set %q as the default profile?", name), true)
-		if err != nil {
-			return nil
-		}
-		setDefault = ans
-	} else {
-		ans, err := ui.Confirm(fmt.Sprintf("Set %q as the default? (current: %s)", name, targetCfg.Default), false)
-		if err != nil {
-			return nil
-		}
-		setDefault = ans
+	if !res.Written {
+		return nil
 	}
-
-	if err := commitAdd(ws, cfgPath, name, extends, entries, st, targetCfg, setDefault); err != nil {
-		return err
-	}
-	fmt.Print(addSummary(ws, name, cfgPath, reportRemote, setDefault))
+	fmt.Print(addSummary(ws, name, cfgPath, reportRemote, res.SetDefault))
 	return nil
 }
