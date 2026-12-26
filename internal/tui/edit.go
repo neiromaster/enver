@@ -443,7 +443,6 @@ func (s *editState) addEntry(entry ui.EnvEntry, inherited []ui.EnvEntry) {
 	if !entry.Encrypted {
 		entry.Encrypted = s.carriedEncryption(entry.Key)
 	}
-	liftDefineFence(s, entry.Key)
 	s.upsert(entry)
 }
 
@@ -804,18 +803,6 @@ func printNotes(notes []change.Note) {
 	}
 }
 
-// liftDefineFence drops the copy's own unset of a key the session just added,
-// renamed or redefined: one copy cannot both set and unset a key, and the
-// definition is what the user just asked for. The note says so, since the
-// unset was a decision the user once made.
-func liftDefineFence(s *editState, key string) {
-	if !envname.MatchesAny(s.unset(), key) {
-		return
-	}
-	notes, _ := s.draft.Apply(s.ctx, change.Unfence{Key: key})
-	printNotes(notes)
-}
-
 // deleteVarOptions builds the delete picker: every own entry, with fences
 // marked above overrides — deleting a fenced key leaves its fence standing, so
 // that must be visible where the deletion happens — and overrides (keys that
@@ -1055,7 +1042,6 @@ func Edit(sess Session) (Result, error) {
 			if edited.Key != key {
 				s.deleteKey(key)
 			}
-			liftDefineFence(&s, edited.Key)
 			s.upsert(edited)
 		case "inherited":
 			// The seed of a degraded row holds no value, so editCardBlocked has
@@ -1071,7 +1057,6 @@ func Edit(sess Session) (Result, error) {
 			if edited.Key = strings.TrimSpace(edited.Key); edited.Key == "" {
 				continue
 			}
-			liftDefineFence(&s, edited.Key)
 			s.upsert(edited)
 		}
 	}
