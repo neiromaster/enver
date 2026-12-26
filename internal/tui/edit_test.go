@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -591,19 +592,31 @@ func TestOverrideKeySetIgnoresWorkingFences(t *testing.T) {
 	}
 }
 
-// TestLiftDefineFence pins that defining a key drops the copy's own unset of
-// it, since one copy cannot both set and unset a key, and leaves the rest of
-// the list alone.
-func TestLiftDefineFence(t *testing.T) {
+// TestUpsertLiftsTheDefineFence pins that defining a key drops the copy's own
+// unset of it — one copy cannot both set and unset a key — through the rule of
+// the core, which lifts the fence when the variable is set; the rest of the
+// list is left alone. The lift is printed once for the key it touches, as the
+// screen always said: the unset was a decision the user once made.
+func TestUpsertLiftsTheDefineFence(t *testing.T) {
 	s := plainState(t, "p",
 		config.Profile{Env: map[string]string{"A": "1"}, Unset: config.Unsets{"X", "FKEY"}}, nil, false)
-	liftDefineFence(&s, "PLAIN")
+	out := captureStdout(t, func() {
+		s.upsert(ui.EnvEntry{Key: "PLAIN", Value: "2"})
+	})
 	if !nameSetsEqual(s.unset(), config.Unsets{"X", "FKEY"}) {
 		t.Fatalf("an unfenced define touched the list: %v", s.unset())
 	}
-	liftDefineFence(&s, "FKEY")
+	if out != "" {
+		t.Fatalf("an unfenced define printed: %q", out)
+	}
+	out = captureStdout(t, func() {
+		s.upsert(ui.EnvEntry{Key: "FKEY", Value: "2"})
+	})
 	if !nameSetsEqual(s.unset(), config.Unsets{"X"}) {
 		t.Fatalf("defining FKEY must lift its unset: %v", s.unset())
+	}
+	if want := "  unset FKEY lifted: a profile cannot both set and unset a key\n"; out != want {
+		t.Fatalf("lifted note = %q, want %q", out, want)
 	}
 }
 
@@ -1215,7 +1228,6 @@ func TestEditOverrideResealsInheritedCiphertext(t *testing.T) {
 
 	edited := overrideSeed(inherited, nil, "REMOTE_DATA")
 	edited.Value = "mine" // the user types a replacement over the sealed row
-	liftDefineFence(&s, edited.Key)
 	s.upsert(edited)
 	if keys := s.plaintextSecrets(); !slices.Equal(keys, []string{"REMOTE_DATA"}) {
 		t.Fatalf("fixture premise broken: the typed value is what has to be sealed, got %q", keys)
@@ -1794,6 +1806,28 @@ func (s *editState) setUnset(unset config.Unsets) {
 // copy is written to.
 func stageOf(cfg config.Config) stage {
 	return stage{view: config.StackView{Stack: resolve.Stack{{Kind: resolve.Global, Doc: cfg.Model()}}}, target: resolve.Global}
+}
+
+// captureStdout swaps os.Stdout for a pipe while fn runs and returns what fn
+// printed: the notes the screen writes go straight to os.Stdout.
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	orig := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = orig }()
+	fn()
+	if err := w.Close(); err != nil {
+		t.Fatalf("close pipe: %v", err)
+	}
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read pipe: %v", err)
+	}
+	return string(out)
 }
 
 // testWS is the workspace a commit writes through: the global file at path,
