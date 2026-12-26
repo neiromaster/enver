@@ -256,3 +256,58 @@ func TestMachineOutputNeverAsks(t *testing.T) {
 		t.Fatalf("show --format json: exit %d; screen:\n%s", code, screen)
 	}
 }
+
+// TestEditEditorAsksOnATerminal: on a terminal an edit whose saved document
+// fails the load check is refused with the reason, and the question offers
+// another round: y reopens the editor on the same copy — broken edits kept so
+// they can be fixed — and the fixed document is saved.
+func TestEditEditorAsksOnATerminal(t *testing.T) {
+	s := newSandbox(t)
+	s.writeGlobal(editBefore)
+	logName := planEditor(t, s, "write\n"+editBadName, "write\n"+editAfter)
+
+	screen, code := runInPTY(t, s, []string{"y\r"}, "edit", "p", "--editor")
+	if code != 0 {
+		t.Fatalf("edit --editor exited %d; screen:\n%s", code, screen)
+	}
+	if !strings.Contains(screen, `profile "p" defines invalid env key name "A B"`) ||
+		!strings.Contains(screen, "Edit again? [y/N]") ||
+		!strings.Contains(screen, "✓ saved ~/.config/enver/config.yaml") {
+		t.Fatalf("the reason, the question and the save must show; screen:\n%s", screen)
+	}
+	if got := s.readFile(s.configPath()); got != editAfter {
+		t.Fatalf("the fixed edit was not saved:\n%s", got)
+	}
+	runs := editorRuns(t, logName)
+	if len(runs) != 2 {
+		t.Fatalf("the editor ran %d times, want 2", len(runs))
+	}
+	if runs[1].Content != editBadName {
+		t.Fatalf("the second round opened %q, want the refused edits %q", runs[1].Content, editBadName)
+	}
+}
+
+// TestEditEditorDeclineOnATerminalLeavesTheFile: answering the question with
+// n ends the run with the class of the problem and the file untouched, and
+// the editor does not start again.
+func TestEditEditorDeclineOnATerminalLeavesTheFile(t *testing.T) {
+	s := newSandbox(t)
+	s.writeGlobal(editBefore)
+	logName := planEditor(t, s, "write\n"+editBadName, "write\n"+editAfter)
+
+	screen, code := runInPTY(t, s, []string{"n\r"}, "edit", "p", "--editor")
+	if code != 3 {
+		t.Fatalf("edit --editor exited %d, want 3; screen:\n%s", code, screen)
+	}
+	if !strings.Contains(screen, "Edit again? [y/N]") ||
+		!strings.Contains(screen, "enver: ~/.config/enver/config.yaml is unchanged; nothing was saved") ||
+		strings.Contains(screen, "✓ saved") {
+		t.Fatalf("the question and the unchanged line must show, without a save; screen:\n%s", screen)
+	}
+	if got := s.readFile(s.configPath()); got != editBefore {
+		t.Fatalf("a declined edit changed the file:\n%s", got)
+	}
+	if runs := editorRuns(t, logName); len(runs) != 1 {
+		t.Fatalf("the editor ran %d times, want 1", len(runs))
+	}
+}

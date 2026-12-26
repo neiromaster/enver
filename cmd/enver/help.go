@@ -52,6 +52,7 @@ var commandHelp = map[string]helpEntry{
 	"edit": {"profiles", []string{
 		"enver edit",
 		"enver edit work",
+		"enver edit work --editor             # the profile's file in $EDITOR",
 	}},
 	"remove": {"profiles", []string{
 		"enver remove old",
