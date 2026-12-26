@@ -404,6 +404,22 @@ func (v StackView) Layer(name string) string {
 	return layerLabel(resolve.Source{Layer: copies[0].Kind, Record: copies[0].Record})
 }
 
+// Layers returns the labels of every layer that defines name, topmost first.
+func (v StackView) Layers(name string) []string {
+	copies := v.Stack.Copies(model.ProfileName(name))
+	out := make([]string, len(copies))
+	for i, l := range copies {
+		out[i] = layerLabel(resolve.Source{Layer: l.Kind, Record: l.Record})
+	}
+	return out
+}
+
+// Description is the description name resolves to: the topmost copy that has
+// one, so a copy that only patches a profile does not erase it.
+func (v StackView) Description(name string) string {
+	return v.Stack.Flatten(model.ProfileName(name)).Description
+}
+
 // RecordVisible reports whether target declares the record a remote-projected
 // name resolves through, exactly as the view does. The comparison is on the
 // top-level segment of the record path: that segment is the declaration a user
