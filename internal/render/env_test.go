@@ -287,6 +287,98 @@ func TestEnvLiveBeatsTombstone(t *testing.T) {
 // keys are bold, every comment (header, provenance suffix, tombstone rows, the
 // marked-but-plaintext note) is dim, and values stay plain so they read and
 // copy cleanly.
+// TestEnvEscapesControlCharacters pins the text listing against data that
+// carries terminal control: a double-quoted YAML scalar can spell ESC, BEL and
+// the bidi overrides, so a value written in a config file must reach the
+// terminal as its escapes, never as bytes the terminal acts on. The row stays
+// one line: the escapes are what keeps a value with a newline from starting a
+// line of its own.
+func TestEnvEscapesControlCharacters(t *testing.T) {
+	env := map[string]string{
+		"FOO":       "bar\x1b]0;PWNED\x07",
+		"BIDI":      "a\u202eb",
+		"MULTILINE": "one\ntwo\tthree",
+		"K\x1b[31m": "v",
+	}
+	sources := map[string]config.Source{"FOO": {Profile: "p\x1b[2J", Layer: config.LayerLocal}}
+	unsets := map[string]config.Source{"GONE\x07": {Profile: "p", Layer: config.LayerLocal}}
+
+	var out bytes.Buffer
+	if err := Env(&out, EnvListing{
+		Env:     env,
+		Chain:   []string{"a\x1b[2Jb"},
+		Sources: sources,
+		Unsets:  unsets,
+	}, EnvOptions{Unmasked: true}); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	if strings.ContainsAny(s, "\x1b\x07") || strings.ContainsRune(s, '\u202e') {
+		t.Fatalf("text listing hands control characters to the terminal: %q", s)
+	}
+	for _, want := range []string{
+		"# profile: a\\x1b[2Jb",
+		"FOO=bar\\x1b]0;PWNED\\x07  # from p\\x1b[2J (local)",
+		"BIDI=a\\u202eb",
+		"MULTILINE=one\\x0atwo\\x09three",
+		"K\\x1b[31m=v",
+		`# GONE\x07 — unset by "p"`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("escaped row missing: want %q in:\n%s", want, s)
+		}
+	}
+}
+
+// TestEnvEscapesWhatMaskingKeeps pins the order of the two: a marked value is
+// masked first, from the bytes the file holds, and what the mask reveals of it
+// is escaped like any other value. An unreadable value's reason is escaped too.
+func TestEnvEscapesWhatMaskingKeeps(t *testing.T) {
+	env := map[string]string{
+		"SEC": "\x1b[31msecret-value",
+		"UNR": "ciphertext",
+	}
+	var out bytes.Buffer
+	if err := Env(&out, EnvListing{
+		Env:           env,
+		Chain:         []string{"p"},
+		Marked:        map[string]bool{"SEC": true},
+		Undecryptable: map[string]string{"UNR": "wrong key\x1b]0;PWNED\x07"},
+	}, EnvOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	if strings.ContainsAny(s, "\x1b\x07") {
+		t.Fatalf("masked or unreadable row hands control characters to the terminal: %q", s)
+	}
+	if !strings.Contains(s, "SEC=\\x1b[31…(len=17)") {
+		t.Errorf("masked prefix of a value with ESC must be escaped:\n%s", s)
+	}
+	if !strings.Contains(s, "UNR=(cannot decrypt: wrong key\\x1b]0;PWNED\\x07)") {
+		t.Errorf("the reason a value stayed unread must be escaped:\n%s", s)
+	}
+}
+
+// TestEnvColorEscapesDataNotStyling pins that the escapes go into the data
+// before the styling wraps it: the row's own bold and dim codes still reach a
+// terminal, while the ESC that came from a value never does.
+func TestEnvColorEscapesDataNotStyling(t *testing.T) {
+	var out bytes.Buffer
+	if err := Env(&out, EnvListing{
+		Env:   map[string]string{"FOO": "bar\x1b]0;PWNED\x07"},
+		Chain: []string{"p"},
+	}, EnvOptions{Unmasked: true, Color: true}); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	if !strings.Contains(s, "\x1b[1mFOO\x1b[m=bar\\x1b]0;PWNED\\x07") {
+		t.Errorf("colored row must style the key and escape the value:\n%q", s)
+	}
+	if strings.Contains(s, "\x1b]0;PWNED") {
+		t.Errorf("the value's ESC sequence reached the terminal:\n%q", s)
+	}
+}
+
 func TestEnvColor(t *testing.T) {
 	const (
 		ansiBold  = "\x1b[1m"
