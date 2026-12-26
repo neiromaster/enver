@@ -259,6 +259,28 @@ func TestOpenRefusesAProfileHeldByBothLayersWhenNoOneChooses(t *testing.T) {
 	}
 }
 
+// The screen shows whether the profile is the default, and the save has to
+// know what it was to clear it: Open reports it with the rest.
+func TestOpenSaysWhetherTheProfileIsTheDefault(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, f.global, "default: base\nprofiles:\n  base:\n    env:\n      A: a\n  other:\n    env:\n      B: b\n")
+
+	s, err := Open(f.merged(), "base", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.Default {
+		t.Fatalf("base: %+v, want it opened as the default", s)
+	}
+	other, err := Open(f.merged(), "other", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.Default {
+		t.Fatalf("other: %+v, want it opened as not the default", other)
+	}
+}
+
 // The parents of the working copy are typed as the core types them, so the
 // screen hands them back to the operations without a conversion of its own.
 // The assignment is the proof: it does not compile if the types differ.

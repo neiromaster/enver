@@ -143,11 +143,12 @@ func plan(ws *workspace.Workspace, name string, opts Options, changes []change.C
 // placed is a profile placed for a plan or a save: the file it goes to, what
 // the file holds of it now, and the rule the plan and the save judge by.
 type placed struct {
-	path    string
-	layer   string
-	before  config.Profile
-	existed bool
-	ctx     *editContext
+	path      string
+	layer     string
+	before    config.Profile
+	existed   bool
+	isDefault bool
+	ctx       *editContext
 }
 
 // locate answers where a profile is written and what the file holds of it.
@@ -157,7 +158,7 @@ func locate(ws *workspace.Workspace, name string, opts Options) (*placed, error)
 		return nil, err
 	}
 	path := target.WriteTarget()
-	before, _, existed, err := config.ReadProfile(path, name)
+	before, isDefault, existed, err := config.ReadProfile(path, name)
 	if err != nil {
 		return nil, err
 	}
@@ -166,11 +167,12 @@ func locate(ws *workspace.Workspace, name string, opts Options) (*placed, error)
 		return nil, err
 	}
 	return &placed{
-		path:    path,
-		layer:   target.TargetLayer(),
-		before:  before,
-		existed: existed,
-		ctx:     contextOf(view, config.KindOf(target.TargetLayer()), name),
+		path:      path,
+		layer:     target.TargetLayer(),
+		before:    before,
+		existed:   existed,
+		isDefault: isDefault,
+		ctx:       contextOf(view, config.KindOf(target.TargetLayer()), name),
 	}, nil
 }
 

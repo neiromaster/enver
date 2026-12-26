@@ -17,6 +17,9 @@ type Opened struct {
 	// Created reports that the file does not hold the profile: the save
 	// creates it.
 	Created bool
+	// Default reports that the file names the profile as the default, as it
+	// stands now; the save compares against it whether the screen toggled it.
+	Default bool
 	// Path and Layer are the file of the save and the layer it is in.
 	Path  string
 	Layer string
@@ -42,6 +45,7 @@ func Open(ws *workspace.Workspace, name string, opts Options) (Opened, error) {
 		Draft:         d,
 		Context:       l.ctx.Context,
 		Created:       !l.existed,
+		Default:       l.isDefault,
 		Path:          l.path,
 		Layer:         l.layer,
 		ChainWalkable: chainErr == nil,
