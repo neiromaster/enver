@@ -83,12 +83,16 @@ type Change interface {
 
 // SetVar adds a variable or replaces the profile's own entry for the key. A
 // nil Marked keeps the mark already in effect for the key; an empty Comment
-// keeps the comment already in effect.
+// keeps the comment already in effect; a nil Sealed keeps the state already in
+// effect, which an explicit value overrides (a screen that renames an
+// encrypted variable hands back plaintext under the new name and asks for it
+// to be sealed again).
 type SetVar struct {
 	Key     string
 	Value   string
 	Comment string
 	Marked  *bool
+	Sealed  *bool
 }
 
 // DeleteVar removes the profile's own entry for the key. A fence of the key
@@ -222,6 +226,9 @@ func (c SetVar) apply(d *Draft, ctx *Context) ([]Note, error) {
 	}
 	if c.Marked != nil {
 		v.Marked = *c.Marked
+	}
+	if c.Sealed != nil {
+		v.Sealed = *c.Sealed
 	}
 	if c.Comment != "" {
 		v.Comment = c.Comment
