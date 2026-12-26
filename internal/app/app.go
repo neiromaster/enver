@@ -518,6 +518,15 @@ func ResolveKeyOrPrompt(opts Options, saltSource SaltSource) (key, salt []byte, 
 	return key, salt, nil
 }
 
+// KeyCachePath is the key cache a keygen writes: the file the session named,
+// else the user's default cache. The guard and the write share it.
+func KeyCachePath(opts Options) string {
+	if opts.KeyPath != "" {
+		return opts.KeyPath
+	}
+	return store.KeyPath()
+}
+
 // KeyAvailable reports whether a key resolves. It never prompts — resolveKey
 // reads --key, ENVER_KEY, and the key cache only — so a caller can consult it
 // before a write that would need to decrypt. A key source that fails to load is

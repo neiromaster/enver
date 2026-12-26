@@ -13,16 +13,17 @@ import (
 )
 
 type envCardModel struct {
-	fields    [3]textinput.Model
-	cursor    int
-	theme     *theme
-	submitted bool
-	canceled  bool
-	prior     []SummaryEntry
-	keyErr    bool
-	secret    bool // carries EnvEntry.Secret: no text field can express it
-	encrypted bool // carries EnvEntry.Encrypted, likewise
-	revealed  bool // ctrl+r shows a secret's value instead of the mask
+	fields     [3]textinput.Model
+	cursor     int
+	theme      *theme
+	submitted  bool
+	canceled   bool
+	prior      []SummaryEntry
+	collecting bool // the add collection: a blank name finishes the session
+	keyErr     bool
+	secret     bool // carries EnvEntry.Secret: no text field can express it
+	encrypted  bool // carries EnvEntry.Encrypted, likewise
+	revealed   bool // ctrl+r shows a secret's value instead of the mask
 }
 
 func newEnvCardModel(e EnvEntry) *envCardModel {
@@ -63,6 +64,7 @@ func termWidth() int {
 func newCollectingEnvCardModel(e EnvEntry, prior []SummaryEntry) *envCardModel {
 	m := newEnvCardModel(e)
 	m.prior = prior
+	m.collecting = true
 	return m
 }
 
@@ -154,10 +156,10 @@ func (m *envCardModel) View() tea.View {
 	b.WriteString("\n")
 	if m.keyErr {
 		b.WriteString("\n")
-		b.WriteString(m.theme.help.Render("invalid name: want [A-Za-z_][A-Za-z0-9_]* or ~NAME (blank finishes)"))
+		b.WriteString(m.theme.help.Render("invalid name: want [A-Za-z_][A-Za-z0-9_]* or ~NAME (" + m.blankKeyHint() + ")"))
 		b.WriteString("\n")
 	}
-	help := "tab next · shift+tab prev · enter submit · blank name finishes · esc cancel"
+	help := "tab next · shift+tab prev · enter submit · " + m.blankNameHint() + " · esc cancel"
 	if m.fields[1].EchoMode == textinput.EchoPassword || m.revealed {
 		help += " · ctrl+r show/hide value"
 	}
@@ -166,6 +168,25 @@ func (m *envCardModel) View() tea.View {
 }
 
 func (m *envCardModel) Canceled() bool { return m.canceled }
+
+// blankNameHint says what a blank name does on this card: a collecting session
+// finishes there, while a single card goes back to the menu with nothing
+// changed.
+func (m *envCardModel) blankNameHint() string {
+	if m.collecting {
+		return "blank name finishes"
+	}
+	return "blank name finishes without changes"
+}
+
+// blankKeyHint is the refusal's shorter form of blankNameHint, which stands
+// after the name rule rather than as a help entry of its own.
+func (m *envCardModel) blankKeyHint() string {
+	if m.collecting {
+		return "blank finishes"
+	}
+	return "blank finishes without changes"
+}
 
 // result rebuilds the entry from the text fields plus the flags they cannot
 // express, so a pass through the card never drops the mark or the encryption

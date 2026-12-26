@@ -27,6 +27,8 @@ type selectModel struct {
 	submitted bool
 	canceled  bool
 	chosen    int
+	// pressed is the row hotkey that ended the prompt, "" when Enter did.
+	pressed string
 }
 
 func newSelectModel(title string, options []Option, multi bool) *selectModel {
@@ -223,6 +225,14 @@ func (m *selectModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.filter.active {
 			return m.applyFilterKey(k)
 		}
+		if !m.multi {
+			if h, ok := m.hotkey(k); ok {
+				m.submitted = true
+				m.chosen = m.nav()[m.cursor]
+				m.pressed = h
+				return m, tea.Quit
+			}
+		}
 		switch {
 		case m.isCancel(k):
 			m.canceled = true
@@ -418,11 +428,41 @@ func (m *selectModel) aborted() bool {
 	return m.chosen >= 0 && m.chosen < len(m.options) && m.options[m.chosen].Action
 }
 
+// hotkey reports the row hotkey the key press matches on the cursor row, or
+// false when the row carries none for it. The filter is handled before this is
+// reached, so a key typed there is text and never a hotkey.
+func (m *selectModel) hotkey(k tea.KeyPressMsg) (string, bool) {
+	if k.Text == "" {
+		return "", false
+	}
+	nav := m.nav()
+	if len(nav) == 0 {
+		return "", false
+	}
+	for _, h := range m.options[nav[m.cursor]].Hotkeys {
+		if h.Key != "" && h.Key == k.Text {
+			return h.Key, true
+		}
+	}
+	return "", false
+}
+
 func (m *selectModel) singleResult() string {
 	if m.chosen >= 0 && m.chosen < len(m.options) {
 		return m.options[m.chosen].Value
 	}
 	return ""
+}
+
+// Pick is what a single-choice prompt chose: the row's Value and, when a row
+// hotkey ended the prompt, the key that was pressed.
+type Pick struct {
+	Value  string
+	Hotkey string
+}
+
+func (m *selectModel) singlePick() Pick {
+	return Pick{Value: m.singleResult(), Hotkey: m.pressed}
 }
 
 func (m *selectModel) View() tea.View {
@@ -476,12 +516,19 @@ func (m *selectModel) rowString(i, curOpt int) string {
 		style = m.theme.dim
 	}
 	cell := style.Render(padIcon(m.theme.icon(m.options[i].Icon)))
-	label := m.options[i].Label
+	var label string
 	switch {
 	case i == curOpt:
-		label = m.theme.active.Render(label)
+		label = m.theme.active.Render(m.options[i].Label)
+		// The hint rides the cursor row and moves with it, so the help line
+		// stays put while the user walks the list.
+		if m.options[i].Hint != "" {
+			label += "  " + m.theme.help.Render(m.options[i].Hint)
+		}
 	case m.options[i].Dim:
-		label = m.theme.dim.Render(label)
+		label = m.theme.dim.Render(m.options[i].Label)
+	default:
+		label = m.options[i].Label
 	}
 	if m.multi && !m.options[i].Action {
 		mark := m.theme.checkOff
@@ -540,4 +587,14 @@ func Select(title string, options []Option) (string, error) {
 		return "", err
 	}
 	return out.(*selectModel).singleResult(), nil
+}
+
+// SelectWithHotkeys is Select for menus whose rows carry Hotkeys: pressing one
+// ends the prompt on the cursor row at once and reports which key it was.
+func SelectWithHotkeys(title string, options []Option) (Pick, error) {
+	out, err := run(newSelectModel(title, options, false))
+	if err != nil {
+		return Pick{}, err
+	}
+	return out.(*selectModel).singlePick(), nil
 }

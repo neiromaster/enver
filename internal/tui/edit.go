@@ -485,14 +485,43 @@ func maskedLabel(e ui.EnvEntry) string {
 	return fmt.Sprintf("%s = %s", envname.JoinMarked(e.Key, e.Secret), config.MaskValue(e.Value, config.ShouldMask(e.Value, e.Secret, e.Encrypted)))
 }
 
+// rowKeys returns the row hotkeys and the help hint of a variable row: every
+// row is edited, marked and fenced straight from the keyboard, and only an own
+// row can be deleted. The labels follow the row's state, so a marked row offers
+// to unmark and a fenced one to unfence.
+func rowKeys(own, marked, fenced bool) ([]ui.Hotkey, string) {
+	keys := []ui.Hotkey{{Key: "e", Label: "edit"}}
+	parts := []string{"enter/e edit"}
+	if own {
+		keys = append(keys, ui.Hotkey{Key: "d", Label: "delete"})
+		parts = append(parts, "d delete")
+	}
+	markLabel := "mark"
+	if marked {
+		markLabel = "unmark"
+	}
+	fenceLabel := "fence"
+	if fenced {
+		fenceLabel = "unfence"
+	}
+	keys = append(keys,
+		ui.Hotkey{Key: "~", Label: markLabel},
+		ui.Hotkey{Key: "u", Label: fenceLabel},
+	)
+	parts = append(parts, "~ "+markLabel, "u "+fenceLabel)
+	return keys, strings.Join(parts, " · ")
+}
+
 func (s editState) menuOptions(inherited []ui.EnvEntry, overrideKeys map[string]bool) []ui.Option {
 	var opts []ui.Option
 	for _, e := range s.entries() {
-		opt := ui.Option{Value: e.Key, Label: maskedLabel(e)}
+		fenced := envname.MatchesAny(s.unset(), e.Key)
+		keys, hint := rowKeys(true, e.Secret, fenced)
+		opt := ui.Option{Value: e.Key, Label: maskedLabel(e), Hotkeys: keys, Hint: hint}
 		// Fence state outranks the override mark and reads as a faded row: the
 		// variable stays listed so its suppression is visible where it happens.
 		switch {
-		case envname.MatchesAny(s.unset(), e.Key):
+		case fenced:
 			opt.Dim = true
 		case overrideKeys[e.Key]:
 			opt.Icon = ui.IconOverride
@@ -500,8 +529,10 @@ func (s editState) menuOptions(inherited []ui.EnvEntry, overrideKeys map[string]
 		opts = append(opts, opt)
 	}
 	for _, e := range inherited {
-		opt := ui.Option{Value: "inherited:" + e.Key, Icon: ui.IconInherited, Label: maskedLabel(e)}
-		if envname.MatchesAny(s.unset(), e.Key) {
+		fenced := envname.MatchesAny(s.unset(), e.Key)
+		keys, hint := rowKeys(false, e.Secret, fenced)
+		opt := ui.Option{Value: "inherited:" + e.Key, Icon: ui.IconInherited, Label: maskedLabel(e), Hotkeys: keys, Hint: hint}
+		if fenced {
 			opt.Dim = true
 		}
 		opts = append(opts, opt)
@@ -850,6 +881,97 @@ func doneLabel(dirty bool) string {
 	return "Done"
 }
 
+// rowAct is what a row hotkey needs from the screen around it: where a refusal
+// goes, and the question a fence over an own definition asks before it drops
+// the definition.
+type rowAct struct {
+	refuse  func(error)
+	confirm func(string, bool) (bool, error)
+}
+
+// applyRowHotkey runs the hotkey pressed on the cursor row straight from the
+// menu. It reports whether the key was consumed as a row action: e reports
+// false so it falls through to the ordinary dispatch that opens the card.
+func applyRowHotkey(s *editState, st stage, hotkey, kind, key string, inherited []ui.EnvEntry, act rowAct) bool {
+	switch hotkey {
+	case "e":
+		return false
+	case "d":
+		if kind != "own" {
+			return true
+		}
+		s.deleteKey(key)
+		if envname.MatchesAny(s.unset(), key) {
+			fmt.Printf("  %s deleted but its unset fence stands — lift it under Manage unsets\n", key)
+		}
+	case "~":
+		toggleRowMark(s, st, kind, key, inherited, act)
+	case "u":
+		toggleRowFence(s, kind, key, act)
+	}
+	return true
+}
+
+// toggleRowMark flips the mark of the row in one stroke. An own entry keeps its
+// value and takes the opposite mark; an inherited row becomes an own entry that
+// carries its value, comment and sealed flag with the mark flipped — the same
+// takeover the Secrets menu makes, so marking never opens an inherited secret
+// and unmarking never drops the value it shadowed. A degraded row carries a
+// note in place of a value, so it stays a note.
+func toggleRowMark(s *editState, st stage, kind, key string, inherited []ui.EnvEntry, act rowAct) {
+	if kind == "own" {
+		cur, ok := s.find(key)
+		if !ok {
+			return
+		}
+		notes, err := s.draft.Apply(s.ctx, change.Mark{Key: cur.Key, Marked: !cur.Secret})
+		if err != nil {
+			act.refuse(err)
+			return
+		}
+		printNotes(notes)
+		return
+	}
+	if degradedInherited(inherited, key) {
+		fmt.Println("  " + cannotDecryptNote)
+		return
+	}
+	seed := overrideSeed(inherited, resolvedComments(st, *s), key)
+	seed.Secret = !seed.Secret
+	s.upsert(seed)
+}
+
+// toggleRowFence lifts the row's fence when it has one and declares one when it
+// has none. Fencing a key the profile defines asks first, exactly as Manage
+// unsets does: a profile cannot both set and unset a key, so keeping the unset
+// means deleting the definition. An inherited row has nothing of its own to
+// drop, so declaring its fence takes one key and no question.
+func toggleRowFence(s *editState, kind, key string, act rowAct) {
+	if envname.MatchesAny(s.unset(), key) {
+		notes, err := s.draft.Apply(s.ctx, change.Unfence{Key: key})
+		if err != nil {
+			act.refuse(err)
+			return
+		}
+		printNotes(notes)
+		return
+	}
+	if kind == "own" {
+		q := fmt.Sprintf("Profile also defines %s, and a profile cannot both set and unset a key. Delete the variable to keep the unset?", key)
+		ans, err := act.confirm(q, false)
+		if err != nil || !ans {
+			return
+		}
+		s.deleteKey(key)
+	}
+	notes, err := s.draft.Apply(s.ctx, change.Fence{Key: key})
+	if err != nil {
+		act.refuse(err)
+		return
+	}
+	printNotes(notes)
+}
+
 // parseMenuChoice classifies a selection from menuOptions into a kind and key.
 func parseMenuChoice(choice string, s editState) (kind, key string) {
 	if strings.HasPrefix(choice, "inherited:") {
@@ -910,7 +1032,7 @@ func Edit(sess Session) (Result, error) {
 	}
 	for {
 		inherited := listedInheritedForState(st, s)
-		choice, err := ui.Select(editTitle(s), s.menuOptions(inherited, overrideKeySet(st, s)))
+		picked, err := ui.SelectWithHotkeys(editTitle(s), s.menuOptions(inherited, overrideKeySet(st, s)))
 		if err != nil {
 			exitErr, ask := menuErrorAction(err, s.dirty())
 			if exitErr != nil {
@@ -925,7 +1047,10 @@ func Edit(sess Session) (Result, error) {
 			}
 			return Result{}, nil
 		}
-		kind, key := parseMenuChoice(choice, s)
+		kind, key := parseMenuChoice(picked.Value, s)
+		if picked.Hotkey != "" && applyRowHotkey(&s, st, picked.Hotkey, kind, key, inherited, rowAct{refuse: refuse, confirm: ui.Confirm}) {
+			continue
+		}
 		switch kind {
 		case "action":
 			switch key {

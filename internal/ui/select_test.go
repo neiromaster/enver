@@ -472,3 +472,108 @@ func TestSelectFilterAcceptsPaste(t *testing.T) {
 		t.Fatalf("pasted filter must narrow the list, nav = %v", nav)
 	}
 }
+
+// hotkeyMenu is a menu whose middle row carries the row hotkeys and the hint
+// the edit screen puts on a variable row.
+func hotkeyMenu() []Option {
+	return []Option{
+		{Value: "a", Label: "Alpha"},
+		{Value: "b", Label: "Beta",
+			Hotkeys: []Hotkey{{Key: "e", Label: "edit"}, {Key: "d", Label: "delete"}, {Key: "~", Label: "mark"}},
+			Hint:    "enter/e edit · d delete · ~ mark"},
+		{Value: "c", Label: "Gamma"},
+	}
+}
+
+func TestSelectHotkeyPicksTheCursorRow(t *testing.T) {
+	m := newSelectModel("t", hotkeyMenu(), false)
+	m = press(m, tea.KeyPressMsg{Code: tea.KeyDown}) // Beta
+	m = press(m, tea.KeyPressMsg{Text: "d"})
+	if !m.submitted {
+		t.Fatal("a row hotkey must end the prompt like enter does")
+	}
+	if got, want := m.singlePick(), (Pick{Value: "b", Hotkey: "d"}); got != want {
+		t.Fatalf("pick = %+v, want %+v", got, want)
+	}
+}
+
+func TestSelectEnterPickCarriesNoHotkey(t *testing.T) {
+	m := newSelectModel("t", hotkeyMenu(), false)
+	m = press(m, tea.KeyPressMsg{Code: tea.KeyDown})
+	m = press(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if got, want := m.singlePick(), (Pick{Value: "b"}); got != want {
+		t.Fatalf("pick = %+v, want %+v", got, want)
+	}
+}
+
+func TestSelectHotkeyOnlyActsOnItsOwnRow(t *testing.T) {
+	m := newSelectModel("t", hotkeyMenu(), false)
+	m = press(m, tea.KeyPressMsg{Text: "d"}) // Alpha carries no hotkeys
+	if m.submitted || m.singlePick() != (Pick{}) {
+		t.Fatalf("a row without hotkeys must ignore d: pick = %+v", m.singlePick())
+	}
+	m = press(m, tea.KeyPressMsg{Text: "G"}) // Gamma carries none either
+	m = press(m, tea.KeyPressMsg{Text: "d"})
+	if m.submitted {
+		t.Fatal("Beta's hotkey must not fire on Gamma")
+	}
+	m = press(m, tea.KeyPressMsg{Text: "k"}) // back on Beta
+	m = press(m, tea.KeyPressMsg{Text: "~"})
+	if got, want := m.singlePick(), (Pick{Value: "b", Hotkey: "~"}); got != want {
+		t.Fatalf("pick = %+v, want %+v", got, want)
+	}
+}
+
+func TestSelectHotkeyIsFilterTextWhileFiltering(t *testing.T) {
+	m := newSelectModel("t", hotkeyMenu(), false)
+	m = press(m, tea.KeyPressMsg{Code: tea.KeyDown})
+	m = press(m, tea.KeyPressMsg{Text: "/"})
+	m = press(m, tea.KeyPressMsg{Text: "d"})
+	if m.submitted {
+		t.Fatal("a key typed into the filter must not act as a hotkey")
+	}
+	if m.filter.value != "d" {
+		t.Fatalf("filter value = %q, want d", m.filter.value)
+	}
+}
+
+func TestSelectHotkeyIgnoredInMulti(t *testing.T) {
+	m := newSelectModel("t", hotkeyMenu(), true)
+	m = press(m, tea.KeyPressMsg{Code: tea.KeyDown}) // Beta
+	m = press(m, tea.KeyPressMsg{Text: "d"})
+	if m.submitted || m.selected[1] {
+		t.Fatalf("multi-select must ignore row hotkeys: submitted=%v selected=%v", m.submitted, m.selected)
+	}
+}
+
+func TestSelectCtrlLetterIsNotAHotkey(t *testing.T) {
+	m := newSelectModel("t", hotkeyMenu(), false)
+	m = press(m, tea.KeyPressMsg{Code: tea.KeyDown}) // Beta
+	m = press(m, tea.KeyPressMsg{Mod: tea.ModCtrl, Code: 'd'})
+	if m.submitted {
+		t.Fatal("ctrl+d must page, not fire the d hotkey")
+	}
+}
+
+func TestSelectHintRidesTheCursorRow(t *testing.T) {
+	m := newSelectModel("t", hotkeyMenu(), false)
+	first := stripAnsi(m.View().Content)
+	if strings.Contains(first, "enter/e edit") {
+		t.Fatalf("a row without the cursor must not show its hint, got:\n%s", first)
+	}
+	if !strings.Contains(first, "enter select · esc cancel") {
+		t.Fatalf("the help line stays put, got:\n%s", first)
+	}
+	m = press(m, tea.KeyPressMsg{Code: tea.KeyDown}) // Beta
+	got := stripAnsi(m.View().Content)
+	if want := "Beta  enter/e edit · d delete · ~ mark"; !strings.Contains(got, want) {
+		t.Fatalf("the cursor row must carry its hint; want %q in:\n%s", want, got)
+	}
+	if !strings.Contains(got, "enter select · esc cancel") {
+		t.Fatalf("the help line must not change with the cursor, got:\n%s", got)
+	}
+	m = press(m, tea.KeyPressMsg{Text: "k"}) // back to Alpha
+	if after := stripAnsi(m.View().Content); strings.Contains(after, "enter/e edit") {
+		t.Fatalf("the hint must leave with the cursor, got:\n%s", after)
+	}
+}

@@ -336,3 +336,40 @@ func TestEnvCardMasksSecretValue(t *testing.T) {
 		t.Fatal("removing the typed mark must unmask the value")
 	}
 }
+
+// TestEnvCardSingleHintSaysBlankChangesNothing pins the contextual wording of
+// a card edited outside the add collection: a blank name leaves the session
+// where it was, so the hint says so instead of claiming the collection moved on.
+func TestEnvCardSingleHintSaysBlankChangesNothing(t *testing.T) {
+	got := stripAnsi(viewText(newEnvCardModel(EnvEntry{Key: "A", Value: "1"})))
+	want := "tab next · shift+tab prev · enter submit · blank name finishes without changes · esc cancel"
+	if !strings.Contains(got, want) {
+		t.Fatalf("single card hint = %q, want %q", got, want)
+	}
+}
+
+func TestEnvCardCollectingHintUnchanged(t *testing.T) {
+	got := stripAnsi(viewText(newCollectingEnvCardModel(EnvEntry{}, nil)))
+	want := "tab next · shift+tab prev · enter submit · blank name finishes · esc cancel"
+	if !strings.Contains(got, want) {
+		t.Fatalf("collecting card hint = %q, want %q", got, want)
+	}
+	if strings.Contains(got, "without changes") {
+		t.Fatalf("the collecting hint must not say the session changes nothing, got:\n%s", got)
+	}
+}
+
+func TestEnvCardInvalidNameHintFollowsMode(t *testing.T) {
+	single := updCard(fillCard("BAD;"), tea.KeyPressMsg{Code: tea.KeyEnter})
+	if got := stripAnsi(viewText(single)); !strings.Contains(got, "~NAME (blank finishes without changes)") {
+		t.Fatalf("single card refusal hint = %q, want the blank-name rule spelled for a single edit", got)
+	}
+	collecting := typeChars(newCollectingEnvCardModel(EnvEntry{}, nil), "BAD;")
+	collecting = updCard(collecting, tea.KeyPressMsg{Code: tea.KeyTab})
+	collecting = updCard(collecting, tea.KeyPressMsg{Text: "V"})
+	collecting = updCard(collecting, tea.KeyPressMsg{Code: tea.KeyTab})
+	collecting = updCard(collecting, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if got := stripAnsi(viewText(collecting)); !strings.Contains(got, "~NAME (blank finishes)") {
+		t.Fatalf("collecting card refusal hint = %q, want the collecting wording", got)
+	}
+}

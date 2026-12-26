@@ -31,6 +31,22 @@ type Option struct {
 	// cursor row ignores Dim so navigation stays crisp.
 	Dim       bool
 	Separator bool
+	// Hotkeys are keys that pick this row on their own in a single-choice
+	// menu, each naming the act it asks for. They act on the cursor row only,
+	// never in a multi-select, and are plain filter text while the filter is
+	// being typed.
+	Hotkeys []Hotkey
+	// Hint is shown beside the label while the cursor is on this row, so a row
+	// can say what Enter and its hotkeys do there without touching the help
+	// line.
+	Hint string
+}
+
+// Hotkey is one key that acts on a menu row from the prompt itself instead of
+// through Enter. Label is the word the row's hint shows beside the key.
+type Hotkey struct {
+	Key   string
+	Label string
 }
 
 func Separator() Option { return Option{Separator: true} }

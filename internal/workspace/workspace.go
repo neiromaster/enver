@@ -13,6 +13,7 @@ import (
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/store"
 )
 
@@ -113,6 +114,26 @@ func (ws *Workspace) WriteTarget() string {
 		return ws.GlobalPath()
 	}
 	return ws.LocalPath()
+}
+
+// CryptScan is what keygen needs to know about the encrypted values of the
+// configs this session reads: the global and local configs always take part,
+// and a --file file joins them, because the key cache is machine-wide and a
+// new key is judged against every config's ciphertext, not just the one the
+// command names.
+func (ws *Workspace) CryptScan() (app.CryptScan, error) {
+	var salts crypto.SaltScan
+	paths := []string{ws.GlobalPath(), ws.LocalPath()}
+	if ws.File != "" {
+		paths = append(paths, ws.File)
+	}
+	for _, p := range paths {
+		if err := config.ScanCrypt(p, &salts); err != nil {
+			return app.CryptScan{}, err
+		}
+	}
+	salt, params, sample := salts.Result()
+	return app.CryptScan{Salt: salt, Params: params, Sample: sample}, nil
 }
 
 // TargetLayer names the layer WriteTarget is.
