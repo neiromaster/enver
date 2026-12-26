@@ -36,15 +36,21 @@ type cli struct {
 	dotenvCmd            *cobra.Command
 	duplicateCmd         *cobra.Command
 	editCmd              *cobra.Command
-	importReplace        bool
-	importForce          bool
-	importExtends        string
-	importCmd            *cobra.Command
-	listFormat           string
-	listCmd              *cobra.Command
-	publishSet           bool
-	publishClear         bool
-	publishCmd           *cobra.Command
+	editEditor           bool
+	// editIn answers the question after a refused edit; tests replace it.
+	editIn io.Reader
+	// runEditor starts the external editor of edit --editor; tests replace
+	// it so no editor starts.
+	runEditor     func(name string, args []string) error
+	importReplace bool
+	importForce   bool
+	importExtends string
+	importCmd     *cobra.Command
+	listFormat    string
+	listCmd       *cobra.Command
+	publishSet    bool
+	publishClear  bool
+	publishCmd    *cobra.Command
 	// pullFetch is the network seam: production fetches with remote.Fetch, tests
 	// replace it so a pull runs hermetic.
 	pullFetch func(rawURL string, ref string) ([]byte, string, error)
@@ -105,11 +111,12 @@ type cli struct {
 	denyCmd    *cobra.Command
 	trustCmd   *cobra.Command
 	trustPrune bool
-	// trustAskable reports whether the untrusted-file question can be asked;
-	// trustIn and trustOut are where it is read and shown. Tests replace them.
-	trustAskable func() bool
-	trustIn      io.Reader
-	trustOut     io.Writer
+	// askable reports whether a question about a file can be asked: it is
+	// asked only on a terminal. Tests replace it. trustIn and trustOut are
+	// where the untrusted-file question is read and shown.
+	askable  func() bool
+	trustIn  io.Reader
+	trustOut io.Writer
 }
 
 // newCLI builds the command tree with its defaults and flags.
@@ -128,6 +135,8 @@ func newCLI() *cli {
 	en.dotenvCmd = en.newDotenvCmd()
 	en.duplicateCmd = en.newDuplicateCmd()
 	en.editCmd = en.newEditCmd()
+	en.editIn = os.Stdin
+	en.runEditor = en.defaultRunEditor()
 	en.importCmd = en.newImportCmd()
 	en.listCmd = en.newListCmd()
 	en.publishCmd = en.newPublishCmd()
@@ -158,13 +167,14 @@ func newCLI() *cli {
 	en.allowCmd = en.newAllowCmd()
 	en.denyCmd = en.newDenyCmd()
 	en.trustCmd = en.newTrustCmd()
-	en.trustAskable = trustTerminal
+	en.askable = askTerminal
 	en.trustIn = os.Stdin
 	en.trustOut = os.Stderr
 	en.initCompletioninstall()
 	en.initCryptcmd()
 	en.initDefaultcmd()
 	en.initDotenvcmd()
+	en.initEdit()
 	en.initImportcmd()
 	en.initList()
 	en.initPublishcmd()

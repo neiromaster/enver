@@ -281,7 +281,7 @@ func (en *cli) withTerminal(ws *workspace.Workspace) *workspace.Workspace {
 	ws.Opts.NoticeWithHint = en.renderNoticeWithHint
 	// Completion never asks: the question would land in the middle of a
 	// command line being typed.
-	if en.trustAskable() && !en.completing() {
+	if en.askable() && !en.completing() {
 		ws.Opts.TrustAsk = en.askTrust
 	}
 	return ws

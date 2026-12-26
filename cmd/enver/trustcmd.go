@@ -14,9 +14,9 @@ import (
 	"golang.org/x/term"
 )
 
-// trustTerminal reports whether the untrusted-file question can be asked:
-// both stdin, which answers it, and stderr, which shows it, are terminals.
-func trustTerminal() bool {
+// askTerminal reports whether a question about a file can be asked: both
+// stdin, which answers it, and stderr, which shows it, are terminals.
+func askTerminal() bool {
 	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd()))
 }
 

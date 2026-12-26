@@ -5,6 +5,7 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -20,6 +21,12 @@ import (
 var enverBin string
 
 func TestMain(m *testing.M) {
+	// The --editor tests put this test binary in EDITOR: re-entered with a
+	// plan (see fakeEditor) it edits the file it is handed instead of
+	// running the suite.
+	if os.Getenv("ENVER_E2E_EDITOR_PLAN") != "" {
+		os.Exit(fakeEditor())
+	}
 	dir, err := os.MkdirTemp("", "enver-e2e-bin")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "e2e: temp dir:", err)
@@ -85,7 +92,7 @@ func newSandbox(t *testing.T) *sandbox {
 	if real := os.Getenv("XDG_CONFIG_HOME"); real != "" && real == cfgHome {
 		t.Fatalf("sandbox config home %s collides with the real one", cfgHome)
 	}
-	env := filterEnv(os.Environ(), "HOME", "USERPROFILE", "XDG_CONFIG_HOME", "ENVER_KEY")
+	env := filterEnv(os.Environ(), "HOME", "USERPROFILE", "XDG_CONFIG_HOME", "ENVER_KEY", "EDITOR")
 	env = append(env,
 		"HOME="+home,
 		"USERPROFILE="+home,
@@ -207,4 +214,68 @@ func (s *sandbox) run(args ...string) result {
 		code = ee.ExitCode()
 	}
 	return result{ExitCode: code, Stdout: out.String(), Stderr: errB.String()}
+}
+
+// fakeEditorSep separates the steps of a fake editor plan.
+const fakeEditorSep = "\n@@@\n"
+
+// fakeEditor plays the editor the edit --editor tests put in EDITOR: this
+// test binary, re-entered with ENVER_E2E_EDITOR_PLAN naming a plan file. Each
+// run takes the next step of the plan — steps joined by fakeEditorSep:
+//
+//	write\n<content>  replace the file it was handed with <content>
+//	noop              leave the file as it is and exit 0
+//	fail              leave the file as it is and exit 3
+//
+// When ENVER_E2E_EDITOR_LOG names a file, the run's arguments and the bytes
+// it found are appended to it as one line of JSON. The file being edited is
+// the last argument.
+func fakeEditor() int {
+	planName := os.Getenv("ENVER_E2E_EDITOR_PLAN")
+	plan, err := os.ReadFile(planName) //nolint:gosec // the plan path is set by the test
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fake editor: plan:", err)
+		return 1
+	}
+	steps := strings.Split(string(plan), fakeEditorSep)
+	step := steps[0]
+	if strings.TrimSpace(step) == "" {
+		fmt.Fprintln(os.Stderr, "fake editor: the plan has no steps left")
+		return 1
+	}
+	if err := os.WriteFile(planName, []byte(strings.Join(steps[1:], fakeEditorSep)), 0o600); err != nil { //nolint:gosec // the plan path is set by the test
+		fmt.Fprintln(os.Stderr, "fake editor: plan:", err)
+		return 1
+	}
+	file := os.Args[len(os.Args)-1]
+	if logName := os.Getenv("ENVER_E2E_EDITOR_LOG"); logName != "" {
+		found, _ := os.ReadFile(file) //nolint:gosec // the editor is handed the file it edits
+
+		line, _ := json.Marshal(struct {
+			Args    []string `json:"args"`
+			Content string   `json:"content"`
+		}{os.Args[1:], string(found)})
+		f, err := os.OpenFile(logName, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // the log path is set by the test
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "fake editor: log:", err)
+			return 1
+		}
+		_, _ = f.Write(append(line, '\n'))
+		_ = f.Close()
+	}
+	action, content, _ := strings.Cut(step, "\n")
+	switch action {
+	case "write":
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil { //nolint:gosec // the editor is handed the file it edits
+			fmt.Fprintln(os.Stderr, "fake editor:", err)
+			return 1
+		}
+		return 0
+	case "noop":
+		return 0
+	case "fail":
+		return 3
+	}
+	fmt.Fprintln(os.Stderr, "fake editor: unknown step", action)
+	return 1
 }
