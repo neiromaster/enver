@@ -14,7 +14,7 @@ enver dotenv [profiles...] [-o file] [--no-header] [--force]  Write the composed
 enver import <file> [profile] [--replace]              Import a .env file into a profile (--extends, --force)
 enver list [--format text|json]          List profiles
 enver add [name]                          Interactively add a profile
-enver edit [profile]                      Interactively edit a profile
+enver edit [profile] [--editor]           Edit a profile in the menu, or open its file in $EDITOR
 enver remove [profile] [-y]               Delete a profile
 enver rename [old] [new]                  Rename a profile (rewrites extends/default refs)
 enver duplicate <src> [new]               Copy a profile (extends, env, comments)
@@ -123,14 +123,16 @@ on stderr.
 |---|---|---|
 | 0 | Success | |
 | 1 | Failure | A file could not be written; an internal error |
-| 2 | Usage mistake | Unknown command or flag; a flag without its value or with a value it does not take; a wrong number of arguments; flags that cannot go together; `x` without `--`; `add` or `edit` outside a terminal |
-| 3 | Problem in the config | A file that cannot be read or parsed; a profile that is not there; an `extends` cycle; an import that would add a new key to a profile whose `extends` chain cannot be walked; a remote value that breaks the rules for pulled content; a write to a `./.enver.yaml` you have not allowed; a value in a format this version cannot read; `validate` found errors, or warnings under `--strict` |
+| 2 | Usage mistake | Unknown command or flag; a flag without its value or with a value it does not take; a wrong number of arguments; flags that cannot go together; `x` without `--`; `add`, or `edit` without `--editor`, outside a terminal; `edit --editor` with `EDITOR` unset or naming an editor that cannot be started |
+| 3 | Problem in the config | A file that cannot be read or parsed; a profile that is not there; an `extends` cycle; an import that would add a new key to a profile whose `extends` chain cannot be walked; a remote value that breaks the rules for pulled content; a write to a `./.enver.yaml` you have not allowed; an edited document that does not load or lost the profile named on the command line; a value in a format this version cannot read; `validate` found errors, or warnings under `--strict` |
 | 4 | Key problem | No key when a profile holds encrypted values; a wrong key; a value encrypted for another key name; a `--key` file or `ENVER_KEY` that cannot be used |
 | 5 | Remote problem | A fetch that failed; content the pull refused; a declaration tree that cannot be walked |
 | 126, 127 | Only `x` | The command was found but cannot run (126), or was not found (127) |
 
 `enver update --check` keeps its own codes: 0 up to date, 1 update available,
 2 error. A cancelled `add` or `edit` leaves with 0 and writes nothing.
+`enver edit --editor` whose saved document is refused, and not edited again,
+leaves with 3 and writes nothing.
 
 A refusal goes to stderr in at most two lines, and stdout stays empty. The
 first line says what happened. A second line appears only when there is
