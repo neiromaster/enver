@@ -585,4 +585,51 @@ func TestClearCommentRefusesAnInvalidName(t *testing.T) {
 	}
 }
 
+// A screen that renames an encrypted variable hands back plaintext under the
+// new name; the entry it creates must still be sealed like the one it
+// replaces. So the sealed flag can be given explicitly.
+func TestSetVarWithAnExplicitSealed(t *testing.T) {
+	d := devDraft()
+	apply(t, &d, SetVar{Key: "TOKEN", Value: "plain", Sealed: boolPtr(true)})
+	if v, _ := d.Env.Get("TOKEN"); v != (Var{Value: "plain", Marked: true, Sealed: true}) {
+		t.Fatalf("TOKEN = %+v, want the value sealed under the inherited mark", v)
+	}
+}
+
+// An explicit false takes the seal away from a key that inherits one: the
+// screen said the value it hands over is not encrypted as the file holds it.
+func TestSetVarWithAnExplicitUnseal(t *testing.T) {
+	d := devDraft()
+	d.Env.Set("TOKEN", Var{Value: "ciphertext", Sealed: true})
+	apply(t, &d, SetVar{Key: "TOKEN", Value: "plain", Sealed: boolPtr(false)})
+	if v, _ := d.Env.Get("TOKEN"); v != (Var{Value: "plain"}) {
+		t.Fatalf("TOKEN = %+v, want the explicit unseal honored", v)
+	}
+}
+
+// A nil sealed flag keeps the state in effect for the key: the inherited one
+// for a key the profile takes over, the own one for a key it already holds.
+func TestSetVarWithNoExplicitSealedKeepsTheInheritedOne(t *testing.T) {
+	ctx := *context()
+	inherit := ctx.Inherited
+	ctx.Inherited = func(d *Draft) (*Inherited, error) {
+		in, err := inherit(d)
+		if err != nil {
+			return nil, err
+		}
+		if v, ok := in.Vars.Get("TOKEN"); ok {
+			v.Sealed = true
+			in.Vars.Set("TOKEN", v)
+		}
+		return in, nil
+	}
+	d := devDraft()
+	if _, err := d.Apply(&ctx, SetVar{Key: "TOKEN", Value: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := d.Env.Get("TOKEN"); !v.Sealed {
+		t.Fatalf("TOKEN = %+v, want the inherited sealed state kept", v)
+	}
+}
+
 func boolPtr(b bool) *bool { return &b }
