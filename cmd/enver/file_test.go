@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/render"
 )
 
@@ -197,18 +196,6 @@ func TestAddCommandCarriesTheScopeFlag(t *testing.T) {
 	en.globalFlags = globalOptions{global: true}
 	if got := render.Command(addCommand(en.wsOf(nil), "p"), sessionOf(en.wsOf(nil))); got != "enver add -g p" {
 		t.Fatalf("the add command without relocation flags = %q", got)
-	}
-}
-
-func TestLayerLabelUnderFile(t *testing.T) {
-	en := newCLI()
-	en.resetFile(t, "")
-	if layerLabel(en.wsOf(nil), config.LayerGlobal) != config.LayerGlobal {
-		t.Fatal("without --file the label is unchanged")
-	}
-	en.globalFlags.file = "x.yaml"
-	if layerLabel(en.wsOf(nil), config.LayerGlobal) != config.LayerFile || layerLabel(en.wsOf(nil), "remote:r") != "remote:r" {
-		t.Fatalf("layerLabel under --file = %q / %q", layerLabel(en.wsOf(nil), config.LayerGlobal), layerLabel(en.wsOf(nil), "remote:r"))
 	}
 }
 
