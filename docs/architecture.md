@@ -52,10 +52,11 @@ layers.
 | `internal/config` | mixed | A thin façade: loads the layer stack, decodes and writes config files, the remotes store and health checks; resolution lives in `resolve`, the document model in `model` |
 | `internal/remote` | mixed | Fetching plus remote rules |
 | `internal/app` | use cases | |
-| `internal/app/profiles` | use cases | Applies changes to a profile and writes the result: where a write goes, whether anything changed, and what must be sealed before anything reaches the disk; its plan is asked by the import command, for the fences its keys lift and for the keys it may set; no command writes through it yet |
+| `internal/app/profiles` | use cases | Applies changes to a profile and writes the result: where a write goes, whether anything changed, and what must be sealed before anything reaches the disk; `Open` and `Save` serve the profile editor, the plan serves `import` for the fences its keys lift and for the keys it may set |
 | `internal/workspace` | use cases | The session one invocation runs in: root flags resolved into the files to read and write |
 | `cmd/enver` | shell | Commands are built by a `cli` value that holds the parsed flags and test seams; still carries some domain logic |
-| `internal/ui` | shell | |
+| `internal/ui` | shell | The terminal widgets: select, input, confirm, the variable card |
+| `internal/tui` | shell | The interactive screens — the profile editor, its menu, pickers and the remote backdrop — and the working copy they change; the rules come from `internal/model/change`, the write from `internal/app/profiles` |
 | `internal/version` | — | Build metadata |
 
 ## Dependency rules
@@ -69,7 +70,7 @@ in those layers above; the other rows follow as packages move into place.
 | core | `os`, `net/http`, `os/exec`, adapters, use cases, the shell, `cobra` |
 | adapters | use cases, the shell, `cobra` |
 | use cases | the shell, `cobra` |
-| TUI and output | file store, network fetch, `runner` |
+| TUI and output | file store, network fetch, `runner`; `internal/tui` is held to that row and may not import `cobra` |
 | `cmd/enver` | — (but no domain logic) |
 
 Existing violations, when there are any, are listed as exclusions marked

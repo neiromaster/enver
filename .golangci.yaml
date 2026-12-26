@@ -107,6 +107,20 @@ linters:
               desc: "use cases must not depend on the shell"
             - pkg: "github.com/spf13/cobra"
               desc: "use cases must not depend on the shell"
+        tui:
+          list-mode: lax
+          files:
+            - "!$test"
+            - "**/internal/tui/*.go"
+          deny:
+            - pkg: "github.com/neiromaster/enver/internal/store"
+              desc: "the screen does not touch the file store"
+            - pkg: "github.com/neiromaster/enver/internal/remote/fetch"
+              desc: "the screen does not fetch anything"
+            - pkg: "github.com/neiromaster/enver/internal/runner"
+              desc: "the screen does not run anything"
+            - pkg: "github.com/spf13/cobra"
+              desc: "the screen does not depend on the command shell"
   exclusions:
     rules:
       # Layering debt: existing violations of the depguard rules above would be
