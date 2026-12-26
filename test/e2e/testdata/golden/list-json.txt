@@ -5,12 +5,20 @@ $ enver list --format json
     {
       "name": "base",
       "default": true,
+      "layers": [
+        "local",
+        "global"
+      ],
+      "description": "Base settings",
       "vars": 4,
       "resolved": 4
     },
     {
       "name": "extra",
       "default": false,
+      "layers": [
+        "global"
+      ],
       "vars": 1,
       "resolved": 1
     },
@@ -19,6 +27,9 @@ $ enver list --format json
       "default": false,
       "extends": [
         "base"
+      ],
+      "layers": [
+        "local"
       ],
       "vars": 1,
       "resolved": 3

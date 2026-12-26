@@ -25,6 +25,7 @@ var updateGolden = flag.Bool("update", false, "rewrite golden files in test/e2e/
 const goldenGlobal = `default: base
 profiles:
   base:
+    description: Base settings
     env:
       API_URL: https://api.example.com
       ~TOKEN: plain-secret-1
