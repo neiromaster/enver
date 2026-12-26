@@ -7,8 +7,9 @@ commands. Config format rules live in [`config.md`](./config.md).
 
 `enver add` walks you through a new profile and writes it into the write
 target (see [Where changes are written](#where-changes-are-written)) — for a
-new profile, the global config — preserving any existing structure and
-comments:
+new profile, the global config — keeping the keys and comments the profile
+already holds, and leaving the file untouched when the session changes
+nothing:
 
 - **Profile name** — letters, digits, `-`, `_`; must start with a letter or
   digit. A bare name is your own; one `/` inside it names a remote's profile,
@@ -38,6 +39,17 @@ profiles:
 ```
 
 Env keys merge additively into an existing profile of the same name.
+
+Adding to an existing profile merges: keys, comments and `unset` fences it
+already holds stay, and the picked `extends` replaces the old chain. A save
+that changes something lays out only the profile it writes the way the other
+profile writers do — `env` keys in alphabetical order, quoting normalised, an
+`unset` list on one line — while the comments above its entries and the other
+profiles of the file stay as they were. Like `edit`, `add` refuses a new key in
+a profile whose `extends` chain cannot be walked, and prints
+`unset KEY lifted: a profile cannot both set and unset a key` when a typed key
+defines a fenced one. A new profile left empty is refused:
+`a profile needs at least one env var, an extends, or an unset`.
 
 ### Where changes are written
 

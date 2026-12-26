@@ -565,6 +565,34 @@
 
   A key the profile already held is still saved. The edit used to write the key
   and leave a profile that would not load again.
+- **Changed:** `enver add` now leaves the file alone when the session changed
+  nothing: no variable added to an existing profile, or every typed variable
+  matching what the profile already holds. The file's bytes and its
+  modification time stay as they were, and the closing line still reports the
+  profile as written. It used to rewrite the file whenever the session finished.
+  When the session does change the profile, the profile is laid out by the
+  profile writer — its `env` keys in alphabetical order with quoting
+  normalised, and its `unset` list on one line (`unset: X` rather than
+  `unset: [X]`) — while the comments above its entries and the other profiles
+  of the file stay as they were.
+- **Changed:** `enver add` now refuses to save a new key into a profile whose
+  `extends` chain cannot be walked — a parent no layer holds, or a cycle — with
+  the wording `enver import` and `enver edit` print, and leaves with exit code
+  3:
+
+  ```console
+  cannot set NEW in work: its extends chain cannot be walked (profile "ghost" not found)
+  ```
+
+  A key the profile already held is still saved. The add used to write the key
+  and leave a profile that would not load again.
+- **Changed:** `enver add` now prints a note when a typed key defines a key the
+  profile's `unset` fences:
+  `unset X lifted: a profile cannot both set and unset a key`. The fence is
+  lifted with the note, as `enver edit` does; the add used to lift the fence
+  silently. A new profile left empty is now refused with the same wording the
+  editor uses — `a profile needs at least one env var, an extends, or an
+  unset` — instead of `a profile needs at least one env var or an extends`.
 
 ## v0.20.0 - 2026-12-07
 
