@@ -1,4 +1,4 @@
-package remote
+package gate
 
 import (
 	"errors"
@@ -8,8 +8,9 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/apperr"
-	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/resolve"
 )
 
 // gateSeal produces current-era ciphertext under the given KDF parameters. The
@@ -64,7 +65,7 @@ func gateRequireWarning(t *testing.T, warnings []string, parts ...string) {
 // gateFinding reports whether findings carry one of the given severity whose
 // text names every part. An empty severity asks a plainer question: whether
 // the check produced no findings at all.
-func gateFinding(findings []Finding, severity config.Severity, parts ...string) bool {
+func gateFinding(findings []Finding, severity Severity, parts ...string) bool {
 	if severity == "" {
 		return len(findings) == 0
 	}
@@ -248,8 +249,8 @@ func TestGateRejectsInFileExtendsCycles(t *testing.T) {
 	for name, content := range cases {
 		t.Run(name, func(t *testing.T) {
 			_, err := Gate([]byte(content), GateOpts{Record: "llm"})
-			if !errors.Is(err, config.ErrExtendsCycle) {
-				t.Fatalf("Gate error = %v, want config.ErrExtendsCycle", err)
+			if !errors.Is(err, resolve.ErrCycle) {
+				t.Fatalf("Gate error = %v, want resolve.ErrCycle", err)
 			}
 		})
 	}
@@ -609,7 +610,7 @@ func TestCheckLocalKeepsSlashNames(t *testing.T) {
 		t.Fatalf("Local mode refused a slash-named profile: %v, %+v", err, findings)
 	}
 	_, findings, err = Check(content, Publish, "")
-	if err != nil || !gateFinding(findings, config.SeverityError, "bare upstream profile name") {
+	if err != nil || !gateFinding(findings, SeverityError, "bare upstream profile name") {
 		t.Fatalf("Publish mode must refuse a slash-named profile: %v, %+v", err, findings)
 	}
 }
@@ -618,16 +619,16 @@ func TestCheckLocalExtends(t *testing.T) {
 	prefixed := "profiles:\n  a:\n    extends: claude/base\nremotes:\n  claude:\n    url: https://example.invalid/claude.yaml\n"
 	for _, c := range []struct {
 		name, in string
-		want     config.Severity
+		want     Severity
 		parts    []string
 	}{
 		{"own bare", "profiles:\n  a:\n    extends: b\n  b:\n    env:\n      K: v\n", "", nil},
 		{"own slash-named", "profiles:\n  \"a/b\":\n    extends: c/d\n  \"c/d\":\n    env:\n      K: v\n", "", nil},
-		{"undeclared bare", "profiles:\n  a:\n    extends: ghost\n", config.SeverityError, []string{"no profile of this file declares"}},
+		{"undeclared bare", "profiles:\n  a:\n    extends: ghost\n", SeverityError, []string{"no profile of this file declares"}},
 		{"prefixed record", prefixed, "", nil},
-		{"undeclared record", "profiles:\n  a:\n    extends: x/b\n", config.SeverityError, []string{"no record"}},
-		{"bare with no_prefix", "profiles:\n  a:\n    extends: b\nremotes:\n  r:\n    url: https://example.invalid/r.yaml\n    no_prefix: true\n", config.SeverityNote, []string{"may name a profile of the no-prefix record"}},
-		{"record under no_prefix", "profiles:\n  a:\n    extends: r/b\nremotes:\n  r:\n    url: https://example.invalid/r.yaml\n    no_prefix: true\n", config.SeverityError, []string{"spell the bare name"}},
+		{"undeclared record", "profiles:\n  a:\n    extends: x/b\n", SeverityError, []string{"no record"}},
+		{"bare with no_prefix", "profiles:\n  a:\n    extends: b\nremotes:\n  r:\n    url: https://example.invalid/r.yaml\n    no_prefix: true\n", SeverityNote, []string{"may name a profile of the no-prefix record"}},
+		{"record under no_prefix", "profiles:\n  a:\n    extends: r/b\nremotes:\n  r:\n    url: https://example.invalid/r.yaml\n    no_prefix: true\n", SeverityError, []string{"spell the bare name"}},
 	} {
 		_, findings, err := Check([]byte(c.in), Local, "")
 		if err != nil {
@@ -641,14 +642,14 @@ func TestCheckLocalExtends(t *testing.T) {
 
 func TestCheckLocalCycle(t *testing.T) {
 	_, findings, err := Check([]byte("profiles:\n  \"a/b\":\n    extends: c/d\n  \"c/d\":\n    extends: a/b\n"), Local, "")
-	if err != nil || !gateFinding(findings, config.SeverityError, "cycle") {
+	if err != nil || !gateFinding(findings, SeverityError, "cycle") {
 		t.Fatalf("a cycle through slash-named profiles: %v, %+v", err, findings)
 	}
 }
 
 func TestCheckReportsEveryError(t *testing.T) {
 	_, findings, err := Check([]byte("profiles:\n  \"llm/qwen\":\n    env:\n      \"bad-name\": x\n"), Publish, "")
-	if err != nil || !gateFinding(findings, config.SeverityError, "bare upstream profile name") || !gateFinding(findings, config.SeverityError, "invalid env key name") {
+	if err != nil || !gateFinding(findings, SeverityError, "bare upstream profile name") || !gateFinding(findings, SeverityError, "invalid env key name") {
 		t.Fatalf("both errors must be reported: %v, %+v", err, findings)
 	}
 }
@@ -661,7 +662,7 @@ func TestGateRefusesSetAndUnset(t *testing.T) {
 	if _, err := Gate(content, GateOpts{Record: "llm"}); err == nil || !strings.Contains(err.Error(), `profile "dev" both sets and unsets "K"`) {
 		t.Fatalf("Gate = %v, want the set-and-unset refusal", err)
 	}
-	if _, findings, err := Check(content, Local, ""); err != nil || !gateFinding(findings, config.SeverityError, "both sets and unsets") {
+	if _, findings, err := Check(content, Local, ""); err != nil || !gateFinding(findings, SeverityError, "both sets and unsets") {
 		t.Fatalf("Check = %v, %+v, want a set-and-unset error", err, findings)
 	}
 }
@@ -670,12 +671,12 @@ func TestGateRefusesSetAndUnset(t *testing.T) {
 // stage later, so Gate stays silent on the shape; validate's publish mode
 // names it through NoPrefixExtendsFindings instead.
 func TestNoPrefixExtendsFindings(t *testing.T) {
-	marked := config.Config{
-		Profiles: map[string]config.Profile{"a": {Extends: []string{"r/x"}}},
-		Remotes:  map[string]config.RemoteRecord{"r": {URL: "https://example.invalid/r.yaml", NoPrefix: true}},
+	marked := model.Document{
+		Profiles: map[model.ProfileName]model.Profile{"a": {Extends: []model.ProfileName{"r/x"}}},
+		Remotes:  map[model.RecordName]model.Record{"r": {URL: "https://example.invalid/r.yaml", NoPrefix: true}},
 	}
 	findings := NoPrefixExtendsFindings(marked)
-	if len(findings) != 1 || findings[0].Severity != config.SeverityError {
+	if len(findings) != 1 || findings[0].Severity != SeverityError {
 		t.Fatalf("findings = %+v, want one error finding", findings)
 	}
 	if findings[0].Profile != "a" || findings[0].Target != "r/x" {
@@ -693,19 +694,19 @@ func TestNoPrefixExtendsFindings(t *testing.T) {
 
 	for _, c := range []struct {
 		name string
-		cfg  config.Config
+		cfg  model.Document
 	}{
-		{"prefixed record", config.Config{
-			Profiles: map[string]config.Profile{"a": {Extends: []string{"r/x"}}},
-			Remotes:  map[string]config.RemoteRecord{"r": {URL: "https://example.invalid/r.yaml"}},
+		{"prefixed record", model.Document{
+			Profiles: map[model.ProfileName]model.Profile{"a": {Extends: []model.ProfileName{"r/x"}}},
+			Remotes:  map[model.RecordName]model.Record{"r": {URL: "https://example.invalid/r.yaml"}},
 		}},
-		{"bare target", config.Config{
-			Profiles: map[string]config.Profile{"a": {Extends: []string{"x"}}},
-			Remotes:  map[string]config.RemoteRecord{"r": {URL: "https://example.invalid/r.yaml", NoPrefix: true}},
+		{"bare target", model.Document{
+			Profiles: map[model.ProfileName]model.Profile{"a": {Extends: []model.ProfileName{"x"}}},
+			Remotes:  map[model.RecordName]model.Record{"r": {URL: "https://example.invalid/r.yaml", NoPrefix: true}},
 		}},
-		{"undeclared record head", config.Config{
-			Profiles: map[string]config.Profile{"a": {Extends: []string{"s/x"}}},
-			Remotes:  map[string]config.RemoteRecord{"r": {URL: "https://example.invalid/r.yaml", NoPrefix: true}},
+		{"undeclared record head", model.Document{
+			Profiles: map[model.ProfileName]model.Profile{"a": {Extends: []model.ProfileName{"s/x"}}},
+			Remotes:  map[model.RecordName]model.Record{"r": {URL: "https://example.invalid/r.yaml", NoPrefix: true}},
 		}},
 	} {
 		if got := NoPrefixExtendsFindings(c.cfg); len(got) != 0 {
@@ -733,10 +734,10 @@ func TestCheckCiphertextNotesByMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Local refused current-era ciphertext: %v", err)
 	}
-	if !gateFinding(findings, config.SeverityNote, "a/TOKEN", "they decrypt only for the key that sealed them") {
+	if !gateFinding(findings, SeverityNote, "a/TOKEN", "they decrypt only for the key that sealed them") {
 		t.Fatalf("findings = %+v, want the local note naming the key", findings)
 	}
-	if gateFinding(findings, config.SeverityNote, "author") || gateFinding(findings, config.SeverityNote, "patch") {
+	if gateFinding(findings, SeverityNote, "author") || gateFinding(findings, SeverityNote, "patch") {
 		t.Fatalf("the local note must not advise a consumer: %+v", findings)
 	}
 
@@ -744,7 +745,7 @@ func TestCheckCiphertextNotesByMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Publish refused current-era ciphertext: %v", err)
 	}
-	if !gateFinding(findings, config.SeverityNote, "a/TOKEN", "decrypt only for the author's key", "patch these keys with plaintext values") {
+	if !gateFinding(findings, SeverityNote, "a/TOKEN", "decrypt only for the author's key", "patch these keys with plaintext values") {
 		t.Fatalf("findings = %+v, want today's publish note", findings)
 	}
 }
@@ -785,7 +786,7 @@ func gateEraFinding(t *testing.T, content []byte, mode Mode) Finding {
 		t.Fatalf("Check returned %v; the refusal is a finding", err)
 	}
 	for _, f := range findings {
-		if f.Severity == config.SeverityError {
+		if f.Severity == SeverityError {
 			return f
 		}
 	}
@@ -886,7 +887,7 @@ func TestCheckErrorFindingsCarryTheLabel(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Check returned %v; refusals are findings", err)
 			}
-			i := slices.IndexFunc(findings, func(f Finding) bool { return f.Severity == config.SeverityError })
+			i := slices.IndexFunc(findings, func(f Finding) bool { return f.Severity == SeverityError })
 			if i < 0 {
 				t.Fatalf("no error finding in %+v", findings)
 			}

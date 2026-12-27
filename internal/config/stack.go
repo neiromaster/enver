@@ -572,6 +572,25 @@ func (c Config) Model() model.Document {
 	return doc
 }
 
+// FromModel converts a decoded document to the file view the config checks
+// and writers take, the way Model converts the other direction.
+func FromModel(doc model.Document) Config {
+	cfg := Config{Default: string(doc.Default)}
+	for n, p := range doc.Profiles {
+		if cfg.Profiles == nil {
+			cfg.Profiles = map[string]Profile{}
+		}
+		cfg.Profiles[string(n)] = profileFromModel(p)
+	}
+	for n, r := range doc.Remotes {
+		if cfg.Remotes == nil {
+			cfg.Remotes = map[string]RemoteRecord{}
+		}
+		cfg.Remotes[string(n)] = recordFromModel(r)
+	}
+	return cfg
+}
+
 // MarksForWrite answers the secret-mark question for a caller writing keys into
 // profile, where the writers cannot see the ancestry themselves: the
 // profile's topmost copy decides first — an unmarked own entry outranks an

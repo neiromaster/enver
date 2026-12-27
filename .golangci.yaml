@@ -29,6 +29,7 @@ linters:
             - "**/internal/envname/*.go"
             - "**/internal/model/*.go"
             - "**/internal/model/change/*.go"
+            - "**/internal/remote/gate/*.go"
             - "**/internal/remote/plan/*.go"
             - "**/internal/remote/project/*.go"
             - "**/internal/resolve/*.go"
@@ -98,6 +99,7 @@ linters:
             - "!$test"
             - "**/internal/app/*.go"
             - "**/internal/app/profiles/*.go"
+            - "**/internal/app/remotes/*.go"
             - "**/internal/workspace/*.go"
           deny:
             - pkg: "github.com/neiromaster/enver/internal/ui"

@@ -32,16 +32,46 @@ func DecodeRemote(data []byte, label string) (Document, error) {
 	return decodeDocument(data, label, true, apperr.Remote)
 }
 
-func decodeDocument(data []byte, label string, published bool, class apperr.Code) (Document, error) {
-	var raw struct {
-		Default  string                `yaml:"default"`
-		Profiles map[string]rawProfile `yaml:"profiles"`
-		Remotes  map[string]rawRecord  `yaml:"remotes"`
-		Publish  yaml.Node             `yaml:"publish"`
+// DecodeLenient decodes one config document from an already parsed YAML node
+// tree without judging names: profile, env, unset and record names outside
+// their rules stay as written, and a profile that both sets and unsets a key
+// stays as it is. The gate decodes fetched content this way so every name the
+// load-time rule refuses becomes a finding of its own rather than a parse
+// refusal, while the structural faults — a malformed secret mark, two
+// spellings of one variable in one env mapping, a name list of the wrong shape
+// — are still errors.
+func DecodeLenient(root *yaml.Node) (Document, error) {
+	var raw rawDocument
+	if err := root.Decode(&raw); err != nil {
+		return Document{}, err
 	}
+	return documentFromRaw(raw, true, true)
+}
+
+func decodeDocument(data []byte, label string, published bool, class apperr.Code) (Document, error) {
+	var raw rawDocument
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return Document{}, apperr.Wrap(err, class, fmt.Sprintf("parse %s: %v", label, err))
 	}
+	doc, err := documentFromRaw(raw, published, false)
+	if err != nil {
+		return Document{}, apperr.Wrap(err, class, fmt.Sprintf("parse %s: %v", label, err))
+	}
+	return doc, nil
+}
+
+// rawDocument is a document as the decoder reads it, before any name is
+// judged.
+type rawDocument struct {
+	Default  string                `yaml:"default"`
+	Profiles map[string]rawProfile `yaml:"profiles"`
+	Remotes  map[string]rawRecord  `yaml:"remotes"`
+	Publish  yaml.Node             `yaml:"publish"`
+}
+
+// documentFromRaw builds the document from the decoded raw form. lenient skips
+// every name rule, leaving the checks to the caller.
+func documentFromRaw(raw rawDocument, published, lenient bool) (Document, error) {
 	// Only the boolean true marks a file for publishing. Any other publish
 	// value leaves the file unmarked rather than unloadable: validate reports
 	// the malformed mark, and a load has no business refusing the profiles.
@@ -51,8 +81,8 @@ func decodeDocument(data []byte, label string, published bool, class apperr.Code
 	}
 	doc := Document{Default: ProfileName(raw.Default), Publish: publish}
 	for _, name := range slices.Sorted(maps.Keys(raw.Remotes)) {
-		if !ValidRecordName(name) {
-			return Document{}, apperr.New(class, fmt.Sprintf("parse %s: remotes defines invalid record name %q (want [A-Za-z0-9][A-Za-z0-9_-]*)", label, name))
+		if !lenient && !ValidRecordName(name) {
+			return Document{}, fmt.Errorf("remotes defines invalid record name %q (want [A-Za-z0-9][A-Za-z0-9_-]*)", name)
 		}
 		if doc.Remotes == nil {
 			doc.Remotes = map[RecordName]Record{}
@@ -62,8 +92,10 @@ func decodeDocument(data []byte, label string, published bool, class apperr.Code
 	}
 	for _, name := range slices.Sorted(maps.Keys(raw.Profiles)) {
 		p := raw.Profiles[name].Profile
-		if err := checkProfile(name, p, published || doc.Publish); err != nil {
-			return Document{}, apperr.Wrap(err, class, fmt.Sprintf("parse %s: %v", label, err))
+		if !lenient {
+			if err := checkProfile(name, p, published || doc.Publish); err != nil {
+				return Document{}, err
+			}
 		}
 		if doc.Profiles == nil {
 			doc.Profiles = map[ProfileName]Profile{}

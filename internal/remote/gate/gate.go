@@ -1,4 +1,7 @@
-package remote
+// Package gate validates enver documents by the rules a mode declares. It
+// reads a document as data, never as files: a pull hands it fetched content
+// before storing, and validate hands it a file the user is about to keep.
+package gate
 
 import (
 	"errors"
@@ -9,8 +12,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/neiromaster/enver/internal/apperr"
-	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/remote/project"
+	"github.com/neiromaster/enver/internal/resolve"
 	"gopkg.in/yaml.v3"
 )
 
@@ -23,6 +29,18 @@ const (
 	// config distributing hundreds of encrypted values is not a distribution
 	// artifact, and every one of them is a key the consumer must patch.
 	maxEncryptedValues = 100
+)
+
+// Severity grades how loudly a finding surfaces.
+type Severity string
+
+const (
+	SeverityError   Severity = "error"
+	SeverityWarning Severity = "warning"
+	// SeverityNote grades an advisory that never fails a check: ciphertext
+	// that decrypts only for its author, KDF parameters above this build's
+	// defaults, an extends target file mode cannot verify.
+	SeverityNote Severity = "note"
 )
 
 // GateOpts describes the pull fetched content is being validated for.
@@ -74,18 +92,18 @@ type GateOpts struct {
 // advisory, which only a pull can judge, in front of the findings' warnings
 // and notes, all returned as warnings.
 func Gate(content []byte, opts GateOpts) (warnings []string, err error) {
-	cfg, findings, err := Check(content, Publish, gateLabel(opts.Record))
+	doc, findings, err := Check(content, Publish, gateLabel(opts.Record))
 	if err != nil {
 		return nil, err
 	}
-	if len(findings) != 0 && findings[0].Severity == config.SeverityError {
+	if len(findings) != 0 && findings[0].Severity == SeverityError {
 		return nil, findings[0].errOf()
 	}
 	var out []string
-	if collision := collisionWarning(cfg, opts); collision != "" {
+	if collision := collisionWarning(doc, opts); collision != "" {
 		out = append(out, collision)
 	}
-	if dangerous := dangerousKeysWarning(cfg, opts); dangerous != "" {
+	if dangerous := dangerousKeysWarning(doc, opts); dangerous != "" {
 		out = append(out, dangerous)
 	}
 	for _, finding := range findings {
@@ -112,7 +130,7 @@ const (
 // carrying the label prefix the caller passed to Check. A refusal that keeps
 // its next step apart from its text hands it out through NextStep.
 type Finding struct {
-	Severity config.Severity
+	Severity Severity
 	Profile  string
 	Target   string
 	Text     string
@@ -142,83 +160,117 @@ func (f Finding) NextStep() (apperr.Hint, bool) {
 // within a severity, in the order the checks run. Err is reserved for
 // failures that are not about the content: every content problem is a
 // finding, so a caller sees all of them at once.
-func Check(content []byte, mode Mode, label string) (cfg config.Config, findings []Finding, err error) {
+func Check(content []byte, mode Mode, label string) (doc model.Document, findings []Finding, err error) {
 	prefix := ""
 	if label != "" {
 		prefix = label + ": "
 	}
-	cfg, parsed, ended := parseStage(content, prefix)
+	doc, parsed, ended := parseStage(content, prefix)
 	if ended {
-		return config.Config{}, parsed, nil
+		return model.Document{}, parsed, nil
 	}
 	findings = parsed
 	if mode == Local {
-		findings = append(findings, checkLocalExtends(cfg, prefix)...)
+		findings = append(findings, checkLocalExtends(doc, prefix)...)
 	} else {
-		findings = append(findings, checkRemoteProfiles(cfg, prefix)...)
+		findings = append(findings, checkRemoteProfiles(doc, prefix)...)
 	}
-	findings = append(findings, checkNestedDeclarations(cfg, prefix)...)
-	findings = append(findings, checkRemoteCiphertext(cfg, mode, prefix)...)
-	findings = append(findings, childNameFindings(cfg, prefix)...)
+	findings = append(findings, checkNestedDeclarations(doc, prefix)...)
+	findings = append(findings, checkRemoteCiphertext(doc, mode, prefix)...)
+	findings = append(findings, childNameFindings(doc, prefix)...)
 	slices.SortStableFunc(findings, func(a, b Finding) int {
 		return severityRank(a.Severity) - severityRank(b.Severity)
 	})
-	return cfg, findings, nil
+	return doc, findings, nil
 }
 
 // parseStage decodes the file the way the checks read it: the node tree first,
 // so the anchor and alias count is taken before the decoder expands a single
-// alias, then the config view, which carries the load-time parse. A document
-// that is not YAML, is not a config, or exceeds the anchor cap yields no
-// config and ends the check with its one finding; names the load-time rule
-// refuses are findings the later stages still run past.
-func parseStage(content []byte, prefix string) (config.Config, []Finding, bool) {
+// alias, then the document without name checks, so every name the load-time
+// rule refuses becomes a finding of its own instead of ending the parse. A
+// document that is not YAML, is not a config, or exceeds the anchor cap yields
+// no document and ends the check with its one finding.
+func parseStage(content []byte, prefix string) (model.Document, []Finding, bool) {
 	var root yaml.Node
 	if err := yaml.Unmarshal(content, &root); err != nil {
-		return config.Config{}, []Finding{newErrorFinding(prefix, "", "", fmt.Errorf("not valid YAML: %w", err))}, true
+		return model.Document{}, []Finding{newErrorFinding(prefix, "", "", fmt.Errorf("not valid YAML: %w", err))}, true
 	}
 	if err := checkAnchors(&root); err != nil {
-		return config.Config{}, []Finding{newErrorFinding(prefix, "", "", err)}, true
+		return model.Document{}, []Finding{newErrorFinding(prefix, "", "", err)}, true
 	}
-	var cfg config.Config
+	var doc model.Document
 	if root.Kind != 0 {
-		if err := root.Decode(&cfg); err != nil {
-			return config.Config{}, []Finding{newErrorFinding(prefix, "", "", fmt.Errorf("not a valid config: %w", err))}, true
+		decoded, err := model.DecodeLenient(&root)
+		if err != nil {
+			return model.Document{}, []Finding{newErrorFinding(prefix, "", "", fmt.Errorf("not a valid config: %w", err))}, true
 		}
+		doc = decoded
 	}
-	return cfg, append(checkEnvNames(cfg, prefix), setAndUnsetFindings(cfg, prefix)...), false
+	return doc, append(checkEnvNames(doc, prefix), setAndUnsetFindings(doc, prefix)...), false
 }
 
 // setAndUnsetFindings refuses each profile that sets and unsets the same key:
 // the loader refuses such a file, so content carrying one would break every
 // load after the pull that landed it.
-func setAndUnsetFindings(cfg config.Config, prefix string) []Finding {
+func setAndUnsetFindings(doc model.Document, prefix string) []Finding {
 	var findings []Finding
-	for _, is := range config.SetAndUnset(cfg) {
-		findings = append(findings, newErrorFinding(prefix, is.Profile, is.Target, fmt.Errorf("profile %q both sets and unsets %q; keep one", is.Profile, is.Target)))
+	for _, name := range profileNames(doc) {
+		p := doc.Profiles[model.ProfileName(name)]
+		for _, u := range p.Unset {
+			if p.Env.Has(u) {
+				findings = append(findings, newErrorFinding(prefix, name, u, fmt.Errorf("profile %q both sets and unsets %q; keep one", name, u)))
+			}
+		}
 	}
 	return findings
 }
 
 // checkEnvNames reports every name the load-time rule refuses, one finding
-// each. The rule is stated once in config and stops at its first refusal, so
-// each candidate is checked alone: the texts stay the load path's own, and a
-// file with several bad names reports all of them.
-func checkEnvNames(cfg config.Config, prefix string) []Finding {
+// each: a record name, then one per profile. The rule is stated once in the
+// loader, which stops at its first refusal in a profile, so each profile is
+// checked alone and reports its first bad name: the texts stay the load path's
+// own, and a file with several bad names reports all of them.
+func checkEnvNames(doc model.Document, prefix string) []Finding {
 	var findings []Finding
-	for _, name := range slices.Sorted(maps.Keys(cfg.Remotes)) {
-		one := config.Config{Remotes: map[string]config.RemoteRecord{name: cfg.Remotes[name]}}
-		if err := config.CheckEnvNames(one); err != nil {
-			findings = append(findings, newErrorFinding(prefix, "", name, err))
+	for _, name := range slices.Sorted(maps.Keys(doc.Remotes)) {
+		if !model.ValidRecordName(string(name)) {
+			err := fmt.Errorf("remotes defines invalid record name %q (want [A-Za-z0-9][A-Za-z0-9_-]*)", name)
+			findings = append(findings, newErrorFinding(prefix, "", string(name), err))
 		}
 	}
-	for _, name := range cfg.ProfileNames() {
-		one := config.Config{Profiles: map[string]config.Profile{name: cfg.Profiles[name]}}
-		if err := config.CheckEnvNames(one); err != nil {
-			findings = append(findings, newErrorFinding(prefix, name, "", err))
+	for _, name := range profileNames(doc) {
+		if finding, ok := profileEnvNameFinding(prefix, name, doc.Profiles[model.ProfileName(name)]); ok {
+			findings = append(findings, finding)
 		}
 	}
 	return findings
+}
+
+// profileEnvNameFinding reports the first name of the profile the load-time
+// env-name rule refuses: env keys in sorted order first, then unset entries in
+// written order, the order the load check walks them in.
+func profileEnvNameFinding(prefix, name string, p model.Profile) (Finding, bool) {
+	for _, k := range p.Env.Keys() {
+		if !envname.Valid(k) {
+			return newErrorFinding(prefix, name, "", fmt.Errorf("profile %q defines invalid env key name %q (want [A-Za-z_][A-Za-z0-9_]*)", name, k)), true
+		}
+	}
+	for _, u := range p.Unset {
+		if !envname.Valid(u) {
+			return newErrorFinding(prefix, name, "", fmt.Errorf("profile %q unsets invalid env key name %q (want [A-Za-z_][A-Za-z0-9_]*)", name, u)), true
+		}
+	}
+	return Finding{}, false
+}
+
+// profileNames lists the document's profile names in sorted order.
+func profileNames(doc model.Document) []string {
+	names := make([]string, 0, len(doc.Profiles))
+	for name := range doc.Profiles {
+		names = append(names, string(name))
+	}
+	slices.Sort(names)
+	return names
 }
 
 // checkAnchors walks the parsed tree counting anchors and aliases. Alias nodes
@@ -258,18 +310,19 @@ func checkAnchors(n *yaml.Node) error {
 // classifies control-stripped targets and a segment it would silently clean has
 // to be refused here instead: what the gate accepts must resolve as stored.
 // Cycles are searched only among the file's own profiles.
-func checkRemoteProfiles(cfg config.Config, prefix string) []Finding {
-	defined := make(map[string]bool, len(cfg.Profiles))
-	for name := range cfg.Profiles {
-		defined[name] = true
+func checkRemoteProfiles(doc model.Document, prefix string) []Finding {
+	defined := make(map[string]bool, len(doc.Profiles))
+	for name := range doc.Profiles {
+		defined[string(name)] = true
 	}
 	var findings []Finding
-	for _, name := range cfg.ProfileNames() {
-		if !config.ValidRecordName(name) {
+	for _, name := range profileNames(doc) {
+		if !model.ValidRecordName(name) {
 			findings = append(findings, newErrorFinding(prefix, name, "", fmt.Errorf("profile %s is not a bare upstream profile name (want [A-Za-z0-9][A-Za-z0-9_-]*; the record prefix supplies the namespace)", quoteName(name))))
 		}
-		for _, target := range cfg.Profiles[name].Extends {
-			if !config.InNamespace(target, defined, cfg.Remotes) {
+		for _, extends := range doc.Profiles[model.ProfileName(name)].Extends {
+			target := string(extends)
+			if !project.InNamespace(target, defined, doc.Remotes) {
 				findings = append(findings, newErrorFinding(prefix, name, target, fmt.Errorf("profile %s extends %s, which is outside this file: a remote file resolves only its own profiles and the records in its own remotes: section; declare the base it needs there", quoteName(name), quoteName(target))))
 				continue
 			}
@@ -278,7 +331,7 @@ func checkRemoteProfiles(cfg config.Config, prefix string) []Finding {
 			}
 		}
 	}
-	if cycle := extendsCycle(cfg, defined); cycle != nil {
+	if cycle := extendsCycle(doc, defined); cycle != nil {
 		findings = append(findings, cycleFinding(prefix, cycle))
 	}
 	return findings
@@ -291,15 +344,16 @@ func checkRemoteProfiles(cfg config.Config, prefix string) []Finding {
 // consumer's pull refuses the file one stage later with its own message; the
 // pull's Gate stays silent on the shape, and this check exists for validate's
 // publish mode to name the fault where the author can act on it.
-func NoPrefixExtendsFindings(cfg config.Config) []Finding {
+func NoPrefixExtendsFindings(doc model.Document) []Finding {
 	var findings []Finding
-	for _, name := range cfg.ProfileNames() {
-		for _, target := range cfg.Profiles[name].Extends {
+	for _, name := range profileNames(doc) {
+		for _, extends := range doc.Profiles[model.ProfileName(name)].Extends {
+			target := string(extends)
 			head, _, hasSlash := strings.Cut(target, "/")
 			if !hasSlash {
 				continue
 			}
-			rec, declared := cfg.Remotes[head]
+			rec, declared := doc.Remotes[model.RecordName(head)]
 			if !declared || !rec.NoPrefix {
 				continue
 			}
@@ -320,21 +374,22 @@ func NoPrefixExtendsFindings(cfg config.Config) []Finding {
 // of them, and a prefixed spelling is refused for the bare name it hides. A
 // target is segment-checked only when it drew no other finding, the way the
 // publish rules judge a target's shape before its spelling.
-func checkLocalExtends(cfg config.Config, prefix string) []Finding {
-	defined := make(map[string]bool, len(cfg.Profiles))
-	for name := range cfg.Profiles {
-		defined[name] = true
+func checkLocalExtends(doc model.Document, prefix string) []Finding {
+	defined := make(map[string]bool, len(doc.Profiles))
+	for name := range doc.Profiles {
+		defined[string(name)] = true
 	}
 	var noPrefix []string
-	for _, name := range slices.Sorted(maps.Keys(cfg.Remotes)) {
-		if cfg.Remotes[name].NoPrefix {
-			noPrefix = append(noPrefix, quoteName(name))
+	for _, name := range slices.Sorted(maps.Keys(doc.Remotes)) {
+		if doc.Remotes[name].NoPrefix {
+			noPrefix = append(noPrefix, quoteName(string(name)))
 		}
 	}
 	var findings []Finding
-	for _, name := range cfg.ProfileNames() {
-		for _, target := range cfg.Profiles[name].Extends {
-			verdict, drew := localTargetVerdict(cfg, defined, noPrefix, name, target, prefix)
+	for _, name := range profileNames(doc) {
+		for _, extends := range doc.Profiles[model.ProfileName(name)].Extends {
+			target := string(extends)
+			verdict, drew := localTargetVerdict(doc, defined, noPrefix, name, target, prefix)
 			if drew {
 				findings = append(findings, verdict)
 				continue
@@ -344,7 +399,7 @@ func checkLocalExtends(cfg config.Config, prefix string) []Finding {
 			}
 		}
 	}
-	if cycle := extendsCycle(cfg, defined); cycle != nil {
+	if cycle := extendsCycle(doc, defined); cycle != nil {
 		findings = append(findings, cycleFinding(prefix, cycle))
 	}
 	return findings
@@ -364,7 +419,7 @@ func segmentFinding(prefix, name, target, bad string) Finding {
 // file can supply is an error unless a declared no-prefix record could be
 // holding it, which is only a note, and a prefixed target under such a record
 // is refused for the bare name it hides.
-func localTargetVerdict(cfg config.Config, defined map[string]bool, noPrefix []string, name, target, prefix string) (Finding, bool) {
+func localTargetVerdict(doc model.Document, defined map[string]bool, noPrefix []string, name, target, prefix string) (Finding, bool) {
 	if defined[target] {
 		return Finding{}, false
 	}
@@ -375,11 +430,11 @@ func localTargetVerdict(cfg config.Config, defined map[string]bool, noPrefix []s
 			if len(noPrefix) > 1 {
 				noun = "records"
 			}
-			return newFinding(config.SeverityNote, prefix, name, target, fmt.Sprintf("profile %s extends %s, which may name a profile of the no-prefix %s %s: such a record's profiles land bare, and file mode reads no pulled content, so the target is not checked", quoteName(name), quoteName(target), noun, strings.Join(noPrefix, ", "))), true
+			return newFinding(SeverityNote, prefix, name, target, fmt.Sprintf("profile %s extends %s, which may name a profile of the no-prefix %s %s: such a record's profiles land bare, and file mode reads no pulled content, so the target is not checked", quoteName(name), quoteName(target), noun, strings.Join(noPrefix, ", "))), true
 		}
 		return newErrorFinding(prefix, name, target, fmt.Errorf("profile %s extends %s, which no profile of this file declares: the target resolves to nothing; define the base as a profile of this file", quoteName(name), quoteName(target))), true
 	}
-	rec, declared := cfg.Remotes[head]
+	rec, declared := doc.Remotes[model.RecordName(head)]
 	switch {
 	case !declared:
 		return newErrorFinding(prefix, name, target, fmt.Errorf("profile %s extends %s, but this file declares no record %s: a local file resolves only the records in its own remotes: section", quoteName(name), quoteName(target), quoteName(head))), true
@@ -391,11 +446,11 @@ func localTargetVerdict(cfg config.Config, defined map[string]bool, noPrefix []s
 }
 
 // cycleFinding renders an in-file extends cycle: the chain is the finding's
-// target, and the error keeps config.ErrExtendsCycle as its cause, so a caller
-// can tell the cycle apart from every other refusal with errors.Is.
+// target, and the error keeps the resolver's cycle sentinel as its cause, so a
+// caller can tell the cycle apart from every other refusal with errors.Is.
 func cycleFinding(prefix string, cycle []string) Finding {
 	chain := strings.Join(cycle, " -> ")
-	return newErrorFinding(prefix, "", chain, fmt.Errorf("%w within the file: %s", config.ErrExtendsCycle, chain))
+	return newErrorFinding(prefix, "", chain, fmt.Errorf("%w within the file: %s", resolve.ErrCycle, chain))
 }
 
 // invalidTargetSegment returns the first /-separated segment of target that no
@@ -407,7 +462,7 @@ func cycleFinding(prefix string, cycle []string) Finding {
 // lands on disk.
 func invalidTargetSegment(target string) (string, bool) {
 	for _, segment := range strings.Split(target, "/") {
-		if !config.ValidRecordName(segment) {
+		if !model.ValidRecordName(segment) {
 			return segment, true
 		}
 	}
@@ -419,7 +474,7 @@ func invalidTargetSegment(target string) (string, bool) {
 // the file's own profiles, bare or slash-named: Local lets a profile carry the
 // slash a published file may not. A target under a declared record names
 // another file's graph and is never an edge.
-func extendsCycle(cfg config.Config, defined map[string]bool) []string {
+func extendsCycle(doc model.Document, defined map[string]bool) []string {
 	visiting := map[string]bool{}
 	done := map[string]bool{}
 	var path []string
@@ -431,8 +486,8 @@ func extendsCycle(cfg config.Config, defined map[string]bool) []string {
 			path = path[:len(path)-1]
 			delete(visiting, name)
 		}()
-		for _, target := range cfg.Profiles[name].Extends {
-			edge, ok := inFileEdge(target, defined)
+		for _, extends := range doc.Profiles[model.ProfileName(name)].Extends {
+			edge, ok := inFileEdge(string(extends), defined)
 			if !ok {
 				continue
 			}
@@ -449,7 +504,7 @@ func extendsCycle(cfg config.Config, defined map[string]bool) []string {
 		done[name] = true
 		return nil
 	}
-	for _, name := range cfg.ProfileNames() {
+	for _, name := range profileNames(doc) {
 		if done[name] {
 			continue
 		}
@@ -479,11 +534,11 @@ func inFileEdge(target string, defined map[string]bool) (string, bool) {
 // filesystem may not tell apart — must refuse the file now rather than fail
 // the walk after the parent has landed. One rule serves both authors: this is
 // the same validation a user's own remotes: section passes on write.
-func checkNestedDeclarations(cfg config.Config, prefix string) []Finding {
-	if len(cfg.Remotes) == 0 {
+func checkNestedDeclarations(doc model.Document, prefix string) []Finding {
+	if len(doc.Remotes) == 0 {
 		return nil
 	}
-	if err := config.ValidateRemotes(cfg.Remotes); err != nil {
+	if err := ValidateRemotes(doc.Remotes); err != nil {
 		return []Finding{newErrorFinding(prefix, "", "", fmt.Errorf("declares remotes a pull cannot use: %w", err))}
 	}
 	return nil
@@ -507,12 +562,13 @@ func (r encRef) String() string { return r.profile + "/" + r.key }
 // values are admitted, with the note the mode calls for: publish speaks to a
 // consumer who lacks the author's key, local speaks to the author holding the
 // key the file itself was sealed with.
-func checkRemoteCiphertext(cfg config.Config, mode Mode, prefix string) []Finding {
+func checkRemoteCiphertext(doc model.Document, mode Mode, prefix string) []Finding {
 	var foreign, current []encRef
-	for _, name := range cfg.ProfileNames() {
-		profile := cfg.Profiles[name]
-		for _, key := range slices.Sorted(maps.Keys(profile.Env)) {
-			value := profile.Env[key]
+	for _, name := range profileNames(doc) {
+		profile := doc.Profiles[model.ProfileName(name)]
+		for _, key := range profile.Env.Keys() {
+			entry, _ := profile.Env.Get(key)
+			value := entry.Value
 			ref := encRef{profile: name, key: key, value: value}
 			switch {
 			case crypto.ForeignEncPrefix(value) != "":
@@ -544,10 +600,10 @@ func checkRemoteCiphertext(cfg config.Config, mode Mode, prefix string) []Findin
 	}
 	var findings []Finding
 	if len(over) > 0 {
-		findings = append(findings, newFinding(config.SeverityNote, prefix, "", "", fmt.Sprintf("%s encrypts with KDF parameters above this build's defaults (e.g. argon2id t=%d m=%d p=%d); they parse and decrypt within the caps, but a higher t or m makes every resolve cost more than a current-era value", joinRefs(over, false), overParams.Time, overParams.Memory, overParams.Threads)))
+		findings = append(findings, newFinding(SeverityNote, prefix, "", "", fmt.Sprintf("%s encrypts with KDF parameters above this build's defaults (e.g. argon2id t=%d m=%d p=%d); they parse and decrypt within the caps, but a higher t or m makes every resolve cost more than a current-era value", joinRefs(over, false), overParams.Time, overParams.Memory, overParams.Threads)))
 	}
 	if len(current) > 0 {
-		findings = append(findings, newFinding(config.SeverityNote, prefix, "", "", encryptedNote(current, mode)))
+		findings = append(findings, newFinding(SeverityNote, prefix, "", "", encryptedNote(current, mode)))
 	}
 	return findings
 }
@@ -655,13 +711,13 @@ func joinRefs(refs []encRef, all bool) string {
 // <name>/ while the profile keeps the bare name — so the declaration is
 // allowed, but a reader can easily have meant one thing where the config now
 // holds two, and the check output is where they find out.
-func childNameFindings(cfg config.Config, prefix string) []Finding {
+func childNameFindings(doc model.Document, prefix string) []Finding {
 	var out []Finding
-	for _, name := range slices.Sorted(maps.Keys(cfg.Remotes)) {
-		if _, ok := cfg.Profiles[name]; !ok {
+	for _, name := range slices.Sorted(maps.Keys(doc.Remotes)) {
+		if _, ok := doc.Profiles[model.ProfileName(name)]; !ok {
 			continue
 		}
-		out = append(out, newFinding(config.SeverityWarning, prefix, name, "", fmt.Sprintf("declares a record %q beside its own profile of the same name; the record's profiles land under %s/ while the profile keeps the bare name, so both load — check that is intended", quoteName(name), quoteName(name))))
+		out = append(out, newFinding(SeverityWarning, prefix, string(name), "", fmt.Sprintf("declares a record %q beside its own profile of the same name; the record's profiles land under %s/ while the profile keeps the bare name, so both load — check that is intended", quoteName(string(name)), quoteName(string(name)))))
 	}
 	return out
 }
@@ -669,12 +725,12 @@ func childNameFindings(cfg config.Config, prefix string) []Finding {
 // collisionWarning reports every bare name a no-prefix pull would land on top of
 // an existing merged profile. The check runs on every pull, first or repeat, so
 // re-pulling a bare-name record never silently rewrites the namespace it shares.
-func collisionWarning(cfg config.Config, opts GateOpts) string {
+func collisionWarning(doc model.Document, opts GateOpts) string {
 	if !opts.NoPrefix {
 		return ""
 	}
 	var colliding []string
-	for _, name := range cfg.ProfileNames() {
+	for _, name := range profileNames(doc) {
 		if opts.Existing[name] {
 			colliding = append(colliding, quoteName(name))
 		}
@@ -689,12 +745,12 @@ func collisionWarning(cfg config.Config, opts GateOpts) string {
 // runs and the user's record does not grant. The content is admitted — the
 // grant is the user's to add — but each such profile is refused at run time
 // until it is granted or patched.
-func dangerousKeysWarning(cfg config.Config, opts GateOpts) string {
+func dangerousKeysWarning(doc model.Document, opts GateOpts) string {
 	var found []string
-	for _, name := range cfg.ProfileNames() {
-		for _, k := range slices.Sorted(maps.Keys(cfg.Profiles[name].Env)) {
+	for _, name := range profileNames(doc) {
+		for _, k := range doc.Profiles[model.ProfileName(name)].Env.Keys() {
 			granted := slices.ContainsFunc(opts.AllowKeys, func(a string) bool { return strings.EqualFold(a, k) })
-			if config.DangerousKey(k) && !granted {
+			if DangerousKey(k) && !granted {
 				found = append(found, name+"/"+k)
 			}
 		}
@@ -715,13 +771,13 @@ func gateLabel(record string) string {
 
 // severityRank orders findings in the report: errors speak first, warnings
 // follow, notes trail.
-func severityRank(s config.Severity) int {
+func severityRank(s Severity) int {
 	switch s {
-	case config.SeverityError:
+	case SeverityError:
 		return 0
-	case config.SeverityWarning:
+	case SeverityWarning:
 		return 1
-	case config.SeverityNote:
+	case SeverityNote:
 		return 2
 	default:
 		return 3
@@ -729,7 +785,7 @@ func severityRank(s config.Severity) int {
 }
 
 // newFinding renders one finding's text under the label prefix.
-func newFinding(severity config.Severity, prefix, profile, target, text string) Finding {
+func newFinding(severity Severity, prefix, profile, target, text string) Finding {
 	return Finding{Severity: severity, Profile: profile, Target: target, Text: prefix + text}
 }
 
@@ -738,7 +794,7 @@ func newFinding(severity config.Severity, prefix, profile, target, text string) 
 // is the finding's and whose cause a caller still matches with errors.Is.
 func newErrorFinding(prefix, profile, target string, err error) Finding {
 	labeled := fmt.Errorf("%s%w", prefix, err)
-	return Finding{Severity: config.SeverityError, Profile: profile, Target: target, Text: labeled.Error(), cause: labeled}
+	return Finding{Severity: SeverityError, Profile: profile, Target: target, Text: labeled.Error(), cause: labeled}
 }
 
 // errOf renders an error finding as the error Gate refuses a pull with: the

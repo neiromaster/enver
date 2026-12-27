@@ -1578,9 +1578,12 @@ func TestPullCycleRefused(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "loops back") {
 			t.Fatalf("err = %v, want the cycle refusal", err)
 		}
-		chain := "https://example.com/a.yaml -> https://example.com/b.yaml -> https://example.com/a.yaml"
-		if !strings.Contains(err.Error(), chain) {
-			t.Fatalf("err = %v, want the chain %q", err, chain)
+		// The refusal names the declaration chain by record path, the spelling
+		// a user finds the records under, and ends at the record that closed
+		// the loop.
+		want := `remote "top/b/a": its declaration tree loops back to a source this pull is already fetching: top -> b -> a`
+		if err.Error() != want {
+			t.Fatalf("err = %v, want %q", err, want)
 		}
 		if entries := remoteFiles(t, f.remotesDir); len(entries) != 0 {
 			t.Fatalf("a refused cycle stored %q", entries)
@@ -1631,9 +1634,10 @@ func TestPullCycleRefused(t *testing.T) {
 }
 
 func TestPullDepthCap(t *testing.T) {
-	// One source past config.MaxRemoteDepth: the cap fires before the record
-	// that would exceed it is fetched.
-	const chainLen = 17
+	// The tree may nest eight records; a ninth is refused before it is
+	// fetched, and the refusal spells the chain out by record path so the user
+	// sees where it got too deep.
+	const chainLen = 9
 	f := newPullFixture(t)
 	opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
 		var n int
@@ -1649,13 +1653,12 @@ func TestPullDepthCap(t *testing.T) {
 	})
 
 	_, err := Pull("https://example.com/s1.yaml", "deep", opts)
-	if err == nil || !strings.Contains(err.Error(), "16 record cap") {
-		t.Fatalf("err = %v, want the depth cap named", err)
+	if err == nil {
+		t.Fatal("a tree nested past the depth cap was accepted")
 	}
-	for _, want := range []string{"https://example.com/s1.yaml", "https://example.com/s17.yaml"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("err = %v, want the chain to name %s", err, want)
-		}
+	want := "remote tree exceeds the depth limit of 8: deep -> c -> c -> c -> c -> c -> c -> c -> c"
+	if err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
 	}
 	if entries := remoteFiles(t, f.remotesDir); len(entries) != 0 {
 		t.Fatalf("a depth-capped pull stored %q", entries)
@@ -1783,6 +1786,9 @@ func TestPullNoPrefixTreeCollisions(t *testing.T) {
 		"collides with the same profile name already loaded from remote",
 		`"team/child" wins`,
 		`remote "team/child"`,
+		// The collision is the child's, so it is reported in the child's block,
+		// not up at the record that pulled it.
+		"\n    warning: remote \"team/child\": its profile \"base\" collides",
 	} {
 		if !strings.Contains(summary, want) {
 			t.Fatalf("summary misses %q:\n%s", want, summary)

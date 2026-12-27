@@ -4,15 +4,21 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
+	"github.com/neiromaster/enver/internal/app/remotes"
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/remote"
+	"github.com/neiromaster/enver/internal/remote/fetch"
+	"github.com/neiromaster/enver/internal/remote/gate"
+	"github.com/neiromaster/enver/internal/remote/plan"
+	"github.com/neiromaster/enver/internal/remote/source"
 	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/store"
 	"gopkg.in/yaml.v3"
@@ -56,10 +62,10 @@ type PullOptions struct {
 	// Confirm asks the user about a takeover; nil on a non-interactive path,
 	// where Force is the only way through. A nil error with ok=false aborts.
 	Confirm func(msg string, def bool) (bool, error)
-	// Fetch downloads a resolved source; nil means remote.Fetch. Tests inject it
+	// Fetch downloads a resolved source; nil means fetch.Fetch. Tests inject it
 	// to make a pull hermetic and to fail one on purpose.
 	Fetch func(url, ref string) ([]byte, string, error)
-	// GistHead resolves the revision a gist head serves; nil means remote.GistHead.
+	// GistHead resolves the revision a gist head serves; nil means fetch.GistHead.
 	// Tests inject it so a pull never reaches the network.
 	GistHead func(rawURL string) (pinned, revision string)
 	// Command spells the enver command a summary of this run suggests, with the
@@ -112,14 +118,11 @@ func Pull(rawSource, name string, opts PullOptions) (string, error) {
 	if !proceed {
 		return "", nil
 	}
-	res, err := pullTree(name, rec, opts)
+	res, err := pullTree(name, rec, opts, &remotes.Registration{Path: opts.TargetPath, Name: name, Record: rec})
 	if err != nil {
 		return "", err
 	}
 	res.changes = append(changes, res.changes...)
-	if err := writeRecord(name, rec, opts); err != nil {
-		return "", err
-	}
 	return res.render(), nil
 }
 
@@ -144,7 +147,7 @@ func PullUpdate(name string, opts PullOptions) (string, error) {
 	if !proceed {
 		return "", nil
 	}
-	res, err := pullTree(name, rec, opts)
+	res, err := pullTree(name, rec, opts, nil)
 	if err != nil {
 		return "", err
 	}
@@ -171,7 +174,7 @@ func PullAll(opts PullOptions) (string, error) {
 			fmt.Fprintf(&b, "\n- remote %q left unchanged: takeover declined\n", name)
 			continue
 		}
-		res, err := pullTree(name, rec, opts)
+		res, err := pullTree(name, rec, opts, nil)
 		if err != nil {
 			fmt.Fprintf(&b, "\n✗ %v\n", err)
 			errs = append(errs, err)
@@ -379,7 +382,7 @@ func confirmTakeover(name string, rec config.RemoteRecord, opts PullOptions) (ch
 // there is nothing to disagree with, so the fetch proceeds: unverifiable
 // provenance is the load path's advisory, not a takeover.
 func confirmRefetch(name string, rec config.RemoteRecord, opts PullOptions) (changes []string, proceed bool, err error) {
-	url, ref, resolveErr := remote.ResolveRecord(rec)
+	url, ref, resolveErr := source.ResolveRecord(rec.URL, rec.Ref)
 	if resolveErr != nil {
 		return nil, true, nil // pullTree reports the unusable source
 	}
@@ -436,7 +439,7 @@ func storedSource(rs store.Remotes, name string, rec config.RemoteRecord) config
 	if !ok {
 		return rec
 	}
-	url, ref, err := remote.ResolveRecord(rec)
+	url, ref, err := source.ResolveRecord(rec.URL, rec.Ref)
 	if err == nil && st.URL == url && st.Ref == ref {
 		return rec
 	}
@@ -474,8 +477,8 @@ func pullMode(noPrefix bool) string {
 // whose source the resolver cannot read is never the same as another: a pull
 // over it repairs the record rather than assume what it meant.
 func sameSource(a, b config.RemoteRecord) bool {
-	aURL, aRef, aErr := remote.ResolveRecord(a)
-	bURL, bRef, bErr := remote.ResolveRecord(b)
+	aURL, aRef, aErr := source.ResolveRecord(a.URL, a.Ref)
+	bURL, bRef, bErr := source.ResolveRecord(b.URL, b.Ref)
 	if aErr != nil || bErr != nil {
 		return a.Equal(b)
 	}
@@ -504,21 +507,6 @@ func patchProfiles(name string, layers ...config.Config) []string {
 	return out
 }
 
-// writeRecord stores rec in the target layer, leaving the section's other
-// records as they stand. An unchanged record is not rewritten, so a re-pull by
-// source never reformats a hand-authored section.
-func writeRecord(name string, rec config.RemoteRecord, opts PullOptions) error {
-	if existing, ok := opts.Target.Remotes[name]; ok && existing.Equal(rec) {
-		return nil
-	}
-	next := maps.Clone(opts.Target.Remotes)
-	if next == nil {
-		next = map[string]config.RemoteRecord{}
-	}
-	next[name] = rec
-	return config.WriteRemotes(opts.TargetPath, next)
-}
-
 // pullResult is what one record's pull reports: its own block plus one block
 // per record its content declared, indented under it.
 type pullResult struct {
@@ -528,7 +516,7 @@ type pullResult struct {
 	commit   string
 	changes  []string
 	warnings []string
-	children []pullResult
+	children []*pullResult
 }
 
 func (r pullResult) render() string {
@@ -539,7 +527,7 @@ func (r pullResult) render() string {
 
 // renderBlock writes one record's block and then its children's, two spaces
 // further in per level, so a subtree reads as the tree it lands as on disk.
-func (r pullResult) renderBlock(b *strings.Builder, depth int) {
+func (r *pullResult) renderBlock(b *strings.Builder, depth int) {
 	indent := strings.Repeat("  ", depth)
 	fmt.Fprintf(b, "\n%s✓ remote %q ← %s\n", indent, r.name, r.source)
 	for _, change := range r.changes {
@@ -559,269 +547,243 @@ func (r pullResult) renderBlock(b *strings.Builder, depth int) {
 	}
 }
 
-// pulledRecord is one record the walk has fetched and gated, with the records
-// its content declared below it. Nothing is written until the whole tree has
-// passed the tree check, so the walk keeps every content in memory. kept marks
-// a child whose stored copy stands in for a fetch, changes names what the
-// re-pull did to the subtree around it, and renamedFrom carries the old
-// spelling of a child the upstream renamed, which the commit must clear before
-// the fresh write can land under the declared one.
-type pulledRecord struct {
-	path        string
-	url         string
-	ref         string
-	commit      string
-	content     []byte
-	source      string
-	profiles    []string
-	warnings    []string
-	kept        bool
-	renamedFrom string
-	changes     []string
-	children    []*pulledRecord
-}
-
-// pullWalk is one recursive pull: the fetch seams, the view every record is
-// gated against, the fresh composition built so far, and the contents the tree
-// check will compose.
-type pullWalk struct {
-	rs       store.Remotes
-	fetch    func(url, ref string) ([]byte, string, error)
-	gistHead func(rawURL string) (pinned, revision string)
-	// existing holds the profile names the gate collides against: the view
-	// minus the subtree being pulled, plus every name the walk has fetched.
-	existing map[string]bool
-	// allow is the allow_keys list of the pulled top-level record, the grant
-	// every record of the tree answers to.
-	allow   []string
-	fetched map[string][]byte
-	scopes  map[string]pullScope
-}
-
-// pullScope is what the tree check needs from one fetched file besides its
-// bytes: the namespace its extends targets were projected into, and the
-// records its remotes: section declares. A dangling target under a declared
-// record is a different fault from one the file never named — the record
-// exists, and the miss is where its profiles land — so the refusal must not
-// tell the author to declare what is already declared.
-type pullScope struct {
-	prefix   string
-	declared map[string]config.RemoteRecord
-}
-
-// pullTree fetches and gates one record's content together with every record
-// its content declares, recursively, then stores the whole tree. The walk is
-// depth-first with children in sorted record order, each record carrying the
-// chain of resolved sources above it: a source already on the chain is a cycle,
-// and a chain longer than config.MaxRemoteDepth is a pathological tree — both
-// are refused before anything is written, as is a tree whose projected extends
-// targets resolve to nothing once composed. A failed pull therefore leaves the
-// previous content, sidecars, and record set untouched.
-//
-// Each record is gated against the view minus the whole subtree being pulled,
-// together with the names the walk has fetched so far: the pre-pull view holds
-// the previous pull's tree, which the fetch is replacing, so it would answer
-// collision questions with stale names either way.
-//
-// A gist head serves whatever the gist holds now, so an unpinned one is fetched
-// at the revision the head lookup reports, and a pinned one already carries its
-// revision in its URL. The sidecar still records the record's own source: the
-// pinned URL is how the bytes were reached, not where they came from, and the
-// next pull judges divergence against the spelling the user can act on.
-//
-// A re-pull keeps what still holds: a declared child whose stored copy the
-// sidecar vouches for is neither fetched nor rewritten, its stored bytes feed
-// the tree check, and only children the declarations added or re-pointed are
-// fetched and reported. After the commit, stored entries the committed tree no
-// longer reaches are swept and reported too, so the summary tells the whole
-// story of an upstream re-organization.
-func pullTree(name string, rec config.RemoteRecord, opts PullOptions) (pullResult, error) {
-	w := &pullWalk{
-		rs:       opts.View.Store,
-		fetch:    opts.Fetch,
-		gistHead: opts.GistHead,
-		existing: namesOutsideSubtree(opts.View, name),
-		allow:    rec.AllowKeys,
-		fetched:  map[string][]byte{},
-		scopes:   map[string]pullScope{},
+// pullTree builds the plan for one record's declaration tree, applies it to
+// the store, and renders what the pull reports. reg is the registration a
+// Pull writes; an update passes none.
+func pullTree(name string, rec config.RemoteRecord, opts PullOptions, reg *remotes.Registration) (pullResult, error) {
+	fetchFn := opts.Fetch
+	if fetchFn == nil {
+		fetchFn = fetch.Fetch
 	}
-	if w.fetch == nil {
-		w.fetch = remote.Fetch
+	gistHead := opts.GistHead
+	if gistHead == nil {
+		gistHead = fetch.GistHead
 	}
-	if w.gistHead == nil {
-		w.gistHead = remote.GistHead
-	}
-	// Everything the walk refuses is about the source it fetched from and the
-	// content it got: a request that failed, content the gate turned down, a
-	// declaration tree that cannot be walked. Writing what was accepted is a
-	// local matter and keeps the ordinary class.
-	remoteRefusal := func(err error) error {
-		if err == nil || apperr.CodeOf(err) != apperr.General {
-			return err
-		}
-		return apperr.Wrap(err, apperr.Remote, err.Error())
-	}
-	root, err := w.record(name, rec, childPrefix("", name, rec.NoPrefix), nil)
-	if err != nil {
-		return pullResult{}, remoteRefusal(err)
-	}
-	warnings, err := w.checkTree(name, rec.NoPrefix)
-	if err != nil {
-		return pullResult{}, remoteRefusal(err)
-	}
-	if err := commitPulled(w.rs, root); err != nil {
-		return pullResult{}, err
-	}
-	if err := sweepStale(w.rs, root); err != nil {
-		return pullResult{}, err
-	}
-	res := root.result()
-	res.warnings = append(res.warnings, warnings...)
-	return res, nil
-}
-
-// record resolves, fetches or keeps, and gates one record of the tree, then
-// recurses into the children its content declares. prefix is the namespace
-// this record's profiles land under once the whole tree composes, and chain
-// holds the resolved sources of the records above it, in walk order — a
-// non-empty chain is what marks the record as a child, and only children are
-// eligible for keeping. Children have no takeover gate of their own: the
-// parent's declaration is their config, and it just passed this pull's gate.
-func (w *pullWalk) record(path string, rec config.RemoteRecord, prefix string, chain []string) (*pulledRecord, error) {
-	url, ref, err := remote.ResolveRecord(rec)
-	if err != nil {
-		return nil, fmt.Errorf("remote %q: %w", path, err)
-	}
-	src := chainSource(url, ref)
-	next := append(slices.Clone(chain), src)
-	if len(next) > config.MaxRemoteDepth {
-		return nil, fmt.Errorf("remote %q: pulling it would stack nested remotes deeper than the %d record cap: %s", path, config.MaxRemoteDepth, strings.Join(next, " -> "))
-	}
-	// The same source twice on one walk is a loop of declarations, whatever
-	// the record names spell; the same source under two parents is fine, which
-	// is why the check runs against the active chain and not everything seen.
-	if slices.Contains(chain, src) {
-		return nil, fmt.Errorf("remote %q: its declaration tree loops back to a source this pull is already fetching: %s", path, strings.Join(next, " -> "))
-	}
-	// A child with stored content its sidecar vouches for stays as it stands:
-	// the load path would not flag it as diverged, so re-fetching it would
-	// only rewrite bytes that are already right. The pulled record itself
-	// always refetches — it is the one this run is about.
-	var content []byte
-	commit, change, renamedFrom, kept := "", "", "", false
-	if len(chain) > 0 {
-		content, commit, change, renamedFrom, kept = syncChild(w.rs, path, rec, url, ref)
-	}
-	if !kept {
-		fetchURL, commitHint := url, ""
-		if remote.IsGist(rec.URL) {
-			if remote.Unpinned(ref) {
-				if pinned, revision := w.gistHead(url); revision != "" {
-					fetchURL, commitHint = pinned, revision
-				}
-			} else {
-				commitHint = ref
-			}
-		}
-		content, commit, err = w.fetch(fetchURL, ref)
-		if err != nil {
-			return nil, fmt.Errorf("remote %q: %w", path, err)
-		}
-		// Fetch cannot resolve a gist commit itself, so the revision (or a pinned
-		// record's ref) travels as a hint; a commit the fetch did resolve wins.
-		if commit == "" {
-			commit = commitHint
-		}
-	}
-	warnings, err := remote.Gate(content, remote.GateOpts{
-		Record:    path,
-		NoPrefix:  prefix == "",
-		Existing:  w.existing,
-		AllowKeys: w.allow,
+	p, err := plan.Build(name, model.Record{URL: rec.URL, Ref: rec.Ref, NoPrefix: rec.NoPrefix, AllowKeys: rec.AllowKeys}, plan.Options{
+		Stored:   storedRemotes{rs: opts.View.Store},
+		Existing: namesOutsideSubtree(opts.View, name),
+		Fetch:    fetchFn,
+		GistHead: gistHead,
+		Gate: func(content []byte, g plan.GateOpts) ([]string, error) {
+			return gate.Gate(content, gate.GateOpts{
+				Record:    g.Record,
+				NoPrefix:  g.NoPrefix,
+				Existing:  g.Existing,
+				AllowKeys: g.AllowKeys,
+			})
+		},
 	})
 	if err != nil {
-		if remote.IsGistPage(url) {
-			return nil, apperr.WithHint(fmt.Errorf("%w: that is the gist page, not a config", err),
-				apperr.Hint{Text: "name a file of the gist: gist:<owner>/<id>[/<file>]"})
-		}
-		return nil, err
+		return pullResult{}, err
 	}
-	file, projected, err := projectFetched(content, prefix)
-	if err != nil {
-		return nil, fmt.Errorf("remote %q: %w", path, err)
+	if err := remotes.Apply(p, remotes.Options{Store: opts.View.Store, Registration: reg}); err != nil {
+		return pullResult{}, err
 	}
-	for _, n := range projected.ProfileNames() {
-		w.existing[n] = true
-	}
-	w.fetched[path] = content
-	w.scopes[path] = pullScope{prefix: prefix, declared: file.Remotes}
-	out := &pulledRecord{
-		path:        path,
-		url:         url,
-		ref:         ref,
-		commit:      commit,
-		content:     content,
-		source:      sourceLabel(rec, ref),
-		profiles:    projected.ProfileNames(),
-		warnings:    warnings,
-		kept:        kept,
-		renamedFrom: renamedFrom,
-	}
-	if change != "" {
-		out.changes = append(out.changes, change)
-	}
-	for _, name := range slices.Sorted(maps.Keys(file.Remotes)) {
-		child := file.Remotes[name]
-		pulled, err := w.record(path+"/"+name, child, childPrefix(prefix, name, child.NoPrefix), next)
-		if err != nil {
-			return nil, err
-		}
-		out.children = append(out.children, pulled)
-	}
-	return out, nil
+	return summarizePlan(p)
 }
 
-// syncChild classifies a declared child against its stored copy, with the same
-// sidecar comparison the load-side divergence advisory makes: what a child
-// load would not warn about is exactly what a child re-pull keeps. A kept
-// child's stored bytes stand in for the fetch, dated by the sidecar's commit;
-// otherwise the child is fetched and change names why — no stored provenance
-// at all is added, a sidecar naming another source is re-pointed, and a
-// sidecar whose content vanished refetches silently, since repair is not
-// re-organization.
-//
-// The comparison only runs when the stored entry sits spelled exactly as the
-// declaration spells it. On a filesystem that folds name case, a differently
-// spelled entry opens under the declared name as if it were the same file, so
-// the reads cannot tell — but the sweep compares byte-exact, so keeping such an
-// entry would have one pull keep the child and then delete it. A mismatch is a
-// rename: the child is fetched fresh under the declared spelling, renamedFrom
-// carries the old spelling for the commit to clear, and the change line names
-// what moved.
-func syncChild(rs store.Remotes, path string, rec config.RemoteRecord, url, ref string) (content []byte, commit, change, renamedFrom string, kept bool) {
-	exact, old := storedSpelling(rs, path)
-	if !exact && old != "" {
-		return nil, "", fmt.Sprintf("renamed from %q", old), old, false
+// summarizePlan renders what a plan did as the pull's report: one block per
+// walked record, children under the record that declared them, and every
+// swept entry reported under the nearest record the tree still reaches.
+func summarizePlan(p plan.Plan) (pullResult, error) {
+	nodes := make(map[string]*pullResult, len(p.Steps))
+	prefixes := make(map[string]string, len(p.Steps))
+	var root *pullResult
+	for _, step := range p.Steps {
+		if step.Kind == plan.Sweep {
+			continue
+		}
+		_, _, nested := strings.Cut(step.Path, "/")
+		parentPath := ""
+		recordName := step.Path
+		if i := strings.LastIndex(step.Path, "/"); i >= 0 {
+			parentPath = step.Path[:i]
+			recordName = step.Path[i+1:]
+		}
+		prefix := childPrefix(prefixes[parentPath], recordName, step.Record.NoPrefix)
+		_, resolvedRef, err := source.ResolveRecord(step.Record.URL, step.Record.Ref)
+		if err != nil {
+			return pullResult{}, fmt.Errorf("remote %q: %w", step.Path, err)
+		}
+		out := &pullResult{
+			name:   step.Path,
+			source: sourceLabelURL(step.Record.URL, resolvedRef),
+			commit: step.Commit,
+		}
+		_, projected, err := projectFetched(step.Content, prefix)
+		if err != nil {
+			return pullResult{}, fmt.Errorf("remote %q: %w", step.Path, err)
+		}
+		out.profiles = projected.ProfileNames()
+		if change := reportChange(step, nested); change != "" {
+			out.changes = append(out.changes, change)
+		}
+		nodes[step.Path] = out
+		prefixes[step.Path] = prefix
+		if nested {
+			nodes[parentPath].children = append(nodes[parentPath].children, out)
+		} else {
+			root = out
+		}
 	}
-	st, ok := config.ReadRemoteState(rs, path)
+	if root == nil {
+		return pullResult{}, errors.New("plan has no root step")
+	}
+	for _, step := range p.Steps {
+		if step.Kind != plan.Sweep {
+			continue
+		}
+		owner := root
+		for seg := step.Path; seg != p.Root; seg = seg[:strings.LastIndex(seg, "/")] {
+			if n := nodes[seg]; n != nil {
+				owner = n
+				break
+			}
+		}
+		owner.changes = append(owner.changes, fmt.Sprintf("removed stored content %q", step.Path))
+	}
+	attachWarnings(root, p.Warnings, nodes)
+	return *root, nil
+}
+
+// reportChange renders the step's change the way the pull summary names it: a
+// child the declaration added says "added", and the root reports no change of
+// its own — a new root is simply a pull, and a root whose source moved is
+// already named by the takeover lines. nested tells a child record from the
+// root.
+func reportChange(step plan.Step, nested bool) string {
+	change := step.Change
+	if !nested {
+		if change == "new" || strings.HasPrefix(change, "re-pointed from ") {
+			return ""
+		}
+		return change
+	}
+	if change == "new" {
+		return "added"
+	}
+	return change
+}
+
+// attachWarnings hands each advisory to the record it names, when the text
+// carries the remote it is about; an advisory naming no walked record stays
+// with the root. Warnings keep the plan's order, so the gate's notes of one
+// record stay together.
+func attachWarnings(root *pullResult, warnings []string, nodes map[string]*pullResult) {
+	for _, warning := range warnings {
+		owner := root
+		if path, ok := warningPath(warning); ok {
+			if n := nodes[path]; n != nil {
+				owner = n
+			}
+		}
+		owner.warnings = append(owner.warnings, warning)
+	}
+}
+
+// warningPath reads the record a gate advisory starts with: its text opens
+// with remote "<path>": .
+func warningPath(warning string) (string, bool) {
+	rest, ok := strings.CutPrefix(warning, "remote \"")
 	if !ok {
-		return nil, "", "added", "", false
+		return "", false
 	}
-	if st.URL != url || st.Ref != ref {
-		from := recordSource(config.RemoteRecord{URL: st.URL, Ref: st.Ref})
-		return nil, "", fmt.Sprintf("re-pointed from %s to %s", from, recordSource(rec)), "", false
+	path, _, ok := strings.Cut(rest, "\": ")
+	if !ok {
+		return "", false
 	}
-	if !exact {
-		return nil, "", "", "", false
+	return path, true
+}
+
+// storedRemotes is the remote store as the plan reads its saved side.
+type storedRemotes struct{ rs store.Remotes }
+
+// State returns the sidecar saved for path.
+func (s storedRemotes) State(path string) (plan.State, bool) {
+	st, ok := config.ReadRemoteState(s.rs, path)
+	if !ok {
+		return plan.State{}, false
 	}
-	if fi, err := os.Stat(rs.ContentPath(path)); err != nil || fi.IsDir() {
-		return nil, "", "", "", false
+	return plan.State{URL: st.URL, Ref: st.Ref, Commit: st.Commit}, true
+}
+
+// Content returns the content saved for path, a missing or non-regular entry
+// reading as none.
+func (s storedRemotes) Content(path string) ([]byte, bool) {
+	p := s.rs.ContentPath(path)
+	fi, err := os.Stat(p)
+	if err != nil || fi.IsDir() {
+		return nil, false
 	}
-	data, err := os.ReadFile(rs.ContentPath(path))
+	data, err := os.ReadFile(p)
 	if err != nil {
-		return nil, "", "", "", false
+		return nil, false
 	}
-	return data, st.Commit, "", "", true
+	return data, true
+}
+
+// Spelling reports whether path's saved files sit spelled exactly as path
+// spells them.
+func (s storedRemotes) Spelling(path string) (exact bool, old string) {
+	return storedSpelling(s.rs, path)
+}
+
+// Paths returns every valid record path with saved content under root.
+func (s storedRemotes) Paths(root string) []string {
+	base := filepath.Join(s.rs.Root(), filepath.FromSlash(root))
+	var out []string
+	_ = filepath.Walk(base, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(base, path)
+		if err != nil {
+			return nil
+		}
+		name := filepath.ToSlash(rel)
+		tail, ok := strings.CutSuffix(name, ".yaml")
+		if !ok {
+			tail, ok = strings.CutSuffix(name, ".meta")
+		}
+		if !ok {
+			return nil
+		}
+		full := root + "/" + tail
+		if config.ValidRecordPath(full) {
+			out = append(out, full)
+		}
+		return nil
+	})
+	return out
+}
+
+// Hosts returns the fetch hosts the saved sidecars record.
+func (s storedRemotes) Hosts() []string {
+	hosts := map[string]bool{}
+	root := s.rs.Root()
+	_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() || !strings.HasSuffix(path, ".meta") {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return nil
+		}
+		name := strings.TrimSuffix(filepath.ToSlash(rel), ".meta")
+		st, ok := config.ReadRemoteState(s.rs, name)
+		if !ok {
+			return nil
+		}
+		u, err := url.Parse(st.URL)
+		if err != nil {
+			return nil
+		}
+		if host := u.Hostname(); host != "" {
+			hosts[host] = true
+		}
+		return nil
+	})
+	return slices.Sorted(maps.Keys(hosts))
 }
 
 // storedSpelling reports whether the record's whole stored path sits spelled
@@ -880,189 +842,6 @@ func hasEntry(entries []os.DirEntry, name string) bool {
 	return false
 }
 
-// checkTree composes the fetched tree exactly as load will and refuses a pull
-// whose projected extends targets resolve to nothing. The gate already scoped
-// every target to its own file's namespace, so a target that misses inside the
-// subtree is a base the declaration promised and the content did not deliver;
-// nothing has been written yet, so the refusal costs the stored tree nothing.
-// The composition's own advisories — duplicate names the fold collapses onto
-// one record — ride along as warnings, since the pull is the moment to tell the
-// user their upstream composes that way: as their text, since the report is a
-// line per fact and an advisory of the fold has no next step.
-func (w *pullWalk) checkTree(root string, noPrefix bool) ([]string, error) {
-	layers, warnings, err := config.ComposeTree(root, noPrefix, func(path string) ([]byte, bool) {
-		data, ok := w.fetched[path]
-		return data, ok
-	})
-	if err != nil {
-		return nil, err
-	}
-	for _, layer := range layers {
-		for _, name := range slices.Sorted(maps.Keys(layer.Doc.Profiles)) {
-			for _, target := range layer.Doc.Profiles[name].Extends {
-				if layers.Has(target) {
-					continue
-				}
-				return nil, danglingError(layer.Record, string(name), string(target), w.scopes[layer.Record])
-			}
-		}
-	}
-	var texts []string
-	for _, warning := range warnings {
-		texts = append(texts, warning.Text)
-	}
-	return texts, nil
-}
-
-// danglingError refuses a projected target the composed subtree does not
-// define. The trailing clause separates the two faults a miss can be: under a
-// record the file never declared, the target is outside its namespace, but
-// under one it did declare the record exists and the miss is where its
-// profiles land — a no-prefix declaration moves them out from under the
-// record's own name, and a prefixed one simply lacks the profile.
-func danglingError(record, name, target string, scope pullScope) error {
-	miss := fmt.Sprintf("remote %q: profile %q extends %q, which no profile in the pulled subtree defines", record, name, target)
-	raw := target
-	if scope.prefix != "" {
-		raw = strings.TrimPrefix(target, scope.prefix+"/")
-	}
-	head, _, _ := strings.Cut(raw, "/")
-	child, ok := scope.declared[head]
-	if !ok {
-		return fmt.Errorf("%s; a remote file resolves only its own profiles and the records in its own remotes: section", miss)
-	}
-	if child.NoPrefix {
-		return fmt.Errorf("%s; the file declares record %q without a prefix, and a no-prefix record contributes no name segment, so its profiles never sit under the record's own name", miss, head)
-	}
-	return fmt.Errorf("%s; the file declares record %q, but no profile of it lands at that name", miss, head)
-}
-
-// commitPulled stores the fetched tree, parent first, content before sidecar
-// per record: if a sidecar write fails, the new content stays under the old
-// provenance, which the load path reports as a divergence, while the reverse
-// order would leave a sidecar naming content that is not there and nothing to
-// compare. A failed write of either leaves the record untouched, so the next
-// pull repairs it. A kept record is skipped: its stored bytes are the ones the
-// tree check approved, and rewriting them would churn provenance the sidecar
-// still answers for.
-//
-// A renamed record's old-spelled entry is cleared before the fresh write. On a
-// case-folding filesystem a rename cannot re-spell an existing entry, so a
-// write over the old spelling would land there — and the sweep, byte-exact by
-// design, would then delete it as unreached, content and all. Clearing the old
-// entry first lets the write create the declared spelling, and the sweep finds
-// nothing to disagree with. Descendants of a renamed record are never kept
-// (their stored path is not exact either), so clearing the old subtree removes
-// only bytes this commit re-stores.
-func commitPulled(rs store.Remotes, r *pulledRecord) error {
-	if !r.kept {
-		if r.renamedFrom != "" {
-			if err := config.RemoveRemoteContent(rs, r.renamedFrom); err != nil {
-				return err
-			}
-			if err := config.RemoveRemoteState(rs, r.renamedFrom); err != nil {
-				return err
-			}
-		}
-		if err := config.WriteRemoteContent(rs, r.path, r.content); err != nil {
-			return err
-		}
-		if err := config.WriteRemoteState(rs, r.path, config.RemoteState{
-			URL:      r.url,
-			Ref:      r.ref,
-			Commit:   r.commit,
-			PulledAt: time.Now().UTC(),
-		}); err != nil {
-			return err
-		}
-	}
-	for _, child := range r.children {
-		if err := commitPulled(rs, child); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// sweepStale drops stored entries under the pulled record's directory that the
-// committed tree no longer reaches, and reports each on the nearest record the
-// tree still reaches: the dropped entries are reproducible cache on disk, and
-// these lines are the summary's only window into upstream re-organization.
-// Removal runs after the commit, so a tree the check refused sweeps nothing,
-// and unknown file names are left for the load-side orphan advisories, which
-// already report what no record path can address.
-func sweepStale(rs store.Remotes, root *pulledRecord) error {
-	reached := map[string]*pulledRecord{}
-	var collect func(r *pulledRecord)
-	collect = func(r *pulledRecord) {
-		reached[r.path] = r
-		for _, child := range r.children {
-			collect(child)
-		}
-	}
-	collect(root)
-
-	base := filepath.Join(rs.Root(), filepath.FromSlash(root.path))
-	stale := map[string]bool{}
-	_ = filepath.Walk(base, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
-			return nil
-		}
-		rel, err := filepath.Rel(base, path)
-		if err != nil {
-			return nil
-		}
-		name := filepath.ToSlash(rel)
-		tail, ok := strings.CutSuffix(name, ".yaml")
-		if !ok {
-			tail, ok = strings.CutSuffix(name, ".meta")
-		}
-		if !ok {
-			return nil
-		}
-		full := root.path + "/" + tail
-		if !config.ValidRecordPath(full) || reached[full] != nil {
-			return nil
-		}
-		stale[full] = true
-		return nil
-	})
-	for _, path := range slices.Sorted(maps.Keys(stale)) {
-		if err := config.RemoveRemoteContent(rs, path); err != nil {
-			return err
-		}
-		if err := config.RemoveRemoteState(rs, path); err != nil {
-			return err
-		}
-		owner := root
-		for seg := path; seg != root.path; seg = seg[:strings.LastIndex(seg, "/")] {
-			if r := reached[seg]; r != nil {
-				owner = r
-				break
-			}
-		}
-		owner.changes = append(owner.changes, fmt.Sprintf("removed stored content %q", path))
-	}
-	return nil
-}
-
-// result renders the walked tree as the pull's report, children indented under
-// their parent.
-func (r *pulledRecord) result() pullResult {
-	out := pullResult{
-		name:     r.path,
-		source:   r.source,
-		profiles: r.profiles,
-		commit:   r.commit,
-		changes:  r.changes,
-		warnings: r.warnings,
-	}
-	for _, child := range r.children {
-		out.children = append(out.children, child.result())
-	}
-	return out
-}
-
 // childPrefix is the namespace a record's profiles land under inside the
 // subtree, given the namespace its parent lands under: a no-prefix record
 // contributes no segment of its own, so its profiles land directly under the
@@ -1078,15 +857,6 @@ func childPrefix(parent, name string, noPrefix bool) string {
 		return name
 	}
 	return parent + "/" + name
-}
-
-// chainSource names a resolved source inside a chain message: the URL with its
-// ref attached, so records that differ only in ref stay told apart.
-func chainSource(url, ref string) string {
-	if ref == "" {
-		return url
-	}
-	return url + "@" + ref
 }
 
 // namesOutsideSubtree is the set of profile names the gate judges fetched
@@ -1109,12 +879,10 @@ func namesOutsideSubtree(view config.StackView, name string) map[string]bool {
 }
 
 // projectFetched parses one gated file and projects it into the namespace its
-// composed prefix names, the way composition lands it at load. The parsed file
-// still carries the remotes: section the walk recurses through, the projection
-// supplies the profile names the report lists and the next gate collides
-// against. The gate has already accepted the bytes, so a failure
-// here means the gate and the projection disagree about the same content,
-// which is an error rather than a silent gap in the report.
+// composed prefix names, the way composition lands it at load. The projection
+// supplies the profile names the report lists. The gate has already accepted the
+// bytes, so a failure here means the gate and the projection disagree about the
+// same content, which is an error rather than a silent gap in the report.
 func projectFetched(content []byte, prefix string) (config.Config, config.Config, error) {
 	var cfg config.Config
 	if err := yaml.Unmarshal(content, &cfg); err != nil {
@@ -1130,7 +898,7 @@ func projectFetched(content []byte, prefix string) (config.Config, config.Config
 // recordSource names a record's source in a summary or warning: the spelling the
 // record holds, with the ref it resolves to when the source carries one.
 func recordSource(rec config.RemoteRecord) string {
-	_, ref, err := remote.ResolveRecord(rec)
+	_, ref, err := source.ResolveRecord(rec.URL, rec.Ref)
 	if err != nil {
 		ref = rec.Ref
 	}

@@ -5,7 +5,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/neiromaster/enver/internal/remote"
+	"github.com/neiromaster/enver/internal/remote/fetch"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/neiromaster/enver/internal/update"
 	"github.com/spf13/cobra"
@@ -51,7 +51,7 @@ type cli struct {
 	publishSet    bool
 	publishClear  bool
 	publishCmd    *cobra.Command
-	// pullFetch is the network seam: production fetches with remote.Fetch, tests
+	// pullFetch is the network seam: production fetches with fetch.Fetch, tests
 	// replace it so a pull runs hermetic.
 	pullFetch func(rawURL string, ref string) ([]byte, string, error)
 	// pullGistHead is the gist-revision seam, replaced by tests like pullFetch.
@@ -143,8 +143,8 @@ func newCLI() *cli {
 	en.importCmd = en.newImportCmd()
 	en.listCmd = en.newListCmd()
 	en.publishCmd = en.newPublishCmd()
-	en.pullFetch = remote.Fetch
-	en.pullGistHead = remote.GistHead
+	en.pullFetch = fetch.Fetch
+	en.pullGistHead = fetch.GistHead
 	en.pullCmd = en.newPullCmd()
 	en.pullListNow = time.Now
 	en.removeCmd = en.newRemoveCmd()

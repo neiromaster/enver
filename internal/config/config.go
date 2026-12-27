@@ -11,14 +11,17 @@ import (
 
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
 )
 
 // ErrExtendsCycle marks an extends chain that loops back on itself; callers
-// detect it with errors.Is to tell a cycle apart from a dangling parent.
-var ErrExtendsCycle = apperr.New(apperr.Config, "extends cycle")
+// detect it with errors.Is to tell a cycle apart from a dangling parent. It is
+// the resolver's cycle sentinel under the name a config caller knows it by: a
+// cycle the gate or the resolver finds is the same refusal.
+var ErrExtendsCycle = resolve.ErrCycle
 
 // Profile is one named environment profile.
 type Profile struct {

@@ -1,4 +1,4 @@
-package remote
+package fetch
 
 import (
 	"bytes"

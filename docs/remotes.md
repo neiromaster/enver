@@ -178,12 +178,13 @@ declared children are fetched; a child whose declaration changed URL or ref is
 fetched fresh under the same name; children the declaration dropped have their
 stored files deleted — they are reproducible cache, and each deletion is
 listed in the pull output. A child whose stored content and sidecar still
-match its declaration is left untouched. A declaration tree that loops back to
-a source already being fetched is refused naming the chain of sources, and a
-chain deeper than 16 records is refused loudly — both before anything is
-written. Loading never touches the network either: a declared child whose
-stored content is missing contributes no profiles and warns, naming the
-`enver pull` that fetches the subtree again.
+match its declaration is left untouched, and so is a pinned top-level record
+whose stored content and sidecar match its declaration. A declaration tree
+that loops back to a source already being fetched is refused naming the chain
+of records, and a chain deeper than 8 records is refused loudly — both before
+anything is written. Loading never touches the network either: a declared
+child whose stored content is missing contributes no profiles and warns,
+naming the `enver pull` that fetches the subtree again.
 
 ### Stored content, and what pull guarantees
 
