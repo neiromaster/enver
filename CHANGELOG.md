@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fixed:** the npm packages of a pre-release went under a dist-tag named after
+  the whole suffix (`beta.1` for `0.21.0-beta.1`), so every beta of every
+  version claimed `beta.1` in turn and `@enver-go/enver@beta` resolved nothing.
+  A pre-release now publishes under the first identifier of its suffix — `beta`
+  for `0.21.0-beta.1`, `rc` for `0.21.0-rc.1` — a single channel across betas.
+
 ## v0.21.0-beta.1 - 2026-12-28
 
 - **Changed:** marking a plaintext value now leads to encryption in one step.
