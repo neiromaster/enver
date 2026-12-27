@@ -281,6 +281,10 @@ func TestEditReplacesARetiredValueByTypingItAgain(t *testing.T) {
 	waitForScreen(t, screen, "unsaved changes")
 	typeKeys(t, ptmx, "G") // jump to the last row (Done)
 	typeKeys(t, ptmx, "\r")
+	// The save introduced a marked plaintext value, so it offers to encrypt it;
+	// this test cares about the replacement, not about sealing.
+	waitForScreen(t, screen, "Create an encryption key and encrypt it now?")
+	typeKeys(t, ptmx, "n\r")
 
 	if err := cmd.Wait(); err != nil || ctx.Err() != nil {
 		t.Fatalf("edit did not finish cleanly: err=%v ctx=%v\n%s", err, ctx.Err(), screen.String())

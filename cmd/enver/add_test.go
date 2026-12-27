@@ -164,7 +164,7 @@ func TestAddBootstrapOverRemote(t *testing.T) {
 		t.Fatalf("patchRemote = %q, want llm", patchRemote)
 	}
 
-	sum := addSummary(en.wsOf(nil), name, target, patchRemote, false)
+	sum := addSummary(name, target, patchRemote, false)
 	if !strings.Contains(sum, `remote "llm"`) || !strings.Contains(sum, "patches") {
 		t.Fatalf("the summary must say the copy patches remote content:\n%s", sum)
 	}

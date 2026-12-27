@@ -94,9 +94,10 @@ func patchRecordRefusal(name, remote string) error {
 	return fmt.Errorf("profile %q comes from remote %q not declared by the global config; a global patch would resolve differently outside this directory — re-run without -g", name, topRecord(remote))
 }
 
-// addSummary renders add's closing report: where the profile landed, the remote
-// whose content it patches, whether it became the default, and how to run it.
-func addSummary(ws *workspace.Workspace, name, cfgPath, patchRemote string, setDefault bool) string {
+// addSummary renders add's closing report before the encrypt offer: where the
+// profile landed, the remote whose content it patches, and whether it became
+// the default. The line on how to run it closes the report after the offer.
+func addSummary(name, cfgPath, patchRemote string, setDefault bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n✓ wrote profile %q to %s\n", name, displayPath(cfgPath))
 	if patchRemote != "" {
@@ -105,7 +106,6 @@ func addSummary(ws *workspace.Workspace, name, cfgPath, patchRemote string, setD
 	if setDefault {
 		b.WriteString("✓ set as default\n")
 	}
-	fmt.Fprintf(&b, "\nUse it: %s -- <command>\n", hint(ws, "x", name))
 	return b.String()
 }
 
@@ -165,6 +165,7 @@ func (en *cli) doAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	before := markedPlaintextBefore(opened.Path, name)
 	res, err := tui.Add(tui.AddSession{
 		WS:          ws,
 		View:        view,
@@ -180,6 +181,10 @@ func (en *cli) doAdd(cmd *cobra.Command, args []string) error {
 	if !res.Written {
 		return nil
 	}
-	fmt.Print(addSummary(ws, name, cfgPath, reportRemote, res.SetDefault))
+	fmt.Print(addSummary(name, cfgPath, reportRemote, res.SetDefault))
+	if err := en.offerEncryptSaved(cmd, ws, opened.Path, name, before); err != nil {
+		return fmt.Errorf("profile %q saved, but encrypting its secret candidates failed: %w", name, err)
+	}
+	fmt.Printf("\nUse it: %s -- <command>\n", hint(ws, "x", name))
 	return nil
 }

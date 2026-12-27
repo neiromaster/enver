@@ -8,7 +8,6 @@ import (
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
-	"github.com/neiromaster/enver/internal/keys"
 	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -20,23 +19,11 @@ func (en *cli) newKeygenCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ws := en.wsOf(cmd)
-			var chain keys.Keychain
-			if ws.Opts.KeyPath == "" {
-				chain = ws.Opts.Keychain
-			}
-			res, err := app.Keygen(app.KeygenOptions{
-				Path:        keygenPath(ws),
-				Random:      en.keygenRandom,
-				Weak:        en.keygenWeak,
-				Force:       en.keygenForce,
-				Scan:        ws.CryptScan,
-				Confirm:     en.uiConfirm,
-				Warn:        func(warning config.Warning) { en.renderWarnings(cmd.ErrOrStderr(), warning) },
-				Interactive: ws.Opts.Interactive,
-				Prompt:      ws.Opts.Prompt,
-				Choose:      ws.Opts.Choose,
-				Keychain:    chain,
-			})
+			opts := en.sessionKeygen(ws, func(warning config.Warning) { en.renderWarnings(cmd.ErrOrStderr(), warning) })
+			opts.Random = en.keygenRandom
+			opts.Weak = en.keygenWeak
+			opts.Force = en.keygenForce
+			res, err := app.Keygen(opts)
 			if errors.Is(err, app.ErrAborted) {
 				return aborted(cmd.OutOrStdout())
 			}
@@ -89,6 +76,16 @@ func (en *cli) newEncryptCmd() *cobra.Command {
 				return err
 			}
 			key, salt, err := requireKey(ws, profile)
+			if errors.Is(err, app.ErrNoKey) && encryptCanOffer(ws) {
+				created, oerr := en.offerEncryptKey(cmd, ws)
+				if oerr != nil {
+					return oerr
+				}
+				if !created {
+					return aborted(cmd.OutOrStdout())
+				}
+				key, salt, err = requireKey(ws, profile)
+			}
 			if err != nil {
 				return err
 			}

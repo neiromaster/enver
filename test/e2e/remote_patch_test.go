@@ -310,6 +310,12 @@ func TestAddPatchBackdropFoldsMarks(t *testing.T) {
 	a.keys("n")
 	a.keys("\r")
 	a.wait("wrote profile")
+	// The save introduced a marked plaintext value, so it offers to encrypt it;
+	// this test pins the fold of the remote mark, not the sealing.
+	a.wait("1 marked value is stored in plaintext. Encrypt it now?")
+	a.keys("n")
+	a.keys("\r")
+	a.wait("Use it:")
 	a.finish()
 
 	cfg := s.readLocal()

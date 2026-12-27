@@ -103,6 +103,7 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 	if bootstrap && patchRemote == "" {
 		return notFoundInTarget(ws, name, opened.Path, "edit")
 	}
+	before := markedPlaintextBefore(opened.Path, name)
 	res, err := tui.Edit(tui.Session{
 		WS:      ws,
 		View:    view,
@@ -130,6 +131,10 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 		if err := tui.EncryptMarked(ws, opened.Path, name); err != nil {
 			return fmt.Errorf("profile %q saved, but encrypting its secret candidates failed: %w", name, err)
 		}
+		return nil
+	}
+	if err := en.offerEncryptSaved(cmd, ws, opened.Path, name, before); err != nil {
+		return fmt.Errorf("profile %q saved, but encrypting its secret candidates failed: %w", name, err)
 	}
 	return nil
 }
