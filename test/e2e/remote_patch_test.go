@@ -942,7 +942,7 @@ func TestPatchBootstrapIsModeBlind(t *testing.T) {
 // of the suggested command included, and none of them leaves the target file
 // changed by a byte. The command is the next step, so it goes on the line after
 // the fact, ready to copy, with no quotes around it. Deleting intents — remove,
-// rename, duplicate — point at the pull that removes the remote content; the
+// rename, duplicate — point at the command that removes the remote content; the
 // rest point at the patch copy. Every verb is checked even when an earlier one
 // fails, so one run proves all six.
 //
@@ -957,7 +957,7 @@ func TestOtherMutatorsRefuseRemoteOnlyNames(t *testing.T) {
 	const want = "enver: profile \"llm/ollama\" comes from remote \"llm\" and has no copy here; add a patch copy first\n" +
 		"  hint: enver add --file team.yaml llm/ollama\n"
 	const wantPull = "enver: profile \"llm/ollama\" comes from remote \"llm\" and has no copy here\n" +
-		"  hint: enver pull --file team.yaml --rm llm\n"
+		"  hint: enver remote rm --file team.yaml llm\n"
 	for _, c := range []struct {
 		verb string
 		args []string
@@ -985,7 +985,7 @@ func TestOtherMutatorsRefuseRemoteOnlyNames(t *testing.T) {
 }
 
 // TestRemoteOnlyRefusalNamesTopLevelRecord pins that the delete refusal names a
-// record a pull can remove: pull --rm takes top-level records only, so a profile
+// record a removal can take: remote rm takes top-level records only, so a profile
 // under the nested record team/llm must be pointed at team. A missing profile
 // leaves with the configuration code.
 func TestRemoteOnlyRefusalNamesTopLevelRecord(t *testing.T) {
@@ -1000,11 +1000,11 @@ func TestRemoteOnlyRefusalNamesTopLevelRecord(t *testing.T) {
 	if r.ExitCode != 3 {
 		t.Fatalf("exit = %d, stdout: %s, stderr: %s", r.ExitCode, r.Stdout, r.Stderr)
 	}
-	if !strings.Contains(r.Stderr, "  hint: enver pull --rm team\n") {
-		t.Fatalf("the refusal must name the top-level record a pull removes:\n%s", r.Stderr)
+	if !strings.Contains(r.Stderr, "  hint: enver remote rm team\n") {
+		t.Fatalf("the refusal must name the top-level record a removal removes:\n%s", r.Stderr)
 	}
-	if strings.Contains(r.Stderr, "--rm team/llm") {
-		t.Fatalf("pull --rm refuses a nested record, so the hint must not name one:\n%s", r.Stderr)
+	if strings.Contains(r.Stderr, "remote rm team/llm") {
+		t.Fatalf("remote rm refuses a nested record, so the hint must not name one:\n%s", r.Stderr)
 	}
 }
 

@@ -37,8 +37,6 @@ type PullOptions struct {
 	// NoPrefix registers the remote with bare upstream names. It is a
 	// registration mode, not an update one: a stored record owns its mode.
 	NoPrefix bool
-	// Rm makes Pull behave as PullRemove, so one option set serves the CLI.
-	Rm bool
 	// Force accepts a takeover without asking.
 	Force bool
 	// View is every layer plus the projection of every pulled remote. Its
@@ -62,6 +60,14 @@ type PullOptions struct {
 	// Confirm asks the user about a takeover; nil on a non-interactive path,
 	// where Force is the only way through. A nil error with ok=false aborts.
 	Confirm func(msg string, def bool) (bool, error)
+	// Guard gates a registration's new hosts and dangerous keys: --yes
+	// accepts them, Ask asks about both with one question, and a nil Ask is a
+	// non-interactive run where neither is accepted without --yes. It is set
+	// only for remote add; an update leaves both unchecked.
+	Guard *AddGuard
+	// DryRun builds the plan and renders it without writing anything; no
+	// question is asked and no guard refuses.
+	DryRun bool
 	// AllowPrivate lets a pull connect to loopback, link-local, CGNAT and
 	// private addresses, which the fetcher refuses otherwise.
 	AllowPrivate bool
@@ -106,9 +112,6 @@ func (o PullOptions) command(verb string, args ...string) string {
 // refused upstream leaves the record, the stored content, and the sidecar as
 // they were.
 func Pull(rawSource, name string, opts PullOptions) (string, error) {
-	if opts.Rm {
-		return PullRemove(name, opts)
-	}
 	body, ref, err := remote.SplitRef(rawSource)
 	if err != nil {
 		return "", err
@@ -137,13 +140,55 @@ func Pull(rawSource, name string, opts PullOptions) (string, error) {
 	if !proceed {
 		return "", nil
 	}
-	res, err := pullTree(name, rec, opts, &remotes.Registration{Path: opts.TargetPath, Name: name, Record: rec})
+	p, err := buildPlan(name, rec, opts)
+	if err != nil {
+		if errors.Is(err, errDeclined) {
+			return "", nil
+		}
+		var hostRefusal newHostError
+		if errors.As(err, &hostRefusal) {
+			return "", addRefusal(name, hostRefusal)
+		}
+		return "", err
+	}
+	if opts.Guard != nil && !opts.DryRun {
+		keys, err := dangerousKeys(p, rec.AllowKeys)
+		if err != nil {
+			return "", err
+		}
+		if len(keys) > 0 {
+			if err := opts.Guard.confirm(name, dangerousKeyError{list: strings.Join(keys, ", ")}); err != nil {
+				if errors.Is(err, errDeclined) {
+					return "", nil
+				}
+				var keyRefusal dangerousKeyError
+				if errors.As(err, &keyRefusal) {
+					return "", addRefusal(name, keyRefusal)
+				}
+				return "", err
+			}
+		}
+	}
+	if opts.DryRun {
+		return renderPlan(p)
+	}
+	if err := remotes.Apply(p, remotes.Options{Store: opts.View.Store, Registration: &remotes.Registration{Path: opts.TargetPath, Name: name, Record: rec}}); err != nil {
+		return "", err
+	}
+	res, err := summarizePlan(p)
 	if err != nil {
 		return "", err
 	}
 	res.warnings = append(notes, res.warnings...)
 	res.changes = append(changes, res.changes...)
-	return res.render(), nil
+	return renderTrust(name, rec, p, res, opts)
+}
+
+// addRefusal turns a guard's refusal into the usage error a remote add fails
+// with outside a terminal, carrying the flag that needs no answer as its step.
+func addRefusal(name string, refusal error) error {
+	return apperr.New(apperr.Usage, fmt.Sprintf("remote %q %s", name, refusal.Error())).
+		WithHint(apperr.Hint{Text: "pass --yes to add the remote without confirming"})
 }
 
 // defaultRef picks the ref a newly registered source without one is stored
@@ -213,6 +258,13 @@ func PullUpdate(name string, opts PullOptions) (string, error) {
 	if opts.NoPrefix {
 		return "", apperr.New(apperr.Usage, fmt.Sprintf("--no-prefix applies only when registering a source; remote %q keeps the mode stored in its record", name))
 	}
+	if opts.DryRun {
+		p, err := buildPlan(name, rec, opts)
+		if err != nil {
+			return "", err
+		}
+		return renderPlan(p)
+	}
 	changes, proceed, err := confirmRefetch(name, rec, opts)
 	if err != nil {
 		return "", err
@@ -237,6 +289,84 @@ func PullAll(opts PullOptions) (string, error) {
 	var errs []error
 	for _, name := range slices.Sorted(maps.Keys(opts.View.Records())) {
 		rec := opts.View.Records()[name]
+		if opts.DryRun {
+			p, err := buildPlan(name, rec, opts)
+			if err != nil {
+				fmt.Fprintf(&b, "\n✗ %v\n", err)
+				errs = append(errs, err)
+				continue
+			}
+			out, err := renderPlan(p)
+			if err != nil {
+				fmt.Fprintf(&b, "\n✗ %v\n", err)
+				errs = append(errs, err)
+				continue
+			}
+			b.WriteString(out)
+			continue
+		}
+		changes, proceed, err := confirmRefetch(name, rec, opts)
+		if err != nil {
+			fmt.Fprintf(&b, "\n✗ %v\n", err)
+			errs = append(errs, err)
+			continue
+		}
+		if !proceed {
+			fmt.Fprintf(&b, "\n- remote %q left unchanged: takeover declined\n", name)
+			continue
+		}
+		res, err := pullTree(name, rec, opts, nil)
+		if err != nil {
+			fmt.Fprintf(&b, "\n✗ %v\n", err)
+			errs = append(errs, err)
+			continue
+		}
+		res.changes = append(changes, res.changes...)
+		b.WriteString(res.render())
+	}
+	return b.String(), errors.Join(errs...)
+}
+
+// PullUpdateMany updates the named records in order, each through the same
+// takeover gate and reporting a single update gives: one failing record does
+// not stop the rest, and the run fails if any did. With no names it updates
+// every record a view declares.
+func PullUpdateMany(names []string, opts PullOptions) (string, error) {
+	if len(names) == 0 {
+		return PullAll(opts)
+	}
+	if len(names) == 1 {
+		return PullUpdate(names[0], opts)
+	}
+	var b strings.Builder
+	var errs []error
+	for _, name := range names {
+		rec, ok := opts.View.Records()[name]
+		if !ok {
+			err := notRegistered(name)
+			fmt.Fprintf(&b, "\n✗ %v\n", err)
+			errs = append(errs, err)
+			continue
+		}
+		if opts.NoPrefix {
+			err := apperr.New(apperr.Usage, fmt.Sprintf("--no-prefix applies only when registering a source; remote %q keeps the mode stored in its record", name))
+			fmt.Fprintf(&b, "\n✗ %v\n", err)
+			errs = append(errs, err)
+			continue
+		}
+		if opts.DryRun {
+			p, err := buildPlan(name, rec, opts)
+			if err == nil {
+				var out string
+				if out, err = renderPlan(p); err == nil {
+					b.WriteString(out)
+					continue
+				}
+			}
+			fmt.Fprintf(&b, "\n✗ %v\n", err)
+			errs = append(errs, err)
+			continue
+		}
 		changes, proceed, err := confirmRefetch(name, rec, opts)
 		if err != nil {
 			fmt.Fprintf(&b, "\n✗ %v\n", err)
@@ -271,39 +401,14 @@ func PullAll(opts PullOptions) (string, error) {
 func PullRemove(name string, opts PullOptions) (string, error) {
 	if parent, _, nested := strings.Cut(name, "/"); nested && config.ValidRecordName(parent) {
 		return "", apperr.WithHint(fmt.Errorf("remote %q is not a top-level record; nested records are removed with the record that declares them", name),
-			apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"--rm", parent}}})
+			apperr.Hint{Run: &apperr.Command{Verb: "remote rm", Args: []string{parent}}})
 	}
 	if !config.ValidRecordPath(name) {
 		return "", fmt.Errorf("remote name %q is not a valid record name", name)
 	}
-	target := remoteLayerState{path: opts.TargetPath, cfg: opts.Target, global: opts.TargetIsGlobal, label: opts.TargetLabel}
-	other := remoteLayerState{path: opts.OtherPath, cfg: opts.Other, global: !opts.TargetIsGlobal}
-	// The closest declaration is the local one when it exists: it is the layer
-	// that controls the source right now, whichever layer the write target is.
-	closest, farthest := target, other
-	if target.global && !other.global {
-		closest, farthest = other, target
-	}
-	from, into := target, other
-	switch {
-	case opts.LayerPinned:
-		if !declaresRemote(from.cfg, name) {
-			if declaresRemote(into.cfg, name) {
-				return "", apperr.WithHint(fmt.Errorf("remote %q is not declared in the %s; it is declared in the %s", name, from.layerName(), into.layerName()),
-					apperr.Hint{Text: "run without the layer flag to target it"})
-			}
-			return "", fmt.Errorf("remote %q is not declared in the %s", name, from.layerName())
-		}
-	case opts.OtherHidden:
-		if !declaresRemote(target.cfg, name) {
-			return "", notRegistered(name)
-		}
-	case declaresRemote(closest.cfg, name):
-		from, into = closest, farthest
-	case declaresRemote(farthest.cfg, name):
-		from, into = farthest, closest
-	default:
-		return "", notRegistered(name)
+	from, into, err := layerFor(name, opts)
+	if err != nil {
+		return "", err
 	}
 	next := maps.Clone(from.cfg.Remotes)
 	delete(next, name)
@@ -330,6 +435,42 @@ func PullRemove(name string, opts PullOptions) (string, error) {
 	return b.String(), nil
 }
 
+// layerFor picks the layer a removal or a pin rewrites and the other one it
+// leaves alone: an explicit layer flag targets that layer, --no-local's
+// hidden other layer leaves only the write layer in view, and otherwise the
+// closest declaration wins — the local one when it exists, since it is the
+// layer that controls the source right now.
+func layerFor(name string, opts PullOptions) (from, into remoteLayerState, err error) {
+	target := remoteLayerState{path: opts.TargetPath, cfg: opts.Target, global: opts.TargetIsGlobal, label: opts.TargetLabel}
+	other := remoteLayerState{path: opts.OtherPath, cfg: opts.Other, global: !opts.TargetIsGlobal}
+	closest, farthest := target, other
+	if target.global && !other.global {
+		closest, farthest = other, target
+	}
+	from, into = target, other
+	switch {
+	case opts.LayerPinned:
+		if !declaresRemote(from.cfg, name) {
+			if declaresRemote(into.cfg, name) {
+				return remoteLayerState{}, remoteLayerState{}, apperr.WithHint(fmt.Errorf("remote %q is not declared in the %s; it is declared in the %s", name, from.layerName(), into.layerName()),
+					apperr.Hint{Text: "run without the layer flag to target it"})
+			}
+			return remoteLayerState{}, remoteLayerState{}, fmt.Errorf("remote %q is not declared in the %s", name, from.layerName())
+		}
+	case opts.OtherHidden:
+		if !declaresRemote(target.cfg, name) {
+			return remoteLayerState{}, remoteLayerState{}, notRegistered(name)
+		}
+	case declaresRemote(closest.cfg, name):
+		from, into = closest, farthest
+	case declaresRemote(farthest.cfg, name):
+		from, into = farthest, closest
+	default:
+		return remoteLayerState{}, remoteLayerState{}, notRegistered(name)
+	}
+	return from, into, nil
+}
+
 // notRegistered refuses a record no config declares. A path-shaped name can
 // never be one: the config sections hold top-level records only, and a nested
 // record is refreshed by pulling the record that declares it. The name is
@@ -340,7 +481,7 @@ func notRegistered(name string) error {
 			WithHint(apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{parent}}})
 	}
 	return apperr.New(apperr.Config, fmt.Sprintf("remote %q is not registered", name)).
-		WithHint(apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"<source>", "--as", name}}})
+		WithHint(apperr.Hint{Run: &apperr.Command{Verb: "remote add", Args: []string{"<source>", "--as", name}}})
 }
 
 // remoteLayerState is one config file a pull can read or write, named the way
@@ -624,6 +765,21 @@ func (r *pullResult) renderBlock(b *strings.Builder, depth int) {
 // the store, and renders what the pull reports. reg is the registration a
 // Pull writes; an update passes none.
 func pullTree(name string, rec config.RemoteRecord, opts PullOptions, reg *remotes.Registration) (pullResult, error) {
+	p, err := buildPlan(name, rec, opts)
+	if err != nil {
+		return pullResult{}, err
+	}
+	if err := remotes.Apply(p, remotes.Options{Store: opts.View.Store, Registration: reg}); err != nil {
+		return pullResult{}, err
+	}
+	return summarizePlan(p)
+}
+
+// buildPlan walks one record's declaration tree against the view through the
+// injected seams without writing anything. An add arms the host guard so a
+// host no saved record knows stops the plan before it connects; a dry run
+// leaves it disarmed and lists the new hosts instead.
+func buildPlan(name string, rec config.RemoteRecord, opts PullOptions) (plan.Plan, error) {
 	fetchFn := opts.Fetch
 	if fetchFn == nil {
 		f := fetch.DefaultFetcher()
@@ -634,7 +790,7 @@ func pullTree(name string, rec config.RemoteRecord, opts PullOptions, reg *remot
 	if gistHead == nil {
 		gistHead = fetch.GistHead
 	}
-	p, err := plan.Build(name, model.Record{URL: rec.URL, Ref: rec.Ref, NoPrefix: rec.NoPrefix, AllowKeys: rec.AllowKeys}, plan.Options{
+	planOpts := plan.Options{
 		Stored:   storedRemotes{rs: opts.View.Store},
 		Existing: namesOutsideSubtree(opts.View, name),
 		Fetch:    fetchFn,
@@ -647,14 +803,11 @@ func pullTree(name string, rec config.RemoteRecord, opts PullOptions, reg *remot
 				AllowKeys: g.AllowKeys,
 			})
 		},
-	})
-	if err != nil {
-		return pullResult{}, err
 	}
-	if err := remotes.Apply(p, remotes.Options{Store: opts.View.Store, Registration: reg}); err != nil {
-		return pullResult{}, err
+	if opts.Guard != nil && !opts.DryRun {
+		planOpts.Policy = newHostGuard(name, rec, opts)
 	}
-	return summarizePlan(p)
+	return plan.Build(name, model.Record{URL: rec.URL, Ref: rec.Ref, NoPrefix: rec.NoPrefix, AllowKeys: rec.AllowKeys}, planOpts)
 }
 
 // recordURL is the source spelling a record stores: a file: source stores an

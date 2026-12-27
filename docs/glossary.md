@@ -26,7 +26,7 @@ A copy in your own file of a profile a remote provides: `llm/ollama` in the
 global config over the remote's `ollama`. It overrides the keys it names and
 leaves the rest of the remote's profile as it is. Writing such a copy — by
 hand, or through `enver add` and `enver edit` — is called patching. See
-[Pull, patch, remove](./remotes.md#pull-patch-remove).
+[The remote command group](./remotes.md#the-remote-command-group).
 
 ## Fence (`unset`)
 
@@ -44,7 +44,7 @@ A remote's declaration in the `remotes:` section of a config file: its `url`,
 an optional `ref`, and the pull mode and grants it was registered with
 (`no_prefix`, `allow_keys`). The record name is the key for everything — it
 prefixes the remote's profiles, names the stored content, and addresses the
-remote in `enver pull`. A record a higher layer declares replaces one of the
+remote in the `enver remote` commands. A record a higher layer declares replaces one of the
 same name below it, whole. See [Remotes](./remotes.md#remotes).
 
 ## Projection

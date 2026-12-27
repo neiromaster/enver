@@ -61,16 +61,32 @@ type cli struct {
 	// default fetcher.
 	pullTags       func(owner, repo string) ([]string, bool)
 	pullHeadCommit func(owner, repo string) string
-	pullAs         string
-	pullLocal      bool
-	pullNoPrefix   bool
-	pullRm         bool
-	pullForce      bool
-	pullList       bool
-	// pullAllowPrivate lets a pull connect to loopback, link-local, CGNAT and
-	// private addresses.
+	// pullForce accepts a takeover without asking; remote add and the pull
+	// alias share it, since both registers and updates can take over patches.
+	pullForce bool
+	// pullList and pullRm only catch the removed pull modes so the refusal can
+	// name the command that replaced them.
+	pullList bool
+	pullRm   bool
+	// pullAllowPrivate lets a remote fetch connect to loopback, link-local,
+	// CGNAT and private addresses.
 	pullAllowPrivate bool
 	pullCmd          *cobra.Command
+	// remoteCmd is the remote command group; its subcommands drive add, list,
+	// update, diff, rm and pin.
+	remoteCmd          *cobra.Command
+	remoteAddCmd       *cobra.Command
+	remoteListCmd      *cobra.Command
+	remoteUpdateCmd    *cobra.Command
+	remoteDiffCmd      *cobra.Command
+	remoteRmCmd        *cobra.Command
+	remotePinCmd       *cobra.Command
+	remoteAs           string
+	remoteNoPrefix     bool
+	remoteYes          bool
+	remoteDryRun       bool
+	remoteUpdateDryRun bool
+	remoteRefresh      bool
 	// pullListNow is the clock the freshness listing ages a pull against; tests pin
 	// it so the rendered age is stable.
 	pullListNow func() time.Time
@@ -153,6 +169,7 @@ func newCLI() *cli {
 	en.publishCmd = en.newPublishCmd()
 	en.pullGistHead = fetch.GistHead
 	en.pullCmd = en.newPullCmd()
+	en.remoteCmd = en.newRemoteCmd()
 	en.pullListNow = time.Now
 	en.removeCmd = en.newRemoveCmd()
 	en.renameCmd = en.newRenameCmd()
@@ -191,6 +208,7 @@ func newCLI() *cli {
 	en.initList()
 	en.initPublishcmd()
 	en.initPullcmd()
+	en.initRemotecmd()
 	en.initRemovecmd()
 	en.initRoot()
 	en.initSealcmd()

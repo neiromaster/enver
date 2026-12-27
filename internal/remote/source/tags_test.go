@@ -87,3 +87,69 @@ func TestIsGitHubIsHTTPS(t *testing.T) {
 		}
 	}
 }
+
+// DefaultName derives the record name a source is registered under when the
+// user did not pass one: a github source is named after its repo, a gist after
+// its id. A source whose name cannot be told from its spelling has none.
+func TestDefaultName(t *testing.T) {
+	tests := []struct {
+		raw  string
+		name string
+		ok   bool
+	}{
+		{raw: "github:team/presets", name: "presets", ok: true},
+		{raw: "github:team/presets@v1.2.0", name: "presets", ok: true},
+		{raw: "github:team/presets/llm/enver.yaml", name: "presets", ok: true},
+		{raw: "gist:someone/abc123", name: "gist-abc123", ok: true},
+		{raw: "gist:someone/abc123/other.yaml@4fafbd300aaddbe4e16069d9fd25d4b5713c0130", name: "gist-abc123", ok: true},
+		{raw: "https://example.com/x/presets.yaml", ok: false},
+		{raw: "file:/tmp/enver.yaml", ok: false},
+		{raw: "not a source", ok: false},
+	}
+	for _, tc := range tests {
+		name, ok := DefaultName(tc.raw)
+		if name != tc.name || ok != tc.ok {
+			t.Errorf("DefaultName(%q) = (%q, %v), want (%q, %v)", tc.raw, name, ok, tc.name, tc.ok)
+		}
+	}
+}
+
+// IsVersionTag reports whether a ref has the semver tag shape that pinning and
+// update checks rank.
+func TestIsVersionTag(t *testing.T) {
+	for _, ref := range []string{"v1.2.0", "1.2.0", "v1.2.0-rc.1", "v10.20.30"} {
+		if !IsVersionTag(ref) {
+			t.Errorf("IsVersionTag(%q) = false, want true", ref)
+		}
+	}
+	for _, ref := range []string{"", "HEAD", "main", "v1.2", "0123456789abcdef0123456789abcdef01234567", "release"} {
+		if IsVersionTag(ref) {
+			t.Errorf("IsVersionTag(%q) = true, want false", ref)
+		}
+	}
+}
+
+// NewerTag names the highest tag that ranks above the ref a record is pinned
+// to; with nothing above it there is no update.
+func TestNewerTag(t *testing.T) {
+	tests := []struct {
+		current string
+		names   []string
+		want    string
+		ok      bool
+	}{
+		{current: "v1.2.0", names: []string{"v1.2.0", "v1.10.0", "v1.3.0"}, want: "v1.10.0", ok: true},
+		{current: "v1.2.0", names: []string{"v1.0.0", "v1.2.0"}, ok: false},
+		{current: "v1.2.0", names: []string{"1.2.0"}, ok: false},
+		{current: "v1.2.0", names: nil, ok: false},
+		{current: "v1.2.0", names: []string{"nightly", "v1.2.0-rc.1"}, ok: false},
+		{current: "main", names: []string{"v9.0.0"}, ok: false},
+		{current: "1.2.0-rc.1", names: []string{"v1.2.0", "v1.2.0-rc.2"}, want: "v1.2.0", ok: true},
+	}
+	for _, tc := range tests {
+		got, ok := NewerTag(tc.current, tc.names)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("NewerTag(%q, %v) = (%q, %v), want (%q, %v)", tc.current, tc.names, got, ok, tc.want, tc.ok)
+		}
+	}
+}

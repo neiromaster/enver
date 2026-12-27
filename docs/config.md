@@ -143,7 +143,7 @@ A file you have not allowed, or one changed since, is handled like this:
 
 Skipping is not an error by itself; a profile only that file defines is
 reported as not found, with the same hint. enver's own writes to the file
-(`add`, `edit`, `import --local`, `pull --local` …) keep it trusted, and a
+(`add`, `edit`, `import --local`, `remote add --local` …) keep it trusted, and a
 write to a file you have not allowed is refused with exit code 3 until you
 review it and run `enver allow`. A file named with `--file` is always trusted:
 you named it. There is no environment variable to switch the check off — in
@@ -167,7 +167,7 @@ it, along with any missing directories (`enver import --file new/team.yaml
 `config file <path> does not exist` instead of reading it as empty.
 
 The layer flags are errors together with `--file`: `--config`, `--no-local`,
-`-g`/`--global`, and `pull --local`. There is one layer, so the flags that
+`-g`/`--global`, and `remote add --local`. There is one layer, so the flags that
 choose among layers have nothing to choose.
 
 The records the file declares are pulled into `.enver/<file>/` beside it, not

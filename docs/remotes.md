@@ -1,15 +1,17 @@
 # Remotes
 
-Remote configs: registering sources, prefix projection, nesting, the pull
-gate, trust, authoring a file to publish, and `validate`. Layering and merge
-rules are in [`config.md`](./config.md); commands in [`cli.md`](./cli.md).
+Remote configs: the `remote` command group (registering sources, prefix
+projection, nesting, the fetch gate, trust), authoring a file to publish, and
+`validate`. The only commands that fetch are `enver remote add` and
+`enver remote update` (`enver pull` is an alias of the latter). Layering and
+merge rules are in [`config.md`](./config.md); commands in [`cli.md`](./cli.md).
 
 ## Remotes
 
 A remote is a config file someone else publishes — typically in a GitHub repo —
 that enver fetches on request and stores locally. Resolution never touches the
-network: `show`, `x`, `list` and the TUI read the stored copy, and `enver pull`
-is the only command that fetches.
+network: `show`, `x`, `list` and the TUI read the stored copy, and only the
+`remote` group fetches — `enver remote add` and `enver remote update`.
 
 [Records](./glossary.md#record) live in the `remotes:` section of a config
 file, layer-scoped like everything else:
@@ -22,8 +24,8 @@ remotes:
 ```
 
 The record **name is the key** for everything: it prefixes the remote's
-profiles, names the stored content file, and addresses the record in
-`enver pull`. A name is single-level (`[A-Za-z0-9][A-Za-z0-9_-]*`, no `/`);
+profiles, names the stored content file, and addresses the record in the
+`enver remote` commands. A name is single-level (`[A-Za-z0-9][A-Za-z0-9_-]*`, no `/`);
 record names that differ only in case, or match a reserved Windows device name,
 are refused because the name becomes a file name.
 
@@ -37,7 +39,7 @@ interact. The fields are:
 - `ref` — optional; pins the source. A github ref becomes a path segment of the
   resolved URL, while on a plain https source it is a label (see below).
 - `no_prefix` — optional; the pull mode the content was stored under, `true`
-  when `enver pull --no-prefix` registered it.
+  when `enver remote add --no-prefix` registered it.
 - `allow_keys` — optional; the keys that can change what runs which you let
   this record's content set (see [Trust](#trust)).
 
@@ -54,10 +56,11 @@ interact. The fields are:
   prerelease below its prefix), other shapes ignored, and the lexicographically
   greater spelling of a tied version kept. A repository with no such tag pins
   the record to the commit HEAD points at. When the tag list cannot be fetched
-  (network failure, rate limit) the pull still pins to that commit and warns;
+  (network failure, rate limit) the fetch still pins to that commit and warns;
   when neither a tag nor that commit resolves, the record is stored without a
-  ref, follows the default branch, and the pull says so. Default pinning
-  happens only at registration; a re-pull never rewrites a record's ref.
+  ref, follows the default branch, and the fetch says so. Default pinning
+  happens only at registration (`enver remote add`); an update never rewrites a
+  record's ref.
 - `gist:owner/id[/file][@revision]` — one file in a GitHub Gist; `file` defaults
   to `enver.yaml`. A gist has no branches, tags or HEAD, so `revision` must be
   the full 40-character revision sha. A secret gist works the same way: the raw
@@ -65,27 +68,34 @@ interact. The fields are:
 - `https://…` — stored and fetched exactly as written. A trailing `@ref` is
   split into the record's `ref` at registration, but on a plain https source
   that ref is **label-only metadata**: it is compared by the divergence check
-  and reported by pull, never appended to the URL — what such a source serves
+  and reported by an update, never appended to the URL — what such a source serves
   is whatever the address serves. A gist raw URL works as an ordinary https
   source and gets no revision tracking — the `gist:` form is what records the
-  revision a pull served. Registered without `@ref`, the record gets no ref,
-  and the pull warns that it is unpinned and its content is whatever the
+  revision a fetch served. Registered without `@ref`, the record gets no ref,
+  and the update warns that it is unpinned and its content is whatever the
   address serves.
 - `file:<path>` — a local file read with no network, stored under a record
   like any source. The path is stored absolute: a relative path given on the
   command line is resolved against the current directory at registration, and
   a `file:` declaration elsewhere that carries a relative path is refused at
-  pull. A `file:` path takes no `@ref`, and a record that pins a ref on it is
+  fetch. A `file:` path takes no `@ref`, and a record that pins a ref on it is
   refused. It is meant for seeing a published file as a consumer would before
   publishing it: for the record, hosts contacted is empty and the host policy
   is not consulted, and the tree limits (record count, total bytes, depth) do
   not count the `file:` record itself — records declared inside the file are
   fetched over the network and checked by the usual rules. The file's own
-  bytes are still subject to the 16 MiB single-body cap, and each pull
+  bytes are still subject to the 16 MiB single-body cap, and each fetch
   re-reads the file from disk. Its content and sidecar are stored like any
   record's.
 - `http://` is rejected, and so is every other network scheme: enver fetches
   network sources over https only. `file:` is the one local exception.
+
+`remote add` derives the record name from the source: `github:owner/repo`
+takes the repository name (`presets`), `gist:owner/id` takes `gist-<id>`. An
+`https:` or `file:` source has no derivable name, so `--as <name>` is required
+for it. A derived name already held by a record is refused; pass `--as <name>`
+to register it under another name. With an explicit `--as`, re-registering a
+name is allowed.
 
 A ref takes letters, digits, `.`, `_`, `+`, `~`, `-`. One grammar covers all
 three forms — a github ref and a gist revision become path segments, and a plain
@@ -97,8 +107,9 @@ endpoint resolves only the full 40-character lowercase sha.
 
 ### Private addresses
 
-`enver pull` refuses to connect to a private network address unless
-`--allow-private` is passed. The refused ranges are loopback (`127.0.0.0/8`,
+`enver remote update` (and any other command that fetches) refuses to connect
+to a private network address unless `--allow-private` is passed. The refused
+ranges are loopback (`127.0.0.0/8`,
 `::1`), link-local (`169.254.0.0/16`, `fe80::/10`, link-local multicast),
 CGNAT (`100.64.0.0/10`), private (`10.0.0.0/8`, `172.16.0.0/12`,
 `192.168.0.0/16`, `fc00::/7`) and unspecified (`0.0.0.0`, `::`). An
@@ -109,18 +120,20 @@ name: a name that resolves to a private address is refused before anything
 connects, a name that resolves to several addresses connects only to the
 public ones, and a redirect whose target is a private literal address is
 refused before it is followed. The message names the record and the address
-it refused, and suggests the flag; the pull leaves with exit code 5, a remote
+it refused, and suggests the flag; the update leaves with exit code 5, a remote
 problem:
 
 ```console
-$ enver pull llm
+$ enver remote update llm
 enver: remote "llm" points at a private address (10.0.0.5); pass --allow-private
 ```
 
-`--allow-private` turns the check off explicitly and wholly for that pull. It
-is not stored in the record, and belongs to `enver pull` only: `--list` and
-`--rm` refuse it, since they do not fetch. The redirect rules are unchanged:
-an `http://` redirect and a redirect to a different host are still refused.
+`--allow-private` turns the check off explicitly and wholly for that fetch. It
+is not stored in the record, and is accepted by `enver remote add`,
+`enver remote update`, `enver remote diff` and `enver remote list --refresh`;
+it is not a flag of `enver remote rm` or `enver remote pin`. The redirect rules
+are unchanged: an `http://` redirect and a redirect to a different host are
+still refused.
 
 ### Prefix projection
 
@@ -139,7 +152,7 @@ is silent by design. (A declared child with no stored content is the exception
   of its profiles defines, or a `record/...` name under a record that file
   itself declares. Everything else — your profiles, another record's
   projection, the name the file was pulled under — is out of namespace, and a
-  target outside it is refused at pull and errors at load, naming the file and
+  target outside it is refused at fetch and errors at load, naming the file and
   the target. A base a file needs therefore travels with it: the author
   declares it in the file's own `remotes:` section (see
   [Nested remotes](#nested-remotes)). Composition across the boundary is yours
@@ -172,32 +185,33 @@ is silent by design. (A declared child with no stored content is the exception
 - A remote's `default:` is discarded: which profile is default is your decision,
   not the author's.
 - A `remotes:` section inside remote content declares that file's own subtree:
-  pull fetches each declared record under the pulling record's path, and
+  a fetch stores each declared record under the fetching record's path, and
   projection drops the section, so the declarations never join your registry —
   your own `remotes:` section stays the only thing that registers a record you
   can address (see [Nested remotes](#nested-remotes)).
 - Control characters are stripped from every remote-sourced name, value and
   comment — they reach terminals, error messages and completion candidates.
 
-`enver pull <source> --as <name> --no-prefix` stores the record without a
+`enver remote add <source> --as <name> --no-prefix` stores the record without a
 prefix, so its profiles keep their bare upstream names. That is deliberate
-blending, for a team-standard config meant to merge into your namespace: pull
+blending, for a team-standard config meant to merge into your namespace: an update
 warns about every upstream name that collides with a profile you already have,
-on every pull, first or repeat. When two `--no-prefix` remotes define the same
+on every update, first or repeat. When two `--no-prefix` remotes define the same
 name, the fold runs in sorted record order — the later record wins — and load
-says so. A record's pull mode is stored in it, so re-pulling never re-asks.
+says so. A record's pull mode is stored in it, so re-fetching never re-asks.
 
 ### Nested remotes
 
-A fetched file can declare its own `remotes:`, and one pull of it fetches the
-whole tree. A provider config that declares the base it extends brings both:
+A fetched file can declare its own `remotes:`, and one fetch of it — a
+`remote add` or a `remote update` — brings the whole tree. A provider config
+that declares the base it extends brings both:
 its own `model` and the base's `default` land as `ollama/model` and
 `ollama/claude/default`, with the `extends` between them rewritten to the
-composed names. Pull gates every file it fetches, then checks the composed
-tree before anything is written — a pull that fails anywhere leaves the
+composed names. A fetch gates every file it fetches, then checks the composed
+tree before anything is written — a fetch that fails anywhere leaves the
 previous content, sidecars and record set exactly as they were.
 
-A fetched file may not declare a nested `file:` source: a pull refuses such
+A fetched file may not declare a nested `file:` source: a fetch refuses such
 a declaration, since a remote file must not make enver read local files. Only
 a top-level record in your own config may be `file:`.
 
@@ -216,11 +230,11 @@ The stored tree mirrors the record paths — `remotes/ollama.yaml` plus
 Each record has its own sidecar, so a child carries its own commit and pull
 time, and provenance names the exact record (`remote:ollama/claude`). A nested
 record is not registered anywhere: your config's `remotes:` section holds
-top-level records only, and the CLI addresses only those — `enver pull ollama`
-refreshes the whole subtree, `enver pull ollama/claude` is not a thing, and
-`pull --rm ollama` removes the whole stored subtree with the record.
+top-level records only, and the CLI addresses only those — `enver remote update ollama`
+refreshes the whole subtree, `enver remote update ollama/claude` is not a thing,
+and `enver remote rm ollama` removes the whole stored subtree with the record.
 
-Renaming never touches a file. Pull a provider under a different name
+Renaming never touches a file. Register or update a provider under a different name
 (`--as my-ollama`) and the whole subtree moves wholesale —
 `my-ollama/claude/default` — with only the prefix changed: prefixes are
 applied in memory, and the stored bytes stay byte-identical to what the
@@ -231,11 +245,11 @@ parents is two records, with separate pristine copies and separate freshness —
 `ollama/claude` and `zai/claude` may sit at different revisions. A sibling
 that needs the same base declares its own record.
 
-A re-pull syncs the subtree to the parent's current declaration. Newly
+An update syncs the subtree to the parent's current declaration. Newly
 declared children are fetched; a child whose declaration changed URL or ref is
 fetched fresh under the same name; children the declaration dropped have their
 stored files deleted — they are reproducible cache, and each deletion is
-listed in the pull output. A child whose stored content and sidecar still
+listed in the update output. A child whose stored content and sidecar still
 match its declaration is left untouched, and so is a pinned top-level record
 whose stored content and sidecar match its declaration. A declaration tree
 that loops back to a source already being fetched is refused naming the chain
@@ -250,7 +264,7 @@ subtree again.
 
 - **Content** lives in `$XDG_CONFIG_HOME/enver/remotes/` at each record's
   path — `ollama.yaml`, and `ollama/claude.yaml` for a nested record — one
-  file per record, replaced whole whenever pull writes it (temp file plus
+  file per record, replaced whole whenever a fetch writes it (temp file plus
   rename; a child whose stored copy still matches its declaration is not
   rewritten at all). It is config, not cache: XDG cache is disposable by
   convention, and deleting it must never silently change what `enver x`
@@ -262,11 +276,11 @@ subtree again.
   fetched URL, the resolved ref, the commit sha a fetch resolved, and when the
   pull ran. Recording it in the record would dirty a checked-in `.enver.yaml`
   with machine-local state.
-- **Pull is the validation gate.** Before replacing anything it checks the
+- **A fetch is the validation gate.** Before replacing anything a fetch checks the
   fetched file: it must parse, carry valid env names and unsets, have no
   profile that sets and unsets the same key, hold no in-file `extends` cycle, and contain only `enc:v4` encrypted values whose
   KDF parameters parse within the caps (with a count cap on encrypted values).
-  A refused upstream fails the pull and leaves the record, the content and the
+  A refused upstream fails the fetch and leaves the record, the content and the
   sidecar exactly as they were.
 - **Divergence.** At load, the record's resolved source is compared with the
   sidecar, and the check recurses into the subtree: a nested record is judged
@@ -277,22 +291,22 @@ subtree again.
   the top-level record — that re-syncs the subtree. Serving stale content
   silently is the failure the sidecar exists to prevent.
 
-### Pull, patch, remove
+## The remote command group
 
 ```
-enver pull <source> --as <name>            register a source and fetch it now
-enver pull file:./enver.yaml --as test     register a local file and fetch it
-enver pull <name>                          re-fetch one registered remote
-enver pull                                 re-fetch every registered remote
-enver pull --list                          list records with their source and last pull
-enver pull --rm <name>                     remove the record (and its content)
-enver pull <name> --allow-private          allow a pull to connect to private addresses
+enver remote add <source> [--as <name>] [--no-prefix] [--local|--global] [--file <path>] [--yes] [--dry-run] [--force] [--allow-private]
+enver remote list [--refresh] [--allow-private]    merged view; never fetches without --refresh
+enver remote update [name…] [--dry-run] [--force] [--allow-private]
+enver remote diff <name> [--allow-private]         plan an update without applying it
+enver remote rm <name>                             closest declaration, or -g/--local
+enver remote pin <name> [ref]                      closest declaration, or -g/--local
+enver pull [name…]                                 alias of remote update (same flags, same output)
 ```
 
 `file:<path>` is described under [Sources](#sources); `--allow-private` under
 [Private addresses](#private-addresses).
 
-Registration writes the **global** config, because a record is usually personal
+Registering with `remote add` writes the **global** config, because a record is usually personal
 machine setup; pass `--local` to write the project's `.enver.yaml` instead, so
 the record travels with the repository. Under `--file` registration writes
 the file itself (see [Working on one file](./config.md#working-on-one-file)). Registering
@@ -300,33 +314,135 @@ globally a name the local file already declares is refused with that same
 `--local` hint: the local record would override the global one anyway.
 Re-registering a name prints the old and new source; when user-layer patch
 profiles sit under that prefix, a changed source or pull mode is a **takeover**
-— it changes what your credentials compose with, so pull asks first (`--force`
-accepts without asking, and is the only non-interactive way through). The same
-gate covers a re-fetch that replaces stored content the sidecar says came from
-another source, which is how a cloned project that re-declares one of your
-records is caught. Registering under `--no-local` does not read the project
+— it changes what your credentials compose with, so the command asks first
+(`--force` accepts without asking, and is the only non-interactive way through).
+The same gate covers a re-fetch that replaces stored content the sidecar says
+came from another source, which is how a cloned project that re-declares one of
+your records is caught. Registering under `--no-local` does not read the project
 file, so that takeover check never sees the patch profiles a hidden local
 layer holds.
 
-`--list` is read-only: it renders every declared record with its source, whether
-it is pinned, and the commit and time of its last pull, saying so when a record
-was never pulled. An unpinned record — `@HEAD`, an unpinned gist, or an https
-source with no ref — shows the commit its content was actually fetched at, since
-nothing else about it is fixed. An unpinned gist resolves the revision it serves
-through the gist API before the fetch, so its recorded commit names the stored
-bytes; with the API down or rate-limited the pull still succeeds and the commit
-is left empty.
+### Trust screen and confirmation
 
-`--rm` removes the **closest declaration** in the merged view — the one that
-controls the source right now — so a removal never fails on the wrong layer;
-`-g`/`--local` target an explicit layer instead. The content file is deleted
-only when no layer still declares the name, hidden ones included — a record
-`--no-local` keeps out of view still needs its content; a surviving declaration
-is reported with the source it now resolves to. Deleting the content takes the
-record's whole stored subtree with it, since a nested record's files live under
-its parent's directory. A removal also lists the user profiles under the
-removed prefix: they survive as standalone profiles but lose every inherited
-key.
+`remote add` prints what the record brings after the plan is applied:
+
+```console
+✓ presets ← github:team/presets @ v1.2.0 (commit 1f0c9ab)
+  profiles: presets/anth, presets/glm, presets/base
+  new hosts: cdn.example.net
+  keys that can change what runs: presets/dev/PATH
+  needs from you: ANTHROPIC_AUTH_TOKEN (presets/glm), DATABASE_URL (presets/base)
+  hint: enver edit presets/glm, or enver import <file> presets/glm
+  next: enver x presets/glm -- <command>
+```
+
+Lines with nothing to show are omitted. The screen is always printed: it is
+information, not a question. `remote add` asks only for a new host (a host no
+saved record knows) or a key that can change what runs; one question covers
+both, printed in a terminal as `Add remote "presets"? [Y/n]`. Outside a
+terminal the command refuses unless `--yes` is passed, with exit code 2:
+
+```text
+enver: remote "presets" declares a new host cdn.example.net
+  hint: pass --yes to add the remote without confirming
+```
+
+or
+
+```text
+enver: remote "<root>" sets keys that can change what runs: <list>
+  hint: pass --yes to add the remote without confirming
+```
+
+`--yes` accepts and still prints the screen with the `new hosts` line.
+
+### Planning without writing
+
+`--dry-run` on `remote add` and `remote update` prints the plan and writes
+nothing; it asks and refuses nothing (a new host is listed, not refused).
+`remote diff <name>` prints the same plan for one registered record and writes
+nothing:
+
+```console
+plan for remote "presets":
+  fetch presets ← github:team/presets @ v1.2.0 (commit 1f0c9ab)
+    profiles: presets/anth, presets/glm
+  keep presets/base ← https://cdn.example.net/base.yaml
+  sweep presets/old
+  new hosts: cdn.example.net
+  warning: …
+```
+
+Steps are `fetch`, `keep` and `sweep`; `profiles:` appears under fetch steps;
+`new hosts:` and `warning:` lines appear only when there is something to show.
+
+### Listing records
+
+`remote list` reads saved state only and never touches the network. It prints
+a tree with a dim comment per record:
+
+```text
+presets  github:team/presets  # v1.2.0 · update available (v1.3.0) · commit 1f0c9ab · pulled 2026-12-01 (2d ago)
+```
+
+The comment carries `<ref|unpinned>`, `update available (…)` when `--refresh`
+found one, the commit (or `last pulled commit <sha>`, or `commit not recorded`),
+the pull date and its age, and `stored content came from <source>` when the
+sidecar says the bytes came from another source. A record on `HEAD` shows
+`unpinned`. An empty registry prints
+`# no remotes registered; register one with enver remote add <source>`.
+`--refresh` compares each record with its source — a tag-pinned github record
+against the tag list, an unpinned/HEAD or commit-pinned one against the default
+branch's commit — and adds `update available (…)`; a branch pin and a
+non-github source are not checked. `remote list` reads the merged view and
+refuses `-g`/`--local`.
+
+An unpinned record — `@HEAD`, an unpinned gist, or an https source with no ref
+— shows the commit its content was actually fetched at, since nothing else
+about it is fixed. An unpinned gist resolves the revision it serves through
+the gist API before the fetch, so its recorded commit names the stored bytes;
+with the API down or rate-limited the fetch still succeeds and the commit is
+left empty.
+
+### Pinning
+
+`remote pin <name>` without a ref pins the record to the commit its sidecar
+recorded as downloaded: it rewrites the sidecar to that pinned source, prints
+`✓ pinned remote "presets" to <sha>`, and the next update fetches nothing.
+With a ref it sets the record's ref to it (the sidecar is untouched), and the
+next update fetches that ref. A record with no downloaded commit is refused
+with exit code 3:
+
+```text
+enver: remote "presets" has no downloaded commit to pin
+  hint: enver remote pin presets <ref>
+```
+
+### Removing records
+
+`remote rm` removes the **closest declaration** in the merged view — the one
+that controls the source right now — so a removal never fails on the wrong
+layer; `-g`/`--local` target an explicit layer instead. The content file is
+deleted only when no layer still declares the name, hidden ones included — a
+record `--no-local` keeps out of view still needs its content; a surviving
+declaration is reported with the source it now resolves to. Deleting the
+content takes the record's whole stored subtree with it, since a nested
+record's files live under its parent's directory. A removal also lists the
+user profiles under the removed prefix: they survive as standalone profiles but
+lose every inherited key.
+
+### Updates and the pull alias
+
+`remote update` fetches the named records — or every registered record when no
+name is given — and prints the per-record summary (`✓ remote "<name>" ← <source>`,
+`commit:`, `profiles:` and `warning:` lines; nested children indented). `pull`
+is the same command under another name: same flags, same output.
+
+The old modes of `pull` are gone. `enver pull --list` exits 2 with
+`enver: pull is an alias of remote update; list records with enver remote list`
+and `enver pull --rm presets` exits 2 with
+`enver: pull is an alias of remote update; remove a record with enver remote rm`;
+`--as` and `--no-prefix` are unknown flags on `pull`.
 
 Pulled content is never hand-edited. Changes live in your own layers, which are
 always above:
@@ -350,7 +466,7 @@ three refuse a record the global file does not declare, since the copy would
 resolve differently outside this directory. The other mutators — `remove`,
 `rename`, `duplicate`, `default`, `encrypt`, `decrypt` — point at that same
 patch copy on a remote-only name, since remote content is a read-only base, and
-removing remote content is `enver pull --rm`, never `remove`. See
+removing remote content is `enver remote rm`, never `remove`. See
 [`profiles.md`](./profiles.md#remote-projected-profiles) for the management
 side.
 
@@ -362,7 +478,7 @@ write, as an inherited mark from the other user layer does.
 
 ### Encrypted values in remote content
 
-Publishing encrypted values in a remote is supported, not an error: pull warns
+Publishing encrypted values in a remote is supported, not an error: a fetch warns
 listing the encrypted keys, since they decrypt only for the author's key. That
 is the distribution case — the author's own machines read them without edits,
 and everyone else **patches** those keys with plaintext values in their own
@@ -439,7 +555,7 @@ section is about pulled content.
   ```
 
   The grant lives only in your files; a record a remote's content declares
-  answers to your top-level record and cannot grant itself anything. A re-pull
+  answers to your top-level record and cannot grant itself anything. A re-fetch
   of the same URL keeps the list (a new ref included); pointing the record at
   another URL drops it.
 - **A remote `PATH` does not pick the program.** Even when allowed, a `PATH` a
@@ -447,8 +563,9 @@ section is about pulled content.
   `PATH` enver was started with. A `PATH` from your own layer steers the lookup
   as before.
 
-`enver pull` warns about every such key in the content it stores, and
-`enver validate` reports each profile that would be refused, before you run it.
+`enver remote add` and `enver remote update` warn about every such key in the
+content they store, and `enver validate` reports each profile that would be
+refused, before you run it.
 
 - **Pin what matters.** An unpinned (`@HEAD`) record tracks the default branch,
   so future content is whatever the namespace holder serves — including after a
@@ -459,9 +576,9 @@ section is about pulled content.
   changed under you.
 - **Same-name record takeover** is the sharp edge: a cloned project that
   re-declares your global record `llm` with its own URL now controls what
-  content your global patches compose with. Pull refuses to do that quietly —
-  it warns and asks before fetching into a record whose patches would now
-  compose with different content.
+  content your global patches compose with. Registering or updating refuses to
+  do that quietly — it warns and asks before fetching into a record whose
+  patches would now compose with different content.
 
 A dangling `extends` is an error whoever authored it. Strict scoping removed
 the authorship grading: a remote file can no longer name a parent outside its
@@ -470,7 +587,7 @@ waiting to be completed — `enver validate` reports every dangling `extends`
 as an error, yours and a remote's alike. That is the merged mode: a named
 local file is judged by what it declares itself, where a bare target that may
 sit in one of its declared `no_prefix` records is a note, since the file mode
-reads no pulled content to settle it. The hint survives where a pull can
+reads no pulled content to settle it. The hint survives where a fetch can
 help: a parent whose record is declared but not yet pulled carries the
 `enver pull <name>` that supplies it.
 
@@ -487,7 +604,7 @@ The mark is managed with `enver publish --file <file>`: with neither flag it
 prints the file's state (`publish: true` or `publish: false`), `--set` adds or
 corrects the mark, and `--clear` removes it. `--set` runs the soft check
 itself — the candidate file, mark applied, is judged by the rules a consumer's
-`pull` applies and by the same health checks `enver validate` runs — and
+fetch applies and by the same health checks `enver validate` runs — and
 writes only when that check reports no error; warnings still write the mark
 and print the `enver validate --file <file>` line to re-check once they are
 fixed, while an error leaves the file untouched. `--clear` does not check.
@@ -498,7 +615,7 @@ The file must already exist and be an enver config; the global and local
 configs are not publishable units.
 
 `enver validate --strict <file>` checks it offline, by the rules a consumer's
-pull applies; a file without the mark that has an enver section is checked as a
+fetch applies; a file without the mark that has an enver section is checked as a
 local config, where a profile may be named `llm/ollama`; a file with neither
 is skipped. `--strict` makes warnings fail, which is what stops a commit on a
 `~`-marked key left in plaintext.
@@ -523,7 +640,7 @@ it and the merged mode covers it: `enver validate --strict` with no files. The
 repository's other YAML is skipped as long as it has none of `profiles`,
 `remotes`, `default`; a file that does carry one of those and is not meant as
 an enver config needs an `exclude` of its own. Authoring happens through
-`enver <command> --file <file>`, and `enver pull --file <file> <source> --as
+`enver <command> --file <file>`, and `enver remote add --file <file> <source> --as
 <name>` fetches what the file declares into `.enver/<file>/`.
 
 ## validate
@@ -539,14 +656,14 @@ and broken elsewhere). Exits with code 3 if any error is found.
 
 Every dangling `extends` is an error: strict scoping leaves no authorship to
 grade, since a remote file can no longer name a parent outside its own
-namespace. The hint survives where a pull can help — a parent whose record is
+namespace. The hint survives where a fetch can help — a parent whose record is
 declared but not yet pulled carries the `enver pull <name>` that supplies it.
 
 With file arguments, `enver validate [--strict] <file>...` checks every named
 file offline — no store is read, no network is touched, no key is needed — by
 the rules its own content declares:
 
-- A file marked `publish: true` is checked by the rules a consumer's `pull`
+- A file marked `publish: true` is checked by the rules a consumer's fetch
   applies: own profile names must be bare, `extends` only inside the file's
   own namespace or the records it declares, no in-file cycles, usable record
   declarations, encrypted values this build can read — plus the health checks
@@ -563,7 +680,7 @@ is the command's error. Notes never fail. `--strict` makes warnings fail, in
 this mode and the merged one — a `~`-marked key left in plaintext is a
 warning, so `--strict` is what stops a commit on a forgotten `enver encrypt`.
 Whether a declared source is reachable is not validate's job; the full
-rehearsal is `enver pull --file <file>`, which fetches the tree and gates
+rehearsal is `enver remote add --file <file> <source> --as test`, which fetches the tree and gates
 every file. The hook recipe and the `publish` flow live in
 [Authoring a remote config](#authoring-a-remote-config).
 
@@ -588,7 +705,7 @@ read command takes with `--file`, offline, with no store beside it:
 
 The refresh cycle is two local commands, then a commit:
 
-    enver pull --file team.yaml --force                  refresh the store
+    enver remote update --file team.yaml --force          refresh the store
     enver seal --file team.yaml -o sealed.yaml --force   re-seal over the old copy
 
 The sealed file is your own layer once it stands alone, so a value a remote
@@ -598,11 +715,11 @@ stored with every `$` doubled: it reads back as exactly what it resolved to
 `$x`). A profile the rules refuse refuses the seal.
 
 `pull` is a separate step and stays one: `seal` reads the store offline and
-refuses when a declared record has no pulled content. `--force` on `pull`
-accepts the takeover gate without asking — the only non-interactive way through
-it — and on `seal` lets it replace the previous sealed file. When one record
-fails partway, `pull` still prints its per-record summary, so a CI log shows
-which records were refreshed.
+refuses when a declared record has no pulled content. `--force` on `remote update`
+(or its `pull` alias) accepts the takeover gate without asking — the only
+non-interactive way through it — and on `seal` lets it replace the previous
+sealed file. When one record fails partway, `pull` still prints its per-record
+summary, so a CI log shows which records were refreshed.
 
 What to commit is your call:
 
@@ -612,7 +729,7 @@ What to commit is your call:
   `ENVER_KEY` ([`secrets.md`](./secrets.md#the-key-in-ci)). This is the layout
   for a job that must not reach the sources, and the one that pins what CI
   runs: the sealed file is a snapshot you reviewed and committed.
-- **Layout B — the source only.** CI runs `enver pull --file team.yaml
+- **Layout B — the source only.** CI runs `enver remote update --file team.yaml
   --force` first, then reads `team.yaml` with `--file`. That needs network
   access to every source, and the bytes it fetches are whatever the sources
   serve when the job runs: unpinned, unless the record is pinned to a commit

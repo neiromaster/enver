@@ -8,38 +8,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/neiromaster/enver/internal/app"
-	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/workspace"
-	"github.com/spf13/cobra"
 )
-
-// runPullList is the read-only listing mode: it refuses every flag that changes
-// something, then prints the records the merged view declares with the
-// freshness of their stored content.
-func (en *cli) runPullList(cmd *cobra.Command, args []string) error {
-	ws := en.wsOf(cmd)
-	switch {
-	case en.pullAs != "":
-		return apperr.New(apperr.Usage, "--list only reads the registry; --as names a record being registered")
-	case en.pullNoPrefix:
-		return apperr.New(apperr.Usage, "--list only reads the registry; --no-prefix sets how a registration stores its profiles")
-	case en.pullRm:
-		return apperr.New(apperr.Usage, "--list only reads the registry; --rm removes a record instead")
-	case en.pullForce:
-		return apperr.New(apperr.Usage, "--list only reads the registry; --force accepts a takeover instead")
-	case en.pullAllowPrivate:
-		return apperr.New(apperr.Usage, "--list only reads the registry; --allow-private allows a pull to connect to private addresses")
-	case en.pullLocal || ws.Global:
-		return apperr.New(apperr.Usage, "--list reads the merged view; -g/--local select the layer a registration writes")
-	case len(args) > 0:
-		return apperr.New(apperr.Usage, "--list takes no source or remote name")
-	}
-	view, err := app.LoadStack(ws.Opts)
-	if err != nil {
-		return err
-	}
-	return en.printRemoteStatuses(ws, cmd.OutOrStdout(), app.RemoteStatuses(view))
-}
 
 // printRemoteStatuses renders one line per record: the name as the key, its
 // source plain so it copies cleanly, and the freshness of its stored content as
@@ -53,7 +23,7 @@ func (en *cli) printRemoteStatuses(ws *workspace.Workspace, w io.Writer, rows []
 		dim, bold = dimStyle, boldStyle
 	}
 	if len(rows) == 0 {
-		_, err := fmt.Fprintln(w, dim.Render("# no remotes registered; register one with "+hint(ws, "pull", "<source>", "--as", "<name>")))
+		_, err := fmt.Fprintln(w, dim.Render("# no remotes registered; register one with "+hint(ws, "remote add", "<source>")))
 		return err
 	}
 	if _, err := fmt.Fprintln(w, dim.Render(fmt.Sprintf("# remotes: %d", len(rows)))); err != nil {
@@ -70,14 +40,19 @@ func (en *cli) printRemoteStatuses(ws *workspace.Workspace, w io.Writer, rows []
 	return nil
 }
 
-// freshnessNote is the dim comment after one record: its pin state and what the
-// sidecar records about the last pull. An unpinned record leads with that,
-// because the commit it was last pulled at is the only fixed point its content
-// has.
+// freshnessNote is the dim comment after one record: its pin, an update a
+// refresh found, and what the sidecar records about the last pull. An unpinned
+// record leads with that, because the commit it was last pulled at is the only
+// fixed point its content has.
 func freshnessNote(ws *workspace.Workspace, row app.RemoteStatus, now time.Time) string {
 	var parts []string
-	if !row.Pinned {
+	if row.Pinned {
+		parts = append(parts, row.Ref)
+	} else {
 		parts = append(parts, "unpinned")
+	}
+	if row.Update != "" {
+		parts = append(parts, "update available ("+row.Update+")")
 	}
 	switch {
 	case row.Pulled:

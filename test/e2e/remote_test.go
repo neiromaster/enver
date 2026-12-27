@@ -100,11 +100,11 @@ func TestE2ERemotePull(t *testing.T) {
 	if liveFetch {
 		srv := serveRepo(t, s, remoteBody)
 		source = srv.URL + "/llm.yaml"
-		r := s.run("pull", source, "--as", "llm", "--allow-private")
+		r := s.run("remote", "add", source, "--as", "llm", "--yes", "--allow-private")
 		if r.ExitCode != 0 {
-			t.Fatalf("pull: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
+			t.Fatalf("remote add: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 		}
-		for _, want := range []string{`remote "llm"`, "llm/ollama", "llm/qwen"} {
+		for _, want := range []string{`✓ llm ← ` + source, "llm/ollama", "llm/qwen", "next: enver x"} {
 			if !strings.Contains(r.Stdout, want) {
 				t.Fatalf("pull summary misses %q:\n%s", want, r.Stdout)
 			}
@@ -156,9 +156,9 @@ func TestE2ERemotePull(t *testing.T) {
 	}
 
 	if liveFetch {
-		r := s.run("pull", "llm", "--allow-private")
+		r := s.run("remote", "update", "llm", "--allow-private")
 		if r.ExitCode != 0 {
-			t.Fatalf("re-pull: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
+			t.Fatalf("remote update: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 		}
 		if got := s.readFile(s.localPath()); got != pulledPatch {
 			t.Fatalf("a re-pull must leave the user layer alone, got:\n%s", got)
@@ -184,9 +184,9 @@ func TestE2ERemotePull(t *testing.T) {
 
 	// Removal deletes the record and its content, and reports the patch profile
 	// that now stands alone.
-	rm := s.run("pull", "--rm", "llm")
+	rm := s.run("remote", "rm", "llm")
 	if rm.ExitCode != 0 {
-		t.Fatalf("pull --rm: exit = %d, stderr: %s", rm.ExitCode, rm.Stderr)
+		t.Fatalf("remote rm: exit = %d, stderr: %s", rm.ExitCode, rm.Stderr)
 	}
 	if !strings.Contains(rm.Stdout, `remote "llm"`) || !strings.Contains(rm.Stdout, "no longer inherits") {
 		t.Fatalf("removal must report the orphaned patch:\n%s", rm.Stdout)
@@ -270,11 +270,11 @@ func TestE2ERemoteLoadWarningReachesTheTUI(t *testing.T) {
 // instead of printing the interactive-run fallback.
 func TestPullEmptyShowsRegistrationHint(t *testing.T) {
 	s := newSandbox(t)
-	r := s.run("pull")
+	r := s.run("remote", "list")
 	if r.ExitCode != 0 {
-		t.Fatalf("pull: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
+		t.Fatalf("remote list: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
-	for _, want := range []string{"no remotes registered", "register one with enver pull <source> --as <name>"} {
+	for _, want := range []string{"no remotes registered", "register one with enver remote add <source>"} {
 		if !strings.Contains(r.Stdout, want) {
 			t.Fatalf("stdout misses %q:\n%s", want, r.Stdout)
 		}
@@ -290,8 +290,8 @@ func TestPullEmptyShowsRegistrationHint(t *testing.T) {
 // its placeholders spelled as written, and with no quotes around it.
 func TestPullAsWithoutASourceStatesTheCommandOnItsOwnLine(t *testing.T) {
 	s := newSandbox(t)
-	r := s.run("--config", s.configPath(), "pull", "--as", "llm")
-	want := "enver: --as names the record for a source\n  hint: enver pull --config " + s.configPath() + " <source> --as <name>\n"
+	r := s.run("--config", s.configPath(), "remote", "add", "--as", "llm")
+	want := "enver: --as names the record for a source\n  hint: enver remote add --config " + s.configPath() + " <source> --as <name>\n"
 	if r.ExitCode != 2 || r.Stderr != want {
 		t.Fatalf("pull: exit %d\nstderr:\n%s\nwant:\n%s", r.ExitCode, r.Stderr, want)
 	}
@@ -308,9 +308,9 @@ func TestPullDeclaredRemoteIsNotTheEmptyState(t *testing.T) {
 	s := newSandbox(t)
 	s.dropEnv("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy")
 	s.writeGlobal("remotes:\n  llm:\n    url: https://127.0.0.1:1/llm.yaml\n")
-	r := s.run("pull", "--allow-private")
+	r := s.run("remote", "update", "--allow-private")
 	if r.ExitCode == 0 {
-		t.Fatalf("a declared record makes an argument-less pull fetch; exit = 0:\n%s", r.Stdout)
+		t.Fatalf("a declared record makes an argument-less update fetch; exit = 0:\n%s", r.Stdout)
 	}
 	if strings.Contains(r.Stdout, "no remotes registered") {
 		t.Fatalf("a declared remote must not produce the registration hint:\n%s", r.Stdout)
@@ -336,10 +336,10 @@ func TestE2EPullRefusesPrivateAddress(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	r := s.run("pull", srv.URL+"/llm.yaml", "--as", "r")
+	r := s.run("remote", "add", srv.URL+"/llm.yaml", "--as", "r")
 	want := "enver: remote \"r\" points at a private address (127.0.0.1); pass --allow-private\n"
 	if r.ExitCode != 5 || r.Stdout != "" || r.Stderr != want {
-		t.Fatalf("pull: exit %d\nstdout:\n%s\nstderr:\n%s\nwant stderr:\n%s", r.ExitCode, r.Stdout, r.Stderr, want)
+		t.Fatalf("remote add: exit %d\nstdout:\n%s\nstderr:\n%s\nwant stderr:\n%s", r.ExitCode, r.Stdout, r.Stderr, want)
 	}
 	if got := hits.Load(); got != 0 {
 		t.Fatalf("the refused pull contacted the server %d times, want none", got)
@@ -358,9 +358,9 @@ func TestE2EPullHTTPSLeavesRecordUnpinned(t *testing.T) {
 	}
 	s := newSandbox(t)
 	srv := serveRepo(t, s, remoteBody)
-	r := s.run("pull", srv.URL+"/llm.yaml", "--as", "llm", "--allow-private")
+	r := s.run("remote", "add", srv.URL+"/llm.yaml", "--as", "llm", "--yes", "--allow-private")
 	if r.ExitCode != 0 {
-		t.Fatalf("pull: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
+		t.Fatalf("remote add: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	if want := "  warning: an https source has no ref: the record is unpinned, and its content is whatever the address serves\n"; !strings.Contains(r.Stdout, want) {
 		t.Fatalf("pull summary misses %q:\n%s", want, r.Stdout)
@@ -369,9 +369,9 @@ func TestE2EPullHTTPSLeavesRecordUnpinned(t *testing.T) {
 	if !strings.Contains(registered, "url: "+srv.URL+"/llm.yaml") || strings.Contains(registered, "ref:") {
 		t.Fatalf("an https record must carry its url and no ref, got:\n%s", registered)
 	}
-	again := s.run("pull", "llm", "--allow-private")
+	again := s.run("remote", "update", "llm", "--allow-private")
 	if again.ExitCode != 0 {
-		t.Fatalf("re-pull: exit = %d, stderr: %s", again.ExitCode, again.Stderr)
+		t.Fatalf("remote update: exit = %d, stderr: %s", again.ExitCode, again.Stderr)
 	}
 	if after := s.readFile(s.configPath()); after != registered {
 		t.Fatalf("a re-pull rewrote the record:\n%s\nwant:\n%s", after, registered)
@@ -396,9 +396,9 @@ func TestE2EPullFileSource(t *testing.T) {
 	s.setEnv("HTTPS_PROXY", proxy.URL)
 	s.setEnv("HTTP_PROXY", proxy.URL)
 
-	r := s.run("pull", "file:./enver.yaml", "--as", "test")
+	r := s.run("remote", "add", "file:./enver.yaml", "--as", "test")
 	if r.ExitCode != 0 {
-		t.Fatalf("pull: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
+		t.Fatalf("remote add: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	wantURL := "file:" + filepath.ToSlash(source)
 	if cfg := s.readFile(s.configPath()); !strings.Contains(cfg, "url: "+wantURL) {
@@ -416,8 +416,8 @@ func TestE2EPullFileSource(t *testing.T) {
 
 	updated := strings.Replace(remoteBody, "v0.5", "v0.6", 1)
 	s.writeFile(source, updated)
-	if r := s.run("pull", "test"); r.ExitCode != 0 {
-		t.Fatalf("re-pull: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
+	if r := s.run("remote", "update", "test"); r.ExitCode != 0 {
+		t.Fatalf("remote update: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	if got := s.readFile(filepath.Join(s.remotesDir(), "test.yaml")); got != updated {
 		t.Fatalf("the re-pull did not store the edited file:\n%q", got)

@@ -97,33 +97,33 @@ func TestValidateFileStatesTheMixStepAfterTheFact(t *testing.T) {
 	}
 }
 
-// TestPullRefusesRetiredValuesOnOneLine: content in a format this build
+// TestRemoteAddRefusesRetiredValuesOnOneLine: content in a format this build
 // cannot read is refused on one line of stderr — the fact, then the rule
 // about remote content, which is no step and starts no second line — with
 // nothing on stdout and the remote's code.
-func TestPullRefusesRetiredValuesOnOneLine(t *testing.T) {
+func TestRemoteAddRefusesRetiredValuesOnOneLine(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake repository's certificate is trusted through SSL_CERT_FILE, which Go reads on Unix only")
 	}
 	s := newSandbox(t)
 	srv := serveRepo(t, s, gateEraFile)
-	r := s.run("pull", srv.URL+"/llm.yaml", "--as", "llm", "--allow-private")
+	r := s.run("remote", "add", srv.URL+"/llm.yaml", "--as", "llm", "--allow-private")
 	want := "enver: remote \"llm\": a/TOKEN carries enc:v3:, which this enver build cannot read; remote content must carry enc:v4 values\n"
 	if r.ExitCode != 5 || r.Stdout != "" || r.Stderr != want {
 		t.Fatalf("pull: exit %d\nstdout:\n%s\nstderr:\n%s", r.ExitCode, r.Stdout, r.Stderr)
 	}
 }
 
-// TestPullRefusesMixedErasOnOneLine: content mixing a retired value with one
+// TestRemoteAddRefusesMixedErasOnOneLine: content mixing a retired value with one
 // this build reads is refused on one line as well: the fact, then the step
 // that fixes it, and no line of its own for the step.
-func TestPullRefusesMixedErasOnOneLine(t *testing.T) {
+func TestRemoteAddRefusesMixedErasOnOneLine(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake repository's certificate is trusted through SSL_CERT_FILE, which Go reads on Unix only")
 	}
 	s := newSandbox(t)
 	srv := serveRepo(t, s, gateMixFile(t))
-	r := s.run("pull", srv.URL+"/llm.yaml", "--as", "llm", "--allow-private")
+	r := s.run("remote", "add", srv.URL+"/llm.yaml", "--as", "llm", "--allow-private")
 	want := "enver: remote \"llm\": mixes ciphertext eras: a/TOKEN carries enc:v3: beside encrypted values this build reads; re-encrypt every value with this enver build\n"
 	if r.ExitCode != 5 || r.Stdout != "" || r.Stderr != want {
 		t.Fatalf("pull: exit %d\nstdout:\n%s\nstderr:\n%s", r.ExitCode, r.Stdout, r.Stderr)

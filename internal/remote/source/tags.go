@@ -161,3 +161,50 @@ func IsHTTPS(raw string) bool {
 	scheme, _, ok := splitScheme(raw)
 	return ok && scheme == "https"
 }
+
+// IsVersionTag reports whether ref has the semver tag shape pinning ranks, so
+// an update check knows a tagged record can be compared with the tag list.
+func IsVersionTag(ref string) bool {
+	_, ok := parseSemver(ref)
+	return ok
+}
+
+// NewerTag picks the highest tag in names that ranks above the ref a record is
+// currently pinned to. A current ref that is not a version tag has no newer
+// tag to compare against; ok is false in that case and when nothing ranks
+// above it.
+func NewerTag(current string, names []string) (tag string, ok bool) {
+	cur, valid := parseSemver(current)
+	if !valid {
+		return "", false
+	}
+	var best semver
+	for _, name := range names {
+		v, valid := parseSemver(name)
+		if !valid || v.compare(cur) <= 0 {
+			continue
+		}
+		if !ok || v.compare(best) > 0 || (v.compare(best) == 0 && name > tag) {
+			best, tag, ok = v, name, true
+		}
+	}
+	return tag, ok
+}
+
+// DefaultName derives the record name a source registers under when the user
+// named none: a github source takes its repository name, a gist takes gist-
+// and its id. A source whose name the spelling cannot supply — https and file
+// — reports ok=false, as does an unparseable source.
+func DefaultName(raw string) (name string, ok bool) {
+	src, err := parseSource(raw)
+	if err != nil {
+		return "", false
+	}
+	switch src.kind {
+	case githubSource:
+		return src.repo, true
+	case gistSource:
+		return "gist-" + src.gistID, true
+	}
+	return "", false
+}

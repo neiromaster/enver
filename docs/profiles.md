@@ -213,7 +213,7 @@ that carry them, are in [`remotes.md`](./remotes.md).
 - **Remote content is never a write target.** The other mutators (`remove`,
   `rename`, `duplicate`, `default`, `encrypt`, `decrypt`) refuse a remote-only
   name and point at the patch copy; deleting remote content is
-  `enver pull --rm <record>`.
+  `enver remote rm <record>`.
 - **Patches in the other user layer keep the scope hint.** When the other user
   layer already declares the name, `add` refuses with the usual scope hint
   (re-run with `-g`, or without it) rather than writing a second patch that

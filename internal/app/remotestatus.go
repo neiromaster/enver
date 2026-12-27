@@ -15,7 +15,7 @@ import (
 // RemoteStatus is one record the merged view declares and the freshness of the
 // content stored for it: the source the record resolves to, whether that source
 // is pinned, and what the sidecar records about the last pull. It is what
-// enver pull --list renders.
+// enver remote list renders.
 type RemoteStatus struct {
 	Name string
 	// Depth is how deep the record sits in its tree: 1 for a record the config
@@ -23,10 +23,17 @@ type RemoteStatus struct {
 	Depth int
 	// Source is the source as a reader should see it: the record's spelling with
 	// the ref it resolves to when the record pins one, the record's spelling
-	// alone when it does not. Ref carries the resolved ref either way.
+	// alone when it does not. URL is the record's own spelling, which a refresh
+	// looks the repository up by. Ref carries the resolved ref either way.
 	Source string
+	URL    string
 	Ref    string
 	Pinned bool
+	// Update names what a refresh found newer at the source: a tag for a
+	// tag-pinned record, the commit the branch now points at for an unpinned
+	// one or one pinned to a commit. Empty until refreshed, and empty when the
+	// record is current.
+	Update string
 	// Stored reports that a content file is there, or cannot be shown to be
 	// absent — which is not the same as never pulled; Pulled that a sidecar
 	// attests a fetch. Stored without Pulled is content no pull state can vouch
@@ -84,7 +91,7 @@ func RemoteStatuses(view config.StackView) []RemoteStatus {
 // spelling the record holds and contributes no pin state: the load path already
 // reports what the resolver could not read.
 func remoteStatus(rs store.Remotes, name string, rec config.RemoteRecord, depth int) RemoteStatus {
-	status := RemoteStatus{Name: name, Depth: depth}
+	status := RemoteStatus{Name: name, Depth: depth, URL: rec.URL}
 	url, ref, err := remote.ResolveRecord(rec)
 	if err != nil {
 		status.Source = rec.URL

@@ -304,13 +304,13 @@ func TestEditReplacesARetiredValueByTypingItAgain(t *testing.T) {
 // refused where it lands, naming the format, so it never becomes a profile
 // that fails at run time. The author re-encrypts, as for any other value this
 // build cannot read.
-func TestPullRefusesRetiredValues(t *testing.T) {
+func TestRemoteAddRefusesRetiredValues(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake repository's certificate is trusted through SSL_CERT_FILE, which Go reads on Unix only")
 	}
 	s := newSandbox(t)
 	srv := serveRepo(t, s, "profiles:\n  a:\n    env:\n      TOKEN: "+retiredPass+"\n")
-	r := s.run("pull", srv.URL+"/llm.yaml", "--as", "llm", "--allow-private")
+	r := s.run("remote", "add", srv.URL+"/llm.yaml", "--as", "llm", "--allow-private")
 	if r.ExitCode == 0 {
 		t.Fatalf("pull must refuse remote content in the retired format: %s", r.Stdout)
 	}

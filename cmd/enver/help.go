@@ -85,11 +85,15 @@ var commandHelp = map[string]helpEntry{
 		"enver list",
 		"enver list --format json",
 	}},
+	"remote": {"remotes", []string{
+		"enver remote add github:acme/presets  # register and fetch a source",
+		"enver remote list [--refresh]         # freshness of each record",
+		"enver remote update [name…]           # fetch records again; pull is an alias",
+		"enver remote pin acme                 # pin to the downloaded commit",
+	}},
 	"pull": {"remotes", []string{
-		"enver pull github:acme/presets --as acme",
-		"enver pull acme                       # refresh a registered remote",
-		"enver pull --list",
-		"enver pull acme --rm",
+		"enver pull                           # update every registered remote",
+		"enver pull acme                      # update one record",
 	}},
 	"publish": {"remotes", []string{
 		"enver publish --file team.yaml",
