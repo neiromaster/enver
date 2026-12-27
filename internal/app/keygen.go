@@ -42,6 +42,11 @@ var OverwriteWarning = config.Warning{
 // WeakHint is the next step a refused weak passphrase carries.
 const WeakHint = "choose a longer or less common passphrase, or pass --weak to accept it"
 
+// NoKeyQuestion asks before the keygen an encrypt step runs when no key
+// resolves: the encrypt command and the editor's Encrypt now ask it in the
+// same words.
+const NoKeyQuestion = "No encryption key found. Create one now?"
+
 // KeygenResult says where a new key was stored and whether it was random.
 type KeygenResult struct {
 	// Stored is the store the key went to.

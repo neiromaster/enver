@@ -163,7 +163,7 @@ func offerKeygen(ws *workspace.Workspace, path string, confirm func(string, bool
 	if ws.Opts.Interactive == nil || !ws.Opts.Interactive() || ws.Opts.Prompt == nil {
 		return nil, nil
 	}
-	ok, err := confirm("No encryption key found. Create one now?", true)
+	ok, err := confirm(app.NoKeyQuestion, true)
 	if err != nil || !ok {
 		return nil, nil
 	}
