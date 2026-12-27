@@ -21,7 +21,13 @@ enver rename [old] [new]                  Rename a profile (rewrites extends/def
 enver duplicate <src> [new]               Copy a profile (extends, env, comments)
 enver default [profile] [--clear]         Set, show, or clear the default profile
 enver validate [files...] [--strict]      Check config health, or named files by their own rules
-enver pull [<source>|<name>] [--as name]  Fetch a remote config (--local, --no-prefix, --rm, --list, --force, --allow-private)
+enver remote add <source> [--as <name>] [--no-prefix]  Register a remote config and fetch it now (--local, --global, --file, --yes, --dry-run, --force, --allow-private)
+enver remote list [--refresh] [--allow-private]  List records with their source and last fetch (--refresh checks the source)
+enver remote update [name…] [--dry-run] [--force] [--allow-private]  Re-fetch registered remotes
+enver remote diff <name> [--allow-private]  Plan an update without applying it
+enver remote rm <name>                    Remove the record (and its content)
+enver remote pin <name> [ref]             Pin the record to its downloaded commit or a ref
+enver pull [name…]                        Alias of remote update
 enver seal --file <file> -o <out> [--force]  Write the file and its pulled remotes as one self-contained config
 enver publish --file <file> [--set|--clear]  Show, set, or clear the file's publish mark (--set validates softly)
 enver allow [path]                        Trust ./.enver.yaml (or path) as it is now, so it loads
@@ -312,41 +318,115 @@ given, while `export` and `dotenv` are always unmasked.
 
 Profile names may collide with subcommand verbs (`x`, `show`, `export`,
 `dotenv`, `import`, `list`, `add`, `edit`, `remove`, `rename`, `duplicate`,
-`default`, `validate`, `pull`, `seal`, `publish`, `keygen`, `encrypt`, `decrypt`,
+`default`, `validate`, `remote`, `pull`, `seal`, `publish`, `keygen`, `encrypt`, `decrypt`,
 `update`, `completion`); `enver x <name> -- <command>` addresses such a profile
 directly.
 
 ## Remotes
 
-`enver pull` is the only command that fetches config: it fetches a source,
-validates it, and stores it as the lowest layer, so `show`, `x`, `list` and the
-TUI keep working offline against the stored copy. (Only `enver update` reaches
-the network otherwise, and never for config.)
+The `remote` group manages remote configs and is the only thing that fetches
+config: `remote add` and `remote update` fetch a source, validate it, and store
+it as the lowest layer, so `show`, `x`, `list` and the TUI keep working offline
+against the stored copy. (Only `enver update` reaches the network otherwise,
+and never for config.)
 
 ```
-enver pull github:someone/llm-profiles --as llm  register a source and fetch it
-enver pull gist:someone/abc123 --as llm          register a source and fetch it
-enver pull file:./enver.yaml --as test           pull a local file as the consumer would
-enver pull llm                                   re-fetch one remote
-enver pull                                       re-fetch every registered remote
-enver pull --list                                list records with their source and last pull
-enver pull --rm llm                              remove the record and its content
-enver pull llm --allow-private                   allow connections to private addresses
+enver remote add <source> [--as <name>] [--no-prefix] [--local|--global] [--file <path>] [--yes] [--dry-run] [--force] [--allow-private]
+enver remote list [--refresh] [--allow-private]    merged view; never fetches without --refresh
+enver remote update [name…] [--dry-run] [--force] [--allow-private]
+enver remote diff <name> [--allow-private]         plan an update without applying it
+enver remote rm <name>                             closest declaration, or -g/--local
+enver remote pin <name> [ref]                      closest declaration, or -g/--local
+enver pull [name…]                                 alias of remote update (same flags, same output)
 ```
+
+`remote add` registers a source and fetches it now. The record name is derived
+from the source: `github:owner/repo` takes the repository name (`presets`),
+`gist:owner/id` takes `gist-<id>`; `https:` and `file:` sources have no
+derivable name and need `--as <name>` (exit code 2). A derived name already
+held by a record is refused; with an explicit `--as`, re-registering a name is
+allowed — a takeover is confirmed when user patches sit under its prefix, and
+`--force` accepts without asking.
+
+After the plan is applied, `remote add` prints a trust screen:
+
+```console
+✓ presets ← github:team/presets @ v1.2.0 (commit 1f0c9ab)
+  profiles: presets/anth, presets/glm, presets/base
+  new hosts: cdn.example.net
+  keys that can change what runs: presets/dev/PATH
+  needs from you: ANTHROPIC_AUTH_TOKEN (presets/glm), DATABASE_URL (presets/base)
+  hint: enver edit presets/glm, or enver import <file> presets/glm
+  next: enver x presets/glm -- <command>
+```
+
+Lines with nothing to show are omitted; the screen is always printed.
+`remote add` asks one question, `Add remote "presets"? [Y/n]`, only for a new
+host (a host no saved record knows) or a key that can change what runs; one
+question covers both. Outside a terminal it refuses unless `--yes` is passed
+(exit code 2), naming the new host (`enver: remote "presets" declares a new
+host cdn.example.net`) or the dangerous keys, with `hint: pass --yes to add the
+remote without confirming`. `--yes` accepts and still prints the screen with
+the `new hosts` line.
+
+`--dry-run` on `remote add` and `remote update` prints the plan and writes
+nothing; it asks and refuses nothing. `remote diff <name>` prints the same plan
+for one registered record and writes nothing:
+
+```console
+plan for remote "presets":
+  fetch presets ← github:team/presets @ v1.2.0 (commit 1f0c9ab)
+    profiles: presets/anth, presets/glm
+  keep presets/base ← https://cdn.example.net/base.yaml
+  sweep presets/old
+  new hosts: cdn.example.net
+  warning: …
+```
+
+Steps are `fetch`, `keep` and `sweep`; `profiles:` appears under fetch steps;
+`new hosts:` and `warning:` lines only when there is something to show.
+
+`remote list` prints a tree with a dim comment per record from saved state
+only; it never touches the network. `--refresh` compares each record with its
+source and marks `update available (…)` (a tag-pinned github record against
+the tag list; an unpinned/HEAD or commit-pinned one against the default
+branch's commit; a branch pin and a non-github source are not checked). An empty
+registry prints `# no remotes registered; register one with enver remote add <source>`.
+`remote list` reads the merged view and refuses `-g`/`--local`.
+
+`remote pin <name>` pins the record to the commit its sidecar recorded as
+downloaded (rewrites the sidecar to that pinned source, prints
+`✓ pinned remote "presets" to <sha>`, and the next update fetches nothing);
+with a ref it sets the record's ref (the sidecar is untouched) and the next
+update fetches that ref. A record with no downloaded commit is refused with
+exit code 3 and `hint: enver remote pin presets <ref>`.
+
+`remote rm <name>` removes the closest declaration in the merged view, or an
+explicit layer with `-g`/`--local`, and deletes the content only when no layer
+still declares the name.
+
+`remote update` fetches the named records, or all of them, and prints the
+per-record summary. `pull` is the same command under another name: same flags,
+same output. Its former modes are gone: `enver pull --list` exits 2 with
+`enver: pull is an alias of remote update; list records with enver remote list`
+and `enver pull --rm presets` exits 2 with
+`enver: pull is an alias of remote update; remove a record with enver remote rm`;
+`--as` and `--no-prefix` are unknown flags on `pull`.
 
 A `file:<path>` source reads a local file with no network; the path is stored
 absolute. `--allow-private` turns off the refusal of private network addresses
-for that pull; it is not stored in the record and is refused with `--list` and
-`--rm`. Both are described in [`remotes.md`](./remotes.md).
+for that fetch; it is not stored in the record, is accepted by `remote add`,
+`remote update`, `remote diff` and `remote list --refresh`, and is not a flag of
+`remote rm` or `remote pin`. Both are described in [`remotes.md`](./remotes.md).
 
 Registering a `github:` source without `@ref` pins the record to the
 repository's latest semver tag, or to the commit behind HEAD when the repository
-has no tag, and the pull says so when it fell back to the commit or could not
+has no tag, and the command says so when it fell back to the commit or could not
 pin the record at all; pass `@HEAD` to follow the branch as before. An `https:`
-source registered without a ref stays unpinned, and the pull says so.
+source registered without a ref stays unpinned, and the command says so.
 
-A fetched file may declare its own `remotes:` records, and one pull fetches
-the whole tree it declares. Pulling a provider that declares the base it
+A fetched file may declare its own `remotes:` records, and one fetch brings
+the whole tree it declares. Fetching a provider that declares the base it
 extends stores both under the record's path, and the summary indents the
 subtree:
 
@@ -361,28 +441,27 @@ subtree:
 ```
 
 `ollama/glm-models` extends `ollama/claude/default` with no local wiring. The
-tree re-fetches, lists and removes through the top-level record: `--list`
-indents each declared child under its declarer, `--rm` removes the record's
-whole stored subtree, and a re-pull names the children it added, re-pointed or
-removed. Nested records are not registered in any config, so completion never
-offers one and a nested path cannot be addressed by name.
+tree updates, lists and removes through the top-level record: `remote list`
+indents each declared child under its declarer, `remote rm` removes the
+record's whole stored subtree, and an update names the children it added,
+re-pointed or removed. Nested records are not registered in any config, so
+completion never offers one and a nested path cannot be addressed by name.
 
-Argument completion offers the registered record names, so `enver pull <Tab>`
-lists what can be re-fetched or removed. Registration writes the global config;
-`--local` writes the project's `.enver.yaml` instead, so the record travels with
-the repo. Under `--file` registration writes the file (see
+Argument completion offers the registered record names, so `enver remote update <Tab>`
+lists what can be updated, and `enver remote rm <Tab>` what can be removed.
+Registration writes the global config; `--local` writes the project's
+`.enver.yaml` instead, so the record travels with the repo. Under `--file`
+registration writes the file (see
 [`config.md`](./config.md#working-on-one-file)). A remote's profiles load as
 `<name>/<profile>`; `--no-prefix` stores them under their bare upstream names,
-and a re-pull never changes the mode a record was stored with. `--rm` removes
-the closest declaration in the merged view (`-g`/`--local` target an explicit
-layer) and deletes the content only when no layer still declares the name.
-`--list` is the read-only freshness view:
-each record with its source, whether it is pinned, and the commit and time of
-its last pull. A re-registration that changes the source or the mode of a record
-your patches sit under is a takeover: pull warns and asks first, and `--force`
+and a re-fetch never changes the mode a record was stored with. `remote rm`
+removes the closest declaration in the merged view (`-g`/`--local` target an
+explicit layer) and deletes the content only when no layer still declares the
+name. A re-registration that changes the source or the mode of a record your
+patches sit under is a takeover: the command warns and asks first, and `--force`
 accepts it without asking; a re-fetch that would replace content the sidecar
-says came from another source passes the same gate. Records, projection, the pull
-gate, the divergence warning and the patch flow are documented in
+says came from another source passes the same gate. Records, projection, the
+fetch gate, the divergence warning and the patch flow are documented in
 [`remotes.md`](./remotes.md).
 
 ## Sealed configs
@@ -415,3 +494,10 @@ repository layouts, every refusal and the `validate --strict` gate are in
 
 > **Breaking:** `enver init` was renamed to `enver add` — `init` implied
 > initialization, but the command only adds a profile.
+
+> **Breaking:** `enver pull` is now an alias of `enver remote update`. Its
+> `--as`, `--no-prefix`, `--rm` and `--list` flags were removed: register a
+> source with `enver remote add`, list records with `enver remote list`, and
+> remove a record with `enver remote rm`. `enver pull --list` exits 2 with
+> `enver: pull is an alias of remote update; list records with enver remote list`,
+> and `enver pull --rm presets` exits 2 with `enver: pull is an alias of remote update; remove a record with enver remote rm`.

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -9,154 +8,69 @@ import (
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
-	"github.com/neiromaster/enver/internal/remote"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
+// newPullCmd is the pull alias of remote update: same flags, same output. The
+// flags of the old modes stay declared but hidden so a run that still spells
+// them is told the command that replaced it rather than only that the flag is
+// unknown.
 func (en *cli) newPullCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "pull [<source>|<name>]",
-		Short: "Fetch a remote config and register it",
-		Long: `Fetch a remote config, validate it, and store it where every read command
-loads it as the lowest layer.
+		Use:   "pull [<name>…]",
+		Short: "Fetch registered remotes again (alias of remote update)",
+		Long: `Fetch the named records again, or every registered record when none is
+named. pull is an alias of remote update and does the same thing.
 
-  enver pull <source> --as <name>       register a source and fetch it now
-  enver pull <name>                     re-fetch one registered remote
-  enver pull                            re-fetch every registered remote
-  enver pull --list                     list registered remotes and their last pull
-  enver pull --rm <name>                remove the record (and its content)
-
-A source is github:owner/repo[@ref], optionally with a path inside the repo,
-gist:owner/id[/file][@revision] (a gist has no branches or tags, so a revision
-is the full 40-character sha), an https URL, or file:<path> — a local file read
-from disk with no network, stored by its absolute path. A github source without
-a ref is pinned to the repository's latest semver tag, or to the commit behind
-HEAD when it has none; @HEAD follows the branch. An https source without a ref
-stays unpinned. A pull refuses to connect to loopback, link-local, CGNAT and
-private addresses; --allow-private allows them. Registration writes the global
-config; --local writes the project's .enver.yaml instead, so the record travels
-with the repository. Under --file registration writes that file. A remote's
-profiles appear under its record name as a prefix, unless --no-prefix stores
-them under their bare upstream names.
-
-Nothing is resolved from the network when a profile is read: run enver pull
-again to refresh. Removing a record deletes its content only when no visible
-layer still declares it, and -g/--local target an explicit layer instead of the
-closest declaration.`,
-		Args:              cobra.MaximumNArgs(1),
+Registration moved to enver remote add, the listing to enver remote list and
+removal to enver remote rm. A fetch refuses to connect to loopback, link-local,
+CGNAT and private addresses; --allow-private allows them. --force accepts a
+takeover of patch profiles without asking, and --dry-run prints the plan and
+writes nothing.`,
+		Args:              cobra.ArbitraryArgs,
 		SilenceUsage:      true,
 		SilenceErrors:     true,
 		ValidArgsFunction: en.completePull,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ws := en.wsOf(cmd)
-			// Flags that cannot go together are a mistake in the invocation.
-			if en.pullLocal && ws.File != "" {
-				return apperr.New(apperr.Usage, "--local and --file conflict; --file is the whole config")
-			}
-			if en.pullLocal && ws.Global {
-				return apperr.New(apperr.Usage, "--local and --global conflict; pick the layer the record belongs to")
-			}
 			if en.pullList {
-				return en.runPullList(cmd, args)
+				return apperr.New(apperr.Usage, "pull is an alias of remote update; list records with enver remote list")
 			}
 			if en.pullRm {
-				// --rm takes a name of its own and none of the flags a
-				// registration uses: each mix is a mistake in the invocation.
-				for _, conflict := range []struct {
-					mixed bool
-					msg   string
-				}{
-					{len(args) == 0, "--rm requires a remote name"},
-					{en.pullAs != "", "--as names a record being registered; --rm removes a record that already exists"},
-					{en.pullNoPrefix, "--no-prefix sets how a registration stores its profiles; --rm removes a record instead"},
-					{en.pullForce, "--force accepts a takeover without confirming; --rm removes the record without a prompt"},
-					{en.pullAllowPrivate, "--allow-private allows a pull to connect to private addresses; --rm removes a record without fetching"},
-				} {
-					if conflict.mixed {
-						return apperr.New(apperr.Usage, conflict.msg)
-					}
-				}
-				opts, err := en.pullOptions(ws)
-				if err != nil {
-					return err
-				}
-				opts.LayerPinned = en.pullLocal || ws.Global
-				opts.OtherHidden = ws.NoLocal
-				summary, err := app.PullRemove(args[0], opts)
-				if err != nil {
-					return err
-				}
-				_, err = fmt.Fprint(cmd.OutOrStdout(), summary)
+				return apperr.New(apperr.Usage, "pull is an alias of remote update; remove a record with enver remote rm")
+			}
+			if err := validateRemoteNames(args); err != nil {
 				return err
 			}
-			opts, err := en.pullOptions(ws)
+			ws := en.wsOf(cmd)
+			opts, err := en.pullOptions(ws, false)
 			if err != nil {
 				return err
 			}
-			summary, err := en.dispatchPull(ws, opts, args)
-			if err != nil {
-				_, _ = fmt.Fprint(cmd.OutOrStdout(), summary)
-				return err
-			}
-			if summary == "" {
-				if len(opts.View.Records()) == 0 {
-					return en.printRemoteStatuses(ws, cmd.OutOrStdout(), nil)
-				}
-				return aborted(cmd.OutOrStdout())
-			}
-			_, err = fmt.Fprint(cmd.OutOrStdout(), summary)
-			return err
+			opts.Force = en.pullForce
+			opts.AllowPrivate = en.pullAllowPrivate
+			opts.DryRun = en.remoteUpdateDryRun
+			return en.runRemoteUpdate(cmd, ws, opts, args)
 		},
 	}
-}
-
-// runPull dispatches on the argument: nothing pulls every registered remote, a
-// record name re-fetches that one, and anything else is a source to register
-// under --as.
-func (en *cli) dispatchPull(ws *workspace.Workspace, opts app.PullOptions, args []string) (string, error) {
-	// Each refusal here is an argument or a flag that does not fit the others:
-	// a mistake in the invocation.
-	usage := func(format string, args ...any) error {
-		return apperr.New(apperr.Usage, fmt.Sprintf(format, args...))
-	}
-	if len(args) == 0 {
-		if en.pullAs != "" {
-			register := &apperr.Command{Verb: "pull", Args: []string{"<source>", "--as", "<name>"}}
-			return "", apperr.New(apperr.Usage, "--as names the record for a source").WithHint(apperr.Hint{Run: register})
-		}
-		return app.PullAll(opts)
-	}
-	raw := args[0]
-	if !config.ValidRecordName(raw) {
-		if _, _, err := remote.SplitRef(raw); err != nil {
-			return "", apperr.Wrap(err, apperr.Usage, fmt.Sprintf("%q is neither a source enver can fetch nor a registered remote name: %v", raw, err))
-		}
-		if en.pullAs == "" {
-			return "", usage("registering a source needs --as <name>, the record name its profiles are prefixed with")
-		}
-		return app.Pull(raw, en.pullAs, opts)
-	}
-	if en.pullAs != "" {
-		return "", usage("--as applies only when registering a source; %q is a recorded remote name", raw)
-	}
-	return app.PullUpdate(raw, opts)
 }
 
 // pullOptions assembles the run: the view the gate judges against, the
 // two user layers with the write target first, and the injected seams. Under
 // --file the file is the whole config, so it is the target, there is no other
-// layer, and the messages name the file.
-func (en *cli) pullOptions(ws *workspace.Workspace) (app.PullOptions, error) {
+// layer, and the messages name the file. includeHidden reads the other layer
+// even under --no-local: a removal or a pin must see every declaration, since
+// deleting content a hidden layer still declares would blank its profiles.
+func (en *cli) pullOptions(ws *workspace.Workspace, includeHidden bool) (app.PullOptions, error) {
 	view, err := app.LoadStack(ws.Opts)
 	if err != nil {
 		return app.PullOptions{}, err
 	}
 	target, other := store.GlobalPath(ws.ConfigPath), store.LocalPath()
 	label := ""
-	if en.pullLocal {
+	if ws.Local {
 		target, other = other, target
 	}
 	if ws.File != "" {
@@ -164,9 +78,8 @@ func (en *cli) pullOptions(ws *workspace.Workspace) (app.PullOptions, error) {
 		label = "file " + ws.File
 	}
 	opts := app.PullOptions{
-		TargetIsGlobal: !en.pullLocal && ws.File == "",
+		TargetIsGlobal: !ws.Local && ws.File == "",
 		TargetLabel:    label,
-		NoPrefix:       en.pullNoPrefix,
 		Force:          en.pullForce,
 		AllowPrivate:   en.pullAllowPrivate,
 		View:           view,
@@ -182,12 +95,7 @@ func (en *cli) pullOptions(ws *workspace.Workspace) (app.PullOptions, error) {
 	if opts.Target, err = config.LoadFile(opts.TargetPath); err != nil {
 		return app.PullOptions{}, err
 	}
-	// Under --no-local the local layer is not part of the view a registration or
-	// a re-fetch judges, so it is not read and cannot block one. A removal is
-	// different: deleting content a local record still declares would blank every
-	// profile under its prefix, so --rm always sees both layers. Under --file
-	// OtherPath is empty: there is no other layer to read.
-	if opts.OtherPath != "" && (!ws.NoLocal || en.pullRm) {
+	if opts.OtherPath != "" && (!ws.NoLocal || includeHidden) {
 		if opts.Other, err = config.LoadFile(opts.OtherPath); err != nil {
 			return app.PullOptions{}, err
 		}
@@ -223,11 +131,11 @@ func (en *cli) completePull(cmd *cobra.Command, args []string, toComplete string
 }
 
 func (en *cli) initPullcmd() {
-	en.pullCmd.Flags().StringVar(&en.pullAs, "as", "", "record name for a source being registered")
-	en.pullCmd.Flags().BoolVar(&en.pullLocal, "local", false, "write the record to ./.enver.yaml instead of the global config")
-	en.pullCmd.Flags().BoolVar(&en.pullNoPrefix, "no-prefix", false, "store the remote's profiles under their bare upstream names")
-	en.pullCmd.Flags().BoolVar(&en.pullRm, "rm", false, "remove the record (and its content when no layer still declares it)")
 	en.pullCmd.Flags().BoolVar(&en.pullForce, "force", false, "accept a takeover of existing profiles without confirming")
-	en.pullCmd.Flags().BoolVar(&en.pullList, "list", false, "list registered remotes and their last-pulled commit and time")
+	en.pullCmd.Flags().BoolVar(&en.remoteUpdateDryRun, "dry-run", false, "print the plan without writing anything")
 	en.pullCmd.Flags().BoolVar(&en.pullAllowPrivate, "allow-private", false, "allow connections to loopback, link-local, private and CGNAT addresses")
+	en.pullCmd.Flags().BoolVar(&en.pullList, "list", false, "removed: list records with enver remote list")
+	_ = en.pullCmd.Flags().MarkHidden("list")
+	en.pullCmd.Flags().BoolVar(&en.pullRm, "rm", false, "removed: remove a record with enver remote rm")
+	_ = en.pullCmd.Flags().MarkHidden("rm")
 }

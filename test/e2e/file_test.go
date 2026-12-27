@@ -90,6 +90,7 @@ func TestFileLayerFlagConflicts(t *testing.T) {
 		{[]string{"--file", "team.yaml", "--no-local", "show", "t"}, "--no-local"},
 		{[]string{"--file", "team.yaml", "-g", "show", "t"}, "--global"},
 		{[]string{"--file", "team.yaml", "pull", "--local", "x"}, "--local"},
+		{[]string{"--file", "team.yaml", "remote", "add", "https://example.com/x.yaml", "--as", "x", "--local"}, "--local"},
 	} {
 		r := s.run(c.args...)
 		if r.ExitCode != 2 || !strings.Contains(r.Stderr, c.names) || !strings.Contains(r.Stderr, "--file") {
@@ -156,8 +157,8 @@ func TestFileMissingIsCreatedByPull(t *testing.T) {
 	s := newSandbox(t)
 	srv := serveRepo(t, s, remoteBody)
 	created := filepath.Join(s.project, "new.yaml")
-	if r := s.run("pull", "--file", created, srv.URL+"/llm.yaml", "--as", "base", "--allow-private"); r.ExitCode != 0 {
-		t.Fatalf("pull into a missing file: exit %d, stderr: %s", r.ExitCode, r.Stderr)
+	if r := s.run("remote", "add", "--file", created, srv.URL+"/llm.yaml", "--as", "base", "--allow-private"); r.ExitCode != 0 {
+		t.Fatalf("remote add into a missing file: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	if cfg := s.readFile(created); !strings.Contains(cfg, "  base:") {
 		t.Fatalf("the file was not created with its record:\n%s", cfg)
@@ -179,24 +180,24 @@ func TestFileHintsNameTheFile(t *testing.T) {
 		"  hint: enver pull --file team.yaml r\n"; r.ExitCode != 0 || !strings.Contains(r.Stderr, want) {
 		t.Fatalf("the hint does not name the file: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
-	r = s.run("pull", "--file", "team.yaml", "nope")
+	r = s.run("remote", "update", "--file", "team.yaml", "nope")
 	// A name no file declares is looked up in the user's own config, so the
 	// refusal leaves with the configuration code.
-	if r.ExitCode != 3 || !strings.Contains(r.Stderr, "  hint: enver pull --file team.yaml <source> --as nope") {
+	if r.ExitCode != 3 || !strings.Contains(r.Stderr, "  hint: enver remote add --file team.yaml <source> --as nope") {
 		t.Fatalf("the registration hint does not name the file: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 
 	// The placeholder hints an empty registry shows name the file the same way.
 	empty := newSandbox(t)
 	empty.writeFile(filepath.Join(empty.project, "team.yaml"), "profiles:\n  t:\n    env:\n      A: \"1\"\n")
-	listed := empty.run("pull", "--file", "team.yaml", "--list")
-	if listed.ExitCode != 0 || !strings.Contains(listed.Stdout, "register one with enver pull --file team.yaml <source> --as <name>") {
+	listed := empty.run("remote", "list", "--file", "team.yaml")
+	if listed.ExitCode != 0 || !strings.Contains(listed.Stdout, "register one with enver remote add --file team.yaml <source>") {
 		t.Fatalf("the empty-registry hint does not name the file: exit %d, stdout: %s, stderr: %s", listed.ExitCode, listed.Stdout, listed.Stderr)
 	}
 	// A sample with placeholders is a command to copy, so it stands on the
 	// line after the fact, under the flags of the session.
-	r = empty.run("pull", "--file", "team.yaml", "--as", "x")
-	if want := "enver: --as names the record for a source\n  hint: enver pull --file team.yaml <source> --as <name>\n"; r.ExitCode != 2 || r.Stderr != want {
+	r = empty.run("remote", "add", "--file", "team.yaml", "--as", "x")
+	if want := "enver: --as names the record for a source\n  hint: enver remote add --file team.yaml <source> --as <name>\n"; r.ExitCode != 2 || r.Stderr != want {
 		t.Fatalf("the as-without-source hint does not name the file: exit %d, stderr: %q", r.ExitCode, r.Stderr)
 	}
 }
@@ -242,9 +243,9 @@ func TestFilePullUsesTheStoreBesideIt(t *testing.T) {
 	s.writeGlobal("profiles:\n  g:\n    env:\n      A: \"1\"\n")
 	srv := serveRepo(t, s, remoteBody)
 	s.writeFile(filepath.Join(s.project, "team.yaml"), "profiles:\n  t:\n    extends: base/ollama\n")
-	r := s.run("pull", "--file", "team.yaml", srv.URL+"/llm.yaml", "--as", "base", "--allow-private")
+	r := s.run("remote", "add", "--file", "team.yaml", srv.URL+"/llm.yaml", "--as", "base", "--allow-private")
 	if r.ExitCode != 0 {
-		t.Fatalf("pull --file: exit %d, stderr: %s", r.ExitCode, r.Stderr)
+		t.Fatalf("remote add --file: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	if cfg := s.readFile(filepath.Join(s.project, "team.yaml")); !strings.Contains(cfg, "  base:") || !strings.Contains(cfg, "url: "+srv.URL+"/llm.yaml") {
 		t.Fatalf("the record was not written into the file:\n%s", cfg)
@@ -283,11 +284,11 @@ func TestFilePullUsesTheStoreBesideIt(t *testing.T) {
 	if !sawT {
 		t.Fatalf("list --file never showed the file's own profile in the scan:\n%s", listed.Stdout)
 	}
-	if seen := s.run("pull", "--list"); seen.ExitCode != 0 || strings.Contains(seen.Stdout, "base") {
-		t.Fatalf("the shared pull --list saw the file's record: %q", seen.Stdout)
+	if seen := s.run("remote", "list"); seen.ExitCode != 0 || strings.Contains(seen.Stdout, "base") {
+		t.Fatalf("the shared remote list saw the file's record: %q", seen.Stdout)
 	}
-	if rm := s.run("pull", "--file", "team.yaml", "--rm", "base"); rm.ExitCode != 0 || !strings.Contains(rm.Stdout, `removed remote "base" from the file team.yaml`) {
-		t.Fatalf("pull --rm --file: exit %d, stdout: %s, stderr: %s", rm.ExitCode, rm.Stdout, rm.Stderr)
+	if rm := s.run("remote", "rm", "--file", "team.yaml", "base"); rm.ExitCode != 0 || !strings.Contains(rm.Stdout, `removed remote "base" from the file team.yaml`) {
+		t.Fatalf("remote rm --file: exit %d, stdout: %s, stderr: %s", rm.ExitCode, rm.Stdout, rm.Stderr)
 	}
 	if cfg := s.readFile(filepath.Join(s.project, "team.yaml")); strings.Contains(cfg, "  base:") {
 		t.Fatalf("the record survived removal:\n%s", cfg)
@@ -386,7 +387,7 @@ func TestFileCompletionOffersTheFileToPull(t *testing.T) {
 	s := newSandbox(t)
 	s.writeGlobal("remotes:\n  g:\n    url: https://example.invalid/g.yaml\n")
 	s.writeFile(filepath.Join(s.project, "team.yaml"), "profiles:\n  t:\n    env:\n      A: \"1\"\nremotes:\n  r:\n    url: https://example.invalid/r.yaml\n")
-	tokens := completionTokens(s.run("__complete", "pull", "--file", "team.yaml", "").Stdout)
+	tokens := completionTokens(s.run("__complete", "remote", "update", "--file", "team.yaml", "").Stdout)
 	if !slices.Contains(tokens, "r") || slices.Contains(tokens, "g") {
 		t.Fatalf("completion under --file = %q", tokens)
 	}

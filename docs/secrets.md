@@ -278,7 +278,7 @@ If you upgraded first, install the previous release again, decrypt, then
 upgrade. `enver validate` reports each such value as an error, with the two
 steps on the same line. When you still
 know a secret, you can also type it again in `enver edit <profile>`. A remote
-whose content still carries `enc:v3` values is refused at `enver pull` until
+whose content still carries `enc:v3` values is refused at `enver remote add` until
 its author does the same.
 
 ## Runtime resolution

@@ -141,7 +141,7 @@ store, inherits like code, and hands the result to a single child process.
 | Ship a config repository to CI as one self-contained file: `enver seal --file team.yaml -o sealed.yaml` | [`remotes.md`](docs/remotes.md#a-self-contained-config-for-ci) |
 | Check a config before publishing it: `enver validate --strict <file>`, from a pre-commit hook | [`remotes.md`](docs/remotes.md#validate) |
 | Manage the `publish: true` mark from the CLI: `enver publish --file <file> [--set\|--clear]` | [`remotes.md`](docs/remotes.md#authoring-a-remote-config) |
-| Remote configs: `enver pull` a shared YAML, patch its profiles in place, keep working offline | [`remotes.md`](docs/remotes.md#remotes) |
+| Remote configs: `enver remote add` a shared YAML, patch its profiles in place, keep working offline | [`remotes.md`](docs/remotes.md#remotes) |
 | Multi-parent `extends`: mixins composed left-to-right, transitive inheritance | [`config.md`](docs/config.md#multiple-parents) |
 | Run-line composition: `enver x base slot -- cmd` is an anonymous `extends` at launch | [`cli.md`](docs/cli.md#composing-profiles) |
 | `unset` fences: keys enver must never set; shell values pass through untouched | [`config.md`](docs/config.md#suppressing-variables-unset) |
@@ -166,7 +166,7 @@ store, inherits like code, and hands the result to a single child process.
 
 - [`docs/config.md`](docs/config.md) — layers and copies, `extends`,
   suppressing variables
-- [`docs/remotes.md`](docs/remotes.md) — `enver pull`, nesting, trust,
+- [`docs/remotes.md`](docs/remotes.md) — `enver remote`, nesting, trust,
   authoring a config to publish, `validate`
 - [`docs/profiles.md`](docs/profiles.md) — `add`, `edit`, remove/rename/
   duplicate/default

@@ -53,7 +53,7 @@ func TestDocsReconciled(t *testing.T) {
 	remotesDoc := read("remotes.md")
 	for _, want := range []string{
 		"enver seal --file team.yaml -o sealed.yaml",
-		"enver pull --file team.yaml --force",
+		"enver remote update --file team.yaml --force",
 	} {
 		if !strings.Contains(remotesDoc, want) {
 			t.Errorf("docs/remotes.md lacks %q", want)

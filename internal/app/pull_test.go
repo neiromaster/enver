@@ -190,7 +190,7 @@ func TestPullRegistersAndFetches(t *testing.T) {
 		if st.PulledAt.IsZero() {
 			t.Fatal("state has no pulled-at time")
 		}
-		for _, want := range []string{`remote "llm"`, "github:someone/llm-profiles", "v2", "llm/ollama", "llm/qwen"} {
+		for _, want := range []string{`✓ llm ←`, "github:someone/llm-profiles @ v2", "(commit 9f2c1ab)", "llm/ollama", "llm/qwen"} {
 			if !strings.Contains(summary, want) {
 				t.Errorf("summary misses %q:\n%s", want, summary)
 			}
@@ -269,7 +269,7 @@ func TestPullGist(t *testing.T) {
 		if st.URL != unpinnedGistURL || st.Ref != "" || st.Commit != gistRevision {
 			t.Fatalf("state = %+v, want the record source, no ref, and the served revision", st)
 		}
-		if !strings.Contains(summary, "commit: "+gistRevision) {
+		if !strings.Contains(summary, "(commit "+gistRevision+")") {
 			t.Errorf("summary misses the pinned revision:\n%s", summary)
 		}
 	})
@@ -969,8 +969,8 @@ func TestPullRemoveGuidesNestedPaths(t *testing.T) {
 				t.Errorf("err = %v, want the fact %q", err, want)
 			}
 			step, has := apperr.HintOf(err)
-			if !has || step.Run == nil || step.Run.Verb != "pull" || strings.Join(step.Run.Args, " ") != "--rm ollama" {
-				t.Errorf("next step = %+v (found %v), want enver pull --rm ollama", step, has)
+			if !has || step.Run == nil || step.Run.Verb != "remote rm" || strings.Join(step.Run.Args, " ") != "ollama" {
+				t.Errorf("next step = %+v (found %v), want enver remote rm ollama", step, has)
 			}
 		})
 	}
@@ -1497,19 +1497,19 @@ func TestPullFetchesNestedTree(t *testing.T) {
 	if fi, err := os.Stat(filepath.Join(f.remotesDir, "ollama")); err != nil || !fi.IsDir() {
 		t.Fatalf("the nested record's directory was not created (stat err = %v)", err)
 	}
-	parent := strings.Index(summary, "✓ remote \"ollama\"")
-	child := strings.Index(summary, "✓ remote \"ollama/claude\"")
+	parent := strings.Index(summary, "✓ ollama ←")
+	child := strings.Index(summary, "✓ ollama/claude ←")
 	if parent < 0 || child < 0 || child < parent {
 		t.Fatalf("summary does not render the parent block before the child:\n%s", summary)
 	}
-	if !strings.Contains(summary, "\n  ✓ remote \"ollama/claude\"") {
+	if !strings.Contains(summary, "\n  ✓ ollama/claude ←") {
 		t.Fatalf("the child block is not indented under its parent:\n%s", summary)
 	}
 	for _, want := range []string{
 		"profiles: ollama/glm-models",
 		"profiles: ollama/claude/default",
-		"commit: ollama-commit",
-		"commit: claude-commit",
+		"(commit ollama-commit)",
+		"(commit claude-commit)",
 	} {
 		if !strings.Contains(summary, want) {
 			t.Errorf("summary misses %q:\n%s", want, summary)
@@ -2256,10 +2256,11 @@ func TestPullRefusalsCarryTheirCommand(t *testing.T) {
 		name   string
 		record string
 		fact   string
+		verb   string
 		args   []string
 	}{
-		{"a name no record has", "nope", `remote "nope" is not registered`, []string{"<source>", "--as", "nope"}},
-		{"the parent declares it", "ollama/claude", `remote "ollama/claude" is not registered; nested records are fetched with the record that declares them`, []string{"ollama"}},
+		{"a name no record has", "nope", `remote "nope" is not registered`, "remote add", []string{"<source>", "--as", "nope"}},
+		{"the parent declares it", "ollama/claude", `remote "ollama/claude" is not registered; nested records are fetched with the record that declares them`, "pull", []string{"ollama"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := PullUpdate(tt.record, PullOptions{})
@@ -2267,8 +2268,8 @@ func TestPullRefusalsCarryTheirCommand(t *testing.T) {
 				t.Fatalf("err = %v, want the fact %q", err, tt.fact)
 			}
 			step, has := apperr.HintOf(err)
-			if !has || step.Run == nil || step.Run.Verb != "pull" || !slices.Equal(step.Run.Args, tt.args) {
-				t.Fatalf("next step = %+v (found %v), want enver pull %s", step, has, strings.Join(tt.args, " "))
+			if !has || step.Run == nil || step.Run.Verb != tt.verb || !slices.Equal(step.Run.Args, tt.args) {
+				t.Fatalf("next step = %+v (found %v), want enver %s %s", step, has, tt.verb, strings.Join(tt.args, " "))
 			}
 			if apperr.CodeOf(err) != apperr.Config {
 				t.Fatalf("the refusal is about the user's configuration, got class %d", apperr.CodeOf(err))
@@ -2459,7 +2460,7 @@ func TestPullFileSource(t *testing.T) {
 	if st.URL != wantURL || st.Ref != "" || st.Commit != "" {
 		t.Fatalf("state = %+v, want the absolute file source and no commit", st)
 	}
-	if !strings.Contains(summary, `remote "test"`) || !strings.Contains(summary, wantURL) {
+	if !strings.Contains(summary, `✓ test ←`) || !strings.Contains(summary, wantURL) {
 		t.Errorf("summary misses the record and its source:\n%s", summary)
 	}
 }
@@ -2515,7 +2516,7 @@ func TestPullDefaultsGitHubToLatestTag(t *testing.T) {
 	if wantURL := "https://raw.githubusercontent.com/team/presets/v1.10.0/enver.yaml"; fetchedURL != wantURL || fetchedRef != "v1.10.0" {
 		t.Fatalf("fetched (%q, %q), want (%q, \"v1.10.0\")", fetchedURL, fetchedRef, wantURL)
 	}
-	if !strings.Contains(summary, "github:team/presets at ref v1.10.0") {
+	if !strings.Contains(summary, "github:team/presets @ v1.10.0") {
 		t.Errorf("summary does not name the pinned source:\n%s", summary)
 	}
 	if strings.Contains(summary, "warning:") {

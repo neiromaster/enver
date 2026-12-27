@@ -45,8 +45,12 @@ func TestExitCodeUsage(t *testing.T) {
 		{"a bad flag value", []string{"show", "--format", "bogus", "p"}, `unsupported show format "bogus"`},
 		{"conflicting flags", []string{"-g", "--local", "list"}, "--local and --global are mutually exclusive"},
 		{"--file with a layer flag", []string{"--file", "team.yaml", "-g", "show", "t"}, "--file cannot be combined with --global"},
-		{"pull --list with a source", []string{"pull", "--list", "llm"}, "--list takes no source or remote name"},
-		{"pull --list with --as", []string{"pull", "--list", "--as", "llm"}, "--list only reads the registry; --as names a record being registered"},
+		{"pull --list", []string{"pull", "--list"}, "pull is an alias of remote update; list records with enver remote list"},
+		{"pull --rm", []string{"pull", "--rm", "presets"}, "pull is an alias of remote update; remove a record with enver remote rm"},
+		{"pull --as", []string{"pull", "--as", "llm"}, "unknown flag: --as"},
+		{"pull --no-prefix", []string{"pull", "--no-prefix", "llm"}, "unknown flag: --no-prefix"},
+		{"remote add an https source without --as", []string{"remote", "add", "https://example.com/x.yaml"}, "a name is required for an https: source; pass --as <name>"},
+		{"remote add a file source without --as", []string{"remote", "add", "file:./enver.yaml"}, "a name is required for a file: source; pass --as <name>"},
 		{"seal without --file", []string{"seal", "-o", "sealed.yaml"}, "seal works on one config file; pass --file <path>"},
 		{"seal without --out", []string{"seal", "--file", "team.yaml"}, "--out is required: name the file to write"},
 		{"completion install with an unknown shell", []string{"completion", "install", "--shell", "tcsh"}, `unsupported shell "tcsh"`},
@@ -379,11 +383,11 @@ func TestExitCodeOfARefusedConfigWrite(t *testing.T) {
 }
 
 // TestExitCodeRemote: a fetch that fails and content the gate refuses are
-// remote problems, code 5. --allow-private lets the pull past the address
+// remote problems, code 5. --allow-private lets the fetch past the address
 // policy so the failure exercised is the connection itself.
 func TestExitCodeRemote(t *testing.T) {
 	s := newSandbox(t)
-	r := s.run("pull", "https://127.0.0.1:9/none.yaml", "--as", "r", "--allow-private")
+	r := s.run("remote", "add", "https://127.0.0.1:9/none.yaml", "--as", "r", "--allow-private")
 	wantExit(t, "an unreachable source", r, 5, "enver: remote \"r\": ")
 }
 

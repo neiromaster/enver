@@ -2,13 +2,27 @@
 
 ## Unreleased
 
+- **Breaking:** `enver pull` is now an alias of `enver remote update`. Its
+  `--as`, `--no-prefix`, `--rm` and `--list` flags are removed and refused with
+  exit code 2 (`enver: pull is an alias of remote update; list records with
+  enver remote list`, and the matching sentence naming `enver remote rm`).
+  Register a source with `enver remote add`, list records with
+  `enver remote list`, and remove a record with `enver remote rm`.
+- **New:** the `enver remote` group (`add`, `list`, `update`, `diff`, `rm`,
+  `pin`): `remote add` prints a trust screen (profiles brought, new hosts, keys
+  that can change what runs, needs from you, next command), asks before a new
+  host or a dangerous key (or needs `--yes` outside a terminal), `--dry-run` and
+  `remote diff` print the plan without writing, `remote pin` pins a record to
+  its downloaded commit or to a ref, and `remote list --refresh` compares records
+  with their source and marks updates available while a plain listing stays
+  offline.
 - **Breaking:** registering a `github:` source without `@ref` (through
-  `enver pull <source> --as <name>`) now pins the record to the repository's
+  `enver remote add <source> --as <name>`) now pins the record to the repository's
   latest semver tag, or to the commit behind HEAD when the repository has no
-  tag, instead of following the default branch. The pull says so when it fell
+  tag, instead of following the default branch. The command says so when it fell
   back to the commit or could not pin the record at all. To follow the branch as
   before, pass `@HEAD` or `@<branch>`. An `https:` source registered without a
-  ref stays without one, and the pull now warns that the record is unpinned.
+  ref stays without one, and the command now warns that the record is unpinned.
 - **Breaking:** `enver show --format json` now masks values marked with `~`,
   values encrypted at rest and credentials in a URL by default, with the same
   mask the text output prints. Pass `--no-mask` to print the real values, as
@@ -50,20 +64,22 @@
   checked for 0 gets 4 instead: pass the key (`--key`, or `ENVER_KEY`), or
   create one with `enver keygen`. The interactive `enver add` and `enver edit`
   still open without a key.
-- **Security:** `enver pull` refuses connections to loopback, link-local,
-  CGNAT, private and unspecified addresses unless `--allow-private` is passed.
+- **Security:** `enver remote add` and `enver remote update` refuse connections
+  to loopback, link-local, CGNAT, private and unspecified addresses unless
+  `--allow-private` is passed.
   The check is on the address of the connection, not on the host name, so a
   name resolving to one of them and a redirect to one are refused too; the
   message names the record and the address and suggests the flag. A fetched
   file may not declare a nested `file:` source, and no record may pin a ref on
   a `file:` source.
-- **New:** `enver pull file:<path> --as <name>` registers and pulls a local
+- **New:** `enver remote add file:<path> --as <name>` registers and pulls a local
   file as a remote record, with no network. The path is stored absolute; the
   record itself does not count against the tree's record, byte or depth
   limits, and records it declares are fetched as usual.
-- **New:** `--allow-private` on `enver pull` turns off the refusal of private
-  addresses for that pull, explicitly and wholly. It is not stored, and it is
-  refused with `--list` and `--rm`.
+- **New:** `--allow-private` on `remote add`, `remote update`, `remote diff`
+  and `remote list --refresh` turns off the refusal of private
+  addresses for that fetch, explicitly and wholly. It is not stored, and it is
+  not a flag of `remote rm` or `remote pin`.
 - **Changed:** every refusal about a key states what went wrong on the first
   line and carries what to do next on a line of its own, as other refusals
   do. The remedy used to be spelled inside the first line. Three next steps

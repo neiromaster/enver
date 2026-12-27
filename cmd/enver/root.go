@@ -30,9 +30,11 @@
 //   - encrypt, decrypt and keygen manage encryption of secret values; a key
 //     written with a leading ~ mark is an encrypt candidate whatever its
 //     name, and the mark stays in the file across encrypt and decrypt.
-//   - pull fetches a remote config, validates it, and stores it as the
+//   - remote registers, lists, updates, compares, pins and removes remote
+//     configs: add fetches a source, validates it, and stores it as the
 //     lowest layer, so profiles can extend names another machine
-//     publishes; nothing is fetched while a profile is read.
+//     publishes; nothing is fetched while a profile is read. pull is an
+//     alias of remote update.
 //   - update updates the enver binary to the latest release; --check only
 //     reports whether an update is available.
 //
@@ -104,7 +106,7 @@ func (en *cli) initRoot() {
 	pf.StringVar(&en.globalFlags.chdir, "chdir", "", "run as if started from this directory (.enver.yaml, relative --config and relative --file resolve against it)")
 	pf.StringVarP(&en.globalFlags.file, "file", "f", "", "work on this config file as the whole config (no global or ./.enver.yaml layer); content pulled for it is stored in .enver/<file> beside it")
 
-	en.rootCmd.AddCommand(en.xCmd, en.showCmd, en.diffCmd, en.exportCmd, en.dotenvCmd, en.importCmd, en.listCmd, en.keygenCmd, en.encryptCmd, en.decryptCmd, en.addCmd, en.defaultCmd, en.validateCmd, en.publishCmd, en.removeCmd, en.renameCmd, en.duplicateCmd, en.editCmd, en.updateCmd, en.pullCmd, en.sealCmd, en.allowCmd, en.denyCmd, en.trustCmd)
+	en.rootCmd.AddCommand(en.xCmd, en.showCmd, en.diffCmd, en.exportCmd, en.dotenvCmd, en.importCmd, en.listCmd, en.keygenCmd, en.encryptCmd, en.decryptCmd, en.addCmd, en.defaultCmd, en.validateCmd, en.publishCmd, en.removeCmd, en.renameCmd, en.duplicateCmd, en.editCmd, en.updateCmd, en.pullCmd, en.remoteCmd, en.sealCmd, en.allowCmd, en.denyCmd, en.trustCmd)
 
 	en.rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
 		if err := en.attachWorkspace(cmd); err != nil {
@@ -124,19 +126,25 @@ func (en *cli) classifyUsageMistakes() {
 	en.rootCmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return apperr.Wrap(err, apperr.Usage, err.Error())
 	})
-	for _, cmd := range en.rootCmd.Commands() {
-		args := cmd.Args
-		cmd.Args = func(c *cobra.Command, given []string) error {
-			err := args(c, given)
-			if err == nil {
-				return nil
+	var classify func(cmd *cobra.Command)
+	classify = func(cmd *cobra.Command) {
+		for _, c := range cmd.Commands() {
+			if args := c.Args; args != nil {
+				c.Args = func(c *cobra.Command, given []string) error {
+					err := args(c, given)
+					if err == nil {
+						return nil
+					}
+					if usage := usageMessage(c, en.importCmd, en.diffCmd); usage != "" {
+						return apperr.New(apperr.Usage, usage)
+					}
+					return apperr.Wrap(err, apperr.Usage, err.Error())
+				}
 			}
-			if usage := usageMessage(c, en.importCmd, en.diffCmd); usage != "" {
-				return apperr.New(apperr.Usage, usage)
-			}
-			return apperr.Wrap(err, apperr.Usage, err.Error())
+			classify(c)
 		}
 	}
+	classify(en.rootCmd)
 }
 
 // usageMessage is the refusal for a wrong number of arguments of the commands
@@ -618,20 +626,20 @@ func notFoundInTarget(ws *workspace.Workspace, name, target, verb string) error 
 // remoteOnlyRefusal names the remedy for a profile only remote content provides.
 // The command is the next step of the refusal, apart from the fact, so it is
 // printed on the line after it with the flags of the session. A delete cannot
-// patch anything, so it points at the pull that removes the content; every
+// patch anything, so it points at the command that removes the content; every
 // other verb points at the patch copy that claims the name.
 func remoteOnlyRefusal(ws *workspace.Workspace, name, remote, verb string) error {
 	// A name only remote content provides is still a name the user's own files
 	// do not hold: a configuration problem.
 	fact := fmt.Sprintf("profile %q comes from remote %q and has no copy here", name, remote)
 	if verb == "remove" || verb == "rename" || verb == "duplicate" {
-		pull := &apperr.Command{Verb: "pull", Args: []string{"--rm", topRecord(remote)}}
-		return apperr.New(apperr.Config, fact).WithHint(apperr.Hint{Run: pull})
+		rm := &apperr.Command{Verb: "remote rm", Args: []string{topRecord(remote)}}
+		return apperr.New(apperr.Config, fact).WithHint(apperr.Hint{Run: rm})
 	}
 	return apperr.New(apperr.Config, fact+"; add a patch copy first").WithHint(apperr.Hint{Run: addCommand(ws, name)})
 }
 
-// topRecord is the record a nested record hangs off: pull --rm takes top-level
+// topRecord is the record a nested record hangs off: remote rm takes top-level
 // records only, and removing one removes the subtree it declares.
 func topRecord(record string) string {
 	parent, _, _ := strings.Cut(record, "/")
