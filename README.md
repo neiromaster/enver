@@ -149,6 +149,7 @@ store, inherits like code, and hands the result to a single child process.
 | Secrets encrypted at rest (argon2id + AES-256-GCM), transparent decrypt | [`secrets.md`](docs/secrets.md) |
 | `~KEY` marks any variable a secret candidate, whatever its name | [`secrets.md`](docs/secrets.md#marking-arbitrary-values) |
 | `.env` round-trip with comments, raw `$VAR` references, diff-marked import | [`dotenv.md`](docs/dotenv.md) |
+| Shell hook: `eval "$(enver hook zsh)"`, then `enver use work`, `enver off`, `enver current` | [`cli.md`](docs/cli.md#shell-integration) |
 
 ## How it works
 

@@ -17,6 +17,9 @@
 //   - show prints a resolved profile with per-value provenance and
 //     masks secret values in text output.
 //   - export prints shell export lines for a profile.
+//   - hook prints a shell function for bash, zsh, fish, or pwsh that adds
+//     use, off and current on top of enver; current prints the active
+//     profile label, or none.
 //   - list prints available profiles; validate reports config errors.
 //   - add, edit, remove, rename, duplicate and default manage profiles.
 //     add and edit always drive an interactive UI and need a TTY on
@@ -106,7 +109,7 @@ func (en *cli) initRoot() {
 	pf.StringVar(&en.globalFlags.chdir, "chdir", "", "run as if started from this directory (.enver.yaml, relative --config and relative --file resolve against it)")
 	pf.StringVarP(&en.globalFlags.file, "file", "f", "", "work on this config file as the whole config (no global or ./.enver.yaml layer); content pulled for it is stored in .enver/<file> beside it")
 
-	en.rootCmd.AddCommand(en.xCmd, en.showCmd, en.diffCmd, en.exportCmd, en.dotenvCmd, en.importCmd, en.listCmd, en.keyCmd, en.keygenCmd, en.encryptCmd, en.decryptCmd, en.addCmd, en.defaultCmd, en.validateCmd, en.publishCmd, en.removeCmd, en.renameCmd, en.duplicateCmd, en.editCmd, en.updateCmd, en.pullCmd, en.remoteCmd, en.sealCmd, en.allowCmd, en.denyCmd, en.trustCmd)
+	en.rootCmd.AddCommand(en.xCmd, en.showCmd, en.diffCmd, en.exportCmd, en.dotenvCmd, en.importCmd, en.listCmd, en.keyCmd, en.keygenCmd, en.encryptCmd, en.decryptCmd, en.addCmd, en.defaultCmd, en.validateCmd, en.publishCmd, en.removeCmd, en.renameCmd, en.duplicateCmd, en.editCmd, en.updateCmd, en.pullCmd, en.remoteCmd, en.sealCmd, en.allowCmd, en.denyCmd, en.trustCmd, en.hookCmd, en.currentCmd)
 
 	en.rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
 		if err := en.attachWorkspace(cmd); err != nil {

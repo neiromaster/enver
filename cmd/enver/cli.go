@@ -131,6 +131,9 @@ type cli struct {
 	diffFormat      string
 	diffNoMask      bool
 	exportFormat    string
+	exportHook      string
+	hookCmd         *cobra.Command
+	currentCmd      *cobra.Command
 	writerIsTTY     func(w io.Writer) bool
 	updateCmd       *cobra.Command
 	execPath        func() (string, error)
@@ -200,6 +203,8 @@ func newCLI() *cli {
 	en.showCmd = en.newShowCmd()
 	en.diffCmd = en.newDiffCmd()
 	en.exportCmd = en.newExportCmd()
+	en.hookCmd = en.newHookCmd()
+	en.currentCmd = en.newCurrentCmd()
 	en.writerIsTTY = en.defaultWriterIsTTY()
 	en.updateCmd = en.newUpdateCmd()
 	en.execPath = en.defaultExecPath()
