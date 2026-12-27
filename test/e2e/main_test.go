@@ -52,7 +52,10 @@ func TestMain(m *testing.M) {
 		}
 		buildArgs = append(buildArgs, "-cover")
 	}
-	buildArgs = append(buildArgs, "-o", enverBin, "./cmd/enver")
+	// The e2e tag takes the OS keychain out of the binary, so a child that
+	// stores a key never reaches the real keychain of the machine running the
+	// tests.
+	buildArgs = append(buildArgs, "-tags", "e2e", "-o", enverBin, "./cmd/enver")
 	build := exec.Command(buildArgs[0], buildArgs[1:]...)
 	build.Dir = repoRoot()
 	if out, err := build.CombinedOutput(); err != nil {
