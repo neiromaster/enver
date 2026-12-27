@@ -33,6 +33,10 @@ enver publish --file <file> [--set|--clear]  Show, set, or clear the file's publ
 enver allow [path]                        Trust ./.enver.yaml (or path) as it is now, so it loads
 enver deny [path]                         Stop trusting ./.enver.yaml (or path)
 enver trust list [--prune]                List trusted project files; --prune drops deleted ones
+enver key status                          Show where the key comes from and whether it can encrypt
+enver key move [--to keychain|file] [--force]  Move the key between the keychain and the key file
+enver key export                          Print the key and its salt as JSON
+enver key import [--force]                Store a key read from stdin
 enver keygen [--random] [--force]         Passphrase-derived key; --random for a random key (CI)
 enver encrypt [profile] [--all]          Encrypt secret candidates (--all: every value)
 enver decrypt [profile]                   Decrypt values back to plaintext
@@ -111,7 +115,7 @@ style = "bold yellow"
 enver --global / -g                       Write to the global config (see "Where changes are written" in profiles.md)
 enver --local                             Write to ./.enver.yaml
 enver --config <path>                     Override the global config file (read path; --global writes)
-enver --key <path>                        Key file (or ENVER_KEY env)
+enver --key <path>                        Key file (or ENVER_KEY env, or the system keychain)
 enver --no-local                          Ignore the ./.enver.yaml layer when reading
 enver --no-expand                         Do not expand $VAR references
 enver --chdir <dir>                       Run as if started from <dir> (.enver.yaml, relative --config and relative --file resolve against it)
@@ -132,7 +136,7 @@ on stderr.
 | 1 | Failure | A file could not be written; an internal error |
 | 2 | Usage mistake | Unknown command or flag; a flag without its value or with a value it does not take; a wrong number of arguments; flags that cannot go together; `x` without `--`; `add`, or `edit` without `--editor`, outside a terminal; `edit --editor` with `EDITOR` unset or naming an editor that cannot be started |
 | 3 | Problem in the config | A file that cannot be read or parsed; a profile that is not there; an `extends` cycle; an import that would add a new key to a profile whose `extends` chain cannot be walked; a remote value that breaks the rules for pulled content; a write to a `./.enver.yaml` you have not allowed; an edited document that does not load or lost the profile named on the command line; a value in a format this version cannot read; a profile whose `requires` names a variable neither the profile nor the environment supplies; `validate` found errors, or warnings under `--strict` |
-| 4 | Key problem | No key when a profile holds encrypted values; a wrong key; a value encrypted for another key name; a `--key` file or `ENVER_KEY` that cannot be used |
+| 4 | Key problem | No key when a profile holds encrypted values; a wrong key; a value encrypted for another key name; a `--key` file or `ENVER_KEY` that cannot be used; a keychain that is missing (moving to it) or refuses access; a refused key move or import over a different key |
 | 5 | Remote problem | A fetch that failed; content the pull refused; a declaration tree that cannot be walked |
 | 126, 127 | Only `x` | The command was found but cannot run (126), or was not found (127) |
 
@@ -322,7 +326,7 @@ given, while `export` and `dotenv` are always unmasked.
 
 Profile names may collide with subcommand verbs (`x`, `show`, `export`,
 `dotenv`, `import`, `list`, `add`, `edit`, `remove`, `rename`, `duplicate`,
-`default`, `validate`, `remote`, `pull`, `seal`, `publish`, `keygen`, `encrypt`, `decrypt`,
+`default`, `validate`, `remote`, `pull`, `seal`, `publish`, `key`, `keygen`, `encrypt`, `decrypt`,
 `update`, `completion`); `enver x <name> -- <command>` addresses such a profile
 directly.
 

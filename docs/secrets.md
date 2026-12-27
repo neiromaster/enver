@@ -9,6 +9,10 @@ credentials in a URL (see [Marking arbitrary values](#marking-arbitrary-values))
 ```sh
 enver keygen                    # prompt for a passphrase, write the key cache (mode 0600)
 enver keygen --random           # non-interactive: write a random key cache instead (for CI)
+enver key status                # where the key comes from, and whether it can encrypt
+enver key move --to keychain    # move the key into the system keychain (or --to file back)
+enver key export > key.json     # print the key and its salt, to carry to another machine
+enver key import < key.json     # store a key read from stdin
 enver encrypt                   # encrypt ~marked values and URL credentials
 enver encrypt glm --all         # encrypt every value in the "glm" profile
 enver decrypt                   # restore plaintext (the ~ marks stay)
@@ -38,6 +42,73 @@ warning: overwriting the key makes existing encrypted values unreadable
 ```
 
 Run `enver decrypt` with the old key first if you need to migrate them.
+
+## The keychain and the `enver key` commands
+
+The system keychain (macOS Keychain, Windows Credential Manager, or Secret
+Service on Linux) can hold the key instead of `~/.config/enver/key`. It stores
+one record — the key and its salt together, in the same JSON the key file uses.
+A run reads the key from the first source that has one, in this order: the
+`--key <path>` flag, the `ENVER_KEY` variable, the keychain, the key file, then
+a passphrase typed on a terminal. A source that answers wins and the ones after
+it are not read.
+
+`enver key status` prints one line: where the key comes from and whether it can
+encrypt. `ENVER_KEY` carries no salt, so it shows `decrypt only`:
+
+```console
+$ enver key status
+key: available (keychain), can encrypt
+$ ENVER_KEY=AAECAw… enver key status
+key: available (env), decrypt only
+$ enver key status --key ~/backup/key
+key: available (flag), can encrypt
+$ enver key status          # no key anywhere
+key: none (run enver keygen)
+```
+
+The other commands move the key between the two stores or carry it to another
+machine:
+
+```sh
+enver key move --to keychain   # write to the keychain, read it back, then delete the key file
+enver key move --to file       # write the 0600 key file, read it back, then delete the keychain record
+enver key export > key.json    # the key and its salt, in the key file's JSON format
+enver key import < key.json    # store the key on another machine
+```
+
+`enver key move` reads the key through the same order as a run, writes it to
+the target, reads the copy back and checks it before removing the copy it came
+from, so after a move the key lives in one place. A target that already holds a
+different key is refused unless `--force` is given (`a different key is already
+stored at …; pass --force to replace it`). Moving to a keychain that is not
+available is a key problem, exit code 4:
+`the keychain is not available on this machine`. `enver key import` likewise
+refuses when a key already exists, unless `--force` is given; on a machine whose
+keychain is available and holds a key it replaces that record, otherwise it
+writes the key file.
+
+`enver key export` prints the master key to stdout. That is what it is for, but
+a terminal also keeps it in the scrollback, so when stdout is a terminal the
+command prints one line to stderr first —
+`warning: this prints the master key; redirect it to a file or a pipe` — and
+prints nothing there when stdout is redirected:
+`enver key export > key.json`.
+
+**Availability.** Whether the keychain is used is decided by trying it, not by
+the OS name: on Linux it needs a D-Bus session bus (a headless server, a
+container or CI has none), and that counts as no keychain — the chain moves on
+to the key file. On macOS and Windows the keychain is always present; the first
+access from a new binary lets the OS ask `enver wants to use your confidential
+information` — that prompt is the system's, and allowing it lets the key be
+read. A keychain that is present but refuses access is a key problem (exit code
+4), and the key file is not tried after it: a refused read is not "no key", and
+falling back would offer a passphrase for a key that exists.
+
+**Passphrase recovery** asks whether to keep the key it derived:
+`Keep the key so you are not asked again? [Y/n]`, yes by default. Yes stores it
+in the keychain when it is available, else in `~/.config/enver/key`, and says
+where; no keeps it in memory for that run only and writes nothing.
 
 ## Marking arbitrary values
 
@@ -286,17 +357,18 @@ its author does the same.
 At runtime `enver x <profile> -- <command>` **transparently decrypts** with no
 prompt, so the day-to-day command is unchanged. The key is resolved in this
 order: `--key <path>` flag, `ENVER_KEY` env var (base64, for CI — decryption
-only, since it carries no salt), the default key file, then an interactive
-passphrase prompt that derives, verifies, and caches the key. Where stdin is
-not a terminal the prompt is skipped and the command fails loudly instead of
-hanging. A profile with no encrypted values runs without any key.
+only, since it carries no salt), the system keychain, the default key file, then
+an interactive passphrase prompt that derives and verifies the key and offers to
+keep it. Where stdin is not a terminal the prompt is skipped and the command
+fails loudly instead of hanging. A profile with no encrypted values runs without
+any key.
 
 **The exec path drops `ENVER_KEY` from the child environment** — the child gets
 the decrypted values, not the key. When a set key was dropped, `enver x` prints
 a one-line stderr note naming the opt-out. Nested enver invocations under the
 child (a Makefile calling `enver` inside `enver x -- make`) opt back in with
 `ENVER_FORWARD_KEY=1`: the resolved key — whatever source it came from (`--key`,
-the env var, or the key cache) — is re-exported as the child's `ENVER_KEY`,
+the env var, the keychain, or the key file) — is re-exported as the child's `ENVER_KEY`,
 carrying no salt, so nested runs can decrypt but not encrypt. The flag rides
 along with the child, so one opt-in covers the whole process tree. `$VAR`
 interpolation never sees `ENVER_*` variables, forwarded or not: a profile
@@ -346,9 +418,12 @@ the value: `enver x --file sealed.yaml team/prod -- sh -c 'echo
 **Recovery on a new machine:** clone the encrypted config, then run
 `enver x <profile> -- <command>` (or `enver encrypt` / `enver decrypt`) and
 enter the passphrase when prompted — the key is derived from the salt embedded
-in your values, verified against them, and cached to `~/.config/enver/key`.
-enver prints one line naming the cache file; delete it to forget the key.
-From then on `enver x` runs without prompting.
+in your values and verified against them. enver then asks
+`Keep the key so you are not asked again? [Y/n]`: yes stores the key (in the
+system keychain when it is available, else `~/.config/enver/key`) and prints
+one line saying where, no keeps it for that run only. From then on `enver x` runs without
+prompting. To move a key you already have instead, `enver key export` on the old
+machine and `enver key import` on the new one.
 
 > Commit the encrypted config; never commit the key file. Encryption protects
 > against accidental leaks (git, dotfiles, casual disk access), not against an
@@ -358,8 +433,9 @@ From then on `enver x` runs without prompting.
 
 - **Secrets at rest** — `enver encrypt` stores values as `enc:v4:` ciphertext
   (AES-256-GCM, argon2id with parameters embedded, bound to the key name). Values with other `enc:`
-  prefixes (older formats) are rejected. The key cache lives at
-  `~/.config/enver/key` (mode `0600`) — **never commit the key**.
+  prefixes (older formats) are rejected. The key lives in the system keychain
+  when it is available, or at `~/.config/enver/key` (mode `0600`) — **never
+  commit the key**.
 - **Preview masking** — `enver show` and `enver diff` redact a value whose key
   is marked with `~`, whose value is encrypted at rest, or which embeds
   credentials in a URL, in text and in `--format json`; use `--no-mask` or
