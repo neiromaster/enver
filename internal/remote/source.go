@@ -37,3 +37,9 @@ func SplitRef(raw string) (body, ref string, err error) {
 func IsGist(raw string) bool {
 	return source.IsGist(raw)
 }
+
+// IsFile reports whether a source spelling names a local file; source.IsFile
+// carries the rule.
+func IsFile(raw string) bool {
+	return source.IsFile(raw)
+}

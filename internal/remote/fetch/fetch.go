@@ -1,16 +1,21 @@
 package fetch
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/neiromaster/enver/internal/apperr"
+	"github.com/neiromaster/enver/internal/remote/source"
 )
 
 const (
@@ -44,9 +49,20 @@ type Fetcher struct {
 	RawOrigin, APIOrigin string
 	// GistOrigin is the host an unpinned gist raw source resolves against.
 	GistOrigin string
-	// Transport is behind every client the fetcher builds; nil means
-	// http.DefaultTransport.
+	// Transport is behind every client the fetcher builds; nil means the
+	// default transport dialing through the fetcher's own DialContext, which
+	// resolves the host and refuses a private address. A set transport stands
+	// in whole.
 	Transport http.RoundTripper
+	// AllowPrivate lets the fetcher connect to loopback, link-local, CGNAT
+	// and private addresses, which it refuses otherwise.
+	AllowPrivate bool
+	// Lookup resolves a host name to the addresses to try; nil means the
+	// system resolver. Tests replace it to make a name resolve where they say.
+	Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
+	// Dial connects to one address the policy allowed; nil means a net.Dialer.
+	// Tests replace it to observe the addresses tried.
+	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 }
 
 // DefaultFetcher talks to the real GitHub endpoints.
@@ -67,16 +83,21 @@ func GistHead(rawURL string) (string, string) { return DefaultFetcher().GistHead
 // Fetch downloads the remote config at rawURL, which is fetched exactly as the
 // source resolved it: ref is never appended to it. A ref of "" resolves
 // nothing — a plain https source has no ref to resolve and a github URL already
-// carries its ref in its path.
+// carries its ref in its path. A file: source is read from disk instead: no
+// network, no commit.
 //
 // The commit is the sha an unpinned github source resolved to. It stays empty
 // whenever no resolution applies or the lookup fails: a pull must survive a
 // rate-limited API with its content intact.
 //
-// Only https is fetched, a hop to another host or to plain http fails the fetch
-// with ErrCrossHostRedirect or ErrDowngrade, and a body past maxBodyBytes fails
-// it with ErrTooLarge.
+// Only https is fetched; a connection to a private address fails with
+// PrivateAddressError unless AllowPrivate, a hop to another host or to plain
+// http fails the fetch with ErrCrossHostRedirect or ErrDowngrade, and a body
+// past maxBodyBytes fails it with ErrTooLarge.
 func (f Fetcher) Fetch(rawURL, ref string) ([]byte, string, error) {
+	if source.IsFile(rawURL) {
+		return readFile(rawURL)
+	}
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, "", fmt.Errorf("remote source %q is not a URL: %w", rawURL, err)
@@ -84,13 +105,12 @@ func (f Fetcher) Fetch(rawURL, ref string) ([]byte, string, error) {
 	if u.Scheme != "https" {
 		return nil, "", fmt.Errorf("remote source %q is not https; enver fetches remotes over https only", rawURL)
 	}
-	client := &http.Client{
-		Timeout:       fetchTimeout,
-		Transport:     f.Transport,
-		CheckRedirect: redirectPolicy(u),
-	}
-	resp, err := client.Get(rawURL)
+	resp, err := f.client(fetchTimeout, u).Get(rawURL)
 	if err != nil {
+		var refused *PrivateAddressError
+		if errors.As(err, &refused) {
+			return nil, "", refused
+		}
 		return nil, "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -107,13 +127,59 @@ func (f Fetcher) Fetch(rawURL, ref string) ([]byte, string, error) {
 	return body, f.resolveCommit(u, ref), nil
 }
 
+// readFile reads a file: source from disk, holding it to the same body cap as
+// a fetched one.
+func readFile(rawURL string) ([]byte, string, error) {
+	path, ok := source.FilePath(rawURL)
+	if !ok {
+		return nil, "", fmt.Errorf("remote source %q is not a file: source", rawURL)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, "", fmt.Errorf("read %s: %w", rawURL, err)
+	}
+	defer func() { _ = file.Close() }()
+	body, err := io.ReadAll(io.LimitReader(file, maxBodyBytes+1))
+	if err != nil {
+		return nil, "", fmt.Errorf("read %s: %w", rawURL, err)
+	}
+	if len(body) > maxBodyBytes {
+		return nil, "", fmt.Errorf("%w: %s", ErrTooLarge, rawURL)
+	}
+	return body, "", nil
+}
+
+// transport is the transport behind every client the fetcher builds: Transport
+// when set, otherwise the default transport carrying the fetcher's own
+// DialContext, which checks every address it would connect to.
+func (f Fetcher) transport() http.RoundTripper {
+	if f.Transport != nil {
+		return f.Transport
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = f.dialContext
+	return tr
+}
+
+func (f Fetcher) client(timeout time.Duration, origin *url.URL) *http.Client {
+	return &http.Client{
+		Timeout:       timeout,
+		Transport:     f.transport(),
+		CheckRedirect: f.redirectPolicy(origin),
+	}
+}
+
 // redirectPolicy admits only hops that stay on the host the source names and on
 // https, so an https source never lands on a host the user did not register or
-// on a connection anyone can rewrite.
-func redirectPolicy(origin *url.URL) func(*http.Request, []*http.Request) error {
+// on a connection anyone can rewrite. A hop to a private address is refused
+// before any of that: the address is what the policy is about.
+func (f Fetcher) redirectPolicy(origin *url.URL) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
 		if len(via) >= maxRedirects {
 			return fmt.Errorf("%s redirects more than %d times", origin, maxRedirects)
+		}
+		if err := f.refusePrivateTarget(req.URL.Hostname()); err != nil {
+			return err
 		}
 		switch req.URL.Scheme {
 		case "https":
@@ -156,11 +222,7 @@ func (f Fetcher) lookupCommit(owner, repo string) string {
 		return ""
 	}
 	apiURL := f.APIOrigin + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/commits/HEAD"
-	client := &http.Client{
-		Timeout:       commitTimeout,
-		Transport:     f.Transport,
-		CheckRedirect: redirectPolicy(origin),
-	}
+	client := f.client(commitTimeout, origin)
 	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
 	if err != nil {
 		return ""

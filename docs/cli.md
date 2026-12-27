@@ -21,7 +21,7 @@ enver rename [old] [new]                  Rename a profile (rewrites extends/def
 enver duplicate <src> [new]               Copy a profile (extends, env, comments)
 enver default [profile] [--clear]         Set, show, or clear the default profile
 enver validate [files...] [--strict]      Check config health, or named files by their own rules
-enver pull [<source>|<name>] [--as name]  Fetch a remote config (--local, --no-prefix, --rm, --list, --force)
+enver pull [<source>|<name>] [--as name]  Fetch a remote config (--local, --no-prefix, --rm, --list, --force, --allow-private)
 enver seal --file <file> -o <out> [--force]  Write the file and its pulled remotes as one self-contained config
 enver publish --file <file> [--set|--clear]  Show, set, or clear the file's publish mark (--set validates softly)
 enver allow [path]                        Trust ./.enver.yaml (or path) as it is now, so it loads
@@ -326,11 +326,18 @@ the network otherwise, and never for config.)
 ```
 enver pull github:someone/llm-profiles --as llm  register a source and fetch it
 enver pull gist:someone/abc123 --as llm          register a source and fetch it
+enver pull file:./enver.yaml --as test           pull a local file as the consumer would
 enver pull llm                                   re-fetch one remote
 enver pull                                       re-fetch every registered remote
 enver pull --list                                list records with their source and last pull
 enver pull --rm llm                              remove the record and its content
+enver pull llm --allow-private                   allow connections to private addresses
 ```
+
+A `file:<path>` source reads a local file with no network; the path is stored
+absolute. `--allow-private` turns off the refusal of private network addresses
+for that pull; it is not stored in the record and is refused with `--list` and
+`--rm`. Both are described in [`remotes.md`](./remotes.md).
 
 A fetched file may declare its own `remotes:` records, and one pull fetches
 the whole tree it declares. Pulling a provider that declares the base it

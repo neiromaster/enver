@@ -46,7 +46,7 @@ layers.
 | `internal/resolve` | core | Resolves profiles over a stack of documents, with provenance |
 | `internal/dotenv` | core | `.env` codec, no I/O; not yet covered by the lint rules |
 | `internal/keys` | adapter | Which key a run uses: `--key`, `ENVER_KEY`, or the key cache |
-| `internal/remote/fetch` | adapter | Fetches a remote source over HTTP, resolves a gist's revision, and follows redirects |
+| `internal/remote/fetch` | adapter | Fetches a remote source over HTTP, resolves a gist's revision, follows redirects, refuses connections to private addresses unless allowed, and reads local `file:` sources |
 | `internal/runner` | adapter | |
 | `internal/store` | adapter | Config, remote and key paths; the one atomic file writer; key file I/O |
 | `internal/update` | adapter | |

@@ -379,10 +379,11 @@ func TestExitCodeOfARefusedConfigWrite(t *testing.T) {
 }
 
 // TestExitCodeRemote: a fetch that fails and content the gate refuses are
-// remote problems, code 5.
+// remote problems, code 5. --allow-private lets the pull past the address
+// policy so the failure exercised is the connection itself.
 func TestExitCodeRemote(t *testing.T) {
 	s := newSandbox(t)
-	r := s.run("pull", "https://127.0.0.1:9/none.yaml", "--as", "r")
+	r := s.run("pull", "https://127.0.0.1:9/none.yaml", "--as", "r", "--allow-private")
 	wantExit(t, "an unreachable source", r, 5, "enver: remote \"r\": ")
 }
 

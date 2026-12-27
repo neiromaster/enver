@@ -62,8 +62,12 @@ type PullOptions struct {
 	// Confirm asks the user about a takeover; nil on a non-interactive path,
 	// where Force is the only way through. A nil error with ok=false aborts.
 	Confirm func(msg string, def bool) (bool, error)
-	// Fetch downloads a resolved source; nil means fetch.Fetch. Tests inject it
-	// to make a pull hermetic and to fail one on purpose.
+	// AllowPrivate lets a pull connect to loopback, link-local, CGNAT and
+	// private addresses, which the fetcher refuses otherwise.
+	AllowPrivate bool
+	// Fetch downloads a resolved source; nil means the default fetcher built
+	// with AllowPrivate. Tests inject it to make a pull hermetic and to fail one
+	// on purpose.
 	Fetch func(url, ref string) ([]byte, string, error)
 	// GistHead resolves the revision a gist head serves; nil means fetch.GistHead.
 	// Tests inject it so a pull never reaches the network.
@@ -99,6 +103,9 @@ func Pull(rawSource, name string, opts PullOptions) (string, error) {
 	}
 	body, ref, err := remote.SplitRef(rawSource)
 	if err != nil {
+		return "", err
+	}
+	if body, err = recordURL(body); err != nil {
 		return "", err
 	}
 	rec := config.RemoteRecord{URL: body, Ref: ref, NoPrefix: opts.NoPrefix}
@@ -553,7 +560,9 @@ func (r *pullResult) renderBlock(b *strings.Builder, depth int) {
 func pullTree(name string, rec config.RemoteRecord, opts PullOptions, reg *remotes.Registration) (pullResult, error) {
 	fetchFn := opts.Fetch
 	if fetchFn == nil {
-		fetchFn = fetch.Fetch
+		f := fetch.DefaultFetcher()
+		f.AllowPrivate = opts.AllowPrivate
+		fetchFn = f.Fetch
 	}
 	gistHead := opts.GistHead
 	if gistHead == nil {
@@ -580,6 +589,21 @@ func pullTree(name string, rec config.RemoteRecord, opts PullOptions, reg *remot
 		return pullResult{}, err
 	}
 	return summarizePlan(p)
+}
+
+// recordURL is the source spelling a record stores: a file: source stores an
+// absolute path, since a relative one breaks when the working directory
+// changes. Every other source is stored as written.
+func recordURL(raw string) (string, error) {
+	path, ok := source.FilePath(raw)
+	if !ok {
+		return raw, nil
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", raw, err)
+	}
+	return source.FileSource(abs), nil
 }
 
 // summarizePlan renders what a plan did as the pull's report: one block per

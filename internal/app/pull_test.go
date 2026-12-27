@@ -2415,3 +2415,57 @@ func TestPullRepointDropsAllowKeys(t *testing.T) {
 		t.Fatalf("summary %q: the new source's PATH must be warned about", summary)
 	}
 }
+
+// A file: source is stored with the absolute path of the file, read from disk
+// with no network, and lands its content and sidecar in the store like any
+// pulled remote.
+func TestPullFileSource(t *testing.T) {
+	f := newPullFixture(t)
+	proj := filepath.Dir(f.localPath)
+	f.write(t, filepath.Join(proj, "enver.yaml"), goodRemoteContent)
+	opts := f.options(t, true, nil)
+
+	summary, err := Pull("file:./enver.yaml", "test", opts)
+	if err != nil {
+		t.Fatalf("Pull: %v", err)
+	}
+	wantURL := "file:" + filepath.ToSlash(filepath.Join(proj, "enver.yaml"))
+	rec, ok := f.remotes(t, f.globalPath)["test"]
+	if !ok {
+		t.Fatalf("record test not written to %s", f.globalPath)
+	}
+	if rec.URL != wantURL || rec.Ref != "" {
+		t.Fatalf("record = %+v, want url %s and no ref", rec, wantURL)
+	}
+	content, ok := readOrMissing(t, store.DefaultRemotes().ContentPath("test"))
+	if !ok || content != goodRemoteContent {
+		t.Fatalf("content = %q (written %v), want the file's bytes verbatim", content, ok)
+	}
+	st, ok := f.state(t, "test")
+	if !ok {
+		t.Fatal("sidecar not written")
+	}
+	if st.URL != wantURL || st.Ref != "" || st.Commit != "" {
+		t.Fatalf("state = %+v, want the absolute file source and no commit", st)
+	}
+	if !strings.Contains(summary, `remote "test"`) || !strings.Contains(summary, wantURL) {
+		t.Errorf("summary misses the record and its source:\n%s", summary)
+	}
+}
+
+// A pull with no AllowPrivate refuses a source on a loopback address before
+// opening a connection: the default fetcher carries the private-address policy.
+func TestPullRefusesPrivateAddress(t *testing.T) {
+	f := newPullFixture(t)
+	opts := f.options(t, true, nil)
+	_, err := Pull("https://127.0.0.1:1/x.yaml", "r", opts)
+	if err == nil || !strings.Contains(err.Error(), `remote "r" points at a private address (127.0.0.1); pass --allow-private`) {
+		t.Fatalf("Pull err = %v, want the private address refusal", err)
+	}
+	if apperr.CodeOf(err) != apperr.Remote {
+		t.Errorf("code = %d, want Remote", apperr.CodeOf(err))
+	}
+	if _, ok := f.remotes(t, f.globalPath)["r"]; ok {
+		t.Fatal("a refused pull wrote the record")
+	}
+}

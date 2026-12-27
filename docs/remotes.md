@@ -57,8 +57,21 @@ interact. The fields are:
   is whatever the address serves. A gist raw URL works as an ordinary https
   source and gets no revision tracking — the `gist:` form is what records the
   revision a pull served.
-- `http://` is rejected, and so is every other scheme: enver fetches sources
-  over https only.
+- `file:<path>` — a local file read with no network, stored under a record
+  like any source. The path is stored absolute: a relative path given on the
+  command line is resolved against the current directory at registration, and
+  a `file:` declaration elsewhere that carries a relative path is refused at
+  pull. A `file:` path takes no `@ref`, and a record that pins a ref on it is
+  refused. It is meant for seeing a published file as a consumer would before
+  publishing it: for the record, hosts contacted is empty and the host policy
+  is not consulted, and the tree limits (record count, total bytes, depth) do
+  not count the `file:` record itself — records declared inside the file are
+  fetched over the network and checked by the usual rules. The file's own
+  bytes are still subject to the 16 MiB single-body cap, and each pull
+  re-reads the file from disk. Its content and sidecar are stored like any
+  record's.
+- `http://` is rejected, and so is every other network scheme: enver fetches
+  network sources over https only. `file:` is the one local exception.
 
 A ref takes letters, digits, `.`, `_`, `+`, `~`, `-`. One grammar covers all
 three forms — a github ref and a gist revision become path segments, and a plain
@@ -67,6 +80,33 @@ is rejected in every spelling. Pin a branch whose name has one by its commit
 instead (`github:owner/repo@1f0c9ab`). A gist ref is a revision sha, not a
 branch: an abbreviated or uppercase sha is refused at parse time, since the raw
 endpoint resolves only the full 40-character lowercase sha.
+
+### Private addresses
+
+`enver pull` refuses to connect to a private network address unless
+`--allow-private` is passed. The refused ranges are loopback (`127.0.0.0/8`,
+`::1`), link-local (`169.254.0.0/16`, `fe80::/10`, link-local multicast),
+CGNAT (`100.64.0.0/10`), private (`10.0.0.0/8`, `172.16.0.0/12`,
+`192.168.0.0/16`, `fc00::/7`) and unspecified (`0.0.0.0`, `::`). An
+IPv4-mapped IPv6 address is judged as its IPv4 address.
+
+The check is on the address the connection actually goes to, not on the host
+name: a name that resolves to a private address is refused before anything
+connects, a name that resolves to several addresses connects only to the
+public ones, and a redirect whose target is a private literal address is
+refused before it is followed. The message names the record and the address
+it refused, and suggests the flag; the pull leaves with exit code 5, a remote
+problem:
+
+```console
+$ enver pull llm
+enver: remote "llm" points at a private address (10.0.0.5); pass --allow-private
+```
+
+`--allow-private` turns the check off explicitly and wholly for that pull. It
+is not stored in the record, and belongs to `enver pull` only: `--list` and
+`--rm` refuse it, since they do not fetch. The redirect rules are unchanged:
+an `http://` redirect and a redirect to a different host are still refused.
 
 ### Prefix projection
 
@@ -143,6 +183,10 @@ composed names. Pull gates every file it fetches, then checks the composed
 tree before anything is written — a pull that fails anywhere leaves the
 previous content, sidecars and record set exactly as they were.
 
+A fetched file may not declare a nested `file:` source: a pull refuses such
+a declaration, since a remote file must not make enver read local files. Only
+a top-level record in your own config may be `file:`.
+
 Scoping is lexical. A file sees its own profiles, bare names, and the subtrees
 of the records its own `remotes:` block declares — nothing else: not your
 profiles, not its siblings, not the name it was pulled under. Prefixes compose
@@ -182,9 +226,11 @@ match its declaration is left untouched, and so is a pinned top-level record
 whose stored content and sidecar match its declaration. A declaration tree
 that loops back to a source already being fetched is refused naming the chain
 of records, and a chain deeper than 8 records is refused loudly — both before
-anything is written. Loading never touches the network either: a declared
-child whose stored content is missing contributes no profiles and warns,
-naming the `enver pull` that fetches the subtree again.
+anything is written. The limits count network records: a `file:` record itself
+is not counted against the record, byte or depth limits. Loading never touches
+the network either: a declared child whose stored content is missing
+contributes no profiles and warns, naming the `enver pull` that fetches the
+subtree again.
 
 ### Stored content, and what pull guarantees
 
@@ -220,12 +266,17 @@ naming the `enver pull` that fetches the subtree again.
 ### Pull, patch, remove
 
 ```
-enver pull <source> --as <name>   register a source and fetch it now
-enver pull <name>                 re-fetch one registered remote
-enver pull                        re-fetch every registered remote
-enver pull --list                 list records with their source and last pull
-enver pull --rm <name>            remove the record (and its content)
+enver pull <source> --as <name>            register a source and fetch it now
+enver pull file:./enver.yaml --as test     register a local file and fetch it
+enver pull <name>                          re-fetch one registered remote
+enver pull                                 re-fetch every registered remote
+enver pull --list                          list records with their source and last pull
+enver pull --rm <name>                     remove the record (and its content)
+enver pull <name> --allow-private          allow a pull to connect to private addresses
 ```
+
+`file:<path>` is described under [Sources](#sources); `--allow-private` under
+[Private addresses](#private-addresses).
 
 Registration writes the **global** config, because a record is usually personal
 machine setup; pass `--local` to write the project's `.enver.yaml` instead, so

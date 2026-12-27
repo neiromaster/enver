@@ -7,6 +7,7 @@ package source
 import (
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -56,6 +57,11 @@ var (
 // check, reported by pull, never applied to the URL — what such a source serves
 // is whatever the address serves. Plain http is refused: a source may not
 // arrive over a connection anyone can rewrite.
+//
+// A file: source names a local file: an absolute path read from disk, with no
+// network and no ref. The record stores the path cleaned and with forward
+// slashes; a relative spelling is kept by SplitRef for a caller that resolves
+// it against its working directory before storing, and resolves nowhere.
 func ParseSource(raw string) (string, string, error) {
 	src, err := parseSource(raw)
 	if err != nil {
@@ -106,6 +112,29 @@ func IsGist(raw string) bool {
 	return ok && scheme == "gist"
 }
 
+// IsFile reports whether the spelling names a local file.
+func IsFile(raw string) bool {
+	scheme, _, ok := splitScheme(raw)
+	return ok && scheme == "file"
+}
+
+// FilePath reports the local path a file: source names, in the form the
+// operating system opens. ok is false when raw is not a file: source.
+func FilePath(raw string) (path string, ok bool) {
+	scheme, rest, found := splitScheme(raw)
+	if !found || scheme != "file" {
+		return "", false
+	}
+	return filepath.FromSlash(rest), true
+}
+
+// FileSource spells a local file source from an absolute path: `file:` and the
+// path with forward slashes. A record stores the absolute path, since a
+// relative one breaks when the working directory changes.
+func FileSource(abs string) string { return fileURL(abs) }
+
+func fileURL(path string) string { return "file:" + filepath.ToSlash(path) }
+
 // sourceKind is the form a source was written in. The zero value is no form, so
 // a source that was never parsed cannot resolve into a github URL.
 type sourceKind int
@@ -114,6 +143,7 @@ const (
 	githubSource sourceKind = iota + 1
 	gistSource
 	urlSource
+	fileSource
 )
 
 // source is a parsed source before its defaults are filled: the parts the
@@ -129,6 +159,9 @@ type source struct {
 	gistID    string   // gistSource
 	gistFile  string   // gistSource: the file inside the gist
 	ref       string   // spelled inline in raw, "" when absent
+	// abs marks a fileSource whose path is absolute, which is the only form a
+	// record may hold.
+	abs bool
 	// stored is the spelling a record keeps: the source as written with only the
 	// inline ref peeled off, never the resolved URL.
 	stored string
@@ -137,7 +170,7 @@ type source struct {
 func parseSource(raw string) (source, error) {
 	scheme, rest, ok := splitScheme(raw)
 	if !ok {
-		return source{}, fmt.Errorf("source %q has no scheme; want the github:owner/repo, gist:owner/id or https:// form", raw)
+		return source{}, fmt.Errorf("source %q has no scheme; want the github:owner/repo, gist:owner/id, https:// or file: form", raw)
 	}
 	switch scheme {
 	case "github":
@@ -146,11 +179,29 @@ func parseSource(raw string) (source, error) {
 		return parseGistSource(raw, rest)
 	case "https":
 		return parseURLSource(raw)
+	case "file":
+		return parseFileSource(raw, rest)
 	case "http":
 		return source{}, fmt.Errorf("source %q is plain http; enver fetches sources over https only", raw)
 	default:
-		return source{}, fmt.Errorf("source %q uses scheme %q, which enver does not resolve; want the github:owner/repo, gist:owner/id or https:// form", raw, scheme)
+		return source{}, fmt.Errorf("source %q uses scheme %q, which enver does not resolve; want the github:owner/repo, gist:owner/id, https:// or file: form", raw, scheme)
 	}
+}
+
+// parseFileSource reads the path a file: source names. The rest is the path
+// whole — an @ in it is a character of a file name, never a ref. An absolute
+// path is cleaned and stored with forward slashes; a relative one is kept as
+// typed for registration to resolve, and refuses to resolve on its own.
+func parseFileSource(raw, rest string) (source, error) {
+	if rest == "" {
+		return source{}, fmt.Errorf("source %q names no file", raw)
+	}
+	path := filepath.FromSlash(rest)
+	if !filepath.IsAbs(path) {
+		return source{raw: raw, kind: fileSource, stored: "file:" + rest}, nil
+	}
+	cleaned := fileURL(filepath.Clean(path))
+	return source{raw: raw, kind: fileSource, base: cleaned, stored: cleaned, abs: true}, nil
 }
 
 func parseGitHubSource(raw, rest string) (source, error) {
@@ -232,6 +283,14 @@ func (s source) resolve(override string) (string, string, error) {
 	switch s.kind {
 	case urlSource:
 		return s.base, ref, nil
+	case fileSource:
+		if !s.abs {
+			return "", "", fmt.Errorf("source %q is a relative path; a file: source takes an absolute path", s.raw)
+		}
+		if ref != "" {
+			return "", "", fmt.Errorf("source %q pins ref %q; a file: source has no refs", s.raw, ref)
+		}
+		return s.base, "", nil
 	case githubSource:
 		if ref == "" {
 			ref = githubDefaultRef

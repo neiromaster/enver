@@ -43,6 +43,20 @@
   checked for 0 gets 4 instead: pass the key (`--key`, or `ENVER_KEY`), or
   create one with `enver keygen`. The interactive `enver add` and `enver edit`
   still open without a key.
+- **Security:** `enver pull` refuses connections to loopback, link-local,
+  CGNAT, private and unspecified addresses unless `--allow-private` is passed.
+  The check is on the address of the connection, not on the host name, so a
+  name resolving to one of them and a redirect to one are refused too; the
+  message names the record and the address and suggests the flag. A fetched
+  file may not declare a nested `file:` source, and no record may pin a ref on
+  a `file:` source.
+- **New:** `enver pull file:<path> --as <name>` registers and pulls a local
+  file as a remote record, with no network. The path is stored absolute; the
+  record itself does not count against the tree's record, byte or depth
+  limits, and records it declares are fetched as usual.
+- **New:** `--allow-private` on `enver pull` turns off the refusal of private
+  addresses for that pull, explicitly and wholly. It is not stored, and it is
+  refused with `--list` and `--rm`.
 - **Changed:** every refusal about a key states what went wrong on the first
   line and carries what to do next on a line of its own, as other refusals
   do. The remedy used to be spelled inside the first line. Three next steps

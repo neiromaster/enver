@@ -107,7 +107,7 @@ func TestPullRefusesRetiredValuesOnOneLine(t *testing.T) {
 	}
 	s := newSandbox(t)
 	srv := serveRepo(t, s, gateEraFile)
-	r := s.run("pull", srv.URL+"/llm.yaml", "--as", "llm")
+	r := s.run("pull", srv.URL+"/llm.yaml", "--as", "llm", "--allow-private")
 	want := "enver: remote \"llm\": a/TOKEN carries enc:v3:, which this enver build cannot read; remote content must carry enc:v4 values\n"
 	if r.ExitCode != 5 || r.Stdout != "" || r.Stderr != want {
 		t.Fatalf("pull: exit %d\nstdout:\n%s\nstderr:\n%s", r.ExitCode, r.Stdout, r.Stderr)
@@ -123,7 +123,7 @@ func TestPullRefusesMixedErasOnOneLine(t *testing.T) {
 	}
 	s := newSandbox(t)
 	srv := serveRepo(t, s, gateMixFile(t))
-	r := s.run("pull", srv.URL+"/llm.yaml", "--as", "llm")
+	r := s.run("pull", srv.URL+"/llm.yaml", "--as", "llm", "--allow-private")
 	want := "enver: remote \"llm\": mixes ciphertext eras: a/TOKEN carries enc:v3: beside encrypted values this build reads; re-encrypt every value with this enver build\n"
 	if r.ExitCode != 5 || r.Stdout != "" || r.Stderr != want {
 		t.Fatalf("pull: exit %d\nstdout:\n%s\nstderr:\n%s", r.ExitCode, r.Stdout, r.Stderr)
