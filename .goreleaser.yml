@@ -47,6 +47,11 @@ release:
   github:
     owner: neiromaster
     name: enver
+  # A tag with a pre-release suffix (v0.21.0-beta.1) is published as a
+  # GitHub pre-release: it stays out of releases/latest, so `enver update`
+  # and the installers keep resolving the last stable release. A plain tag
+  # (v0.21.0) is a normal release as before.
+  prerelease: auto
 
 homebrew_casks:
   - name: enver
@@ -54,6 +59,9 @@ homebrew_casks:
       owner: neiromaster
       name: homebrew-tap
       token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    # A pre-release stays out of the tap: skip_upload: auto skips it, while a
+    # stable tag pushes the cask as before.
+    skip_upload: auto
     directory: Casks
     homepage: "https://github.com/neiromaster/enver"
     description: "Inject environment variables from layered YAML profiles into any command"
