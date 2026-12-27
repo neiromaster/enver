@@ -2421,7 +2421,13 @@ func TestPullRepointDropsAllowKeys(t *testing.T) {
 // pulled remote.
 func TestPullFileSource(t *testing.T) {
 	f := newPullFixture(t)
-	proj := filepath.Dir(f.localPath)
+	// The fixture has changed into the project directory; its canonical path
+	// is what filepath.Abs resolves the source against, and on macOS a temp
+	// directory given through its symlinked spelling differs from it.
+	proj, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.write(t, filepath.Join(proj, "enver.yaml"), goodRemoteContent)
 	opts := f.options(t, true, nil)
 
