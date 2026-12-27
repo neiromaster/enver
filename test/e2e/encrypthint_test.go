@@ -12,11 +12,12 @@ const markedPlaintext = "profiles:\n  p:\n    env:\n      ~TOKEN: plaintext-secr
 // TestShowStatesTheEncryptStep: while a marked value is stored in plaintext,
 // show says so on stderr as a warning, the count on the first line and the
 // next step on the second. One command is ready to be copied, with the flags
-// of the run after its verb. A key that has to be created first, or a second
-// file to encrypt, makes the step a sentence, without quotes; each command of
-// it repeats the flags of the run too, so following any part of it reads the
-// config that was shown. It is a warning, so show still exits 0 and the
-// profile still reaches stdout.
+// of the run after its verb, whether or not a key resolves: the encrypt
+// command offers to create a missing key itself, so the step never spells a
+// keygen. A second file to encrypt makes the step a sentence, without quotes;
+// each command of it repeats the flags of the run too, so following any part
+// of it reads the config that was shown. It is a warning, so show still exits
+// 0 and the profile still reaches stdout.
 func TestShowStatesTheEncryptStep(t *testing.T) {
 	plain := newSandbox(t)
 	plain.writeGlobal(markedPlaintext)
@@ -59,21 +60,21 @@ func TestShowStatesTheEncryptStep(t *testing.T) {
 		want string
 	}{
 		{"no key", plain, []string{"show", "p"},
-			"warning: 1 marked value is stored in plaintext\n  hint: run enver keygen, then enver encrypt -g\n"},
+			"warning: 1 marked value is stored in plaintext\n  hint: enver encrypt -g\n"},
 		{"a key resolves", withKey, []string{"show", "p"},
 			"warning: 1 marked value is stored in plaintext\n  hint: enver encrypt -g\n"},
-		{"both files, no key", both, []string{"show", "p"},
-			"warning: 2 marked values are stored in plaintext\n  hint: run enver keygen, then enver encrypt and enver encrypt -g\n"},
+		{"both files", both, []string{"show", "p"},
+			"warning: 2 marked values are stored in plaintext\n  hint: run enver encrypt and enver encrypt -g\n"},
 		{"a config named with --config", named, []string{"--config", namedPath, "show", "p"},
 			"warning: 1 marked value is stored in plaintext\n  hint: enver encrypt --config " + namedPath + " -g\n"},
 		{"a config named with --config, no key", namedNoKey, []string{"--config", namedNoKeyPath, "show", "p"},
-			"warning: 1 marked value is stored in plaintext\n  hint: run enver keygen --config " + namedNoKeyPath + ", then enver encrypt --config " + namedNoKeyPath + " -g\n"},
+			"warning: 1 marked value is stored in plaintext\n  hint: enver encrypt --config " + namedNoKeyPath + " -g\n"},
 		{"both files under --config and --chdir", bothNamed, []string{"--config", bothNamedPath, "--chdir", bothNamed.project, "show", "p"},
 			"warning: 2 marked values are stored in plaintext\n  hint: run enver encrypt --chdir " + bothNamed.project + " --config " + bothNamedPath + " and enver encrypt --chdir " + bothNamed.project + " --config " + bothNamedPath + " -g\n"},
 		{"a file named with --file", fileWithKey, []string{"--file", "team.yaml", "show", "p"},
 			"warning: 1 marked value is stored in plaintext\n  hint: enver encrypt --file team.yaml\n"},
 		{"a file named with --file, no key", fileNoKey, []string{"--file", "team.yaml", "show", "p"},
-			"warning: 1 marked value is stored in plaintext\n  hint: run enver keygen --file team.yaml, then enver encrypt --file team.yaml\n"},
+			"warning: 1 marked value is stored in plaintext\n  hint: enver encrypt --file team.yaml\n"},
 	}
 	for _, c := range cases {
 		r := c.s.run(c.args...)
