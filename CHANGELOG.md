@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **New:** `enver key` commands, and the system keychain as a key source.
+  `enver key status` prints one line — where the key comes from and whether it
+  can encrypt (`key: available (keychain), can encrypt`, or
+  `key: none (run enver keygen)`). `enver key move --to keychain|file` writes
+  the key to the target, reads it back to check it, and only then removes the
+  source copy; a target holding a different key is refused unless `--force`.
+  `enver key export` prints the key and its salt as JSON (with a stderr warning
+  when stdout is a terminal), and `enver key import` reads that JSON from stdin
+  and refuses an existing key unless `--force`. The key is now looked up in the
+  order `--key`, `ENVER_KEY`, the keychain, the key file, a passphrase prompt;
+  a keychain that refuses access is exit code 4 and the key file is not tried
+  after it. Passphrase recovery now asks `Keep the key so you are not asked
+  again? [Y/n]` and writes nothing when the answer is no.
 - **Breaking:** `enver pull` is now an alias of `enver remote update`. Its
   `--as`, `--no-prefix`, `--rm` and `--list` flags are removed and refused with
   exit code 2 (`enver: pull is an alias of remote update; list records with
