@@ -142,7 +142,7 @@ func runInPTY(t *testing.T, s *sandbox, inputs []string, args ...string) (string
 func TestPassphraseRecoveryAsksBeforeKeepingTheKey(t *testing.T) {
 	s := newSandbox(t)
 	s.writeLocal("profiles:\n  p:\n    env:\n      ~TOKEN: plainvalue1\n")
-	if screen, code := runInPTY(t, s, []string{"pass-phrase-1\r", "pass-phrase-1\r"}, "keygen"); code != 0 {
+	if screen, code := runInPTY(t, s, []string{"\r", "pass-phrase-1\r", "pass-phrase-1\r"}, "keygen"); code != 0 {
 		t.Fatalf("keygen exited %d; screen:\n%s", code, screen)
 	}
 	if r := s.run("encrypt", "p"); r.ExitCode != 0 {

@@ -55,7 +55,7 @@ func TestExitCodeUsage(t *testing.T) {
 		{"seal without --out", []string{"seal", "--file", "team.yaml"}, "--out is required: name the file to write"},
 		{"completion install with an unknown shell", []string{"completion", "install", "--shell", "tcsh"}, `unsupported shell "tcsh"`},
 		{"remove without --yes outside a terminal", []string{"remove", "p"}, "non-interactive; pass --yes to confirm removal"},
-		{"keygen outside a terminal", []string{"keygen"}, "keygen requires a terminal"},
+		{"keygen outside a terminal", []string{"keygen"}, "keygen is interactive; use --random"},
 	} {
 		r := s.run(c.args...)
 		wantExit(t, c.what, r, 2, c.fact)

@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin && !e2e
 
 package keys
 

@@ -61,7 +61,9 @@ func TestEditEncryptNowOffersKeygenOnTheSpot(t *testing.T) {
 	e.keys("G")  // jump to the last row (Done)
 	e.keys("\r")
 	e.wait("No encryption key found. Create one now?")
-	e.keys("\r") // Yes: run the passphrase keygen
+	e.keys("\r") // Yes: run the keygen
+	e.wait("Choose [1]:")
+	e.keys("\r") // default: passphrase
 	e.wait("Enter passphrase:")
 	e.keys("pass-phrase-1\r")
 	e.wait("Confirm passphrase:")
@@ -69,7 +71,7 @@ func TestEditEncryptNowOffersKeygenOnTheSpot(t *testing.T) {
 	e.wait("encrypted 1 value(s)")
 	screen := e.finish()
 
-	if !strings.Contains(screen, "key cache written to "+s.keyPath()) {
+	if !strings.Contains(screen, "key stored at "+s.keyPath()+" (mode 0600)") {
 		t.Fatalf("the step must say where the key lives:\n%s", screen)
 	}
 	if _, err := os.Stat(s.keyPath()); err != nil {
