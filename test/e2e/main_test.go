@@ -206,11 +206,19 @@ type result struct {
 // hang the suite.
 func (s *sandbox) run(args ...string) result {
 	s.t.Helper()
+	return s.runWithStdin("", args...)
+}
+
+// runWithStdin is run with stdin carrying input, for the commands that read
+// their data from it.
+func (s *sandbox) runWithStdin(input string, args ...string) result {
+	s.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, enverBin, args...)
 	cmd.Dir = s.project
 	cmd.Env = s.env
+	cmd.Stdin = strings.NewReader(input)
 	var out, errB bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errB
