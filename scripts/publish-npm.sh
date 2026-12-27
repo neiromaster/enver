@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-set -euo pipefail
-
-cd "$(dirname "$0")/.."
 
 # Publish @enver-go/enver and its 6 platform packages to npm.
 # Usage: publish-npm.sh <version> [--pack-only] [--no-provenance]
@@ -9,6 +6,31 @@ cd "$(dirname "$0")/.."
 #   --pack-only emit local .tgz tarballs into ./dist-npm instead of publishing
 #   --no-provenance skip the provenance attestation (first-release bootstrap,
 #                   when publishing from a local machine with a token)
+
+# dist_tag prints the npm dist-tag a version publishes under: a stable version
+# goes to `latest`; a pre-release goes to the first identifier of its suffix
+# (0.21.0-beta.1 → beta, 0.21.0-rc.1 → rc). Every beta of every version then
+# shares one moving `beta` channel instead of a tag per version.
+dist_tag() {
+  local version="$1"
+  if [[ "$version" == *-* ]]; then
+    local suffix="${version#*-}"
+    suffix="${suffix%%+*}"
+    printf '%s\n' "${suffix%%.*}"
+  else
+    printf 'latest\n'
+  fi
+}
+
+# Sourced by a test to reach dist_tag without running the publish; the guard
+# runs only when executed directly.
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  return 0
+fi
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
 
 VERSION="${1:?usage: publish-npm.sh <version> [--pack-only] [--no-provenance]}"
 PACK_ONLY=0
@@ -42,13 +64,8 @@ if [[ "$VERSION" == "0.0.0" ]]; then
   exit 1
 fi
 
-# A prerelease (e.g. 1.0.0-rc1) must not claim the `latest` dist-tag.
-if [[ "$VERSION" == *-* ]]; then
-  NPM_TAG="${VERSION#*-}"
-  NPM_TAG="${NPM_TAG%%+*}"
-else
-  NPM_TAG="latest"
-fi
+# A pre-release must not claim the `latest` dist-tag; see dist_tag above.
+NPM_TAG="$(dist_tag "$VERSION")"
 
 sha256() {
   if command -v sha256sum >/dev/null 2>&1; then
