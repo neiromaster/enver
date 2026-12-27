@@ -56,6 +56,10 @@ type Options struct {
 	// just presses Enter. It is asked before a key recovered from a passphrase
 	// is stored. nil skips the question and stores nothing.
 	Ask func(msg string, def bool) (bool, error)
+	// Choose asks which protection a new key gets: true for a random key,
+	// false for a passphrase. keygen asks it on a terminal when --random was
+	// not given. nil goes straight to the passphrase.
+	Choose func() (random bool, err error)
 	// Warn receives the advisories a merged load collects: content pulled
 	// from a source its record no longer points at, content no record
 	// declares, and bare-name fold collisions. nil drops them, which is what
