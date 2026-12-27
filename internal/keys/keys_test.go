@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -451,7 +452,9 @@ func TestResolvePassphraseKeptWhenAsked(t *testing.T) {
 		if string(parsed.Key) != wantKey || parsed.Salt == nil {
 			t.Fatal("the key file must hold the recovered key with its salt")
 		}
-		if info, err := os.Stat(o.CachePath); err != nil || info.Mode().Perm() != 0o600 {
+		// Windows does not carry POSIX mode bits: a file created 0600 reads
+		// back as writable by everyone.
+		if info, err := os.Stat(o.CachePath); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 			t.Fatalf("key file mode = %v (%v), want 0600", info.Mode().Perm(), err)
 		}
 		if len(notices) != 1 || !strings.Contains(notices[0], o.CachePath) {
