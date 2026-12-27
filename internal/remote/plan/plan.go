@@ -9,6 +9,7 @@
 package plan
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -299,11 +300,18 @@ func (b *builder) record(path, name string, rec model.Record, prefix string, cha
 	if err != nil {
 		return remoteErr(fmt.Errorf("remote %q: %w", path, err))
 	}
+	// A file: record reads the user's own disk: it has no host to check and
+	// costs nothing against the tree limits, while the records it declares are
+	// walked by the common rules.
+	local := source.IsFile(rec.URL)
 	src := chainSource(u, ref)
-	nextNames := append(slices.Clone(chainNames), name)
+	nextNames := slices.Clone(chainNames)
 	nextSources := append(slices.Clone(chainSources), src)
-	if len(nextNames) > b.limits.Depth {
-		return apperr.New(apperr.Remote, fmt.Sprintf("remote tree exceeds the depth limit of %d: %s", b.limits.Depth, strings.Join(nextNames, " -> ")))
+	if !local {
+		nextNames = append(nextNames, name)
+		if len(nextNames) > b.limits.Depth {
+			return apperr.New(apperr.Remote, fmt.Sprintf("remote tree exceeds the depth limit of %d: %s", b.limits.Depth, strings.Join(nextNames, " -> ")))
+		}
 	}
 	if slices.Contains(chainSources, src) {
 		return apperr.New(apperr.Remote, fmt.Sprintf("remote %q: its declaration tree loops back to a source this pull is already fetching: %s", path, strings.Join(nextNames, " -> ")))
@@ -311,7 +319,7 @@ func (b *builder) record(path, name string, rec model.Record, prefix string, cha
 	pinned := !source.Unpinned(ref)
 	info := b.classify(path, rec, u, ref, isRoot, pinned)
 	key := sourceKey{url: u, ref: ref}
-	if _, seen := b.charged[key]; !seen {
+	if _, seen := b.charged[key]; !seen && !local {
 		b.records++
 		if b.records > b.limits.Records {
 			return apperr.New(apperr.Remote, fmt.Sprintf("remote tree exceeds the %d record limit (%d)", b.limits.Records, b.records))
@@ -342,7 +350,7 @@ func (b *builder) record(path, name string, rec model.Record, prefix string, cha
 			}
 			data, got, err := b.opts.Fetch(fetchURL, ref)
 			if err != nil {
-				return remoteErr(fmt.Errorf("remote %q: %w", path, err))
+				return fetchErr(name, err)
 			}
 			if got == "" {
 				got = hint
@@ -357,8 +365,10 @@ func (b *builder) record(path, name string, rec model.Record, prefix string, cha
 	if isRoot {
 		b.rootHost = hostOf(u)
 	}
-	if err := b.charge(key, len(content), !info.kept); err != nil {
-		return err
+	if !local {
+		if err := b.charge(key, len(content), !info.kept); err != nil {
+			return err
+		}
 	}
 	warnings, err := b.opts.Gate(content, GateOpts{
 		Record:    path,
@@ -587,6 +597,18 @@ func remoteErr(err error) error {
 		return err
 	}
 	return apperr.Wrap(err, apperr.Remote, err.Error())
+}
+
+// fetchErr reports a failed fetch under the record's name. A fetch that
+// refused a private address is a policy refusal — the address it would have
+// connected to is what the policy is about — so its sentence follows the
+// record's name the way a HostPolicy error does.
+func fetchErr(name string, err error) error {
+	var refusal interface{ PrivateAddress() string }
+	if errors.As(err, &refusal) {
+		return policyErr(name, err)
+	}
+	return remoteErr(fmt.Errorf("remote %q: %w", name, err))
 }
 
 // policyErr reports a policy refusal under the record's name. The policy's own

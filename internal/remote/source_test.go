@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -420,4 +421,86 @@ func TestIsGist(t *testing.T) {
 			t.Errorf("IsGist(%q) = %v, want %v", raw, got, want)
 		}
 	}
+}
+
+// A file: source names a local file by its absolute path: the record stores
+// `file:` and the path with forward slashes, and resolves to itself. A
+// relative spelling is what a user types to register one; SplitRef keeps it
+// so the caller can make it absolute before it lands in a record.
+func TestFileSource(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "enver.yaml")
+	raw := "file:" + filepath.ToSlash(path)
+	withAt := "file:" + filepath.ToSlash(filepath.Join(dir, "a@b.yaml"))
+
+	t.Run("absolute path parses to itself", func(t *testing.T) {
+		got, ref, err := ParseSource(raw)
+		if err != nil {
+			t.Fatalf("ParseSource(%q) err = %v", raw, err)
+		}
+		if got != raw || ref != "" {
+			t.Fatalf("ParseSource(%q) = (%q, %q), want (%q, %q)", raw, got, ref, raw, "")
+		}
+	})
+	t.Run("a messy absolute path is cleaned", func(t *testing.T) {
+		messy := "file:" + filepath.ToSlash(dir) + "/./enver.yaml"
+		got, _, err := ResolveRecord(config.RemoteRecord{URL: messy})
+		if err != nil {
+			t.Fatalf("ResolveRecord(%q) err = %v", messy, err)
+		}
+		if got != raw {
+			t.Fatalf("ResolveRecord(%q) url = %q, want %q", messy, got, raw)
+		}
+	})
+	t.Run("an @ is part of the path", func(t *testing.T) {
+		got, ref, err := ParseSource(withAt)
+		if err != nil {
+			t.Fatalf("ParseSource(%q) err = %v", withAt, err)
+		}
+		if got != withAt || ref != "" {
+			t.Fatalf("ParseSource(%q) = (%q, %q), want (%q, %q)", withAt, got, ref, withAt, "")
+		}
+	})
+	t.Run("a relative path is not a record source", func(t *testing.T) {
+		for _, spelling := range []string{"file:./enver.yaml", "file:enver.yaml"} {
+			if _, _, err := ParseSource(spelling); err == nil || !strings.Contains(err.Error(), "absolute") {
+				t.Errorf("ParseSource(%q) err = %v, want a refusal naming the absolute path", spelling, err)
+			}
+		}
+	})
+	t.Run("a file source names a file", func(t *testing.T) {
+		if _, _, err := ParseSource("file:"); err == nil {
+			t.Error("ParseSource(\"file:\") succeeded, want a refusal")
+		}
+	})
+	t.Run("a file source has no refs", func(t *testing.T) {
+		_, _, err := ResolveRecord(config.RemoteRecord{URL: raw, Ref: "v2"})
+		if err == nil || !strings.Contains(err.Error(), "no refs") {
+			t.Fatalf("ResolveRecord with a ref err = %v, want a refusal naming refs", err)
+		}
+	})
+	t.Run("SplitRef keeps the spelling the user typed", func(t *testing.T) {
+		for _, spelling := range []string{"file:./enver.yaml", raw} {
+			body, ref, err := SplitRef(spelling)
+			if err != nil {
+				t.Fatalf("SplitRef(%q) err = %v", spelling, err)
+			}
+			if body != spelling || ref != "" {
+				t.Fatalf("SplitRef(%q) = (%q, %q), want (%q, %q)", spelling, body, ref, spelling, "")
+			}
+		}
+	})
+	t.Run("IsFile tells a file source from the others", func(t *testing.T) {
+		for spelling, want := range map[string]bool{
+			raw:                              true,
+			"File:./enver.yaml":              true,
+			"github:u/r":                     false,
+			"https://example.com/enver.yaml": false,
+			"enver.yaml":                     false,
+		} {
+			if got := IsFile(spelling); got != want {
+				t.Errorf("IsFile(%q) = %v, want %v", spelling, got, want)
+			}
+		}
+	})
 }

@@ -51,8 +51,8 @@ type cli struct {
 	publishSet    bool
 	publishClear  bool
 	publishCmd    *cobra.Command
-	// pullFetch is the network seam: production fetches with fetch.Fetch, tests
-	// replace it so a pull runs hermetic.
+	// pullFetch is the network seam: nil fetches through the default fetcher,
+	// tests replace it so a pull runs hermetic.
 	pullFetch func(rawURL string, ref string) ([]byte, string, error)
 	// pullGistHead is the gist-revision seam, replaced by tests like pullFetch.
 	pullGistHead func(rawURL string) (string, string)
@@ -62,7 +62,10 @@ type cli struct {
 	pullRm       bool
 	pullForce    bool
 	pullList     bool
-	pullCmd      *cobra.Command
+	// pullAllowPrivate lets a pull connect to loopback, link-local, CGNAT and
+	// private addresses.
+	pullAllowPrivate bool
+	pullCmd          *cobra.Command
 	// pullListNow is the clock the freshness listing ages a pull against; tests pin
 	// it so the rendered age is stable.
 	pullListNow func() time.Time
@@ -143,7 +146,6 @@ func newCLI() *cli {
 	en.importCmd = en.newImportCmd()
 	en.listCmd = en.newListCmd()
 	en.publishCmd = en.newPublishCmd()
-	en.pullFetch = fetch.Fetch
 	en.pullGistHead = fetch.GistHead
 	en.pullCmd = en.newPullCmd()
 	en.pullListNow = time.Now

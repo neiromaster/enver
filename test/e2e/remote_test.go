@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,7 +44,9 @@ const pulledPatch = `profiles:
 
 // serveRepo starts a fake repository over TLS and makes the sandbox trust its
 // certificate. enver fetches https only, so the certificate is trusted rather
-// than bypassed: Go reads SSL_CERT_FILE for that on Unix.
+// than bypassed: Go reads SSL_CERT_FILE for that on Unix. The server listens on
+// loopback, which a pull refuses unless --allow-private is passed, so a pull
+// against it passes the flag.
 func serveRepo(t *testing.T, s *sandbox, body string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -97,7 +100,7 @@ func TestE2ERemotePull(t *testing.T) {
 	if liveFetch {
 		srv := serveRepo(t, s, remoteBody)
 		source = srv.URL + "/llm.yaml"
-		r := s.run("pull", source, "--as", "llm")
+		r := s.run("pull", source, "--as", "llm", "--allow-private")
 		if r.ExitCode != 0 {
 			t.Fatalf("pull: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 		}
@@ -153,7 +156,7 @@ func TestE2ERemotePull(t *testing.T) {
 	}
 
 	if liveFetch {
-		r := s.run("pull", "llm")
+		r := s.run("pull", "llm", "--allow-private")
 		if r.ExitCode != 0 {
 			t.Fatalf("re-pull: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 		}
@@ -297,13 +300,15 @@ func TestPullAsWithoutASourceStatesTheCommandOnItsOwnLine(t *testing.T) {
 // TestPullDeclaredRemoteIsNotTheEmptyState pins the other side of the
 // empty-state branch: a declared record makes an argument-less pull fetch, so
 // the registration hint must never print over a real run. The record points at
-// a loopback port nothing listens on, which fails the fetch without a network,
-// and the fetch error surfaces on stderr naming the record.
+// a loopback port nothing listens on, which fails the fetch without a network —
+// the pull passes --allow-private so the failure under test is the connection,
+// not the address policy — and the fetch error surfaces on stderr naming the
+// record.
 func TestPullDeclaredRemoteIsNotTheEmptyState(t *testing.T) {
 	s := newSandbox(t)
 	s.dropEnv("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy")
 	s.writeGlobal("remotes:\n  llm:\n    url: https://127.0.0.1:1/llm.yaml\n")
-	r := s.run("pull")
+	r := s.run("pull", "--allow-private")
 	if r.ExitCode == 0 {
 		t.Fatalf("a declared record makes an argument-less pull fetch; exit = 0:\n%s", r.Stdout)
 	}
@@ -314,5 +319,81 @@ func TestPullDeclaredRemoteIsNotTheEmptyState(t *testing.T) {
 		if !strings.Contains(r.Stderr, want) {
 			t.Fatalf("stderr misses the fetch failure %q:\nstderr:\n%s", want, r.Stderr)
 		}
+	}
+}
+
+// TestE2EPullRefusesPrivateAddress: a pull refuses to connect to a loopback
+// address before opening a connection. The refusal is the remote class, one
+// line naming the record, the address and the flag that allows it, and the
+// server hears nothing.
+func TestE2EPullRefusesPrivateAddress(t *testing.T) {
+	s := newSandbox(t)
+	s.dropEnv("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy")
+	var hits atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = io.WriteString(w, remoteBody)
+	}))
+	t.Cleanup(srv.Close)
+
+	r := s.run("pull", srv.URL+"/llm.yaml", "--as", "r")
+	want := "enver: remote \"r\" points at a private address (127.0.0.1); pass --allow-private\n"
+	if r.ExitCode != 5 || r.Stdout != "" || r.Stderr != want {
+		t.Fatalf("pull: exit %d\nstdout:\n%s\nstderr:\n%s\nwant stderr:\n%s", r.ExitCode, r.Stdout, r.Stderr, want)
+	}
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("the refused pull contacted the server %d times, want none", got)
+	}
+	if _, err := os.Stat(s.configPath()); !os.IsNotExist(err) {
+		t.Fatalf("a refused pull wrote the config: %v", err)
+	}
+}
+
+// TestE2EPullFileSource: a file: source is read from disk with no network. The
+// pull registers the record by the file's absolute path, stores the file's
+// bytes and their sidecar, and a later re-pull picks up an edited file. Any
+// fetch would have to go through the proxy, which counts hits.
+func TestE2EPullFileSource(t *testing.T) {
+	s := newSandbox(t)
+	source := filepath.Join(s.project, "enver.yaml")
+	s.writeFile(source, remoteBody)
+
+	var hits atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		http.Error(w, "no network expected", http.StatusBadGateway)
+	}))
+	t.Cleanup(proxy.Close)
+	s.setEnv("HTTPS_PROXY", proxy.URL)
+	s.setEnv("HTTP_PROXY", proxy.URL)
+
+	r := s.run("pull", "file:./enver.yaml", "--as", "test")
+	if r.ExitCode != 0 {
+		t.Fatalf("pull: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
+	}
+	wantURL := "file:" + filepath.ToSlash(source)
+	if cfg := s.readFile(s.configPath()); !strings.Contains(cfg, "url: "+wantURL) {
+		t.Fatalf("the record must be stored by its absolute path %s:\n%s", wantURL, cfg)
+	}
+	if got := s.readFile(filepath.Join(s.remotesDir(), "test.yaml")); got != remoteBody {
+		t.Fatalf("stored content is not the file's bytes:\n%q", got)
+	}
+	meta := s.readFile(filepath.Join(s.remotesDir(), "test.meta"))
+	for _, want := range []string{"url: " + wantURL, "pulled-at:"} {
+		if !strings.Contains(meta, want) {
+			t.Fatalf("sidecar misses %q:\n%s", want, meta)
+		}
+	}
+
+	updated := strings.Replace(remoteBody, "v0.5", "v0.6", 1)
+	s.writeFile(source, updated)
+	if r := s.run("pull", "test"); r.ExitCode != 0 {
+		t.Fatalf("re-pull: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
+	}
+	if got := s.readFile(filepath.Join(s.remotesDir(), "test.yaml")); got != updated {
+		t.Fatalf("the re-pull did not store the edited file:\n%q", got)
+	}
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("the pull made %d network requests, want none", got)
 	}
 }

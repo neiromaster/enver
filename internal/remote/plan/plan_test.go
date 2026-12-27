@@ -2,16 +2,20 @@ package plan_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/remote/fetch"
 	"github.com/neiromaster/enver/internal/remote/plan"
 	"github.com/neiromaster/enver/internal/remote/source"
 )
@@ -920,5 +924,56 @@ func TestPlanChargeReplacesKeptSize(t *testing.T) {
 	}
 	if fetched := stepAt(t, p, "a/c"); fetched.Kind != plan.Fetch {
 		t.Errorf("step a/c kind = %v, want Fetch", fetched.Kind)
+	}
+}
+
+// A nested record on a private address — spelled as an IP literal or as a name
+// that resolves to one — is refused where the connection would be made, and
+// the plan reports the refusal under the record's name as a policy refusal:
+// the sentence follows the name and carries the refused address, and no
+// connection was opened.
+func TestPlanPrivateAddressRefusedAtConnection(t *testing.T) {
+	const rootURL = "https://example.com/a.yaml"
+	tests := []struct{ name, childURL string }{
+		{"literal", "https://10.0.0.5/x.yaml"},
+		{"name resolves to a private address", "https://internal.corp/x.yaml"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			n := newNet()
+			n.add(rootURL, "", rootOnlyTree(tc.childURL), "")
+			f := fetch.DefaultFetcher()
+			f.Lookup = func(_ context.Context, host string) ([]netip.Addr, error) {
+				if host == "internal.corp" {
+					return []netip.Addr{netip.MustParseAddr("10.0.0.5")}, nil
+				}
+				return nil, fmt.Errorf("lookup %s: no such host", host)
+			}
+			var dials atomic.Int32
+			f.Dial = func(context.Context, string, string) (net.Conn, error) {
+				dials.Add(1)
+				return nil, errors.New("dialed a refused address")
+			}
+			opts := options(n, newMemStored())
+			opts.Fetch = func(url, ref string) ([]byte, string, error) {
+				if url == tc.childURL {
+					return f.Fetch(url, ref)
+				}
+				return n.fetch(url, ref)
+			}
+			_, err := plan.Build("a", model.Record{URL: rootURL}, opts)
+			if err == nil {
+				t.Fatal("Build succeeded, want the private address refusal")
+			}
+			if want := `remote "b" points at a private address (10.0.0.5); pass --allow-private`; err.Error() != want {
+				t.Errorf("err = %q, want %q", err.Error(), want)
+			}
+			if apperr.CodeOf(err) != apperr.Remote {
+				t.Errorf("code = %d, want Remote", apperr.CodeOf(err))
+			}
+			if got := dials.Load(); got != 0 {
+				t.Errorf("dialer called %d times, want none", got)
+			}
+		})
 	}
 }

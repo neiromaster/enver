@@ -3,6 +3,7 @@ package gate
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -923,4 +924,14 @@ func TestGateWarnsOnDangerousKeys(t *testing.T) {
 	if joined := strings.Join(warnings, "\n"); strings.Contains(joined, "allow_keys") {
 		t.Errorf("granted keys must not be warned about: %q", joined)
 	}
+}
+
+// A fetched file may not declare a file: source: a file: source is read from
+// the disk of whoever pulls, and is allowed only as the top-level record a
+// user registers.
+func TestGateRejectsNestedFileSource(t *testing.T) {
+	abs := filepath.ToSlash(filepath.Join(t.TempDir(), "local.yaml"))
+	content := []byte("profiles:\n  a:\n    env:\n      K: v\nremotes:\n  local:\n    url: file:" + abs + "\n")
+	_, err := Gate(content, GateOpts{Record: "llm"})
+	gateRequireError(t, err, "declares remotes a pull cannot use", "local", "file:")
 }

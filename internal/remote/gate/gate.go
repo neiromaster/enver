@@ -533,12 +533,13 @@ func inFileEdge(target string, defined map[string]bool) (string, bool) {
 // unresolvable source, a name no filesystem can carry, two names the
 // filesystem may not tell apart — must refuse the file now rather than fail
 // the walk after the parent has landed. One rule serves both authors: this is
-// the same validation a user's own remotes: section passes on write.
+// the same validation a user's own remotes: section passes on write, bar the
+// file: source, which only a top-level record may name.
 func checkNestedDeclarations(doc model.Document, prefix string) []Finding {
 	if len(doc.Remotes) == 0 {
 		return nil
 	}
-	if err := ValidateRemotes(doc.Remotes); err != nil {
+	if err := validateNestedRemotes(doc.Remotes); err != nil {
 		return []Finding{newErrorFinding(prefix, "", "", fmt.Errorf("declares remotes a pull cannot use: %w", err))}
 	}
 	return nil

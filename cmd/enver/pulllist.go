@@ -27,6 +27,8 @@ func (en *cli) runPullList(cmd *cobra.Command, args []string) error {
 		return apperr.New(apperr.Usage, "--list only reads the registry; --rm removes a record instead")
 	case en.pullForce:
 		return apperr.New(apperr.Usage, "--list only reads the registry; --force accepts a takeover instead")
+	case en.pullAllowPrivate:
+		return apperr.New(apperr.Usage, "--list only reads the registry; --allow-private allows a pull to connect to private addresses")
 	case en.pullLocal || ws.Global:
 		return apperr.New(apperr.Usage, "--list reads the merged view; -g/--local select the layer a registration writes")
 	case len(args) > 0:

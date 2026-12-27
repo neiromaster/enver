@@ -310,7 +310,7 @@ func TestPullRefusesRetiredValues(t *testing.T) {
 	}
 	s := newSandbox(t)
 	srv := serveRepo(t, s, "profiles:\n  a:\n    env:\n      TOKEN: "+retiredPass+"\n")
-	r := s.run("pull", srv.URL+"/llm.yaml", "--as", "llm")
+	r := s.run("pull", srv.URL+"/llm.yaml", "--as", "llm", "--allow-private")
 	if r.ExitCode == 0 {
 		t.Fatalf("pull must refuse remote content in the retired format: %s", r.Stdout)
 	}

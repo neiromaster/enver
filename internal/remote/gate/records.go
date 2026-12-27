@@ -40,6 +40,22 @@ func ValidateRemotes(remotes map[model.RecordName]model.Record) error {
 	return nil
 }
 
+// validateNestedRemotes rejects the records a fetched file declares: the
+// usability rule of a user's own remotes: section, and no file: source — a
+// local file is read with the disk and permissions of whoever pulls, so a
+// file: source is allowed only as the top-level record a user registers.
+func validateNestedRemotes(remotes map[model.RecordName]model.Record) error {
+	if err := ValidateRemotes(remotes); err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(remotes)) {
+		if source.IsFile(remotes[name].URL) {
+			return fmt.Errorf("remote %q: a file: source reads a local file and may only be the top-level record", name)
+		}
+	}
+	return nil
+}
+
 // reservedDeviceName reports a name Windows reserves for a device whatever
 // directory it sits in, so a content file of that name cannot be created. The
 // record-name rule forbids a dot, so the extension forms cannot occur.

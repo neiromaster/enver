@@ -156,7 +156,7 @@ func TestFileMissingIsCreatedByPull(t *testing.T) {
 	s := newSandbox(t)
 	srv := serveRepo(t, s, remoteBody)
 	created := filepath.Join(s.project, "new.yaml")
-	if r := s.run("pull", "--file", created, srv.URL+"/llm.yaml", "--as", "base"); r.ExitCode != 0 {
+	if r := s.run("pull", "--file", created, srv.URL+"/llm.yaml", "--as", "base", "--allow-private"); r.ExitCode != 0 {
 		t.Fatalf("pull into a missing file: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	if cfg := s.readFile(created); !strings.Contains(cfg, "  base:") {
@@ -242,7 +242,7 @@ func TestFilePullUsesTheStoreBesideIt(t *testing.T) {
 	s.writeGlobal("profiles:\n  g:\n    env:\n      A: \"1\"\n")
 	srv := serveRepo(t, s, remoteBody)
 	s.writeFile(filepath.Join(s.project, "team.yaml"), "profiles:\n  t:\n    extends: base/ollama\n")
-	r := s.run("pull", "--file", "team.yaml", srv.URL+"/llm.yaml", "--as", "base")
+	r := s.run("pull", "--file", "team.yaml", srv.URL+"/llm.yaml", "--as", "base", "--allow-private")
 	if r.ExitCode != 0 {
 		t.Fatalf("pull --file: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}

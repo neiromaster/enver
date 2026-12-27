@@ -31,11 +31,14 @@ loads it as the lowest layer.
 
 A source is github:owner/repo[@ref], optionally with a path inside the repo,
 gist:owner/id[/file][@revision] (a gist has no branches or tags, so a revision
-is the full 40-character sha), or an https URL. Registration writes the global
-config; --local writes the project's .enver.yaml instead, so the record travels
-with the repository. Under --file registration writes that file. A remote's
-profiles appear under its record name as a prefix, unless --no-prefix stores
-them under their bare upstream names.
+is the full 40-character sha), an https URL, or file:<path> — a local file read
+from disk with no network, stored by its absolute path. A pull refuses to
+connect to loopback, link-local, CGNAT and private addresses; --allow-private
+allows them. Registration writes the global config; --local writes the
+project's .enver.yaml instead, so the record travels with the repository. Under
+--file registration writes that file. A remote's profiles appear under its
+record name as a prefix, unless --no-prefix stores them under their bare
+upstream names.
 
 Nothing is resolved from the network when a profile is read: run enver pull
 again to refresh. Removing a record deletes its content only when no visible
@@ -68,6 +71,7 @@ closest declaration.`,
 					{en.pullAs != "", "--as names a record being registered; --rm removes a record that already exists"},
 					{en.pullNoPrefix, "--no-prefix sets how a registration stores its profiles; --rm removes a record instead"},
 					{en.pullForce, "--force accepts a takeover without confirming; --rm removes the record without a prompt"},
+					{en.pullAllowPrivate, "--allow-private allows a pull to connect to private addresses; --rm removes a record without fetching"},
 				} {
 					if conflict.mixed {
 						return apperr.New(apperr.Usage, conflict.msg)
@@ -162,6 +166,7 @@ func (en *cli) pullOptions(ws *workspace.Workspace) (app.PullOptions, error) {
 		TargetLabel:    label,
 		NoPrefix:       en.pullNoPrefix,
 		Force:          en.pullForce,
+		AllowPrivate:   en.pullAllowPrivate,
 		View:           view,
 		Fetch:          en.pullFetch,
 		GistHead:       en.pullGistHead,
@@ -220,4 +225,5 @@ func (en *cli) initPullcmd() {
 	en.pullCmd.Flags().BoolVar(&en.pullRm, "rm", false, "remove the record (and its content when no layer still declares it)")
 	en.pullCmd.Flags().BoolVar(&en.pullForce, "force", false, "accept a takeover of existing profiles without confirming")
 	en.pullCmd.Flags().BoolVar(&en.pullList, "list", false, "list registered remotes and their last-pulled commit and time")
+	en.pullCmd.Flags().BoolVar(&en.pullAllowPrivate, "allow-private", false, "allow connections to loopback, link-local, private and CGNAT addresses")
 }

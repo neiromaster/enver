@@ -67,13 +67,13 @@ func (en *cli) newPullCmdFixture(t *testing.T) *pullCmdFixture {
 // installs an injected fetch that serves pullContent.
 func (en *cli) withPullFlags(t *testing.T, fetch func(url, ref string) ([]byte, string, error)) {
 	t.Helper()
-	prevAs, prevLocal, prevNoPrefix, prevRm, prevForce, prevList := en.pullAs, en.pullLocal, en.pullNoPrefix, en.pullRm, en.pullForce, en.pullList
+	prevAs, prevLocal, prevNoPrefix, prevRm, prevForce, prevList, prevAllowPrivate := en.pullAs, en.pullLocal, en.pullNoPrefix, en.pullRm, en.pullForce, en.pullList, en.pullAllowPrivate
 	prevFetch := en.pullFetch
 	t.Cleanup(func() {
-		en.pullAs, en.pullLocal, en.pullNoPrefix, en.pullRm, en.pullForce, en.pullList = prevAs, prevLocal, prevNoPrefix, prevRm, prevForce, prevList
+		en.pullAs, en.pullLocal, en.pullNoPrefix, en.pullRm, en.pullForce, en.pullList, en.pullAllowPrivate = prevAs, prevLocal, prevNoPrefix, prevRm, prevForce, prevList, prevAllowPrivate
 		en.pullFetch = prevFetch
 	})
-	en.pullAs, en.pullLocal, en.pullNoPrefix, en.pullRm, en.pullForce, en.pullList = "", false, false, false, false, false
+	en.pullAs, en.pullLocal, en.pullNoPrefix, en.pullRm, en.pullForce, en.pullList, en.pullAllowPrivate = "", false, false, false, false, false, false
 	if fetch == nil {
 		fetch = func(string, string) ([]byte, string, error) {
 			t.Error("no fetch expected on this path")
@@ -320,6 +320,12 @@ func TestPullCmdRejectsRmConflicts(t *testing.T) {
 	en.pullForce = true
 	if _, err := en.runPull(t, "llm"); err == nil || !strings.Contains(err.Error(), "--force") {
 		t.Fatalf("err = %v, want --rm to reject --force", err)
+	}
+	en.pullForce = false
+
+	en.pullAllowPrivate = true
+	if _, err := en.runPull(t, "llm"); err == nil || !strings.Contains(err.Error(), "--allow-private") {
+		t.Fatalf("err = %v, want --rm to reject --allow-private", err)
 	}
 
 	for _, path := range []string{f.globalPath, f.localPath} {
@@ -796,6 +802,7 @@ func TestPullCmdListRejectsChangingFlags(t *testing.T) {
 		{"--no-prefix", func() { en.pullNoPrefix = true }, func() { en.pullNoPrefix = false }},
 		{"--rm", func() { en.pullRm = true }, func() { en.pullRm = false }},
 		{"--force", func() { en.pullForce = true }, func() { en.pullForce = false }},
+		{"--allow-private", func() { en.pullAllowPrivate = true }, func() { en.pullAllowPrivate = false }},
 	} {
 		tc.set()
 		if _, err := en.runPull(t); err == nil || !strings.Contains(err.Error(), tc.flag) {
@@ -898,5 +905,33 @@ tree  https://example.com/tree.yaml  # unpinned · never pulled
 `
 	if plain.String() != want {
 		t.Fatalf("listing =\n%q\nwant\n%q", plain.String(), want)
+	}
+}
+
+// A file: source registers the absolute path of the file it names, whatever
+// relative spelling the user typed: the record keeps a path the next pull
+// from another directory still finds.
+func TestPullCmdFileSourceStoresAbsolutePath(t *testing.T) {
+	en := newCLI()
+	en.setNonInteractive(t)
+	f := en.newPullCmdFixture(t)
+	proj := filepath.Dir(f.localPath)
+	writePullFile(t, filepath.Join(proj, "enver.yaml"), pullContent)
+	var fetchedURL, fetchedRef string
+	en.withPullFlags(t, func(url, ref string) ([]byte, string, error) {
+		fetchedURL, fetchedRef = url, ref
+		return []byte(pullContent), "", nil
+	})
+	en.pullAs = "test"
+
+	if _, err := en.runPull(t, "file:./enver.yaml"); err != nil {
+		t.Fatalf("pull: %v", err)
+	}
+	want := "file:" + filepath.ToSlash(filepath.Join(proj, "enver.yaml"))
+	if fetchedURL != want || fetchedRef != "" {
+		t.Fatalf("fetched (%q, %q), want (%q, \"\")", fetchedURL, fetchedRef, want)
+	}
+	if rec, ok := pullRemotes(t, f.globalPath)["test"]; !ok || rec.URL != want {
+		t.Fatalf("record = %+v (found %v), want url %s", rec, ok, want)
 	}
 }

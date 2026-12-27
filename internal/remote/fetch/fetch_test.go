@@ -17,11 +17,14 @@ const testConfigBody = "profiles:\n  llm:\n    env:\n      HOST: localhost\n"
 
 // newTLSServer starts an https server Fetch can reach and trusts its
 // certificate. Every Fetch test server is TLS because Fetch refuses plain http.
+// The server listens on loopback, which the fetcher refuses unless AllowPrivate:
+// the helper allows it, and the policy tests build their fetchers without it.
 func newTLSServer(t *testing.T, f *Fetcher, handler http.Handler) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewTLSServer(handler)
 	t.Cleanup(srv.Close)
 	f.Transport = srv.Client().Transport
+	f.AllowPrivate = true
 	return srv
 }
 
