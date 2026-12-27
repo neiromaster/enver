@@ -32,6 +32,10 @@ type Profile struct {
 	// Marked holds the env keys written with a secret mark, by runtime name;
 	// nil when the decoded profile carries none. Filled at decode.
 	Marked map[string]bool `yaml:"-"`
+	// Requires holds the variables the profile expects its consumer to
+	// supply; files are rewritten through the node tree, so this field only
+	// carries the decoded model into the checks.
+	Requires Requirements `yaml:"requires"`
 }
 
 // UnmarshalYAML decodes a profile and, in the same pass, rebuilds its env from
@@ -241,6 +245,11 @@ func checkProfileEnvNames(name string, p Profile) error {
 			return fmt.Errorf("profile %q unsets invalid env key name %q (want [A-Za-z_][A-Za-z0-9_]*)", name, u)
 		}
 	}
+	for _, q := range p.Requires {
+		if !envname.Valid(q.Name) {
+			return fmt.Errorf("profile %q requires invalid env key name %q (want [A-Za-z_][A-Za-z0-9_]*)", name, q.Name)
+		}
+	}
 	return nil
 }
 
@@ -261,6 +270,15 @@ func findLocal() []string {
 type Source struct {
 	Profile string `json:"profile"`
 	Layer   string `json:"layer"`
+}
+
+// Requirement is one variable a resolved composition requires, with the
+// profile in the chain that declared it and whether it is expected to be a
+// secret.
+type Requirement struct {
+	Name    string
+	Secret  bool
+	Profile string
 }
 
 // Resolved is the outcome of resolving a profile: the merged env, the merged
@@ -290,6 +308,23 @@ type Resolved struct {
 	// live key.
 	Unsets map[string]Source
 	Chain  []string
+	// Requires lists the variables the chain requires through requires:, in
+	// chain order, a name declared more than once keeping its first mention.
+	Requires []Requirement
+}
+
+// UnmetRequires returns the requirements neither the resolved env nor present
+// supplies, in declaration order; present reports what the process
+// environment has.
+func (r Resolved) UnmetRequires(present func(string) bool) []Requirement {
+	var out []Requirement
+	for _, req := range r.Requires {
+		if envname.Has(r.Env, req.Name) || present(req.Name) {
+			continue
+		}
+		out = append(out, req)
+	}
+	return out
 }
 
 // profileNotFound is the error a reference to a name no layer defines gets: the

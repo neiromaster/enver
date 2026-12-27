@@ -128,6 +128,7 @@ type listJSONEntry struct {
 	Description string   `json:"description,omitempty"`
 	Vars        int      `json:"vars"`
 	Resolved    int      `json:"resolved"`
+	Requires    []string `json:"requires,omitempty"`
 }
 
 // ListJSON writes the machine-readable listing of view. A profile whose
@@ -150,6 +151,7 @@ func ListJSON(w io.Writer, view config.StackView) error {
 			Description: view.Description(n),
 			Vars:        view.OwnVars(n),
 			Resolved:    len(r.Env),
+			Requires:    RequirementNames(r.Requires),
 		})
 	}
 	enc := json.NewEncoder(w)

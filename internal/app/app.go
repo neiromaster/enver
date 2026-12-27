@@ -400,6 +400,9 @@ func Run(args []string, dashAt int, opts Options) error {
 	if err != nil {
 		return err
 	}
+	if err := CheckRequires(r, opts); err != nil {
+		return err
+	}
 	if envname.Has(r.Env, profileVar) {
 		opts.launchNote(true, fmt.Sprintf("profile sets %s; enver sets it to %q for the child", profileVar, label))
 	}

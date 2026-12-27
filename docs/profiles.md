@@ -226,6 +226,54 @@ Pulled content is replaced wholesale on every re-pull, so a patch is the only
 way to make a remote profile yours: never hand-edit the stored file — it lives
 in `$XDG_CONFIG_HOME/enver/remotes/` and the next pull overwrites it.
 
+## Requires
+
+A profile may declare the variables it expects its consumer to supply:
+
+```yaml
+profiles:
+  presets/glm:
+    requires: [~API_TOKEN, DATABASE_URL]
+    env:
+      K: v
+```
+
+`requires:` accepts a single name or a list; a leading `~` marks a variable
+expected to be a secret. The launching commands — `enver x`, `enver export` and
+`enver dotenv` — refuse before launching (exit code 3, stdout empty) when a
+required variable is in neither the resolved profile nor the process
+environment:
+
+```console
+enver x: profile "presets/glm" requires API_TOKEN, DATABASE_URL
+  hint: enver edit presets/glm, or enver import <file> presets/glm
+```
+
+A variable exported in the shell closes the requirement silently. A `~` mark is
+an expectation, not a prohibition: a required variable stored in the profile in
+plaintext without the mark warns on stderr and the run continues:
+
+```text
+warning: profile "presets/glm" requires API_TOKEN as a secret; it is stored in plaintext
+```
+
+A marked or encrypted value warns nothing, and so does one supplied only from
+the shell.
+
+`enver show` prints a `# requires: ~API_TOKEN, DATABASE_URL` line under the
+`# profile:` line when the composition requires anything; `show -k KEY` keeps
+it. `show --format json` and `list --format json` carry a `requires` list
+spelled as in the config (with `~`), omitted when empty.
+
+`enver validate` reports, per profile, the required variables that neither the
+profile nor the process environment supplies
+(`warning: <profile>: requires API_TOKEN, DATABASE_URL`). In a checked file, a
+`requires` name the same profile also sets in `env` or lists in `unset` is a
+warning (`requires lists "A", which the profile also sets`), which `enver
+validate --strict` fails. A profile that only declares `requires` is not
+reported as empty. See [`remotes.md`](./remotes.md#validate) for the file
+checks.
+
 ## remove · rename · duplicate · default
 
 - **`enver remove [profile]`** — delete a profile. Refused while other

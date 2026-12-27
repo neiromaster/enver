@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
 )
@@ -45,6 +47,27 @@ func (u *Unsets) UnmarshalYAML(value *yaml.Node) error {
 		return err
 	}
 	*u = Unsets(appendUniq(nil, names...))
+	return nil
+}
+
+// Requirements is a profile's requires: list — the variables the profile
+// expects its consumer to supply. YAML accepts either a scalar or a sequence;
+// each name keeps its secret mark in the requirement.
+type Requirements []model.Requirement
+
+// UnmarshalYAML accepts requires as a scalar or a sequence and records the
+// secret mark of each name.
+func (q *Requirements) UnmarshalYAML(value *yaml.Node) error {
+	names, err := decodeNameList(value, "requires")
+	if err != nil {
+		return err
+	}
+	var out Requirements
+	for _, n := range names {
+		name, secret := envname.SplitMarked(n)
+		out = append(out, model.Requirement{Name: name, Secret: secret})
+	}
+	*q = out
 	return nil
 }
 

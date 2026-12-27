@@ -131,7 +131,7 @@ on stderr.
 | 0 | Success | |
 | 1 | Failure | A file could not be written; an internal error |
 | 2 | Usage mistake | Unknown command or flag; a flag without its value or with a value it does not take; a wrong number of arguments; flags that cannot go together; `x` without `--`; `add`, or `edit` without `--editor`, outside a terminal; `edit --editor` with `EDITOR` unset or naming an editor that cannot be started |
-| 3 | Problem in the config | A file that cannot be read or parsed; a profile that is not there; an `extends` cycle; an import that would add a new key to a profile whose `extends` chain cannot be walked; a remote value that breaks the rules for pulled content; a write to a `./.enver.yaml` you have not allowed; an edited document that does not load or lost the profile named on the command line; a value in a format this version cannot read; `validate` found errors, or warnings under `--strict` |
+| 3 | Problem in the config | A file that cannot be read or parsed; a profile that is not there; an `extends` cycle; an import that would add a new key to a profile whose `extends` chain cannot be walked; a remote value that breaks the rules for pulled content; a write to a `./.enver.yaml` you have not allowed; an edited document that does not load or lost the profile named on the command line; a value in a format this version cannot read; a profile whose `requires` names a variable neither the profile nor the environment supplies; `validate` found errors, or warnings under `--strict` |
 | 4 | Key problem | No key when a profile holds encrypted values; a wrong key; a value encrypted for another key name; a `--key` file or `ENVER_KEY` that cannot be used |
 | 5 | Remote problem | A fetch that failed; content the pull refused; a declaration tree that cannot be walked |
 | 126, 127 | Only `x` | The command was found but cannot run (126), or was not found (127) |
@@ -260,7 +260,8 @@ its unsets; `TOTAL` is the resolved profile's key count — `?` when the chain
 does not resolve. `DESCRIPTION` is the profile's `description:` as resolution
 folds it: the topmost copy that has one. A long `EXTENDS` list keeps the
 whole parents that fit and ends with `…`. In `--format json` the same listing
-carries `layers` and `description` beside the counts.
+carries `layers`, `description` and `requires` beside the counts; `requires`
+is omitted when the profile requires nothing.
 
 ### JSON output
 
@@ -278,7 +279,10 @@ cannot read a value a remote supplied is the exception — it degrades per key i
 both formats (see [`secrets.md`](./secrets.md#ciphertext-someone-else-wrote)).
 `enver list` marks a profile whose chain cannot resolve the same way — its
 TOTAL cell reads `?` — while `--format json` errors instead of listing a
-partial config.
+partial config. `show --format json` and `list --format json` carry a `requires`
+list spelled as in the config (`~API_TOKEN`), omitted when empty; the text
+`show` prints a `# requires: …` line under the `# profile:` line when the
+composition requires anything.
 
 ### Styling
 

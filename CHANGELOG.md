@@ -701,6 +701,22 @@
   content and sidecar still match its declaration, and it rewrites content,
   sidecars and the config record only when they differ, so repeating a pull
   that changes nothing touches no file.
+- **New:** a profile can declare `requires:` — variables it expects its
+  consumer to supply, a scalar or a list, each name optionally marked with `~`
+  for a secret expectation. `enver x`, `enver export` and `enver dotenv` refuse
+  to launch (exit code 3, stdout empty) when a required variable is in neither
+  the profile nor the process environment, naming the missing variables and
+  the `enver edit` / `enver import` commands in the hint; a variable exported
+  in the shell closes the requirement silently. A `~` requirement stored in the
+  profile in plaintext warns on stderr and the run continues. `enver show`
+  prints a `# requires:` line, `show --format json` and `list --format json`
+  carry a `requires` field, `enver validate` lists unmet requirements per
+  profile, and `validate --strict` fails an author's file whose `requires`
+  names a key the same profile sets or unsets.
+- **Changed:** `enver validate` no longer reports a profile that only declares
+  `requires:` as empty, and a file's `requires` may name only variables the
+  profile does not set or unset itself (`validate` warns and `--strict` fails
+  the conflict).
 
 ## v0.20.0 - 2026-12-07
 
