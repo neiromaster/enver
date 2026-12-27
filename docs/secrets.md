@@ -204,14 +204,18 @@ warning: 1 marked value is stored in plaintext
 ```
 
 One command is printed ready to be copied, with the flags of the run after its
-verb, so it writes the file that was shown. When a key has to be created first,
-or both the global and the local file hold one, the step is a sentence, and
-each command of it repeats the flags of the run too:
+verb, so it writes the file that was shown. When both the global and the local
+file hold one, the step is a sentence, and each command of it repeats the flags
+of the run too:
 
 ```console
 warning: 2 marked values are stored in plaintext
-  hint: run enver keygen, then enver encrypt and enver encrypt -g
+  hint: run enver encrypt and enver encrypt -g
 ```
+
+The hint names only the encrypt command: `show` and `validate` do not ask
+whether a key already exists — a missing key is handled by `enver encrypt`
+itself.
 
 `enver encrypt` seals a marked key the profile spells out itself under its
 marked spelling (`~PROJECT_PATH: enc:v4:…`), under the same key and KDF-era
@@ -262,13 +266,35 @@ inherited row it takes the row over with the inherited value and flips the
 mark. Confirming stages the toggles and only **Done** writes them. The
 menus spell a marked key as `~KEY`, so the mark is visible where it is set: the
 file keeps the spelled key, while the runtime name stays bare in `x`, `export`,
-`dotenv` and `show`. A mark saved this way is still only a mark — the value
-stays plaintext until `encrypt` runs. The menu's **Encrypt now** runs after that
-commit, against the file the commit just wrote; when no key exists at all, a
-terminal is offered to create one on the spot, the keygen runs with the same
-protection question and summary line as the command, and the encrypt step then
-continues, while declining, or a run without a terminal, leaves the marks and
-the note.
+`dotenv` and `show`.
+
+The save that first turns a stored plaintext value into a marked one asks one
+question right after the file is written:
+
+```text
+1 marked value is stored in plaintext. Encrypt it now?
+```
+
+with a key at hand that can seal, or
+
+```text
+1 marked value is stored in plaintext. Create an encryption key and encrypt it now?
+```
+
+when no key exists yet (`N marked values are stored in plaintext` for a plural
+count). Answering yes creates the key if needed — the same protection question
+and summary line as `enver keygen` — and seals the marked values; declining
+leaves the marks and the note. The question is asked only when the save marks a
+value that was not already marked plaintext before the session, so a mark whose
+offer was declined is not asked about again. Under `ENVER_KEY` the key cannot
+seal, and no offer is made.
+
+The menu's **Encrypt now** runs the encrypt step after the same commit, without
+a second question; when no key exists at all, a terminal is offered to create
+one on the spot (`No encryption key found. Create one now?`), the keygen runs
+with the same protection question and summary line as the command, and the
+encrypt step then continues, while declining, or a run without a terminal,
+leaves the marks and the note.
 
 `enver edit` decrypts encrypted values when a key resolves and re-encrypts them
 on save, so changing a sealed value no longer needs an `enver decrypt` round
@@ -285,16 +311,20 @@ record, the key file, or `--key`) is available.
 
 When no key source resolves, every command that needs the key refuses with the
 code of a key problem and nothing on stdout: `show` in text and as JSON,
-`export`, `dotenv`, `x`, `encrypt` and `decrypt`. The refusal names the keys
-that stayed unread and carries the next step on its own line:
+`export`, `dotenv`, `x` and `decrypt`. The refusal names the keys that stayed
+unread and carries the next step on its own line:
 
 ```
 enver: no key found (encrypted: API_KEY, DB_PASS)
   hint: enver keygen, or pass --key <file>, or set ENVER_KEY
 ```
 
-The interactive `add` and `edit` still open: a value they cannot read keeps its
-ciphertext and stays closed until a key is at hand.
+`enver encrypt` is the exception on a terminal: instead of refusing it asks
+`No encryption key found. Create one now?`, and on a yes creates the key with
+the same protection question as `enver keygen` and then encrypts; declining
+prints `aborted` and changes nothing. Without a terminal it refuses like any
+other command. The interactive `add` and `edit` still open: a value they
+cannot read keeps its ciphertext and stays closed until a key is at hand.
 
 A key that is present but **wrong** is judged by who wrote the value it cannot
 read. A value from your **own** layers is a key mismatch about your own file —

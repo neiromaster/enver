@@ -128,10 +128,12 @@ filter text, and in a multi-select picker they do nothing.
   resolves), while an inherited row carries no decryption state, so it may show
   the stored ciphertext. One row, **Encrypt now**, schedules the encrypt step to
   run once the commit has written the file; with no key at all a terminal is
-  asked whether to create one on the spot (the passphrase `enver keygen`), and
-  the encrypt step then continues — declining, or a run without a terminal,
-  notes the plaintext and leaves the marks in place. The lifecycle and the
-  local-override idiom live in
+  asked whether to create one on the spot, and the encrypt step then
+  continues — declining, or a run without a terminal, notes the plaintext and
+  leaves the marks in place. Independently of the menu, the save that first
+  marks a stored plaintext value asks one question — seal it now, creating a
+  key first when none exists — and answering yes encrypts the marked values in
+  the same run; see
   [`secrets.md`](./secrets.md#marking-arbitrary-values).
 - **Delete variable** — remove one or more of the profile's own variables.
   Keys whose [fence](./glossary.md#fence-unset) would outlive them carry a

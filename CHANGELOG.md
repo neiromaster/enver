@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Changed:** marking a plaintext value now leads to encryption in one step.
+  The save of `enver edit` and `enver add` that first marks a stored plaintext
+  value asks `1 marked value is stored in plaintext. Create an encryption key
+  and encrypt it now?` when no key exists, or `1 marked value is stored in
+  plaintext. Encrypt it now?` with a key at hand that can seal — answering yes
+  creates the key (the same protection question as `enver keygen`) and encrypts
+  the marked values; declining leaves the marks, and the offer is not repeated
+  for a mark already saved. `enver encrypt` on a terminal without a key asks
+  `No encryption key found. Create one now?`, creates the key and encrypts,
+  and prints `aborted` when declined; off a terminal it still refuses with
+  `no key found` and exit code 4. The plaintext warning of `show` and
+  `validate` now hints only the encrypt step (`hint: enver encrypt -g`, or
+  `hint: run enver encrypt and enver encrypt -g` when both files hold marked
+  values) and no longer prints `run enver keygen, then …`.
+
 - **New:** interactive `enver keygen` first asks how the key should be
   protected — a passphrase (`1`, the default) or a random key (`2`); `--random`
   skips the question. A passphrase is checked for obvious weakness — minimum 12
