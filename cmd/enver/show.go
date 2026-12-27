@@ -64,7 +64,7 @@ func (en *cli) newShowCmd() *cobra.Command {
 				return err
 			}
 			if !en.showKeysOnly {
-				if hint := encryptHint(listing.Marked, listing.Encrypted, listing.Sources, keyAvailable(ws), en.hintSession()); hint.Text != "" {
+				if hint := encryptHint(listing.Marked, listing.Encrypted, listing.Sources, en.hintSession()); hint.Text != "" {
 					en.showHint(hint)
 				}
 			}

@@ -4,5 +4,5 @@ $ enver show -k TOKEN prod
 TOKEN=plai…(len=14)  # from base (global) ~ marked, not encrypted
 --- stderr
 warning: 1 marked value is stored in plaintext
-  hint: run enver keygen, then enver encrypt -g
+  hint: enver encrypt -g
 --- exit 0
