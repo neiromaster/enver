@@ -49,6 +49,13 @@ type Options struct {
 	Interactive func() bool
 	// Prompt reads a hidden passphrase.
 	Prompt func(prompt string) (string, error)
+	// Keychain is the system keychain the key chain reads; nil means the run
+	// has no keychain and the chain moves on to the key file.
+	Keychain keys.Keychain
+	// Ask asks a yes/no question on a terminal, returning def when the user
+	// just presses Enter. It is asked before a key recovered from a passphrase
+	// is stored. nil skips the question and stores nothing.
+	Ask func(msg string, def bool) (bool, error)
 	// Warn receives the advisories a merged load collects: content pulled
 	// from a source its record no longer points at, content no record
 	// declares, and bare-name fold collisions. nil drops them, which is what
@@ -499,26 +506,27 @@ func ParseProfilesAndCmd(args []string, dashAt int) (profiles []string, cmdArgs 
 type SaltSource func() (salt []byte, params crypto.Argon2Params, sample crypto.Sample, err error)
 
 // ResolveKeyOrPrompt resolves the decryption key from --key, the ENVER_KEY env
-// var, or the default key file, recovering it from a passphrase via saltSource
-// when none is available. salt is nil only for ENVER_KEY keys, which can
-// decrypt (the salt is embedded in each encrypted value) but not encrypt.
+// var, the keychain, the key file, or a passphrase typed on a terminal, in that
+// order. salt is nil only for ENVER_KEY keys, which can decrypt (the salt is
+// embedded in each encrypted value) but not encrypt.
 func ResolveKeyOrPrompt(opts Options, saltSource SaltSource) (key, salt []byte, err error) {
-	key, salt, err = resolveKey(opts)
-	if err != nil || key != nil {
-		return key, salt, err
+	o := opts.keyOptions()
+	o.Recover = saltSource
+	if opts.interactive() {
+		if opts.Prompt == nil {
+			return nil, nil, fmt.Errorf("passphrase recovery is not configured")
+		}
+		o.Prompt = opts.Prompt
+		o.Ask = opts.Ask
 	}
-	salt, params, sample, err := saltSource()
+	k, err := keys.Resolve(o)
 	if err != nil {
 		return nil, nil, err
 	}
-	if salt == nil {
+	if k.Source == keys.None {
 		return nil, nil, ErrNoKey
 	}
-	key, err = recoverKey(opts, salt, params, sample)
-	if err != nil {
-		return nil, nil, err
-	}
-	return key, salt, nil
+	return k.Bytes, k.Salt, nil
 }
 
 // KeyCachePath is the key cache a keygen writes: the file the session named,
@@ -531,50 +539,31 @@ func KeyCachePath(opts Options) string {
 }
 
 // KeyAvailable reports whether a key resolves. It never prompts — resolveKey
-// reads --key, ENVER_KEY, and the key cache only — so a caller can consult it
-// before a write that would need to decrypt. A key source that fails to load is
-// unavailable, not available: only a resolved key counts.
+// reads --key, ENVER_KEY, the keychain and the key cache only — so a caller can
+// consult it before a write that would need to decrypt. A key source that
+// fails to load is unavailable, not available: only a resolved key counts.
 func KeyAvailable(opts Options) bool {
-	key, _, err := resolveKey(opts)
-	return key != nil && err == nil
+	k, err := resolveKey(opts)
+	return k.Source != keys.None && err == nil
 }
 
-// resolveKey resolves the decryption key from --key, the ENVER_KEY env var, or
-// the default key file. It returns (nil, nil, nil) when no key is available;
+// keyOptions is what the chain knows about a run before any terminal enters:
+// the non-interactive sources.
+func (opts Options) keyOptions() keys.Options {
+	return keys.Options{
+		FlagPath:  opts.KeyPath,
+		CachePath: store.KeyPath(),
+		Env:       os.Getenv,
+		Chain:     opts.Keychain,
+		Notice:    opts.Notice,
+	}
+}
+
+// resolveKey resolves the decryption key without a terminal: --key, ENVER_KEY,
+// the keychain, or the key file. Source None with no error means no key;
 // callers decide whether that is an error.
-func resolveKey(opts Options) (key, salt []byte, err error) {
-	return keys.Resolve(opts.KeyPath, store.KeyPath(), os.Getenv)
-}
-
-// recoverKey prompts for a passphrase, derives the key from salt with the
-// value-embedded KDF parameters, verifies it by decrypting sample, and writes
-// the key cache. Returns the derived key.
-func recoverKey(opts Options, salt []byte, p crypto.Argon2Params, sample crypto.Sample) ([]byte, error) {
-	if !opts.interactive() {
-		return nil, ErrNoKey
-	}
-	if opts.Prompt == nil {
-		return nil, fmt.Errorf("passphrase recovery is not configured")
-	}
-	pass, err := opts.Prompt("Enter passphrase:")
-	if err != nil {
-		return nil, err
-	}
-	key, err := crypto.DeriveKey(pass, salt, p)
-	if err != nil {
-		return nil, err
-	}
-	if !sample.Opens(key) {
-		return nil, fmt.Errorf("wrong passphrase")
-	}
-	path := store.KeyPath()
-	if err := store.WriteKeyCache(path, crypto.NewKeyCache(salt, key)); err != nil {
-		return nil, err
-	}
-	// The cache is a new file holding key material the user only typed a
-	// passphrase for: say where it went so they can remove it.
-	opts.notice(fmt.Sprintf("key cached at %s (mode 0600); delete it to forget the key", path))
-	return key, nil
+func resolveKey(opts Options) (keys.Key, error) {
+	return keys.Resolve(opts.keyOptions())
 }
 
 // MatchingProfiles returns profile names beginning with toComplete, for shell
@@ -716,19 +705,20 @@ func interpolationEnv() map[string]string {
 func childEnv(opts Options, profileEnv map[string]string) (env []string, notice string, err error) {
 	m := osEnvMap()
 	if os.Getenv("ENVER_FORWARD_KEY") != "" {
-		key, _, err := resolveKey(opts)
+		key, err := resolveKey(opts)
 		if err != nil {
 			return nil, "", err
 		}
 
 		// Re-export the key that actually decrypts, whatever source it came
-		// from (--key file, ENVER_KEY, or the key cache), so nested enver
-		// invocations under the child (make → enver x) can decrypt too.
-		// Salt-less, so the child can decrypt but not encrypt. Without a key
-		// there is nothing to forward; a stray empty entry goes too.
+		// from (--key file, ENVER_KEY, the keychain, or the key file), so
+		// nested enver invocations under the child (make → enver x) can
+		// decrypt too. Salt-less, so the child can decrypt but not encrypt.
+		// Without a key there is nothing to forward; a stray empty entry goes
+		// too.
 		envname.Delete(m, "ENVER_KEY")
-		if key != nil {
-			envname.Set(m, "ENVER_KEY", crypto.EncodeKey(key))
+		if key.Source != keys.None {
+			envname.Set(m, "ENVER_KEY", crypto.EncodeKey(key.Bytes))
 		}
 		return runner.MergedEnv(m, profileEnv), "", nil
 	}

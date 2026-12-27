@@ -121,6 +121,12 @@ var commandHelp = map[string]helpEntry{
 		"enver validate --strict",
 		"enver validate team.yaml",
 	}},
+	"key": {"secrets", []string{
+		"enver key status",
+		"enver key move --to keychain",
+		"enver key export > key.json",
+		"enver key import < key.json",
+	}},
 	"keygen": {"secrets", []string{
 		"enver keygen",
 		"enver keygen --random                 # for CI",

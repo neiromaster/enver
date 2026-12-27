@@ -20,7 +20,7 @@ import (
 // comes from its type, through whatever context a caller wrapped it in.
 func TestExitClassOfEachRefusal(t *testing.T) {
 	_, shortKeyErr := crypto.DecodeKey("tooshort")
-	_, _, absentKeyErr := keys.Resolve(filepath.Join(t.TempDir(), "absent"), "", func(string) string { return "" })
+	_, absentKeyErr := keys.Resolve(keys.Options{FlagPath: filepath.Join(t.TempDir(), "absent"), Env: func(string) string { return "" }})
 	dir := t.TempDir()
 	_, dirErr := workspace.New(workspace.Flags{File: dir})
 

@@ -5,6 +5,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/neiromaster/enver/internal/keys"
 	"github.com/neiromaster/enver/internal/remote/fetch"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/neiromaster/enver/internal/update"
@@ -46,11 +47,19 @@ type cli struct {
 	importForce   bool
 	importExtends string
 	importCmd     *cobra.Command
-	listFormat    string
-	listCmd       *cobra.Command
-	publishSet    bool
-	publishClear  bool
-	publishCmd    *cobra.Command
+	// keychain is the system keychain the key chain reads; tests replace it
+	// with an in-memory store.
+	keychain     keys.Keychain
+	keyCmd       *cobra.Command
+	keyMoveCmd   *cobra.Command
+	keyImportCmd *cobra.Command
+	keyMoveTo    string
+	keyForce     bool
+	listFormat   string
+	listCmd      *cobra.Command
+	publishSet   bool
+	publishClear bool
+	publishCmd   *cobra.Command
 	// pullFetch is the network seam: nil fetches through the default fetcher,
 	// tests replace it so a pull runs hermetic.
 	pullFetch func(rawURL string, ref string) ([]byte, string, error)
@@ -165,6 +174,8 @@ func newCLI() *cli {
 	en.editIn = os.Stdin
 	en.runEditor = en.defaultRunEditor()
 	en.importCmd = en.newImportCmd()
+	en.keychain = keys.DefaultKeychain()
+	en.keyCmd = en.newKeyCmd()
 	en.listCmd = en.newListCmd()
 	en.publishCmd = en.newPublishCmd()
 	en.pullGistHead = fetch.GistHead
@@ -205,6 +216,7 @@ func newCLI() *cli {
 	en.initDotenvcmd()
 	en.initEdit()
 	en.initImportcmd()
+	en.initKeycmd()
 	en.initList()
 	en.initPublishcmd()
 	en.initPullcmd()
