@@ -238,14 +238,28 @@ func ValidateFileAccess(path, label string, cfg Config) []Issue {
 	}}
 }
 
+// MarkedPlaintextKeys lists the ~-marked keys the profile in cfg holds in
+// plaintext, sorted: the ones the encrypt step would seal. A value this
+// build cannot read is ciphertext, not plaintext, and is left out.
+func MarkedPlaintextKeys(cfg Config, profile string) []string {
+	p, ok := cfg.Profiles[profile]
+	if !ok {
+		return nil
+	}
+	var keys []string
+	for k, v := range p.Env {
+		if p.Marked[k] && !crypto.IsEncrypted(v) && crypto.ForeignEncPrefix(v) == "" {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
 func hasMarkedPlaintext(cfg Config) bool {
 	for _, n := range cfg.ProfileNames() {
-		p := cfg.Profiles[n]
-		for k, v := range p.Env {
-			// A value this build cannot read is ciphertext, not plaintext.
-			if p.Marked[k] && !crypto.IsEncrypted(v) && crypto.ForeignEncPrefix(v) == "" {
-				return true
-			}
+		if len(MarkedPlaintextKeys(cfg, n)) > 0 {
+			return true
 		}
 	}
 	return false
