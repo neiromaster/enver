@@ -893,3 +893,32 @@ func TestReadableSecretsNamesBothWaysToItsOwnFile(t *testing.T) {
 		}
 	}
 }
+
+// TestMarkedPlaintextKeys: the per-profile list a save's encrypt offer counts
+// holds the ~-marked values stored in plaintext and nothing else: an
+// encrypted value is sealed already, an unmarked one is not a candidate, and
+// a value this build cannot read is ciphertext it cannot call plaintext.
+func TestMarkedPlaintextKeys(t *testing.T) {
+	cfg := Config{Profiles: map[string]Profile{
+		"p": {
+			Env: map[string]string{
+				"B":       "plain-b",
+				"A":       "plain-a",
+				"SEALED":  "enc:v4:AAAA",
+				"FOREIGN": retiredV3,
+				"PLAIN":   "x",
+			},
+			Marked: map[string]bool{"B": true, "A": true, "SEALED": true, "FOREIGN": true},
+		},
+		"q": {Env: map[string]string{"T": "plain"}, Marked: map[string]bool{"T": true}},
+	}}
+	if got, want := MarkedPlaintextKeys(cfg, "p"), []string{"A", "B"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("MarkedPlaintextKeys(p) = %v, want %v", got, want)
+	}
+	if got, want := MarkedPlaintextKeys(cfg, "q"), []string{"T"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("MarkedPlaintextKeys(q) = %v, want %v", got, want)
+	}
+	if got := MarkedPlaintextKeys(cfg, "missing"); got != nil {
+		t.Errorf("MarkedPlaintextKeys(missing) = %v, want nil", got)
+	}
+}
