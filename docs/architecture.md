@@ -39,21 +39,24 @@ layers.
 | `internal/envmap` | core | Env map with the platform's name rule |
 | `internal/model` | core | Config document types and their YAML decoding |
 | `internal/model/change` | core | The rules of editing one profile: a working copy and the operations that change it; knows nothing about files, layers or keys |
+| `internal/remote/gate` | core | The pull gate: decodes fetched content into a document, decides whether it may be stored, and reports refusals and advisories; the rules are functions over the document |
 | `internal/remote/plan` | core | Builds what a pull of one record would do: the steps to fetch or keep, stored records to sweep, hosts contacted and advisories; walks the declaration tree against the saved side and the network as interfaces, writing nothing |
 | `internal/remote/project` | core | Moves a remote's document into its record's namespace; the namespace rule the pull gate shares |
 | `internal/remote/source` | core | |
 | `internal/resolve` | core | Resolves profiles over a stack of documents, with provenance |
 | `internal/dotenv` | core | `.env` codec, no I/O; not yet covered by the lint rules |
 | `internal/keys` | adapter | Which key a run uses: `--key`, `ENVER_KEY`, or the key cache |
+| `internal/remote/fetch` | adapter | Fetches a remote source over HTTP, resolves a gist's revision, and follows redirects |
 | `internal/runner` | adapter | |
 | `internal/store` | adapter | Config, remote and key paths; the one atomic file writer; key file I/O |
 | `internal/update` | adapter | |
 | `internal/xdg` | adapter | |
 | `internal/yamldoc` | adapter | Comment-preserving edits of config documents as YAML node trees |
 | `internal/config` | mixed | A thin façade: loads the layer stack, decodes and writes config files, the remotes store and health checks; resolution lives in `resolve`, the document model in `model` |
-| `internal/remote` | mixed | Fetching plus remote rules |
+| `internal/remote` | mixed | Source spellings (URL, ref, gist) and their resolution to a fetch URL; still imports `config` for the record type |
 | `internal/app` | use cases | |
 | `internal/app/profiles` | use cases | Applies changes to a profile and writes the result: where a write goes, whether anything changed, and what must be sealed before anything reaches the disk; `Open` and `Save` serve the profile editor, the plan serves `import` for the fences its keys lift and for the keys it may set |
+| `internal/app/remotes` | use cases | Applies a pull plan to the store: writes fetched content and sidecars, removes swept records, writes the registration; a second run of the same plan changes no file |
 | `internal/workspace` | use cases | The session one invocation runs in: root flags resolved into the files to read and write |
 | `cmd/enver` | shell | Commands are built by a `cli` value that holds the parsed flags and test seams; still carries some domain logic |
 | `internal/ui` | shell | The terminal widgets: select, input, confirm, the variable card |

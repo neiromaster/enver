@@ -13,6 +13,7 @@ import (
 	"github.com/neiromaster/enver/internal/envmap"
 	"github.com/neiromaster/enver/internal/envname"
 	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/remote/gate"
 	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/store"
 )
@@ -59,16 +60,17 @@ const (
 	DetailUnsetHidesHigher = "unset-hides-higher"
 )
 
-// Severity grades how loudly an Issue surfaces.
-type Severity string
+// Severity grades how loudly an Issue surfaces. It is the gate's severity: a
+// file check and a pulled-content check speak the same grades.
+type Severity = gate.Severity
 
 const (
-	SeverityError   Severity = "error"
-	SeverityWarning Severity = "warning"
+	SeverityError   = gate.SeverityError
+	SeverityWarning = gate.SeverityWarning
 	// SeverityNote grades an advisory that never fails a check: ciphertext
 	// that decrypts only for its author, KDF parameters above this build's
 	// defaults, an extends target file mode cannot verify.
-	SeverityNote Severity = "note"
+	SeverityNote = gate.SeverityNote
 )
 
 // Issue is one config-health finding.

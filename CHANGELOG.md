@@ -656,6 +656,14 @@
   `enver show` unless `--no-mask` is passed; `--format json` carries the
   same differences in structured form (`a`, `b`, `only_in_a`, `only_in_b`,
   `changed`).
+- **Breaking:** a remote declaration tree may now nest 8 records deep instead
+  of 16; a deeper tree is refused before anything is written. The refusal
+  spells the chain out by record path (`deep -> c -> …`) instead of by source
+  URL.
+- **Changed:** a pull no longer re-downloads a pinned remote whose stored
+  content and sidecar still match its declaration, and it rewrites content,
+  sidecars and the config record only when they differ, so repeating a pull
+  that changes nothing touches no file.
 
 ## v0.20.0 - 2026-12-07
 

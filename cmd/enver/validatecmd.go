@@ -15,7 +15,7 @@ import (
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
-	"github.com/neiromaster/enver/internal/remote"
+	"github.com/neiromaster/enver/internal/remote/gate"
 	"github.com/neiromaster/enver/internal/render"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/workspace"
@@ -253,9 +253,9 @@ func checkFileVerdict(path string, data []byte, strict bool, session render.Sess
 	if kind == config.FileNotEnver {
 		return fileVerdict{skipped: true, lines: []string{path + ": skipped: not an enver config"}}
 	}
-	mode := remote.Local
+	mode := gate.Local
 	if kind == config.FilePublish {
-		mode = remote.Publish
+		mode = gate.Publish
 	}
 	var (
 		errs, warns, notes []string
@@ -289,7 +289,8 @@ func checkFileVerdict(path string, data []byte, strict bool, session render.Sess
 	for _, key := range unknownKeys {
 		emit(config.SeverityError, fmt.Sprintf("unknown top-level key %q", key), apperr.Hint{})
 	}
-	cfg, findings, err := remote.Check(data, mode, "")
+	doc, findings, err := gate.Check(data, mode, "")
+	cfg := config.FromModel(doc)
 	if err != nil {
 		emit(config.SeverityError, checkErrLine(err), apperr.Hint{})
 	} else {
@@ -297,8 +298,8 @@ func checkFileVerdict(path string, data []byte, strict bool, session render.Sess
 		// target naming a declared no-prefix record one stage later, with its
 		// own message, so Gate stays silent on the shape and validate names it
 		// where the author can act on it.
-		if mode == remote.Publish {
-			findings = append(findings, remote.NoPrefixExtendsFindings(cfg)...)
+		if mode == gate.Publish {
+			findings = append(findings, gate.NoPrefixExtendsFindings(doc)...)
 		}
 		refused := false
 		for _, f := range findings {

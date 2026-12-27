@@ -13,7 +13,7 @@ import (
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
-	"github.com/neiromaster/enver/internal/remote"
+	"github.com/neiromaster/enver/internal/remote/fetch"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -606,12 +606,12 @@ func TestPullCmdFetchFailureKeepsEverything(t *testing.T) {
 	if st, ok := config.ReadRemoteState(store.DefaultRemotes(), "llm"); !ok || st.URL != "https://example.com/llm.yaml" {
 		t.Fatalf("sidecar = %+v ok=%v, want the previous state", st, ok)
 	}
-	// remote.ErrDowngrade must not be how a plain-http registration fails: that
+	// fetch.ErrDowngrade must not be how a plain-http registration fails: that
 	// is a source-grammar error, and conflating the two would hide a real
 	// redirect downgrade.
 	en.pullAs = "http"
 	_, err = en.runPull(t, "http://example.com/llm.yaml")
-	if err == nil || errors.Is(err, remote.ErrDowngrade) {
+	if err == nil || errors.Is(err, fetch.ErrDowngrade) {
 		t.Fatalf("err = %v, want a plain source error, not ErrDowngrade", err)
 	}
 }
