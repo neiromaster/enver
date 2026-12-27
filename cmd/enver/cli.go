@@ -56,12 +56,17 @@ type cli struct {
 	pullFetch func(rawURL string, ref string) ([]byte, string, error)
 	// pullGistHead is the gist-revision seam, replaced by tests like pullFetch.
 	pullGistHead func(rawURL string) (string, string)
-	pullAs       string
-	pullLocal    bool
-	pullNoPrefix bool
-	pullRm       bool
-	pullForce    bool
-	pullList     bool
+	// pullTags and pullHeadCommit are the default-pin seams of a github source
+	// registered without a ref, replaced by tests like pullFetch; nil asks the
+	// default fetcher.
+	pullTags       func(owner, repo string) ([]string, bool)
+	pullHeadCommit func(owner, repo string) string
+	pullAs         string
+	pullLocal      bool
+	pullNoPrefix   bool
+	pullRm         bool
+	pullForce      bool
+	pullList       bool
 	// pullAllowPrivate lets a pull connect to loopback, link-local, CGNAT and
 	// private addresses.
 	pullAllowPrivate bool

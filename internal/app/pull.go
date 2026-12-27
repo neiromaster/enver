@@ -72,6 +72,14 @@ type PullOptions struct {
 	// GistHead resolves the revision a gist head serves; nil means fetch.GistHead.
 	// Tests inject it so a pull never reaches the network.
 	GistHead func(rawURL string) (pinned, revision string)
+	// Tags lists the tag names of a github repository, reporting false when the
+	// API could not be asked; nil asks the default fetcher. It feeds the default
+	// pin of a github source registered without a ref.
+	Tags func(owner, repo string) (tags []string, ok bool)
+	// HeadCommit resolves the commit a github repository's HEAD points at, ""
+	// when unknown; nil asks the default fetcher. It is the default pin's
+	// fallback when the repository has no tag.
+	HeadCommit func(owner, repo string) string
 	// Command spells the enver command a summary of this run suggests, with the
 	// flags of the session, which only the shell knows; nil spells it with no
 	// flags.
@@ -108,6 +116,10 @@ func Pull(rawSource, name string, opts PullOptions) (string, error) {
 	if body, err = recordURL(body); err != nil {
 		return "", err
 	}
+	var notes []string
+	if ref == "" {
+		ref, notes = defaultRef(body, opts)
+	}
 	rec := config.RemoteRecord{URL: body, Ref: ref, NoPrefix: opts.NoPrefix}
 	// A re-pull of the same source keeps the keys the user granted it; a
 	// grant is about whose content it trusts, so pointing the record at
@@ -129,8 +141,62 @@ func Pull(rawSource, name string, opts PullOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	res.warnings = append(notes, res.warnings...)
 	res.changes = append(changes, res.changes...)
 	return res.render(), nil
+}
+
+// defaultRef picks the ref a newly registered source without one is stored
+// with, and the notes to show beside it. A github source is pinned to its
+// highest semver tag, or to the commit behind HEAD when it has no tag; an
+// https source has nothing to pin and stays without a ref, which the note
+// says. A gist, a file: and a source that named its own ref carry no default.
+func defaultRef(body string, opts PullOptions) (ref string, notes []string) {
+	switch {
+	case source.IsGitHub(body):
+		return pinGitHub(body, opts)
+	case source.IsHTTPS(body):
+		return "", []string{"an https source has no ref: the record is unpinned, and its content is whatever the address serves"}
+	}
+	return "", nil
+}
+
+// pinGitHub resolves the default ref of a github source registered without
+// one: the highest semver tag, else the commit HEAD points at. When the tag
+// list cannot be fetched it still pins to that commit and the note says the
+// tag pinning fell back; when neither commit resolves the record keeps no ref
+// and the note says so, so the pull still stores the content.
+func pinGitHub(body string, opts PullOptions) (ref string, notes []string) {
+	owner, repo, ok := source.GitHubRepo(body)
+	if !ok {
+		return "", nil
+	}
+	tags, head := opts.Tags, opts.HeadCommit
+	if tags == nil || head == nil {
+		f := fetch.DefaultFetcher()
+		f.AllowPrivate = opts.AllowPrivate
+		if tags == nil {
+			tags = f.Tags
+		}
+		if head == nil {
+			head = f.HeadCommit
+		}
+	}
+	names, listed := tags(owner, repo)
+	if listed {
+		if tag, ok := source.LatestTag(names); ok {
+			return tag, nil
+		}
+	}
+	commit := head(owner, repo)
+	switch {
+	case commit != "" && !listed:
+		return commit, []string{"could not pin to a tag: the tag list could not be fetched; pinned to commit " + commit}
+	case commit != "":
+		return commit, nil
+	default:
+		return "", []string{"could not pin to a tag or a commit: the record has no ref and follows the default branch"}
+	}
 }
 
 // PullUpdate re-fetches one registered remote from the source its effective

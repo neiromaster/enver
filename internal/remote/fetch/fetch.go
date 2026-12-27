@@ -210,13 +210,13 @@ func (f Fetcher) resolveCommit(u *url.URL, ref string) string {
 	if len(segments) < 3 || segments[2] != ref {
 		return ""
 	}
-	return f.lookupCommit(segments[0], segments[1])
+	return f.HeadCommit(segments[0], segments[1])
 }
 
-// lookupCommit asks the GitHub API for the commit HEAD points at, returning ""
-// on any failure: a rate limit costs the pull its commit metadata, never its
-// content.
-func (f Fetcher) lookupCommit(owner, repo string) string {
+// HeadCommit asks the GitHub API for the commit HEAD points at, returning ""
+// on any failure: a rate limit costs the pull its commit metadata (or the
+// default pin its commit), never its content.
+func (f Fetcher) HeadCommit(owner, repo string) string {
 	origin, err := url.Parse(f.APIOrigin)
 	if err != nil {
 		return ""

@@ -109,6 +109,11 @@ func (f *pullFixture) options(t *testing.T, targetIsGlobal bool, fetch func(url,
 		Target:         target,
 		Other:          other,
 		Fetch:          fetch,
+		// A github source registered without a ref is pinned by default; the
+		// fixture answers the pin lookups offline, and a test that cares sets
+		// its own.
+		Tags:       func(string, string) ([]string, bool) { return nil, true },
+		HeadCommit: func(string, string) string { return pinSHA },
 	}
 }
 
@@ -2473,5 +2478,198 @@ func TestPullRefusesPrivateAddress(t *testing.T) {
 	}
 	if _, ok := f.remotes(t, f.globalPath)["r"]; ok {
 		t.Fatal("a refused pull wrote the record")
+	}
+}
+
+const pinSHA = "0123456789abcdef0123456789abcdef01234567"
+
+// A github source registered without a ref is pinned to its highest semver
+// tag: the record stores the tag, the fetch asks for that tag's raw URL, and
+// the commit lookup is never made.
+func TestPullDefaultsGitHubToLatestTag(t *testing.T) {
+	f := newPullFixture(t)
+	var fetchedURL, fetchedRef string
+	opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
+		fetchedURL, fetchedRef = url, ref
+		return []byte(goodRemoteContent), "", nil
+	})
+	opts.Tags = func(owner, repo string) ([]string, bool) {
+		if owner != "team" || repo != "presets" {
+			t.Errorf("Tags(%q, %q), want (\"team\", \"presets\")", owner, repo)
+		}
+		return []string{"v1.2.0", "v1.10.0", "nightly"}, true
+	}
+	opts.HeadCommit = func(string, string) string {
+		t.Error("the commit lookup ran though the repository has a tag")
+		return ""
+	}
+
+	summary, err := Pull("github:team/presets", "presets", opts)
+	if err != nil {
+		t.Fatalf("Pull: %v", err)
+	}
+	rec, ok := f.remotes(t, f.globalPath)["presets"]
+	if !ok || rec.URL != "github:team/presets" || rec.Ref != "v1.10.0" {
+		t.Fatalf("record = %+v (found %v), want github:team/presets at ref v1.10.0", rec, ok)
+	}
+	if wantURL := "https://raw.githubusercontent.com/team/presets/v1.10.0/enver.yaml"; fetchedURL != wantURL || fetchedRef != "v1.10.0" {
+		t.Fatalf("fetched (%q, %q), want (%q, \"v1.10.0\")", fetchedURL, fetchedRef, wantURL)
+	}
+	if !strings.Contains(summary, "github:team/presets at ref v1.10.0") {
+		t.Errorf("summary does not name the pinned source:\n%s", summary)
+	}
+	if strings.Contains(summary, "warning:") {
+		t.Errorf("a pinned source carries no warning:\n%s", summary)
+	}
+}
+
+// A repository without a semver tag is pinned to the commit behind HEAD: the
+// record stores the sha and the fetch asks for that commit's raw URL.
+func TestPullDefaultsGitHubToHeadCommitWithoutTags(t *testing.T) {
+	f := newPullFixture(t)
+	var fetchedURL, fetchedRef string
+	opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
+		fetchedURL, fetchedRef = url, ref
+		return []byte(goodRemoteContent), "", nil
+	})
+	opts.Tags = func(string, string) ([]string, bool) { return []string{"nightly", "latest"}, true }
+	opts.HeadCommit = func(owner, repo string) string { return pinSHA }
+
+	summary, err := Pull("github:team/presets", "presets", opts)
+	if err != nil {
+		t.Fatalf("Pull: %v", err)
+	}
+	rec, ok := f.remotes(t, f.globalPath)["presets"]
+	if !ok || rec.Ref != pinSHA {
+		t.Fatalf("record = %+v (found %v), want ref %s", rec, ok, pinSHA)
+	}
+	if wantURL := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; fetchedURL != wantURL || fetchedRef != pinSHA {
+		t.Fatalf("fetched (%q, %q), want (%q, %q)", fetchedURL, fetchedRef, wantURL, pinSHA)
+	}
+	if strings.Contains(summary, "warning:") {
+		t.Errorf("pinning by commit without tags carries no warning:\n%s", summary)
+	}
+}
+
+// When the tag list cannot be fetched the source is still pinned, to the commit
+// behind HEAD, and the summary says the tag pinning fell back.
+func TestPullFallsBackToCommitWhenTagListUnavailable(t *testing.T) {
+	f := newPullFixture(t)
+	var fetchedURL, fetchedRef string
+	opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
+		fetchedURL, fetchedRef = url, ref
+		return []byte(goodRemoteContent), "", nil
+	})
+	opts.Tags = func(string, string) ([]string, bool) { return nil, false }
+	opts.HeadCommit = func(string, string) string { return pinSHA }
+
+	summary, err := Pull("github:team/presets", "presets", opts)
+	if err != nil {
+		t.Fatalf("Pull: %v", err)
+	}
+	if rec := f.remotes(t, f.globalPath)["presets"]; rec.Ref != pinSHA {
+		t.Fatalf("record ref = %q, want the commit %s", rec.Ref, pinSHA)
+	}
+	if wantURL := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; fetchedURL != wantURL || fetchedRef != pinSHA {
+		t.Fatalf("fetched (%q, %q), want (%q, %q)", fetchedURL, fetchedRef, wantURL, pinSHA)
+	}
+	want := "warning: could not pin to a tag: the tag list could not be fetched; pinned to commit " + pinSHA
+	if !strings.Contains(summary, want) {
+		t.Errorf("summary misses %q:\n%s", want, summary)
+	}
+}
+
+// With neither a tag list nor a commit to pin to, the record keeps no ref, the
+// pull still succeeds, and the summary says the source follows the branch.
+func TestPullWarnsWhenGitHubCannotBePinned(t *testing.T) {
+	f := newPullFixture(t)
+	var fetchedURL, fetchedRef string
+	opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
+		fetchedURL, fetchedRef = url, ref
+		return []byte(goodRemoteContent), "", nil
+	})
+	opts.Tags = func(string, string) ([]string, bool) { return nil, false }
+	opts.HeadCommit = func(string, string) string { return "" }
+
+	summary, err := Pull("github:team/presets", "presets", opts)
+	if err != nil {
+		t.Fatalf("Pull: %v", err)
+	}
+	rec := f.remotes(t, f.globalPath)["presets"]
+	if rec.URL != "github:team/presets" || rec.Ref != "" {
+		t.Fatalf("record = %+v, want the source with no ref", rec)
+	}
+	if wantURL := "https://raw.githubusercontent.com/team/presets/HEAD/enver.yaml"; fetchedURL != wantURL || fetchedRef != "HEAD" {
+		t.Fatalf("fetched (%q, %q), want (%q, \"HEAD\")", fetchedURL, fetchedRef, wantURL)
+	}
+	want := "warning: could not pin to a tag or a commit: the record has no ref and follows the default branch"
+	if !strings.Contains(summary, want) {
+		t.Errorf("summary misses %q:\n%s", want, summary)
+	}
+}
+
+// A ref the source spells inline is the ref the record stores, and no pin
+// lookup runs for it: a tag is already pinned, and @HEAD asks for the branch.
+func TestPullExplicitRefSkipsPinLookup(t *testing.T) {
+	for _, ref := range []string{"v1.2.0", "HEAD"} {
+		t.Run(ref, func(t *testing.T) {
+			f := newPullFixture(t)
+			var fetchedRef string
+			opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
+				fetchedRef = ref
+				return []byte(goodRemoteContent), "", nil
+			})
+			opts.Tags = func(string, string) ([]string, bool) {
+				t.Error("the tag lookup ran for an explicit ref")
+				return nil, false
+			}
+			opts.HeadCommit = func(string, string) string {
+				t.Error("the commit lookup ran for an explicit ref")
+				return ""
+			}
+			summary, err := Pull("github:team/presets@"+ref, "presets", opts)
+			if err != nil {
+				t.Fatalf("Pull: %v", err)
+			}
+			rec := f.remotes(t, f.globalPath)["presets"]
+			if rec.URL != "github:team/presets" || rec.Ref != ref {
+				t.Fatalf("record = %+v, want ref %q", rec, ref)
+			}
+			if fetchedRef != ref {
+				t.Fatalf("fetched ref = %q, want %q", fetchedRef, ref)
+			}
+			if strings.Contains(summary, "warning:") {
+				t.Errorf("an explicit ref carries no warning:\n%s", summary)
+			}
+		})
+	}
+}
+
+// An https source has no ref to pin: the record stays without one, nothing
+// asks the GitHub API, and the summary says the record is unpinned.
+func TestPullHTTPSStaysUnpinned(t *testing.T) {
+	f := newPullFixture(t)
+	opts := f.options(t, true, func(string, string) ([]byte, string, error) {
+		return []byte(goodRemoteContent), "9f2c1ab", nil
+	})
+	opts.Tags = func(string, string) ([]string, bool) {
+		t.Error("the tag lookup ran for an https source")
+		return nil, false
+	}
+	opts.HeadCommit = func(string, string) string {
+		t.Error("the commit lookup ran for an https source")
+		return ""
+	}
+	summary, err := Pull("https://example.com/team.yaml", "team", opts)
+	if err != nil {
+		t.Fatalf("Pull: %v", err)
+	}
+	rec := f.remotes(t, f.globalPath)["team"]
+	if rec.URL != "https://example.com/team.yaml" || rec.Ref != "" {
+		t.Fatalf("record = %+v, want the url with no ref", rec)
+	}
+	want := "warning: an https source has no ref: the record is unpinned, and its content is whatever the address serves"
+	if !strings.Contains(summary, want) {
+		t.Errorf("summary misses %q:\n%s", want, summary)
 	}
 }

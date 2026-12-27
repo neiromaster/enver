@@ -349,6 +349,35 @@ func TestE2EPullRefusesPrivateAddress(t *testing.T) {
 	}
 }
 
+// TestE2EPullHTTPSLeavesRecordUnpinned: an https source has nothing to pin a
+// record to, so registration stores the record without a ref and the summary
+// says the record is unpinned; a later re-pull leaves the record as it is.
+func TestE2EPullHTTPSLeavesRecordUnpinned(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs SSL_CERT_FILE, which Windows does not read")
+	}
+	s := newSandbox(t)
+	srv := serveRepo(t, s, remoteBody)
+	r := s.run("pull", srv.URL+"/llm.yaml", "--as", "llm", "--allow-private")
+	if r.ExitCode != 0 {
+		t.Fatalf("pull: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
+	}
+	if want := "  warning: an https source has no ref: the record is unpinned, and its content is whatever the address serves\n"; !strings.Contains(r.Stdout, want) {
+		t.Fatalf("pull summary misses %q:\n%s", want, r.Stdout)
+	}
+	registered := s.readFile(s.configPath())
+	if !strings.Contains(registered, "url: "+srv.URL+"/llm.yaml") || strings.Contains(registered, "ref:") {
+		t.Fatalf("an https record must carry its url and no ref, got:\n%s", registered)
+	}
+	again := s.run("pull", "llm", "--allow-private")
+	if again.ExitCode != 0 {
+		t.Fatalf("re-pull: exit = %d, stderr: %s", again.ExitCode, again.Stderr)
+	}
+	if after := s.readFile(s.configPath()); after != registered {
+		t.Fatalf("a re-pull rewrote the record:\n%s\nwant:\n%s", after, registered)
+	}
+}
+
 // TestE2EPullFileSource: a file: source is read from disk with no network. The
 // pull registers the record by the file's absolute path, stores the file's
 // bytes and their sidecar, and a later re-pull picks up an edited file. Any

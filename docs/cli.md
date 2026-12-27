@@ -339,6 +339,12 @@ absolute. `--allow-private` turns off the refusal of private network addresses
 for that pull; it is not stored in the record and is refused with `--list` and
 `--rm`. Both are described in [`remotes.md`](./remotes.md).
 
+Registering a `github:` source without `@ref` pins the record to the
+repository's latest semver tag, or to the commit behind HEAD when the repository
+has no tag, and the pull says so when it fell back to the commit or could not
+pin the record at all; pass `@HEAD` to follow the branch as before. An `https:`
+source registered without a ref stays unpinned, and the pull says so.
+
 A fetched file may declare its own `remotes:` records, and one pull fetches
 the whole tree it declares. Pulling a provider that declares the base it
 extends stores both under the record's path, and the summary indents the
