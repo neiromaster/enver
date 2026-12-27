@@ -7,8 +7,8 @@ what you mark with a leading `~` on the key, or a value that embeds
 credentials in a URL (see [Marking arbitrary values](#marking-arbitrary-values)).
 
 ```sh
-enver keygen                    # prompt for a passphrase, write the key cache (mode 0600)
-enver keygen --random           # non-interactive: write a random key cache instead (for CI)
+enver keygen                    # choose a passphrase or a random key (asks on a terminal)
+enver keygen --random           # non-interactive: random key, stored in keychain or key file (for CI)
 enver key status                # where the key comes from, and whether it can encrypt
 enver key move --to keychain    # move the key into the system keychain (or --to file back)
 enver key export > key.json     # print the key and its salt, to carry to another machine
@@ -20,16 +20,72 @@ enver decrypt                   # restore plaintext (the ~ marks stay)
 
 ## Key generation
 
-`enver keygen` prompts for a passphrase twice and writes a key cache to
-`~/.config/enver/key` (JSON, mode `0600`). The same passphrase always derives
-the same key (argon2id; the salt comes from your encrypted values), so the key
-can be regenerated from memory on any machine. When the configs already hold
-encrypted values, the passphrase is verified against them — a typo errors out
-instead of silently deriving a key that cannot read them. A passphrase that
-*does* decrypt them is never treated as stranding, so `enver keygen --force`
-with the original passphrase is the recovery path for a lost or rotated key
-cache. `enver keygen --random` writes a random key cache instead —
-non-derivable, for CI and other non-interactive setups.
+On a terminal, `enver keygen` first asks how the key should be protected:
+
+```text
+How should the key be protected?
+  1. Passphrase — recover it on any machine
+  2. Random    — stronger, but you must keep the key yourself
+Choose [1]:
+```
+
+Enter takes the first choice, a passphrase; `2` takes a random key of 32 random
+bytes. `--random` skips the question and takes the random choice directly.
+
+A passphrase is typed twice and checked for obvious weakness; the first rule
+that fires refuses it:
+
+```text
+enver: passphrase is in the list of common passphrases
+  hint: choose a longer or less common passphrase, or pass --weak to accept it
+```
+
+The rules, in order: shorter than 12 characters
+(`passphrase must be at least 12 characters`); in the built-in list of common
+passphrases, case-insensitive (`passphrase is in the list of common passphrases`);
+mostly a keyboard sequence, a run along one row or the alphabet covering at
+least half the phrase (`passphrase is mostly a keyboard sequence`); one short
+fragment repeated to make the whole phrase
+(`passphrase repeats a short fragment`); or a phrase of at most 16 characters
+that uses only digits, only lowercase letters, or only uppercase letters
+(`passphrase uses only digits`, `passphrase uses only lowercase letters`,
+`passphrase uses only uppercase letters`). A refused passphrase is a usage
+mistake, exit code 2. The check catches obviously weak phrases and is not a
+dictionary estimator; the argon2id derivation (`enc:v4`) stays the second line
+of defence. `--weak` accepts a weak passphrase after a warning on stderr:
+
+```text
+warning: weak passphrase (in the list of common passphrases); anyone who gets the config can guess the key
+```
+
+The same passphrase always derives the same key (argon2id; the salt comes from
+your encrypted values), so the key can be regenerated from memory on any
+machine. When the configs already hold encrypted values, the passphrase is
+verified against them — a typo errors out instead of silently deriving a key
+that cannot read them. A passphrase that *does* decrypt them is never treated
+as stranding, so `enver keygen --force` with the original passphrase is the
+recovery path for a lost or rotated key. After a passphrase key is stored on a
+terminal, keygen still prints the Recovery line, telling you to run
+`enver x <profile> -- <command>` on a new machine and enter your passphrase
+when prompted.
+
+`enver keygen` writes the key to the system keychain when one is available and
+to `~/.config/enver/key` (JSON, mode `0600`) otherwise, at a terminal and
+outside it alike. `--key <path>` names the key file to use even when the
+keychain is available. The one-line summary says where the key went:
+`✓ key stored in the keychain` or `✓ key stored at <path> (mode 0600)`. After
+a random key stored in the file it adds
+`Keep this file private. Commit encrypted configs, never the key.` A key that
+already exists is refused unless `--force` is given:
+`key already exists in the keychain (use --force to overwrite)` or
+`key already exists at <path> (use --force to overwrite)`.
+
+`enver keygen --random` writes a random key instead — non-derivable, for CI and
+other non-interactive setups. Outside a terminal `enver keygen` without
+`--random` is refused with exit code 2:
+`enver: keygen is interactive; use --random`. There is no non-interactive way
+to give a passphrase, since a passphrase in a pipe would stay in shell
+history: scripts use `enver keygen --random` or `ENVER_KEY`.
 
 `enver keygen --force` refuses to overwrite silently: when the configs contain
 encrypted values and the new key differs from the current one, the interactive
@@ -42,6 +98,9 @@ warning: overwriting the key makes existing encrypted values unreadable
 ```
 
 Run `enver decrypt` with the old key first if you need to migrate them.
+
+When the editor's offer to create a missing key on the spot runs keygen, it
+asks the same protection question and prints the same summary line.
 
 ## The keychain and the `enver key` commands
 
@@ -206,9 +265,10 @@ file keeps the spelled key, while the runtime name stays bare in `x`, `export`,
 `dotenv` and `show`. A mark saved this way is still only a mark — the value
 stays plaintext until `encrypt` runs. The menu's **Encrypt now** runs after that
 commit, against the file the commit just wrote; when no key exists at all, a
-terminal is offered to create one on the spot, the passphrase keygen runs and
-the encrypt step then continues, while declining, or a run without a terminal,
-leaves the marks and the note.
+terminal is offered to create one on the spot, the keygen runs with the same
+protection question and summary line as the command, and the encrypt step then
+continues, while declining, or a run without a terminal, leaves the marks and
+the note.
 
 `enver edit` decrypts encrypted values when a key resolves and re-encrypts them
 on save, so changing a sealed value no longer needs an `enver decrypt` round
@@ -218,8 +278,8 @@ encrypted value it cannot reproduce. A marked value that is still plaintext
 stays editable either way. Under `ENVER_KEY` the key carries no salt, so it
 decrypts but cannot seal: `enver encrypt` refuses on that ground, Encrypt now
 saves the marks without encrypting and says so, and a profile holding encrypted
-values cannot be saved from `edit` at all until a salted key (the key cache, or
-`--key`) is available.
+values cannot be saved from `edit` at all until a salted key (the keychain
+record, the key file, or `--key`) is available.
 
 ### Without a key
 

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **New:** interactive `enver keygen` first asks how the key should be
+  protected — a passphrase (`1`, the default) or a random key (`2`); `--random`
+  skips the question. A passphrase is checked for obvious weakness — minimum 12
+  characters, not in the list of common passphrases, not mostly a keyboard
+  sequence, not a repeated short fragment, and not a uniform character set
+  (only digits, only lowercase or only uppercase letters up to 16 characters)
+  — and refused with the reason and a hint; `--weak` accepts a weak phrase
+  after a warning instead. Outside a terminal `keygen` without `--random`
+  refuses with `enver: keygen is interactive; use --random`.
+- **Changed:** `enver keygen` stores the key in the system keychain when one is
+  available and in the key file otherwise, at a terminal and outside it, and
+  prints `key stored in the keychain` or `key stored at <path> (mode 0600)`;
+  `--key <path>` still names the key file even when a keychain is available. A
+  script that looked for the key file on a machine with a keychain now finds
+  the key in the keychain (`enver key status` shows where the key is). The
+  editor's offer to create a missing key asks the same protection question and
+  prints the same summary line.
 - **New:** `enver key` commands, and the system keychain as a key source.
   `enver key status` prints one line — where the key comes from and whether it
   can encrypt (`key: available (keychain), can encrypt`, or
