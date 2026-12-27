@@ -37,7 +37,7 @@ enver key status                          Show where the key comes from and whet
 enver key move [--to keychain|file] [--force]  Move the key between the keychain and the key file
 enver key export                          Print the key and its salt as JSON
 enver key import [--force]                Store a key read from stdin
-enver keygen [--random] [--force]         Passphrase-derived key; --random for a random key (CI)
+enver keygen [--random] [--weak] [--force]  Create the key: passphrase or random; --weak accepts a weak passphrase
 enver encrypt [profile] [--all]          Encrypt secret candidates (--all: every value)
 enver decrypt [profile]                   Decrypt values back to plaintext
 enver update [--check]                    Update the enver binary; --check reports (0/1/2 exit codes)
@@ -134,7 +134,7 @@ on stderr.
 |---|---|---|
 | 0 | Success | |
 | 1 | Failure | A file could not be written; an internal error |
-| 2 | Usage mistake | Unknown command or flag; a flag without its value or with a value it does not take; a wrong number of arguments; flags that cannot go together; `x` without `--`; `add`, or `edit` without `--editor`, outside a terminal; `edit --editor` with `EDITOR` unset or naming an editor that cannot be started |
+| 2 | Usage mistake | Unknown command or flag; a flag without its value or with a value it does not take; a wrong number of arguments; flags that cannot go together; `x` without `--`; `add`, or `edit` without `--editor`, outside a terminal; `edit --editor` with `EDITOR` unset or naming an editor that cannot be started; a weak passphrase refused by `keygen`; `keygen` outside a terminal without `--random` |
 | 3 | Problem in the config | A file that cannot be read or parsed; a profile that is not there; an `extends` cycle; an import that would add a new key to a profile whose `extends` chain cannot be walked; a remote value that breaks the rules for pulled content; a write to a `./.enver.yaml` you have not allowed; an edited document that does not load or lost the profile named on the command line; a value in a format this version cannot read; a profile whose `requires` names a variable neither the profile nor the environment supplies; `validate` found errors, or warnings under `--strict` |
 | 4 | Key problem | No key when a profile holds encrypted values; a wrong key; a value encrypted for another key name; a `--key` file or `ENVER_KEY` that cannot be used; a keychain that is missing (moving to it) or refuses access; a refused key move or import over a different key |
 | 5 | Remote problem | A fetch that failed; content the pull refused; a declaration tree that cannot be walked |
