@@ -106,7 +106,7 @@ func (en *cli) initRoot() {
 	pf.StringVar(&en.globalFlags.chdir, "chdir", "", "run as if started from this directory (.enver.yaml, relative --config and relative --file resolve against it)")
 	pf.StringVarP(&en.globalFlags.file, "file", "f", "", "work on this config file as the whole config (no global or ./.enver.yaml layer); content pulled for it is stored in .enver/<file> beside it")
 
-	en.rootCmd.AddCommand(en.xCmd, en.showCmd, en.diffCmd, en.exportCmd, en.dotenvCmd, en.importCmd, en.listCmd, en.keygenCmd, en.encryptCmd, en.decryptCmd, en.addCmd, en.defaultCmd, en.validateCmd, en.publishCmd, en.removeCmd, en.renameCmd, en.duplicateCmd, en.editCmd, en.updateCmd, en.pullCmd, en.remoteCmd, en.sealCmd, en.allowCmd, en.denyCmd, en.trustCmd)
+	en.rootCmd.AddCommand(en.xCmd, en.showCmd, en.diffCmd, en.exportCmd, en.dotenvCmd, en.importCmd, en.listCmd, en.keyCmd, en.keygenCmd, en.encryptCmd, en.decryptCmd, en.addCmd, en.defaultCmd, en.validateCmd, en.publishCmd, en.removeCmd, en.renameCmd, en.duplicateCmd, en.editCmd, en.updateCmd, en.pullCmd, en.remoteCmd, en.sealCmd, en.allowCmd, en.denyCmd, en.trustCmd)
 
 	en.rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
 		if err := en.attachWorkspace(cmd); err != nil {
@@ -293,10 +293,12 @@ func (en *cli) withTerminal(ws *workspace.Workspace) *workspace.Workspace {
 	ws.Opts.Warn = en.renderLoadWarnings
 	ws.Opts.Notice = en.renderNotice
 	ws.Opts.NoticeWithHint = en.renderNoticeWithHint
+	ws.Opts.Keychain = en.keychain
 	// Completion never asks: the question would land in the middle of a
 	// command line being typed.
 	if en.askable() && !en.completing() {
 		ws.Opts.TrustAsk = en.askTrust
+		ws.Opts.Ask = en.askKeep
 	}
 	return ws
 }

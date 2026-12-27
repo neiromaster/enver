@@ -810,12 +810,13 @@ func TestResolveKeyFromCache(t *testing.T) {
 	if err := store.WriteKeyCache(cachePath, crypto.NewKeyCache(salt, key)); err != nil {
 		t.Fatalf("write cache: %v", err)
 	}
-	got, gotSalt, err := resolveKey(Options{KeyPath: cachePath})
+	got, err := resolveKey(Options{KeyPath: cachePath})
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if !bytes.Equal(got, key) || !bytes.Equal(gotSalt, salt) {
-		t.Fatalf("key=%x salt=%x, want %x/%x", got, gotSalt, key, salt)
+	gotKey, gotSalt := got.Bytes, got.Salt
+	if !bytes.Equal(gotKey, key) || !bytes.Equal(gotSalt, salt) {
+		t.Fatalf("key=%x salt=%x, want %x/%x", gotKey, gotSalt, key, salt)
 	}
 }
 
@@ -1464,6 +1465,7 @@ func TestWithProfileVarReplacesProfileValue(t *testing.T) {
 type testHooks struct {
 	interactive bool
 	prompt      func(string) (string, error)
+	ask         func(string, bool) (bool, error)
 	notices     func(string)
 	warn        func([]config.Warning)
 }
@@ -1475,6 +1477,14 @@ func (h *testHooks) apply(o Options) Options {
 			return "", errors.New("no prompt in this test")
 		}
 		return h.prompt(p)
+	}
+	// Pressing Enter takes the default: recovery keeps the key unless the
+	// test answers the question itself.
+	o.Ask = func(msg string, def bool) (bool, error) {
+		if h.ask != nil {
+			return h.ask(msg, def)
+		}
+		return def, nil
 	}
 	o.Notice = func(m string) {
 		if h.notices != nil {
