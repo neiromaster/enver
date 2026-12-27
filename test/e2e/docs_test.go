@@ -45,6 +45,10 @@ func TestDocsReconciled(t *testing.T) {
 		"follow their shell's instructions; Homebrew and",
 		"default file completion",
 		"enver seal --file <file> -o <out> [--force]",
+		"enver hook bash|zsh|fish|pwsh",
+		`eval "$(enver hook zsh)"`,
+		"are not exported:",
+		"## Shell integration",
 	} {
 		if !strings.Contains(cliDoc, want) {
 			t.Errorf("docs/cli.md lacks %q", want)

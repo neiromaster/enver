@@ -10,7 +10,9 @@ All commands and global flags. Behavior details: [`config.md`](./config.md),
 enver x [profiles...] -- <command> [args...]  Run command with the composed profiles' env
 enver show [profiles...] [-k key ...] [--keys-only] [--no-mask] [--format text|json]  Preview resolved env (masked by default)
 enver diff <a> <b> [--format text|json] [--no-mask]  Show what differs between two resolved profiles (masked by default)
-enver export [profiles...] [--format bash|fish|powershell] Print `export K=V` (unmasked, for eval)
+enver export [profiles...] [--format bash|fish|powershell] [--hook use|off]  Print `export K=V` (unmasked, for eval), or a hook scenario
+enver hook bash|zsh|fish|pwsh              Print the shell function that adds use, off and current
+enver current                             Print the active profile label, or none
 enver dotenv [profiles...] [-o file] [--no-header] [--force]  Write the composed profiles to a .env file (with comments)
 enver import <file> [profile] [--replace]              Import a .env file into a profile (--extends, --force)
 enver list [--format text|json]          List profiles
@@ -108,6 +110,59 @@ shell started with `enver x work -- $SHELL`:
 format = "[enver:$env_value]($style) "
 style = "bold yellow"
 ```
+
+## Shell integration
+
+`enver hook <shell>` prints a shell function named `enver` for bash, zsh,
+fish or PowerShell (`pwsh`; `zsh` takes the bash definition). Load it from
+your shell startup file:
+
+```sh
+# ~/.zshrc, or ~/.bashrc with "hook bash"
+eval "$(enver hook zsh)"
+
+# ~/.config/fish/config.fish
+enver hook fish | source
+
+# $PROFILE in PowerShell
+Invoke-Expression (& enver hook pwsh)
+```
+
+With the function loaded the shell gains three commands:
+
+```
+enver use <profiles...>       # compose like x; with no profile, the default
+enver off                     # unset what use set, put the shell's own values back
+enver current                 # the label x would show ("work", "base+slotA"), or "none"
+```
+
+`enver use` evaluates the scenario `enver export --hook use` prints: it
+unsets the keys the previous `use` set (including keys a profile fences),
+saves the shell's current values of the keys it is about to set or fence,
+sets the profile and its fences, and records the state. `enver off` evaluates
+`enver export --hook off`: it clears those keys, restores the saved values
+(a key that was absent is removed again) and drops the state. The syntax
+follows `--format bash|fish|powershell`, as for plain `export`. Every other
+command goes to the binary unchanged, so `enver x work -- claude` behaves the
+same inside and outside the hook. A failed `use` leaves the shell state
+untouched and returns the binary's exit code.
+
+The state lives in three shell variables that are not exported:
+`ENVER_PROFILE`, `ENVER_EXPORTED` and `ENVER_SAVED` (the saved values, which
+may include secrets of yours). Child processes do not receive them; a child
+`enver x` still sets `ENVER_PROFILE` for its own child, and `enver current`
+prints `ENVER_PROFILE` or `none` when it is not run through the function.
+A nested shell started from a `use`d shell starts clean: `enver off` there
+finds nothing to restore and `enver current` prints `none`. `enver use`
+prints `✓ work applied (2 variables)` on stderr when stderr is a terminal,
+and nothing otherwise; it silences load advisories and never asks, so use
+`enver show` or `enver validate` to see them.
+
+The function embeds the absolute path of the binary that printed it, so it
+keeps working when `PATH` changes. After enver is moved or reinstalled
+elsewhere, load the hook again with the same line (open a new shell or
+re-run the `eval`). There is no hook for `cmd.exe`: it has no `eval` or
+functions, and stays on `enver x` and `enver export`.
 
 ## Global flags
 
@@ -320,6 +375,11 @@ to the current shell. `--format fish` emits `set -gx K 'V'` for fish
 (`enver export <profile> --format fish | source`); `--format powershell`
 emits `$env:K = 'V'` for PowerShell
 (`enver export <profile> --format powershell | iex`); `bash` is the default.
+`--hook use|off` turns `export` into the shell hook's scenario: `enver export
+--hook use <profiles...>` prints the script that applies a profile and records
+the state, `enver export --hook off` the script that restores the shell. The
+syntax comes from `--format`, and the previous state is read from
+`ENVER_EXPORTED` and `ENVER_SAVED`; see [Shell integration](#shell-integration).
 `show`/`list` also accept `--format json` for machine-readable output;
 `show --format json` masks the same values as text unless `--no-mask` is
 given, while `export` and `dotenv` are always unmasked.
@@ -327,8 +387,8 @@ given, while `export` and `dotenv` are always unmasked.
 Profile names may collide with subcommand verbs (`x`, `show`, `export`,
 `dotenv`, `import`, `list`, `add`, `edit`, `remove`, `rename`, `duplicate`,
 `default`, `validate`, `remote`, `pull`, `seal`, `publish`, `key`, `keygen`, `encrypt`, `decrypt`,
-`update`, `completion`); `enver x <name> -- <command>` addresses such a profile
-directly.
+`update`, `completion`, `hook`, `current`); `enver x <name> -- <command>`
+addresses such a profile directly.
 
 ## Remotes
 

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **New:** shell hook: `enver hook bash|zsh|fish|pwsh` prints a shell function
+  named `enver` that adds `enver use <profiles...>` (compose like `x`; no
+  argument uses the default profile), `enver off` (unset what `use` set and put
+  the shell's own values back) and `enver current` (the active profile label,
+  or `none`). The scenario the function evaluates comes from `enver export
+  --hook use|off --format bash|fish|powershell`; the state is kept in
+  `ENVER_PROFILE`, `ENVER_EXPORTED` and `ENVER_SAVED`, not exported, so child
+  processes do not see it. On a terminal `enver use` confirms with one
+  `✓ <profile> applied (N variables)` line on stderr.
+
 - **Fixed:** the npm packages of a pre-release went under a dist-tag named after
   the whole suffix (`beta.1` for `0.21.0-beta.1`), so every beta of every
   version claimed `beta.1` in turn and `@enver-go/enver@beta` resolved nothing.

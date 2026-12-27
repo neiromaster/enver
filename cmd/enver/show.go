@@ -2,6 +2,9 @@ package main
 
 import (
 	"fmt"
+	"maps"
+	"os"
+	"slices"
 
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/apperr"
@@ -90,14 +93,15 @@ func (en *cli) newExportCmd() *cobra.Command {
 			ws := en.wsOf(cmd)
 			opts := ws.Opts
 			opts.TrustAsk = nil // output meant for eval never asks
+			if en.exportHook != "" {
+				return en.exportHookRun(cmd, opts, args)
+			}
 			_, r, err := app.ResolveProfiles(opts, args)
 			if err != nil {
 				return err
 			}
-			switch en.exportFormat {
-			case "bash", "fish", "powershell":
-			default:
-				return apperr.New(apperr.Usage, fmt.Sprintf("unsupported export format %q (use bash, fish, or powershell)", en.exportFormat))
+			if err := checkExportFormat(en.exportFormat); err != nil {
+				return err
 			}
 			if err := app.CheckRequires(r, opts); err != nil {
 				return err
@@ -107,16 +111,70 @@ func (en *cli) newExportCmd() *cobra.Command {
 	}
 }
 
+// exportHookRun is the shell hook's side of export: the scenario the enver
+// shell function evaluates, in the syntax --format names. The state the
+// shell keeps arrives in ENVER_EXPORTED and ENVER_SAVED; --hook use silences
+// load advisories and asks nothing, since every switch would repeat them.
+func (en *cli) exportHookRun(cmd *cobra.Command, opts app.Options, args []string) error {
+	action := en.exportHook
+	switch action {
+	case "use", "off":
+	default:
+		return apperr.New(apperr.Usage, fmt.Sprintf("unsupported --hook value %q (want use or off)", action))
+	}
+	if err := checkExportFormat(en.exportFormat); err != nil {
+		return err
+	}
+	out := cmd.OutOrStdout()
+	prev := render.HookState{
+		Exported: render.ParseHookExported(os.Getenv("ENVER_EXPORTED")),
+		Saved:    render.ParseHookSaved(os.Getenv("ENVER_SAVED")),
+	}
+	if action == "off" {
+		if len(args) > 0 {
+			return apperr.New(apperr.Usage, "export --hook off takes no profiles")
+		}
+		return render.HookOff(out, en.exportFormat, prev)
+	}
+	opts.Warn = nil // advisories are noise on every profile switch
+	label, r, err := app.ResolveHookUse(opts, args)
+	if err != nil {
+		return err
+	}
+	if err := app.CheckRequires(r, opts); err != nil {
+		return err
+	}
+	if err := render.HookUse(out, en.exportFormat, label, r.Env, slices.Sorted(maps.Keys(r.Unsets)), prev); err != nil {
+		return err
+	}
+	if en.writerIsTTY(en.errorOut) {
+		render.Fprintln(en.errorOut, fmt.Sprintf("✓ %s applied (%d variables)", label, len(r.Env)+len(r.Unsets)))
+	}
+	return nil
+}
+
+func checkExportFormat(format string) error {
+	switch format {
+	case "bash", "fish", "powershell":
+		return nil
+	}
+	return apperr.New(apperr.Usage, fmt.Sprintf("unsupported export format %q (use bash, fish, or powershell)", format))
+}
+
 func (en *cli) initShow() {
 	en.showCmd.Flags().BoolVar(&en.showNoMask, "no-mask", false, "show full secret values")
 	en.showCmd.Flags().StringVar(&en.showFormat, "format", "text", "output format: text or json")
 	en.showCmd.Flags().StringArrayVarP(&en.showOnly, "only", "k", nil, "show only this key (repeatable)")
 	en.showCmd.Flags().BoolVar(&en.showKeysOnly, "keys-only", false, "print only the key names")
 	en.exportCmd.Flags().StringVar(&en.exportFormat, "format", "bash", "output format: bash, fish, or powershell")
+	en.exportCmd.Flags().StringVar(&en.exportHook, "hook", "", "shell hook scenario: use (switch to profiles) or off (restore the shell)")
 	_ = en.showCmd.RegisterFlagCompletionFunc("format", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		return []string{"text", "json"}, cobra.ShellCompDirectiveNoFileComp
 	})
 	_ = en.exportCmd.RegisterFlagCompletionFunc("format", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		return []string{"bash", "fish", "powershell"}, cobra.ShellCompDirectiveNoFileComp
+	})
+	_ = en.exportCmd.RegisterFlagCompletionFunc("hook", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		return []string{"use", "off"}, cobra.ShellCompDirectiveNoFileComp
 	})
 }

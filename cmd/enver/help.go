@@ -46,6 +46,16 @@ var commandHelp = map[string]helpEntry{
 		"enver export work --format fish | source",
 		"enver export work --format powershell | Invoke-Expression",
 	}},
+	"hook": {"run", []string{
+		`eval "$(enver hook bash)"`,
+		`eval "$(enver hook zsh)"`,
+		`eval "$(enver hook fish)"`,
+		`Invoke-Expression (& enver hook pwsh)`,
+	}},
+	"current": {"run", []string{
+		"enver current",
+		"enver use work                       # then current prints work",
+	}},
 	"dotenv": {"run", []string{
 		"enver dotenv work -o .env",
 		"enver dotenv work --no-header > app.env",
