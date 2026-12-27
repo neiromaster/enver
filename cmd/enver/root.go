@@ -299,6 +299,7 @@ func (en *cli) withTerminal(ws *workspace.Workspace) *workspace.Workspace {
 	if en.askable() && !en.completing() {
 		ws.Opts.TrustAsk = en.askTrust
 		ws.Opts.Ask = en.askKeep
+		ws.Opts.Choose = en.chooseProtection
 	}
 	return ws
 }

@@ -298,7 +298,7 @@ func TestKeygenReusesParamsFromConfig(t *testing.T) {
 
 	salt := make([]byte, crypto.SaltSize)
 	custom := crypto.Argon2Params{Time: 2, Memory: 16 * 1024, Threads: 1}
-	key, err := crypto.DeriveKey("test-pass", salt, custom)
+	key, err := crypto.DeriveKey("correct-horse-battery", salt, custom)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +327,7 @@ func TestKeygenReusesParamsFromConfig(t *testing.T) {
 	en.globalFlags.keyPath = filepath.Join(dir, "key")
 	oldPassword := en.promptPassword
 	oldInteractive := en.interactive
-	en.promptPassword = func(prompt string) (string, error) { return "test-pass", nil }
+	en.promptPassword = func(prompt string) (string, error) { return "correct-horse-battery", nil }
 	en.interactive = func() bool { return true }
 	t.Cleanup(func() {
 		en.promptPassword = oldPassword
@@ -338,7 +338,7 @@ func TestKeygenReusesParamsFromConfig(t *testing.T) {
 		t.Fatalf("keygen passphrase failed: %v", err)
 	}
 
-	derivedKey, err := crypto.DeriveKey("test-pass", salt, custom)
+	derivedKey, err := crypto.DeriveKey("correct-horse-battery", salt, custom)
 	if err != nil {
 		t.Fatalf("derive key with custom params: %v", err)
 	}
@@ -361,7 +361,7 @@ func TestKeygenVerifiesPassphraseAgainstConfig(t *testing.T) {
 	// Cheap params keep the derivation fast; the format is what matters.
 	params := crypto.Argon2Params{Time: 2, Memory: 16 * 1024, Threads: 1}
 	salt := []byte("0123456789abcdef")
-	right, err := crypto.DeriveKey("right-pass", salt, params)
+	right, err := crypto.DeriveKey("correct-horse-battery", salt, params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +384,7 @@ func TestKeygenVerifiesPassphraseAgainstConfig(t *testing.T) {
 
 	// A mistyped passphrase derives the wrong key for the reused salt: keygen
 	// must refuse instead of caching a key the values never open with.
-	en.promptPassword = func(prompt string) (string, error) { return "wrong-pass", nil }
+	en.promptPassword = func(prompt string) (string, error) { return "wrong-horse-battery", nil }
 	if err := en.keygenCmd.RunE(en.keygenCmd, nil); err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("keygen with wrong passphrase: err=%v, want a mismatch error", err)
 	}
@@ -392,7 +392,7 @@ func TestKeygenVerifiesPassphraseAgainstConfig(t *testing.T) {
 		t.Fatal("mismatched passphrase must not write a key file")
 	}
 
-	en.promptPassword = func(prompt string) (string, error) { return "right-pass", nil }
+	en.promptPassword = func(prompt string) (string, error) { return "correct-horse-battery", nil }
 	if err := en.keygenCmd.RunE(en.keygenCmd, nil); err != nil {
 		t.Fatalf("keygen with right passphrase: %v", err)
 	}
@@ -418,7 +418,7 @@ func TestKeygenDeclinedConfirmAbortsCleanly(t *testing.T) {
 
 	params := crypto.Argon2Params{Time: 2, Memory: 16 * 1024, Threads: 1}
 	salt := []byte("0123456789abcdef")
-	right, err := crypto.DeriveKey("right-pass", salt, params)
+	right, err := crypto.DeriveKey("correct-horse-battery", salt, params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +439,7 @@ func TestKeygenDeclinedConfirmAbortsCleanly(t *testing.T) {
 
 	oldPassword, oldInteractive, oldConfirm := en.promptPassword, en.interactive, en.uiConfirm
 	en.interactive = func() bool { return true }
-	en.promptPassword = func(prompt string) (string, error) { return "wrong-pass", nil }
+	en.promptPassword = func(prompt string) (string, error) { return "wrong-horse-battery", nil }
 	en.uiConfirm = func(string, bool) (bool, error) { return false, nil }
 	t.Cleanup(func() {
 		en.promptPassword, en.interactive, en.uiConfirm = oldPassword, oldInteractive, oldConfirm
@@ -487,7 +487,7 @@ func TestKeygenForceMatchingPassphraseSkipsStrandingConfirm(t *testing.T) {
 
 	params := crypto.Argon2Params{Time: 2, Memory: 16 * 1024, Threads: 1}
 	salt := []byte("0123456789abcdef")
-	right, err := crypto.DeriveKey("right-pass", salt, params)
+	right, err := crypto.DeriveKey("correct-horse-battery", salt, params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,7 +507,7 @@ func TestKeygenForceMatchingPassphraseSkipsStrandingConfirm(t *testing.T) {
 
 	oldPassword, oldInteractive, oldConfirm := en.promptPassword, en.interactive, en.uiConfirm
 	en.interactive = func() bool { return true }
-	en.promptPassword = func(prompt string) (string, error) { return "right-pass", nil }
+	en.promptPassword = func(prompt string) (string, error) { return "correct-horse-battery", nil }
 	en.uiConfirm = func(msg string, _ bool) (bool, error) {
 		t.Errorf("matching passphrase must not be confirmed as stranding: %q", msg)
 		return false, nil
@@ -541,7 +541,7 @@ func TestKeygenForceWrongPassphraseConfirmsStranding(t *testing.T) {
 
 	params := crypto.Argon2Params{Time: 2, Memory: 16 * 1024, Threads: 1}
 	salt := []byte("0123456789abcdef")
-	right, err := crypto.DeriveKey("right-pass", salt, params)
+	right, err := crypto.DeriveKey("correct-horse-battery", salt, params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -559,7 +559,7 @@ func TestKeygenForceWrongPassphraseConfirmsStranding(t *testing.T) {
 	confirmed := false
 	oldPassword, oldInteractive, oldConfirm := en.promptPassword, en.interactive, en.uiConfirm
 	en.interactive = func() bool { return true }
-	en.promptPassword = func(prompt string) (string, error) { return "wrong-pass", nil }
+	en.promptPassword = func(prompt string) (string, error) { return "wrong-horse-battery", nil }
 	en.uiConfirm = func(msg string, _ bool) (bool, error) {
 		confirmed = true
 		if !strings.Contains(msg, "strands") {

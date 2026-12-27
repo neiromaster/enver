@@ -8,6 +8,7 @@ import (
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/keys"
 	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -19,16 +20,22 @@ func (en *cli) newKeygenCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ws := en.wsOf(cmd)
-			force := en.keygenForce
-			err := app.Keygen(app.KeygenOptions{
+			var chain keys.Keychain
+			if ws.Opts.KeyPath == "" {
+				chain = ws.Opts.Keychain
+			}
+			res, err := app.Keygen(app.KeygenOptions{
 				Path:        keygenPath(ws),
 				Random:      en.keygenRandom,
-				Force:       force,
+				Weak:        en.keygenWeak,
+				Force:       en.keygenForce,
 				Scan:        ws.CryptScan,
 				Confirm:     en.uiConfirm,
 				Warn:        func(warning config.Warning) { en.renderWarnings(cmd.ErrOrStderr(), warning) },
 				Interactive: ws.Opts.Interactive,
 				Prompt:      ws.Opts.Prompt,
+				Choose:      ws.Opts.Choose,
+				Keychain:    chain,
 			})
 			if errors.Is(err, app.ErrAborted) {
 				return aborted(cmd.OutOrStdout())
@@ -36,13 +43,17 @@ func (en *cli) newKeygenCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("✓ key cache written to %s (mode 0600)\n", keygenPath(ws))
-			if en.keygenRandom {
-				fmt.Println("Keep this file private. Commit encrypted configs, never the key.")
-			} else {
-				fmt.Printf("Recovery: on a new machine, run `%s` and enter your passphrase when prompted.\n", hint(ws, "x", "<profile>", "--", "<command>"))
+			out := cmd.OutOrStdout()
+			if _, err := fmt.Fprintf(out, "✓ %s\n", res.Message()); err != nil {
+				return err
 			}
-			return nil
+			switch {
+			case res.Random && res.Stored == app.KeyDestinationFile:
+				_, err = fmt.Fprintln(out, "Keep this file private. Commit encrypted configs, never the key.")
+			case !res.Random:
+				_, err = fmt.Fprintf(out, "Recovery: on a new machine, run `%s` and enter your passphrase when prompted.\n", hint(ws, "x", "<profile>", "--", "<command>"))
+			}
+			return err
 		},
 	}
 }
@@ -174,5 +185,6 @@ func encryptedKeys(path, profile string) []string {
 func (en *cli) initCryptcmd() {
 	en.keygenCmd.Flags().BoolVar(&en.keygenForce, "force", false, "overwrite an existing key")
 	en.keygenCmd.Flags().BoolVar(&en.keygenRandom, "random", false, "generate a random key instead of deriving from a passphrase")
+	en.keygenCmd.Flags().BoolVar(&en.keygenWeak, "weak", false, "accept a weak passphrase after a warning")
 	en.encryptCmd.Flags().Bool("all", false, "encrypt every value, not just secret candidates")
 }

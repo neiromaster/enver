@@ -25,6 +25,7 @@ type cli struct {
 	dirWritable          func(dir string) bool
 	keygenRandom         bool
 	keygenForce          bool
+	keygenWeak           bool
 	uiConfirm            func(title string, defaultYes bool) (bool, error)
 	keygenCmd            *cobra.Command
 	encryptCmd           *cobra.Command
@@ -156,6 +157,10 @@ type cli struct {
 }
 
 // newCLI builds the command tree with its defaults and flags.
+// defaultKeychain makes the machine's keychain. Tests replace it so no
+// in-process command reaches the real OS keychain.
+var defaultKeychain = keys.DefaultKeychain
+
 func newCLI() *cli {
 	en := &cli{}
 	en.addCmd = en.newAddCmd()
@@ -174,7 +179,7 @@ func newCLI() *cli {
 	en.editIn = os.Stdin
 	en.runEditor = en.defaultRunEditor()
 	en.importCmd = en.newImportCmd()
-	en.keychain = keys.DefaultKeychain()
+	en.keychain = defaultKeychain()
 	en.keyCmd = en.newKeyCmd()
 	en.listCmd = en.newListCmd()
 	en.publishCmd = en.newPublishCmd()
