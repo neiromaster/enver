@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.21.0-beta.1 - 2026-12-28
+
 - **Changed:** marking a plaintext value now leads to encryption in one step.
   The save of `enver edit` and `enver add` that first marks a stored plaintext
   value asks `1 marked value is stored in plaintext. Create an encryption key
