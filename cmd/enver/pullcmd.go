@@ -32,13 +32,15 @@ loads it as the lowest layer.
 A source is github:owner/repo[@ref], optionally with a path inside the repo,
 gist:owner/id[/file][@revision] (a gist has no branches or tags, so a revision
 is the full 40-character sha), an https URL, or file:<path> — a local file read
-from disk with no network, stored by its absolute path. A pull refuses to
-connect to loopback, link-local, CGNAT and private addresses; --allow-private
-allows them. Registration writes the global config; --local writes the
-project's .enver.yaml instead, so the record travels with the repository. Under
---file registration writes that file. A remote's profiles appear under its
-record name as a prefix, unless --no-prefix stores them under their bare
-upstream names.
+from disk with no network, stored by its absolute path. A github source without
+a ref is pinned to the repository's latest semver tag, or to the commit behind
+HEAD when it has none; @HEAD follows the branch. An https source without a ref
+stays unpinned. A pull refuses to connect to loopback, link-local, CGNAT and
+private addresses; --allow-private allows them. Registration writes the global
+config; --local writes the project's .enver.yaml instead, so the record travels
+with the repository. Under --file registration writes that file. A remote's
+profiles appear under its record name as a prefix, unless --no-prefix stores
+them under their bare upstream names.
 
 Nothing is resolved from the network when a profile is read: run enver pull
 again to refresh. Removing a record deletes its content only when no visible
@@ -170,6 +172,8 @@ func (en *cli) pullOptions(ws *workspace.Workspace) (app.PullOptions, error) {
 		View:           view,
 		Fetch:          en.pullFetch,
 		GistHead:       en.pullGistHead,
+		Tags:           en.pullTags,
+		HeadCommit:     en.pullHeadCommit,
 		Confirm:        ui.Confirm,
 		Command:        commandOf(ws),
 		TargetPath:     target,

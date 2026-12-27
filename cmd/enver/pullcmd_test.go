@@ -64,14 +64,16 @@ func (en *cli) newPullCmdFixture(t *testing.T) *pullCmdFixture {
 }
 
 // withPullFlags snapshots the pull globals, restores them on cleanup, and
-// installs an injected fetch that serves pullContent.
+// installs an injected fetch that serves pullContent. The default-pin seams
+// fail the test when a path reaches them, so a lookup no pull should make is
+// caught; a test that pins by default replaces them after calling this.
 func (en *cli) withPullFlags(t *testing.T, fetch func(url, ref string) ([]byte, string, error)) {
 	t.Helper()
 	prevAs, prevLocal, prevNoPrefix, prevRm, prevForce, prevList, prevAllowPrivate := en.pullAs, en.pullLocal, en.pullNoPrefix, en.pullRm, en.pullForce, en.pullList, en.pullAllowPrivate
-	prevFetch := en.pullFetch
+	prevFetch, prevTags, prevHeadCommit := en.pullFetch, en.pullTags, en.pullHeadCommit
 	t.Cleanup(func() {
 		en.pullAs, en.pullLocal, en.pullNoPrefix, en.pullRm, en.pullForce, en.pullList, en.pullAllowPrivate = prevAs, prevLocal, prevNoPrefix, prevRm, prevForce, prevList, prevAllowPrivate
-		en.pullFetch = prevFetch
+		en.pullFetch, en.pullTags, en.pullHeadCommit = prevFetch, prevTags, prevHeadCommit
 	})
 	en.pullAs, en.pullLocal, en.pullNoPrefix, en.pullRm, en.pullForce, en.pullList, en.pullAllowPrivate = "", false, false, false, false, false, false
 	if fetch == nil {
@@ -81,6 +83,14 @@ func (en *cli) withPullFlags(t *testing.T, fetch func(url, ref string) ([]byte, 
 		}
 	}
 	en.pullFetch = fetch
+	en.pullTags = func(owner, repo string) ([]string, bool) {
+		t.Error("no tag lookup expected on this path")
+		return nil, false
+	}
+	en.pullHeadCommit = func(owner, repo string) string {
+		t.Error("no commit lookup expected on this path")
+		return ""
+	}
 }
 
 func writePullFile(t *testing.T, path, body string) {
@@ -156,6 +166,90 @@ func TestPullCmdRegistersRemote(t *testing.T) {
 	}
 	if st, ok := config.ReadRemoteState(store.DefaultRemotes(), "llm"); !ok || st.Commit != "9f2c1ab" {
 		t.Fatalf("sidecar = %+v ok=%v, want the fetched commit recorded", st, ok)
+	}
+}
+
+// Registering a github source without a ref pins the record to the highest
+// tag the API lists, and a later re-fetch reads from that stored ref and
+// leaves the record as it was.
+func TestPullCmdPinsGitHubSourceByDefault(t *testing.T) {
+	en := newCLI()
+	en.setNonInteractive(t)
+	f := en.newPullCmdFixture(t)
+	var fetchedURL, fetchedRef string
+	en.withPullFlags(t, func(url, ref string) ([]byte, string, error) {
+		fetchedURL, fetchedRef = url, ref
+		return []byte(pullContent), "", nil
+	})
+	en.pullTags = func(owner, repo string) ([]string, bool) {
+		if owner != "team" || repo != "presets" {
+			t.Errorf("Tags(%q, %q), want (\"team\", \"presets\")", owner, repo)
+		}
+		return []string{"v1.2.0", "v1.10.0"}, true
+	}
+	en.pullAs = "presets"
+
+	if _, err := en.runPull(t, "github:team/presets"); err != nil {
+		t.Fatalf("pull: %v", err)
+	}
+	if want := "https://raw.githubusercontent.com/team/presets/v1.10.0/enver.yaml"; fetchedURL != want || fetchedRef != "v1.10.0" {
+		t.Fatalf("fetched (%q, %q), want (%q, \"v1.10.0\")", fetchedURL, fetchedRef, want)
+	}
+	if rec, ok := pullRemotes(t, f.globalPath)["presets"]; !ok || rec.URL != "github:team/presets" || rec.Ref != "v1.10.0" {
+		t.Fatalf("record = %+v (found %v), want github:team/presets at ref v1.10.0", rec, ok)
+	}
+	before, err := os.ReadFile(f.globalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	en.pullAs = ""
+	if _, err := en.runPull(t, "presets"); err != nil {
+		t.Fatalf("re-pull: %v", err)
+	}
+	if st, ok := config.ReadRemoteState(store.DefaultRemotes(), "presets"); !ok || st.Ref != "v1.10.0" {
+		t.Fatalf("sidecar = %+v ok=%v, want ref v1.10.0", st, ok)
+	}
+	after, err := os.ReadFile(f.globalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("the re-pull rewrote the record:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+}
+
+// A github source whose repository has no semver tag is pinned to the commit
+// behind HEAD, resolved through the command's commit seam.
+func TestPullCmdPinsGitHubSourceToCommitWithoutTags(t *testing.T) {
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	en := newCLI()
+	en.setNonInteractive(t)
+	f := en.newPullCmdFixture(t)
+	var fetchedURL, fetchedRef string
+	en.withPullFlags(t, func(url, ref string) ([]byte, string, error) {
+		fetchedURL, fetchedRef = url, ref
+		return []byte(pullContent), "", nil
+	})
+	en.pullTags = func(owner, repo string) ([]string, bool) {
+		return []string{"nightly"}, true
+	}
+	en.pullHeadCommit = func(owner, repo string) string {
+		if owner != "team" || repo != "presets" {
+			t.Errorf("HeadCommit(%q, %q), want (\"team\", \"presets\")", owner, repo)
+		}
+		return sha
+	}
+	en.pullAs = "presets"
+
+	if _, err := en.runPull(t, "github:team/presets"); err != nil {
+		t.Fatalf("pull: %v", err)
+	}
+	if want := "https://raw.githubusercontent.com/team/presets/" + sha + "/enver.yaml"; fetchedURL != want || fetchedRef != sha {
+		t.Fatalf("fetched (%q, %q), want (%q, %q)", fetchedURL, fetchedRef, want, sha)
+	}
+	if rec, ok := pullRemotes(t, f.globalPath)["presets"]; !ok || rec.URL != "github:team/presets" || rec.Ref != sha {
+		t.Fatalf("record = %+v (found %v), want github:team/presets at ref %s", rec, ok, sha)
 	}
 }
 

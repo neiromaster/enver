@@ -44,8 +44,20 @@ interact. The fields are:
 ### Sources
 
 - `github:owner/repo[/path][@ref]` — one file in a public GitHub repo. `path`
-  defaults to `enver.yaml` at the repo root, `ref` to `HEAD`, which
-  raw.githubusercontent.com resolves to the default branch without an API call.
+  defaults to `enver.yaml` at the repo root. An explicit `ref` is used as
+  written, with no API lookup; following the default branch takes `@HEAD`
+  (raw.githubusercontent.com resolves it without an API call) or `@<branch>`.
+  Registered without a ref, the record is pinned to the repository's highest
+  semver tag: a tag shaped `[v]N.N.N[-pre]` with the numbers compared
+  numerically, a release above its own prerelease, prerelease identifiers
+  compared field by field (numeric ones ranked below alphanumeric, a shorter
+  prerelease below its prefix), other shapes ignored, and the lexicographically
+  greater spelling of a tied version kept. A repository with no such tag pins
+  the record to the commit HEAD points at. When the tag list cannot be fetched
+  (network failure, rate limit) the pull still pins to that commit and warns;
+  when neither a tag nor that commit resolves, the record is stored without a
+  ref, follows the default branch, and the pull says so. Default pinning
+  happens only at registration; a re-pull never rewrites a record's ref.
 - `gist:owner/id[/file][@revision]` — one file in a GitHub Gist; `file` defaults
   to `enver.yaml`. A gist has no branches, tags or HEAD, so `revision` must be
   the full 40-character revision sha. A secret gist works the same way: the raw
@@ -56,7 +68,9 @@ interact. The fields are:
   and reported by pull, never appended to the URL — what such a source serves
   is whatever the address serves. A gist raw URL works as an ordinary https
   source and gets no revision tracking — the `gist:` form is what records the
-  revision a pull served.
+  revision a pull served. Registered without `@ref`, the record gets no ref,
+  and the pull warns that it is unpinned and its content is whatever the
+  address serves.
 - `file:<path>` — a local file read with no network, stored under a record
   like any source. The path is stored absolute: a relative path given on the
   command line is resolved against the current directory at registration, and

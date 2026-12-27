@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Breaking:** registering a `github:` source without `@ref` (through
+  `enver pull <source> --as <name>`) now pins the record to the repository's
+  latest semver tag, or to the commit behind HEAD when the repository has no
+  tag, instead of following the default branch. The pull says so when it fell
+  back to the commit or could not pin the record at all. To follow the branch as
+  before, pass `@HEAD` or `@<branch>`. An `https:` source registered without a
+  ref stays without one, and the pull now warns that the record is unpinned.
 - **Breaking:** `enver show --format json` now masks values marked with `~`,
   values encrypted at rest and credentials in a URL by default, with the same
   mask the text output prints. Pass `--no-mask` to print the real values, as
