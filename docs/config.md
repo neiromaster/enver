@@ -299,3 +299,20 @@ now keeps the place the topmost copy gives it; and an unset in a copy that now
 also hides a value a parent brings from a higher layer. On
 Windows, where env names are case-insensitive, unset matching is
 case-insensitive too.
+
+## Requiring variables (`requires`)
+
+A profile can name the variables it expects its consumer to supply:
+
+```yaml
+profiles:
+  presets/glm:
+    requires: [~API_TOKEN, DATABASE_URL]
+```
+
+`requires` takes a single name or a list; a leading `~` marks a variable
+expected to be a secret. `enver x`, `enver export` and `enver dotenv` refuse to
+launch when a required variable is in neither the profile nor the process
+environment; `enver validate` reports unmet requirements per profile.
+`--strict` fails a name the same profile sets or unsets. See
+[`profiles.md`](./profiles.md#requires).

@@ -80,18 +80,28 @@ func (s Source) String() string {
 	return fmt.Sprintf("%s (%s)", s.Profile, s.Layer)
 }
 
+// Requirement is one variable a composition requires through requires:, in
+// the spelling the profile declared, with the profile that declared it.
+type Requirement struct {
+	Name    string
+	Secret  bool
+	Profile model.ProfileName
+}
+
 // Resolved is the outcome of a resolve. Env holds the live variables; Sources
 // names, for each of them, the copy that set the winning value; Unsets names,
 // for each variable deliberately absent, the copy whose unset removed it — a
 // key is never in both. Chain lists the profiles taking part, each profile
 // before its parents. Copies lists, for every profile in Chain, its copies from
-// the top layer down.
+// the top layer down. Requires lists every variable a profile in Chain requires,
+// first declaration winning, each naming the profile that declared it.
 type Resolved struct {
-	Env     envmap.Map[model.EnvEntry]
-	Sources envmap.Map[Source]
-	Unsets  envmap.Map[Source]
-	Chain   []model.ProfileName
-	Copies  map[model.ProfileName][]Source
+	Env      envmap.Map[model.EnvEntry]
+	Sources  envmap.Map[Source]
+	Unsets   envmap.Map[Source]
+	Chain    []model.ProfileName
+	Copies   map[model.ProfileName][]Source
+	Requires []Requirement
 }
 
 // ErrCycle marks an extends chain that loops back on itself. A cycle is a
@@ -142,6 +152,24 @@ func (s Stack) Copies(name model.ProfileName) []Layer {
 func (s Stack) Parents(name model.ProfileName) []model.ProfileName {
 	r := resolver{stack: s}
 	return parents(r.copies(name))
+}
+
+// Requires returns the variables name's copies declare in requires:, the
+// topmost copy's mention deciding a name's secret mark; a name repeated across
+// copies is listed once.
+func (s Stack) Requires(name model.ProfileName) []model.Requirement {
+	var out []model.Requirement
+	var seen envmap.Map[bool]
+	for _, l := range s.Copies(name) {
+		for _, req := range l.Doc.Profiles[name].Requires {
+			if seen.Has(req.Name) {
+				continue
+			}
+			seen.Set(req.Name, true)
+			out = append(out, req)
+		}
+	}
+	return out
 }
 
 // Own returns the variables name sets itself: the keys whose first mention
@@ -197,6 +225,7 @@ func (s Stack) Flatten(name model.ProfileName) model.Profile {
 		}
 	}
 	out.Extends = s.Parents(name)
+	out.Requires = s.Requires(name)
 	return out
 }
 
@@ -299,6 +328,16 @@ func (s Stack) Resolve(names ...model.ProfileName) (Resolved, error) {
 	for _, n := range out.Chain {
 		for _, l := range s.Copies(n) {
 			out.Copies[n] = append(out.Copies[n], Source{Profile: n, Layer: l.Kind, Record: l.Record})
+		}
+	}
+	var required envmap.Map[bool]
+	for _, n := range out.Chain {
+		for _, req := range s.Requires(n) {
+			if required.Has(req.Name) {
+				continue
+			}
+			required.Set(req.Name, true)
+			out.Requires = append(out.Requires, Requirement{Name: req.Name, Secret: req.Secret, Profile: n})
 		}
 	}
 	return out, nil

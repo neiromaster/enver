@@ -361,6 +361,9 @@ func (v StackView) Resolve(names []string) (Resolved, error) {
 	for _, n := range r.Chain {
 		out.Chain = append(out.Chain, string(n))
 	}
+	for _, req := range r.Requires {
+		out.Requires = append(out.Requires, Requirement{Name: req.Name, Secret: req.Secret, Profile: string(req.Profile)})
+	}
 	return out, nil
 }
 
@@ -550,6 +553,7 @@ func (p Profile) Model() model.Profile {
 		comment, _ := envname.Get(p.Comments, k)
 		out.Env.Set(k, model.EnvEntry{Value: p.Env[k], Marked: marked, Comment: comment})
 	}
+	out.Requires = slices.Clone([]model.Requirement(p.Requires))
 	return out
 }
 
@@ -624,7 +628,7 @@ func (v StackView) MarksForWrite(profile string, keys []string) map[string]bool 
 // profileFromModel converts a document-model profile back to the shape the
 // writers take.
 func profileFromModel(p model.Profile) Profile {
-	out := Profile{Unset: slices.Clone(p.Unset)}
+	out := Profile{Unset: slices.Clone(p.Unset), Requires: slices.Clone(p.Requires)}
 	for _, n := range p.Extends {
 		out.Extends = append(out.Extends, string(n))
 	}

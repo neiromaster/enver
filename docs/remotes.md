@@ -647,7 +647,9 @@ an enver config needs an `exclude` of its own. Authoring happens through
 
 `enver validate` audits config health: dangling `extends` and `extends`
 cycles (errors); profiles with nothing to contribute — no env, no extends, no
-unset (warning); a resolution that changed with the current layer rule
+unset, no requires (warning); the required variables a profile's `requires:` names that
+neither the profile nor the process environment supplies (warning, per
+profile); a resolution that changed with the current layer rule
 (`layer-semantics-changed`, warning — see [`config.md`](./config.md)); and a `~`-marked key still stored in
 plaintext (`plaintext-secret`, warning). It also checks the global file against
 the remote content it sits on (a global profile may extend a remote-provided
@@ -672,6 +674,9 @@ the rules its own content declares:
   is checked as a local config, where a profile may be named `llm/ollama`.
 - A file with neither is skipped and reported as such; it never fails the
   command, so one hook over `*.yaml` leaves the repository's other YAML alone.
+- In a checked file, a `requires` name the same profile also sets or unsets is
+  a warning (`requires lists "A", which the profile also sets`) that `--strict`
+  fails.
 
 Every finding is one line on stdout prefixed with the path as given
 (`<file>: error: …`), a clean file gets `✓ valid for publication` or

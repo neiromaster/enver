@@ -51,6 +51,7 @@ func (en *cli) newShowCmd() *cobra.Command {
 				Marked:        r.Marked,
 				Encrypted:     r.Encrypted,
 				Undecryptable: r.Undecryptable,
+				Requires:      r.Requires,
 			}, en.showOnly)
 			if err != nil {
 				return err
@@ -97,6 +98,9 @@ func (en *cli) newExportCmd() *cobra.Command {
 			case "bash", "fish", "powershell":
 			default:
 				return apperr.New(apperr.Usage, fmt.Sprintf("unsupported export format %q (use bash, fish, or powershell)", en.exportFormat))
+			}
+			if err := app.CheckRequires(r, opts); err != nil {
+				return err
 			}
 			return render.Export(cmd.OutOrStdout(), r.Env, en.exportFormat)
 		},

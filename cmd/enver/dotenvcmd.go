@@ -50,6 +50,9 @@ func runDotenv(ws *workspace.Workspace, stdout io.Writer, profiles []string, out
 	if err != nil {
 		return err
 	}
+	if err := app.CheckRequires(r, resolveOpts); err != nil {
+		return err
+	}
 
 	attribution := make(map[string]string, len(r.Unsets))
 	for k, s := range r.Unsets {

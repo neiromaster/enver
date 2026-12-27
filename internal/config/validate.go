@@ -37,6 +37,12 @@ const (
 	// key opens it, so the profile does not load; Detail is the refusal and
 	// Hint the advice for that format, when it is a sentence.
 	KindUnreadableValue IssueKind = "unreadable-value"
+	// KindRequiresUnmet is a profile whose requires names variables no layer
+	// and no process variable supplies; Detail lists them.
+	KindRequiresUnmet IssueKind = "requires-unmet"
+	// KindRequiresConflict is an author's profile whose requires names a
+	// variable the same profile sets or unsets; Target is the variable.
+	KindRequiresConflict IssueKind = "requires-conflict"
 )
 
 // detailURLCredentials grades a plaintext-secret issue as a URL credential
@@ -128,6 +134,10 @@ func (i Issue) Reason() string {
 		return fmt.Sprintf("default %q names no profile", i.Target)
 	case KindReadableSecrets:
 		return fmt.Sprintf("%s is readable by other users (mode %s) and holds plaintext secrets", i.Target, i.Detail)
+	case KindRequiresUnmet:
+		return "requires " + i.Detail
+	case KindRequiresConflict:
+		return fmt.Sprintf("requires lists %q, which the profile also sets", i.Target)
 	}
 	return string(i.Kind)
 }
@@ -155,8 +165,13 @@ func ValidateOwn(cfg Config) []Issue {
 	var issues []Issue
 	for _, n := range cfg.ProfileNames() {
 		p := cfg.Profiles[n]
-		if len(p.Env) == 0 && len(p.Extends) == 0 && len(p.Unset) == 0 {
+		if len(p.Env) == 0 && len(p.Extends) == 0 && len(p.Unset) == 0 && len(p.Requires) == 0 {
 			issues = append(issues, Issue{Profile: n, Kind: KindEmpty, Severity: SeverityWarning})
+		}
+		for _, req := range p.Requires {
+			if envname.Has(p.Env, req.Name) || envname.MatchesAny(p.Unset, req.Name) {
+				issues = append(issues, Issue{Profile: n, Kind: KindRequiresConflict, Severity: SeverityWarning, Target: req.Name})
+			}
 		}
 		for _, k := range slices.Sorted(maps.Keys(p.Env)) {
 			if prefix := crypto.ForeignEncPrefix(p.Env[k]); prefix != "" {
@@ -325,6 +340,7 @@ func (v StackView) Validate() []Issue {
 			}
 		}
 		issues = append(issues, v.remotePolicyIssues(n)...)
+		issues = append(issues, v.requiresIssues(n)...)
 		issues = append(issues, v.parentOrderIssues(name)...)
 		issues = append(issues, v.unsetHidesHigherIssues(name)...)
 		flat.Profiles[n] = profileFromModel(v.Stack.Flatten(name))
@@ -354,6 +370,29 @@ func (v StackView) remotePolicyIssues(name string) []Issue {
 	issue := Issue{Profile: name, Kind: KindRemotePolicy, Severity: SeverityWarning, Detail: err.Error()}
 	issue.Step, _ = apperr.HintOf(err)
 	return []Issue{issue}
+}
+
+// requiresIssues reports the variables name's requires names that neither the
+// resolved composition nor the process environment supplies. The check is the
+// one the launching commands apply, so a variable exported in the shell closes
+// the requirement here too.
+func (v StackView) requiresIssues(name string) []Issue {
+	r, err := v.Resolve([]string{name})
+	if err != nil {
+		return nil
+	}
+	unmet := r.UnmetRequires(func(k string) bool {
+		_, ok := os.LookupEnv(k)
+		return ok
+	})
+	if len(unmet) == 0 {
+		return nil
+	}
+	names := make([]string, len(unmet))
+	for i, req := range unmet {
+		names[i] = req.Name
+	}
+	return []Issue{{Profile: name, Kind: KindRequiresUnmet, Severity: SeverityWarning, Detail: strings.Join(names, ", ")}}
 }
 
 // Validate audits one decoded file as a view of its own; see StackView.Validate.
@@ -494,6 +533,11 @@ func ValidateGlobal(globalPath string) ([]Issue, error) {
 	global := view.Stack[len(view.Stack)-1].Doc
 	var issues []Issue
 	for _, is := range view.Validate() {
+		// A requirement is judged by the merged pass: this view has no local
+		// file, so a variable the project supplies would read as missing.
+		if is.Kind == KindRequiresUnmet {
+			continue
+		}
 		if _, declared := global.Profiles[model.ProfileName(is.Profile)]; !declared {
 			continue
 		}

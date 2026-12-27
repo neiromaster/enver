@@ -40,6 +40,22 @@ type EnvListing struct {
 	// Undecryptable maps a key to why its ciphertext stayed unread; nil unless
 	// no key source resolved.
 	Undecryptable map[string]string
+	// Requires lists the variables the composition requires through
+	// requires:, in chain order, a secret expectation keeping its mark.
+	Requires []config.Requirement
+}
+
+// RequirementNames spells requirements the way the config writes them: with
+// the secret mark where the requirement expects one.
+func RequirementNames(reqs []config.Requirement) []string {
+	if len(reqs) == 0 {
+		return nil
+	}
+	out := make([]string, len(reqs))
+	for i, req := range reqs {
+		out[i] = envname.JoinMarked(req.Name, req.Secret)
+	}
+	return out
 }
 
 // EnvOptions carries a listing's toggles so call sites read by name instead of
@@ -117,6 +133,11 @@ func Env(w io.Writer, l EnvListing, opts EnvOptions) error {
 	if _, err := fmt.Fprintln(w, dim.Render("# profile: "+Text(strings.Join(l.Chain, " → ")))); err != nil {
 		return err
 	}
+	if len(l.Requires) > 0 {
+		if _, err := fmt.Fprintln(w, dim.Render(Text("# requires: "+strings.Join(RequirementNames(l.Requires), ", ")))); err != nil {
+			return err
+		}
+	}
 	for _, k := range envname.SortedUnion(l.Env, l.Unsets) {
 		v, live := l.Env[k]
 		if !live {
@@ -160,6 +181,9 @@ type showJSON struct {
 	// reason. Those keys are absent from Env, so no consumer acts on ciphertext;
 	// the map is omitted when every value was readable.
 	Undecryptable map[string]string `json:"undecryptable,omitempty"`
+	// Requires lists the required variables with their secret mark, omitted
+	// when the composition requires nothing.
+	Requires []string `json:"requires,omitempty"`
 }
 
 // EnvJSON writes the resolved env as JSON. A value the text listing masks —
@@ -180,6 +204,7 @@ func EnvJSON(w io.Writer, l EnvListing, opts EnvOptions) error {
 		Sources:       relabelSources(opts.File, l.Sources),
 		Unsets:        relabelSources(opts.File, l.Unsets),
 		Undecryptable: l.Undecryptable,
+		Requires:      RequirementNames(l.Requires),
 	})
 }
 
@@ -258,6 +283,7 @@ func Select(l EnvListing, only []string) (EnvListing, error) {
 		Marked:        subset(l.Marked, keep),
 		Encrypted:     subset(l.Encrypted, keep),
 		Undecryptable: subset(l.Undecryptable, keep),
+		Requires:      l.Requires,
 	}, nil
 }
 
