@@ -135,10 +135,11 @@ func runInPTY(t *testing.T, s *sandbox, inputs []string, args ...string) (string
 	return screen.String(), code
 }
 
-// TestPassphraseRecoveryReportsKeyCache pins that recovering the key from
-// the passphrase says where the key now lives: the cache is a new file
-// holding key material, and the user should know it exists to delete it.
-func TestPassphraseRecoveryReportsKeyCache(t *testing.T) {
+// TestPassphraseRecoveryAsksBeforeKeepingTheKey pins the recovery question:
+// after the passphrase opens the value, the run asks whether to keep the key
+// for next time, and an answer of no keeps it in memory only — nothing is
+// written to the file or the keychain.
+func TestPassphraseRecoveryAsksBeforeKeepingTheKey(t *testing.T) {
 	s := newSandbox(t)
 	s.writeLocal("profiles:\n  p:\n    env:\n      ~TOKEN: plainvalue1\n")
 	if screen, code := runInPTY(t, s, []string{"pass-phrase-1\r", "pass-phrase-1\r"}, "keygen"); code != 0 {
@@ -151,16 +152,18 @@ func TestPassphraseRecoveryReportsKeyCache(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	screen, code := runInPTY(t, s, []string{"pass-phrase-1\r"}, "x", "p", "--", "true")
+	screen, code := runInPTY(t, s, []string{"pass-phrase-1\r", "n\r"}, "show", "p", "--no-mask")
 	if code != 0 {
-		t.Fatalf("x exited %d; screen:\n%s", code, screen)
+		t.Fatalf("show exited %d; screen:\n%s", code, screen)
 	}
-	want := "enver: key cached at " + s.keyPath() + " (mode 0600); delete it to forget the key"
-	if !strings.Contains(screen, want) {
-		t.Fatalf("recovery must report the key cache %q; screen:\n%s", want, screen)
+	if !strings.Contains(screen, "Keep the key so you are not asked again? [Y/n]") {
+		t.Fatalf("recovery must ask before keeping the key; screen:\n%s", screen)
 	}
-	if _, err := os.Stat(s.keyPath()); err != nil {
-		t.Fatalf("key cache not written: %v", err)
+	if !strings.Contains(screen, "plainvalue1") {
+		t.Fatalf("the value must still decrypt; screen:\n%s", screen)
+	}
+	if _, err := os.Stat(s.keyPath()); !os.IsNotExist(err) {
+		t.Fatalf("answering no must not write the key file (stat: %v)", err)
 	}
 }
 
