@@ -64,3 +64,10 @@ only. To publish the npm packages again for a tag that is already released —
 after a failed publish, for example — run the Release workflow by hand from
 `main` with that version: the packages are cut from the tag, never from the
 branch the run starts on.
+
+A pre-release tag — `vX.Y.Z-beta.N`, `vX.Y.Z-rc.N` — is cut the same way and
+pushed the same way. The configuration marks the GitHub release as a
+pre-release, so it stays out of `releases/latest`, which `enver update` and
+the installers read: those keep resolving the last stable release. The
+Homebrew cask is not pushed for it, and the npm packages are published under
+the suffix's dist-tag (`beta`, `rc`), not `latest`.

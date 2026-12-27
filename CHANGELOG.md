@@ -762,6 +762,11 @@
   `requires:` as empty, and a file's `requires` may name only variables the
   profile does not set or unset itself (`validate` warns and `--strict` fails
   the conflict).
+- Infra: a tag with a pre-release suffix (`v0.21.0-beta.1`) publishes a GitHub
+  release marked as a pre-release, so `enver update` and the installers keep
+  resolving the last stable release, and the Homebrew cask is not updated for
+  it; its npm packages go under the suffix's dist-tag (`beta`) rather than
+  `latest`.
 
 ## v0.20.0 - 2026-12-07
 
