@@ -128,8 +128,8 @@ func TestKeygenNonInteractiveErrors(t *testing.T) {
 	en.keygenRandom = false
 	t.Cleanup(func() { en.keygenRandom = prev })
 
-	if err := en.keygenCmd.RunE(&cobra.Command{}, nil); err == nil || !strings.Contains(err.Error(), "terminal") {
-		t.Fatalf("expected terminal-required error, got: %v", err)
+	if err := en.keygenCmd.RunE(&cobra.Command{}, nil); err == nil || err.Error() != "keygen is interactive; use --random" {
+		t.Fatalf("expected the interactive-only refusal, got: %v", err)
 	}
 }
 

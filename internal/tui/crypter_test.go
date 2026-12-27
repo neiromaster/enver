@@ -8,6 +8,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/keys"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/neiromaster/enver/internal/workspace"
@@ -70,7 +71,7 @@ func TestEncryptMarkedOffersToCreateTheKey(t *testing.T) {
 	if want := "No encryption key found. Create one now?"; asked != want {
 		t.Fatalf("offer = %q, want %q", asked, want)
 	}
-	if !strings.Contains(out, "✓ key cache written to "+keyPath) {
+	if !strings.Contains(out, "✓ key stored at "+keyPath+" (mode 0600)") {
 		t.Fatalf("the step must say where the key lives:\n%s", out)
 	}
 	if !strings.Contains(out, "✓ encrypted 1 value(s) in "+path) {
@@ -163,7 +164,7 @@ func TestEncryptMarkedWithoutATerminalDoesNotOffer(t *testing.T) {
 // interrupted with mismatched passphrases fails loudly: the mark stays, no key
 // is cached, and the error names the cause.
 func TestEncryptMarkedKeygenMismatchReportsIt(t *testing.T) {
-	ws, path, keyPath := keygenSession(t, "one", "two")
+	ws, path, keyPath := keygenSession(t, "correct-horse-battery", "battery-horse-correct")
 	confirm := func(string, bool) (bool, error) { return true, nil }
 	var err error
 	captureStdout(t, func() { err = encryptMarked(ws, path, "p", confirm) })
@@ -179,5 +180,45 @@ func TestEncryptMarkedKeygenMismatchReportsIt(t *testing.T) {
 	}
 	if got.Env["TOKEN"] != "plain-value" || !got.Marked["TOKEN"] {
 		t.Fatalf("the mark must stay saved with the value plaintext: env=%#v marks=%#v", got.Env, got.Marked)
+	}
+}
+
+type tuiKeychain struct {
+	available bool
+	record    string
+	has       bool
+}
+
+func (c *tuiKeychain) Available() bool { return c.available }
+func (c *tuiKeychain) Get() (string, error) {
+	if !c.has {
+		return "", keys.ErrNotFound
+	}
+	return c.record, nil
+}
+func (c *tuiKeychain) Set(record string) error { c.record, c.has = record, true; return nil }
+func (c *tuiKeychain) Delete() error           { c.record, c.has = "", false; return nil }
+
+// TestEncryptMarkedStoresTheNewKeyInTheKeychain pins the storage wiring of the
+// editor's offer: a session with a keychain writes the new key there and says
+// so, and no key file appears.
+func TestEncryptMarkedStoresTheNewKeyInTheKeychain(t *testing.T) {
+	ws, path, keyPath := keygenSession(t, "correct-horse-battery")
+	chain := &tuiKeychain{available: true}
+	ws.Opts.Keychain = chain
+	confirm := func(string, bool) (bool, error) { return true, nil }
+	var err error
+	out := captureStdout(t, func() { err = encryptMarked(ws, path, "p", confirm) })
+	if err != nil {
+		t.Fatalf("offer accepted: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "✓ key stored in the keychain\n") {
+		t.Fatalf("the step must say the key went to the keychain:\n%s", out)
+	}
+	if !chain.has {
+		t.Fatal("the keychain received no record")
+	}
+	if _, serr := os.Stat(keyPath); !os.IsNotExist(serr) {
+		t.Fatalf("keychain storage must not write the key file (stat: %v)", serr)
 	}
 }

@@ -129,6 +129,7 @@ var commandHelp = map[string]helpEntry{
 	}},
 	"keygen": {"secrets", []string{
 		"enver keygen",
+		"enver keygen --weak                  # accept a weak passphrase after a warning",
 		"enver keygen --random                 # for CI",
 	}},
 	"encrypt": {"secrets", []string{

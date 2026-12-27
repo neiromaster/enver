@@ -156,9 +156,9 @@ func encryptMarked(ws *workspace.Workspace, path, profile string, confirm func(s
 
 // offerKeygen asks before creating the encryption key and answers the crypter
 // the encrypt step goes on with, or nil when the offer was declined or could
-// not be shown at all. It runs the passphrase keygen `enver keygen` runs, with
-// the session's key cache path and passphrase prompt, so a key created here is
-// the very key the command would have written.
+// not be shown at all. It runs the same keygen `enver keygen` runs, with the
+// session's key cache path, prompts and keychain, so a key created here is the
+// very key the command would have written.
 func offerKeygen(ws *workspace.Workspace, path string, confirm func(string, bool) (bool, error)) (*valueCrypter, error) {
 	if ws.Opts.Interactive == nil || !ws.Opts.Interactive() || ws.Opts.Prompt == nil {
 		return nil, nil
@@ -167,18 +167,20 @@ func offerKeygen(ws *workspace.Workspace, path string, confirm func(string, bool
 	if err != nil || !ok {
 		return nil, nil
 	}
-	keyPath := app.KeyCachePath(ws.Opts)
-	if err := app.Keygen(app.KeygenOptions{
-		Path:        keyPath,
+	res, err := app.Keygen(app.KeygenOptions{
+		Path:        app.KeyCachePath(ws.Opts),
 		Scan:        ws.CryptScan,
 		Confirm:     confirm,
 		Warn:        printKeygenWarning,
 		Interactive: ws.Opts.Interactive,
 		Prompt:      ws.Opts.Prompt,
-	}); err != nil {
+		Choose:      ws.Opts.Choose,
+		Keychain:    ws.Opts.Keychain,
+	})
+	if err != nil {
 		return nil, err
 	}
-	fmt.Printf("✓ key cache written to %s (mode 0600)\n", keyPath)
+	fmt.Printf("✓ %s\n", res.Message())
 	return crypterFor(ws, path)
 }
 
