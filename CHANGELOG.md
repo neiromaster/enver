@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **New:** `enver shim <profile> <cmd> --as <name>` writes a small script that
+  runs `<cmd>` with the environment of `<profile>`, the same as
+  `enver x <profile> -- <cmd>` with the arguments the script is given. It goes
+  to `~/.local/bin` (`--dir` picks another directory; the run notes on stderr
+  when the directory is not on `PATH`) and embeds the absolute path of the
+  enver binary, like the shell hook. On Unix it is a `#!/bin/sh` script that
+  `exec`s enver; on Windows a batch file named `<name>.cmd`. An existing file
+  is never overwritten without `--force`, and the refusal names that command
+  as its hint.
+
 - **New:** a bare `enver` on a terminal prints a short status instead of the
   help: the version, the config files with their profile counts, what
   `./.enver.yaml` contributes or why it is not loaded, each remote's pull

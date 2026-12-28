@@ -134,6 +134,10 @@ type cli struct {
 	exportHook      string
 	hookCmd         *cobra.Command
 	currentCmd      *cobra.Command
+	shimCmd         *cobra.Command
+	shimAs          string
+	shimDir         string
+	shimForce       bool
 	writerIsTTY     func(w io.Writer) bool
 	updateCmd       *cobra.Command
 	execPath        func() (string, error)
@@ -206,6 +210,7 @@ func newCLI() *cli {
 	en.exportCmd = en.newExportCmd()
 	en.hookCmd = en.newHookCmd()
 	en.currentCmd = en.newCurrentCmd()
+	en.shimCmd = en.newShimCmd()
 	en.writerIsTTY = en.defaultWriterIsTTY()
 	en.updateCmd = en.newUpdateCmd()
 	en.execPath = en.defaultExecPath()
@@ -236,6 +241,7 @@ func newCLI() *cli {
 	en.initRemovecmd()
 	en.initRoot()
 	en.initSealcmd()
+	en.initShimcmd()
 	en.initShow()
 	en.initUpdatecmd()
 	en.initValidatecmd()
