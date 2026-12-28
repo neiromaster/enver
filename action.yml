@@ -1,0 +1,81 @@
+name: enver validate
+description: Check enver config files before publishing — strict validation, including a plaintext secret check
+
+inputs:
+  files:
+    description: Space-separated config files to check
+    required: false
+    default: enver.yaml
+  version:
+    description: "enver release tag to install (default: the ref this action runs at when it is a release tag, else the latest release)"
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install enver
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        ENVER_VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: |
+        version="${ENVER_VERSION:-$ACTION_REF}"
+        case "$version" in
+          v[0-9]*.[0-9]*.[0-9]*) ;;
+          *) version="" ;;
+        esac
+        install_dir="$RUNNER_TEMP/enver/bin"
+        mkdir -p "$install_dir"
+        ENVER_INSTALL_DIR="$install_dir" ENVER_VERSION="$version" bash "$GITHUB_ACTION_PATH/scripts/install.sh"
+        echo "$install_dir" >> "$GITHUB_PATH"
+
+    - name: Install enver
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        ENVER_VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+        ENVER_NO_COMPLETION: "1"
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $version = $env:ENVER_VERSION
+        if (-not $version) { $version = $env:ACTION_REF }
+        if ($version -notmatch '^v\d+\.\d+\.\d+') { $version = '' }
+        $installDir = Join-Path $env:RUNNER_TEMP 'enver\bin'
+        New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+        $env:ENVER_INSTALL_DIR = $installDir
+        $env:ENVER_VERSION = $version
+        $script = Join-Path $env:GITHUB_ACTION_PATH 'scripts\install.ps1'
+        & $script
+        Add-Content -Path $env:GITHUB_PATH -Value $installDir
+
+    - name: Validate
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        FILES: ${{ inputs.files }}
+      run: |
+        status=0
+        for file in $FILES; do
+          enver validate --strict --file "$file" || status=1
+        done
+        exit $status
+
+    - name: Validate
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        FILES: ${{ inputs.files }}
+      run: |
+        $status = 0
+        foreach ($file in ($env:FILES -split '\s+' | Where-Object { $_ })) {
+          & enver validate --strict --file $file
+          if ($LASTEXITCODE -ne 0) { $status = $LASTEXITCODE }
+        }
+        exit $status
+
+branding:
+  icon: shield
+  color: blue

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **New:** `enver publish init` writes a starter `enver.yaml` (or the file
+  `--file` names) marked `publish: true` with an example profile carrying a
+  `description` and a `requires` secret — it passes `enver validate --strict`
+  as written — and prints a README section with a badge and the install and
+  `enver remote add` commands. An existing file is never overwritten: init
+  exits 1 and leaves it as it is. The repository also ships a composite GitHub
+  Action at its root (`neiromaster/enver@<tag>`, input `files`, default
+  `enver.yaml`): it installs enver with the repository's own installer and
+  runs `enver validate --strict --file` on each named file, which fails on
+  errors and on warnings alike — a `~`-marked secret left in plaintext
+  included.
+
 - **New:** shell hook: `enver hook bash|zsh|fish|pwsh` prints a shell function
   named `enver` that adds `enver use <profiles...>` (compose like `x`; no
   argument uses the default profile), `enver off` (unset what `use` set and put

@@ -614,6 +614,15 @@ key, or one whose anchor other keys alias, is refused rather than rewritten.
 The file must already exist and be an enver config; the global and local
 configs are not publishable units.
 
+`enver publish init` writes a starter file instead of marking an existing one:
+`enver.yaml` in the current directory, or the file `--file` names. The file
+carries the mark, one example profile with a `description`, a `requires` list
+naming a secret (`~EXAMPLE_API_KEY`), and an endpoint — and it passes
+`enver validate --strict` as written. The command prints the README section to
+paste into the config repository: a badge, the install command for macOS/Linux
+and Windows, and the `enver remote add` line. An existing file is never
+overwritten: `init` leaves it as it is and exits 1.
+
 `enver validate --strict <file>` checks it offline, by the rules a consumer's
 fetch applies; a file without the mark that has an enver section is checked as a
 local config, where a profile may be named `llm/ollama`; a file with neither
@@ -642,6 +651,31 @@ repository's other YAML is skipped as long as it has none of `profiles`,
 an enver config needs an `exclude` of its own. Authoring happens through
 `enver <command> --file <file>`, and `enver remote add --file <file> <source> --as
 <name>` fetches what the file declares into `.enver/<file>/`.
+
+To see the file the way a consumer's pull would, without pushing anything,
+add it through the local `file:` source: `enver remote add file:./enver.yaml --as test`
+reads the file from disk, gates it by the consumer rules and prints the trust
+screen — the profiles that arrive under the `test/` prefix and the variables
+they require. `enver remote update test` re-reads the edited file.
+
+### Checking a pull request with the GitHub Action
+
+The repository ships a composite action at its root that runs the same strict
+check on a runner:
+
+```yaml
+- uses: neiromaster/enver@v0.21.0
+  with:
+    files: enver.yaml            # default; space-separated when several
+```
+
+The action installs enver with this repository's own installer
+(`scripts/install.sh`, or `scripts/install.ps1` on Windows) into the runner's
+temp directory, pinned to the release tag it runs at; `version:` names another
+tag. It then runs `enver validate --strict --file` once per named file, so a
+step fails on an error and on a warning — including a `~`-marked key left in
+plaintext, which is what makes `--strict` the secret gate. The pre-commit
+recipe above runs the same check locally.
 
 ## validate
 

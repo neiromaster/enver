@@ -5,20 +5,25 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/render"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
 func (en *cli) newPublishCmd() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "publish",
-		Short: "Set, clear, or show the publish mark of a named config file",
-		Long: `Manage the top-level publish: true mark of one named file.
+		Short: "Create a file to publish, and set, clear, or show its publish mark",
+		Long: `Manage the top-level publish: true mark of one named file, and start a
+new publishable file.
 
+  enver publish init                         create a starter enver.yaml
   enver publish --file team.yaml             show whether the file is marked
   enver publish --file team.yaml --set       add or correct the mark
   enver publish --file team.yaml --clear     remove the mark
@@ -35,7 +40,12 @@ command prints the enver validate --file <file> line to re-check after they are
 fixed. --clear does not validate. Comments, key order, and unrelated sections
 stay as they are; only the top-level publish key is added, corrected, or
 removed. A mark supplied through a top-level merge key, or by an anchor other
-keys alias, cannot be rewritten in place and is refused.`,
+keys alias, cannot be rewritten in place and is refused.
+
+publish init writes a new enver.yaml — or the file --file names — with the
+mark, an example profile carrying a description and a required secret, and
+the README snippet with a badge and the install command. It refuses to
+overwrite a file that exists.`,
 		Args:          cobra.NoArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -60,11 +70,107 @@ keys alias, cannot be rewritten in place and is refused.`,
 			return runPublishShow(cmd.OutOrStdout(), path)
 		},
 	}
+	cmd.AddCommand(en.newPublishInitCmd())
+	return cmd
 }
 
 func (en *cli) initPublishcmd() {
 	en.publishCmd.Flags().BoolVar(&en.publishSet, "set", false, "add or correct the publish: true mark")
 	en.publishCmd.Flags().BoolVar(&en.publishClear, "clear", false, "remove the publish mark")
+}
+
+// publishInitFile is the file publish init writes when --file names none.
+const publishInitFile = "enver.yaml"
+
+// publishInitContent is the starter file: marked for publication, with one
+// example profile whose requirements and description show the shape an author
+// fills in. It passes validate --strict as written.
+const publishInitContent = `# A config file meant to be published: consumers add it with
+#   enver remote add github:OWNER/REPO
+# and supply the variables listed under requires.
+publish: true
+
+profiles:
+  example:
+    description: Example profile; replace it with your own
+    requires: [~EXAMPLE_API_KEY]
+    env:
+      EXAMPLE_BASE_URL: https://api.example.com
+`
+
+// publishInitReadme is the README section an author pastes into the config
+// repository: a badge, the install command, and the command that adds the
+// repository as a remote.
+const publishInitReadme = `[![enver config](https://img.shields.io/badge/enver-config-blue)](https://github.com/neiromaster/enver)
+
+` + "```sh" + `
+curl -fsSL https://raw.githubusercontent.com/neiromaster/enver/main/scripts/install.sh | bash
+enver remote add github:OWNER/REPO
+` + "```" + `
+
+On Windows (PowerShell):
+
+` + "```powershell" + `
+irm https://raw.githubusercontent.com/neiromaster/enver/main/scripts/install.ps1 | iex
+enver remote add github:OWNER/REPO
+` + "```"
+
+// newPublishInitCmd writes the starter file. The target is --file when given
+// and enver.yaml in the current directory otherwise; a path that already
+// exists is refused rather than overwritten, so a second run cannot lose the
+// author's edits.
+func (en *cli) newPublishInitCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "init",
+		Short: "Create a starter config file marked for publication",
+		Long: `Write a new enver.yaml — or the file --file names — marked publish: true,
+with one example profile carrying a description and a required secret. The
+command also prints the README section to paste into the config repository:
+a badge, the install command, and the command that adds the repository as a
+remote — replace OWNER/REPO with the repository's owner and name.
+
+An existing file is never overwritten: init refuses with exit code 1 and
+leaves the file as it is.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ws := en.wsOf(cmd)
+			path := ws.File
+			if path == "" {
+				path = publishInitFile
+			}
+			return runPublishInit(ws, cmd.OutOrStdout(), path)
+		},
+	}
+}
+
+// runPublishInit creates the starter file at path unless something is already
+// there, then prints the README section and the next steps: the strict check
+// and the local rehearsal, the file added as a file: source from where the
+// run started.
+func runPublishInit(ws *workspace.Workspace, w io.Writer, path string) error {
+	if _, err := os.Lstat(path); err == nil {
+		return fmt.Errorf("%s already exists; not overwriting it", path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := store.Write(path, []byte(publishInitContent), store.Config); err != nil {
+		return err
+	}
+	sess := render.Session{Chdir: ws.Chdir}
+	check := render.Command(&apperr.Command{Verb: "validate", Args: []string{"--strict", render.Word(path)}}, sess)
+	rehearse := render.Command(&apperr.Command{Verb: "remote add", Args: []string{render.Word(fileSource(path)), "--as", "test"}}, sess)
+	_, err := fmt.Fprintf(w, "✓ created %s\n\nREADME snippet — replace OWNER/REPO with your repository:\n\n%s\n\nnext:\n  %s\n  %s\n",
+		path, publishInitReadme, check, rehearse)
+	return err
+}
+
+// fileSource spells path as a file: source. A bare relative name is anchored
+// to the current directory so the source reads as a path, not a scheme word.
+func fileSource(path string) string {
+	if filepath.IsAbs(path) || strings.HasPrefix(path, ".") || strings.HasPrefix(path, string(filepath.Separator)) {
+		return "file:" + path
+	}
+	return "file:./" + path
 }
 
 // newPublishFile is what --set writes when the file does not exist yet: the
