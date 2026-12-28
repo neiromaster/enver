@@ -212,6 +212,18 @@ func (s *sandbox) run(args ...string) result {
 	return s.runWithStdin("", args...)
 }
 
+// binaryVersion is the version the built binary reports. Unlike the test
+// process's own version it carries the VCS stamp the toolchain embeds, so
+// output checks against a locally built enver take it from --version.
+func binaryVersion(t *testing.T, s *sandbox) string {
+	t.Helper()
+	r := s.run("--version")
+	if r.ExitCode != 0 {
+		t.Fatalf("enver --version: exit %d, stderr: %s", r.ExitCode, r.Stderr)
+	}
+	return strings.TrimPrefix(strings.TrimSpace(r.Stdout), "enver version ")
+}
+
 // runWithStdin is run with stdin carrying input, for the commands that read
 // their data from it.
 func (s *sandbox) runWithStdin(input string, args ...string) result {

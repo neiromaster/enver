@@ -23,6 +23,7 @@ enver rename [old] [new]                  Rename a profile (rewrites extends/def
 enver duplicate <src> [new]               Copy a profile (extends, env, comments)
 enver default [profile] [--clear]         Set, show, or clear the default profile
 enver validate [files...] [--strict]      Check config health, or named files by their own rules
+enver doctor                              Check the install, config files, key, remotes and completions
 enver remote add <source> [--as <name>] [--no-prefix]  Register a remote config and fetch it now (--local, --global, --file, --yes, --dry-run, --force, --allow-private)
 enver remote list [--refresh] [--allow-private]  List records with their source and last fetch (--refresh checks the source)
 enver remote update [name…] [--dry-run] [--force] [--allow-private]  Re-fetch registered remotes
@@ -61,6 +62,26 @@ follow their shell's instructions; Homebrew and
 On an interactive terminal, `enver x` primes the tab title with the profile
 label — the composed `base+slotA` when several profiles are given — before
 exec, so the child's own title replaces it as soon as it sets one.
+
+## Status and doctor
+
+`enver` with no arguments on a terminal prints a short status: the version,
+where the config files are and how many profiles each holds, what `./.enver.yaml`
+contributes (or why it is not loaded), each remote with its pull state, the
+default profile, and the key. A row with something to fix carries the command
+that fixes it as a `hint:` line. Redirected to a pipe or a file, a bare `enver`
+prints the help as it always did; `enver --help` prints it in either case.
+
+`enver doctor` checks the setup and prints one row per check, marked `✓` for a
+pass, `!` for an advisory and `✗` for a failure: the version and install method,
+the config files with their permissions and validity, the local `./.enver.yaml`
+(whether it is trusted, and which global profiles it overrides), the key,
+every remote record (never pulled, stale, unpinned), and whether the completion
+script is installed for your shell. A row with something to fix carries the
+command that fixes it as a `hint:` line. Neither the status nor `doctor`
+touches the network: both read local files and the state of earlier pulls
+only, so an available update is not reported. `doctor` exits 1 when any check
+failed (`!` rows keep 0).
 
 ## Composing profiles
 
@@ -197,7 +218,8 @@ on stderr.
 | 126, 127 | Only `x` | The command was found but cannot run (126), or was not found (127) |
 
 `enver update --check` keeps its own codes: 0 up to date, 1 update available,
-2 error. A cancelled `add` or `edit` leaves with 0 and writes nothing.
+2 error. `enver doctor` exits 1 when any check failed and 0 otherwise. A
+cancelled `add` or `edit` leaves with 0 and writes nothing.
 `enver edit --editor` whose saved document is refused, and not edited again,
 leaves with 3 and writes nothing.
 

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **New:** a bare `enver` on a terminal prints a short status instead of the
+  help: the version, the config files with their profile counts, what
+  `./.enver.yaml` contributes or why it is not loaded, each remote's pull
+  state, the default profile and the key; a row with something to fix carries
+  the command that fixes it as a `hint:` line. Redirected to a pipe or a file
+  it still prints the help, and `enver --help` always does. `enver doctor`
+  checks the setup the same offline way — version and install method, file
+  paths and permissions, config validity, the key, remote state, completions,
+  and whether `./.enver.yaml` overrides global profiles — with one row per
+  check, a `hint:` fix command on any row that needs one, and exit 1 when a
+  check fails. Neither the status nor `doctor` goes to the network.
+
 - **New:** `enver publish init` writes a starter `enver.yaml` (or the file
   `--file` names) marked `publish: true` with an example profile carrying a
   `description` and a `requires` secret — it passes `enver validate --strict`
