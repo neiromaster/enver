@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.21.0-beta.2 - 2026-12-28
+
 - **New:** `enver shim <profile> <cmd> --as <name>` writes a small script that
   runs `<cmd>` with the environment of `<profile>`, the same as
   `enver x <profile> -- <cmd>` with the arguments the script is given. It goes
