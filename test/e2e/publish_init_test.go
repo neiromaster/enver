@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/neiromaster/enver/internal/render"
 )
 
 // TestPublishInitCreatesPublishableFile pins `enver publish init`: in an empty
@@ -32,7 +34,7 @@ func TestPublishInitCreatesPublishableFile(t *testing.T) {
 		"scripts/install.sh",
 		"enver remote add github:",
 		"enver validate --strict enver.yaml",
-		`enver remote add "file:./enver.yaml" --as test`,
+		"enver remote add " + render.Word("file:./enver.yaml") + " --as test",
 	} {
 		if !strings.Contains(r.Stdout, want) {
 			t.Fatalf("stdout lacks %q:\n%s", want, r.Stdout)
