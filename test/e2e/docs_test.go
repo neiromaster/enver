@@ -49,6 +49,7 @@ func TestDocsReconciled(t *testing.T) {
 		`eval "$(enver hook zsh)"`,
 		"are not exported:",
 		"## Shell integration",
+		"enver publish init [--file <path>]        Create a starter config file marked for publication",
 	} {
 		if !strings.Contains(cliDoc, want) {
 			t.Errorf("docs/cli.md lacks %q", want)
@@ -58,6 +59,9 @@ func TestDocsReconciled(t *testing.T) {
 	for _, want := range []string{
 		"enver seal --file team.yaml -o sealed.yaml",
 		"enver remote update --file team.yaml --force",
+		"`enver publish init` writes a starter file",
+		"`enver remote add file:./enver.yaml --as test`",
+		"### Checking a pull request with the GitHub Action",
 	} {
 		if !strings.Contains(remotesDoc, want) {
 			t.Errorf("docs/remotes.md lacks %q", want)

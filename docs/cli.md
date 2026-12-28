@@ -31,6 +31,7 @@ enver remote rm <name>                    Remove the record (and its content)
 enver remote pin <name> [ref]             Pin the record to its downloaded commit or a ref
 enver pull [name…]                        Alias of remote update
 enver seal --file <file> -o <out> [--force]  Write the file and its pulled remotes as one self-contained config
+enver publish init [--file <path>]        Create a starter config file marked for publication
 enver publish --file <file> [--set|--clear]  Show, set, or clear the file's publish mark (--set validates softly)
 enver allow [path]                        Trust ./.enver.yaml (or path) as it is now, so it loads
 enver deny [path]                         Stop trusting ./.enver.yaml (or path)

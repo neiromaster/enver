@@ -106,6 +106,7 @@ var commandHelp = map[string]helpEntry{
 		"enver pull acme                      # update one record",
 	}},
 	"publish": {"remotes", []string{
+		"enver publish init                    # a marked enver.yaml and a README snippet",
 		"enver publish --file team.yaml",
 		"enver publish --file team.yaml --set",
 		"enver publish --file team.yaml --clear",
