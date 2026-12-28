@@ -1042,6 +1042,11 @@ func TestEditPatchBootstrapRefusesGlobalInvisibleRecord(t *testing.T) {
 	ok.writeGlobal("remotes:\n  llm:\n    url: " + patchRemoteURL + "\n")
 	o := startTUI(t, ok, "edit", "--global", "llm/ollama")
 	o.wait("saving writes a patch copy here")
+	// The notice is printed before the menu program starts, and only that
+	// program puts the terminal in raw mode: a ctrl+c typed before the menu
+	// frame is up is echoed and dropped by the line discipline, and the
+	// session then waits for a key that never arrives. Wait for the frame.
+	o.wait("Edit profile: llm/ollama")
 	o.keys("\x03") // ctrl+c: cancel the session without writing
 	o.finish()
 }
