@@ -228,9 +228,24 @@ func binaryVersion(t *testing.T, s *sandbox) string {
 // their data from it.
 func (s *sandbox) runWithStdin(input string, args ...string) result {
 	s.t.Helper()
+	return s.runCommand(enverBin, input, args...)
+}
+
+// runProgram starts an executable that is not the enver binary — a shim
+// script, say — with the sandbox's environment and working directory.
+func (s *sandbox) runProgram(exe string, args ...string) result {
+	s.t.Helper()
+	return s.runCommand(exe, "", args...)
+}
+
+// runCommand runs exe with the sandbox environment; a timeout kills the child
+// and fails the test, so a prompt waiting on a missing terminal cannot hang
+// the suite.
+func (s *sandbox) runCommand(exe, input string, args ...string) result {
+	s.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, enverBin, args...)
+	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Dir = s.project
 	cmd.Env = s.env
 	cmd.Stdin = strings.NewReader(input)
@@ -239,13 +254,13 @@ func (s *sandbox) runWithStdin(input string, args ...string) result {
 	cmd.Stderr = &errB
 	err := cmd.Run()
 	if ctx.Err() != nil {
-		s.t.Fatalf("enver %v hung past the 10s timeout", args)
+		s.t.Fatalf("%s %v hung past the 10s timeout", exe, args)
 	}
 	code := 0
 	if err != nil {
 		var ee *exec.ExitError
 		if !errors.As(err, &ee) {
-			s.t.Fatalf("enver %v: %v", args, err)
+			s.t.Fatalf("%s %v: %v", exe, args, err)
 		}
 		code = ee.ExitCode()
 	}

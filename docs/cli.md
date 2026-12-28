@@ -13,6 +13,7 @@ enver diff <a> <b> [--format text|json] [--no-mask]  Show what differs between t
 enver export [profiles...] [--format bash|fish|powershell] [--hook use|off]  Print `export K=V` (unmasked, for eval), or a hook scenario
 enver hook bash|zsh|fish|pwsh              Print the shell function that adds use, off and current
 enver current                             Print the active profile label, or none
+enver shim <profile> <cmd> --as <name> [--dir <dir>] [--force]  Create a script that runs <cmd> through enver x with <profile>
 enver dotenv [profiles...] [-o file] [--no-header] [--force]  Write the composed profiles to a .env file (with comments)
 enver import <file> [profile] [--replace]              Import a .env file into a profile (--extends, --force)
 enver list [--format text|json]          List profiles
@@ -185,6 +186,27 @@ keeps working when `PATH` changes. After enver is moved or reinstalled
 elsewhere, load the hook again with the same line (open a new shell or
 re-run the `eval`). There is no hook for `cmd.exe`: it has no `eval` or
 functions, and stays on `enver x` and `enver export`.
+
+## Shims
+
+`enver shim <profile> <cmd> --as <name>` writes a small script named `<name>`
+that runs `<cmd>` with the environment of `<profile>` — the same as
+`enver x <profile> -- <cmd>` with the arguments the script is given:
+
+```sh
+enver shim glm claude --as claude-glm
+enver shim work kubectl --as kubectl-work --dir ~/bin
+claude-glm --continue          # runs: enver x glm -- claude --continue
+```
+
+The script lands in `~/.local/bin` unless `--dir` names another directory;
+that directory has to be on `PATH` for the name to be found on its own, and
+the run says so on stderr when it is not. Like the hook, the script embeds the
+absolute path of the binary that wrote it. On Unix it is a `#!/bin/sh` script
+that `exec`s enver, so the child replaces the script's shell; on Windows it is
+a batch file named `<name>.cmd` (a name already ending in `.cmd` is kept).
+An existing file is never overwritten without `--force`; the refusal names the
+same command with `--force` as its hint.
 
 ## Global flags
 

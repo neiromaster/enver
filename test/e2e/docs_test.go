@@ -50,6 +50,10 @@ func TestDocsReconciled(t *testing.T) {
 		"are not exported:",
 		"## Shell integration",
 		"enver publish init [--file <path>]        Create a starter config file marked for publication",
+		"enver shim <profile> <cmd> --as <name> [--dir <dir>] [--force]  Create a script that runs <cmd> through enver x with <profile>",
+		"## Shims",
+		"the same as",
+		"never overwritten without `--force`",
 	} {
 		if !strings.Contains(cliDoc, want) {
 			t.Errorf("docs/cli.md lacks %q", want)

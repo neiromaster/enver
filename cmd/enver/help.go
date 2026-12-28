@@ -56,6 +56,10 @@ var commandHelp = map[string]helpEntry{
 		"enver current",
 		"enver use work                       # then current prints work",
 	}},
+	"shim": {"run", []string{
+		"enver shim glm claude --as claude-glm",
+		"enver shim work kubectl --as kubectl-work --dir ~/bin",
+	}},
 	"dotenv": {"run", []string{
 		"enver dotenv work -o .env",
 		"enver dotenv work --no-header > app.env",
