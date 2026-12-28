@@ -282,17 +282,20 @@ func (h hookShell) typeCheck(cmd string) string {
 	}
 }
 
-// hookEnvDumpCommand runs a child shell that prints its environment.
-func hookEnvDumpCommand() string {
-	if runtime.GOOS == "windows" {
+// envDumpCommand is a child command that prints its environment. In the
+// Windows shells other than pwsh, sh is the POSIX shell Git for Windows ships:
+// cmd's /c would be rewritten to a drive path by the shell's argument
+// conversion.
+func (h hookShell) envDumpCommand() string {
+	if h.name == "pwsh" && runtime.GOOS == "windows" {
 		return "cmd /c set"
 	}
 	return "sh -c env"
 }
 
-// hookFailCommand is a child command that exits with code 7.
-func hookFailCommand() string {
-	if runtime.GOOS == "windows" {
+// failCommand is a child command that exits with code 7.
+func (h hookShell) failCommand() string {
+	if h.name == "pwsh" && runtime.GOOS == "windows" {
 		return "cmd /c exit 7"
 	}
 	return `sh -c "exit 7"`
@@ -377,7 +380,9 @@ func sandboxFile(t *testing.T, s *sandbox, name string) string {
 		}
 		t.Fatal(err)
 	}
-	return string(data)
+	// PowerShell on Windows writes CRLF to a redirected stderr; the messages
+	// are compared as written.
+	return strings.ReplaceAll(string(data), "\r\n", "\n")
 }
 
 func parseEnvLines(raw string) map[string]string {
@@ -675,8 +680,8 @@ func TestShellHookPassesXThrough(t *testing.T) {
 		s := hookSandbox(t)
 		script := h.connect() +
 			h.mustRun("enver use anth") +
-			h.mustRun("enver x p -- "+hookEnvDumpCommand()+" > childenv.txt") +
-			h.captureRun("enver x p -- "+hookFailCommand()) +
+			h.mustRun("enver x p -- "+h.envDumpCommand()+" > childenv.txt") +
+			h.captureRun("enver x p -- "+h.failCommand()) +
 			h.emitVar("ANTHROPIC_API_KEY")
 		_, obs := runHookScript(t, h, s, script)
 		child := parseEnvLines(sandboxFile(t, s, "childenv.txt"))
@@ -737,7 +742,7 @@ func TestShellHookStateStaysOutOfChildEnv(t *testing.T) {
 		s := hookSandbox(t)
 		script := h.connect() +
 			h.mustRun("enver use glm") +
-			h.mustRun(hookEnvDumpCommand()+" > childenv.txt") +
+			h.mustRun(h.envDumpCommand()+" > childenv.txt") +
 			h.dumpState("saved.bin")
 		runHookScript(t, h, s, script)
 		child := parseEnvLines(sandboxFile(t, s, "childenv.txt"))
