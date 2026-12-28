@@ -20,7 +20,7 @@ runs:
       env:
         ENVER_VERSION: ${{ inputs.version }}
         ACTION_REF: ${{ github.action_ref }}
-      run: |
+      run: | # zizmor: ignore[github-env] the path is a fixed subdir of RUNNER_TEMP
         version="${ENVER_VERSION:-$ACTION_REF}"
         case "$version" in
           v[0-9]*.[0-9]*.[0-9]*) ;;
@@ -38,7 +38,7 @@ runs:
         ENVER_VERSION: ${{ inputs.version }}
         ACTION_REF: ${{ github.action_ref }}
         ENVER_NO_COMPLETION: "1"
-      run: |
+      run: | # zizmor: ignore[github-env] the path is a fixed subdir of RUNNER_TEMP
         $ErrorActionPreference = 'Stop'
         $version = $env:ENVER_VERSION
         if (-not $version) { $version = $env:ACTION_REF }
