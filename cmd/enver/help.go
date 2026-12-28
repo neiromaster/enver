@@ -152,6 +152,10 @@ var commandHelp = map[string]helpEntry{
 		"enver decrypt",
 		"enver decrypt work",
 	}},
+	"doctor": {"other", []string{
+		"enver doctor",
+		"enver doctor --file team.yaml",
+	}},
 	"update": {"other", []string{
 		"enver update",
 		"enver update --check",

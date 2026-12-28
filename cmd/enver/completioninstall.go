@@ -111,23 +111,32 @@ const (
 	installMarker    = "# enver completions (added by install.ps1)"
 )
 
+// completionPath is where completion install writes the script for shell
+// under home: the path, and a note for the user when the script must be
+// wired up by hand (zsh's ~/.zfunc fallback).
+func (en *cli) completionPath(shell, home string) (path, note string, err error) {
+	switch shell {
+	case "bash":
+		return filepath.Join(dataHome(home), "bash-completion", "completions", "enver"), "", nil
+	case "fish":
+		return filepath.Join(configHome(home), "fish", "completions", "enver.fish"), "", nil
+	case "zsh":
+		path, note = en.zshTarget(home)
+		return path, note, nil
+	case "powershell":
+		return filepath.Join(dataHome(home), "enver", "completions", "enver.ps1"), "", nil
+	}
+	return "", "", apperr.New(apperr.Usage, fmt.Sprintf("unsupported shell %q (use bash, zsh, fish, or powershell)", shell))
+}
+
 func (en *cli) installCompletion(w io.Writer, root *cobra.Command, shell string, printOnly bool) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
-	var path, hint string
-	switch shell {
-	case "bash":
-		path = filepath.Join(dataHome(home), "bash-completion", "completions", "enver")
-	case "fish":
-		path = filepath.Join(configHome(home), "fish", "completions", "enver.fish")
-	case "zsh":
-		path, hint = en.zshTarget(home)
-	case "powershell":
-		path = filepath.Join(dataHome(home), "enver", "completions", "enver.ps1")
-	default:
-		return apperr.New(apperr.Usage, fmt.Sprintf("unsupported shell %q (use bash, zsh, fish, or powershell)", shell))
+	path, hint, err := en.completionPath(shell, home)
+	if err != nil {
+		return err
 	}
 	if printOnly {
 		_, err := fmt.Fprintln(w, path)

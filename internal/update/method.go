@@ -102,6 +102,24 @@ func (s System) ResolveMethod(exe string) Method {
 	return MethodDirect
 }
 
+// MethodFromPath reports how the binary at exe was installed from its
+// location alone. It runs no command: a package manager's first call can go
+// to the network or take seconds, which a read-only report must not do.
+// exe must be the symlink-resolved executable path.
+func (s System) MethodFromPath(exe string) Method {
+	slash := filepath.ToSlash(exe)
+	if strings.Contains(slash, "/node_modules/@enver-go") {
+		return MethodNPM
+	}
+	if strings.Contains(slash, "/Cellar/enver/") || strings.Contains(slash, "/Caskroom/enver/") {
+		return MethodBrew
+	}
+	if dir, ok := s.GoBinDir(); ok && within(dir, exe) {
+		return MethodGo
+	}
+	return MethodDirect
+}
+
 // within reports whether path is inside dir.
 func within(dir, path string) bool {
 	rel, err := filepath.Rel(dir, path)

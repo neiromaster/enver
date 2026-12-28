@@ -143,6 +143,7 @@ type cli struct {
 	// validateStrict is the --strict flag: a warning is graded as a failure.
 	validateStrict bool
 	validateCmd    *cobra.Command
+	doctorCmd      *cobra.Command
 	xCmd           *cobra.Command
 	// xLaunch starts the child of x; nil is the real launcher. Tests replace
 	// it so nothing is started.
@@ -212,6 +213,7 @@ func newCLI() *cli {
 	en.newUpdateClient = func() *update.Client { return update.NewClient(update.APIBase, update.DownloadBase) }
 	en.updateSystem = update.DefaultSystem
 	en.validateCmd = en.newValidateCmd()
+	en.doctorCmd = en.newDoctorCmd()
 	en.xCmd = en.newXCmd()
 	en.allowCmd = en.newAllowCmd()
 	en.denyCmd = en.newDenyCmd()

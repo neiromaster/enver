@@ -95,6 +95,40 @@ func TestResolveMethod(t *testing.T) {
 	}
 }
 
+// TestMethodFromPath pins the path-only install detection and proves it runs
+// nothing: every command hook fails the test if called.
+func TestMethodFromPath(t *testing.T) {
+	t.Parallel()
+	gobin := filepath.Join("/home", "u", "go", "bin")
+	cases := []struct {
+		name string
+		exe  string
+		want Method
+	}{
+		{name: "npm path", exe: filepath.Join("/home", "u", "node_modules", "@enver-go", "enver-darwin-arm64", "bin", "enver"), want: MethodNPM},
+		{name: "brew cask", exe: filepath.Join("/opt", "homebrew", "Caskroom", "enver", "0.20.0", "enver"), want: MethodBrew},
+		{name: "brew cask linux", exe: filepath.Join("/home", "linuxbrew", ".linuxbrew", "Caskroom", "enver", "0.20.0", "enver"), want: MethodBrew},
+		{name: "brew formula", exe: filepath.Join("/opt", "homebrew", "Cellar", "enver", "0.9.1", "bin", "enver"), want: MethodBrew},
+		{name: "go bin", exe: filepath.Join(gobin, "enver"), want: MethodGo},
+		{name: "direct", exe: filepath.Join("/usr", "local", "bin", "enver"), want: MethodDirect},
+		{name: "other cellar package", exe: filepath.Join("/opt", "homebrew", "Cellar", "other", "1.0", "bin", "enver"), want: MethodDirect},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := System{
+				LookPath: func(string) (string, error) { t.Fatal("MethodFromPath looked a command up"); return "", nil },
+				Run:      func(string, ...string) bool { t.Fatal("MethodFromPath ran a command"); return false },
+				Output:   func(string, ...string) (string, error) { t.Fatal("MethodFromPath ran a command"); return "", nil },
+				GoBinDir: func() (string, bool) { return gobin, true },
+			}
+			if got := s.MethodFromPath(c.exe); got != c.want {
+				t.Errorf("MethodFromPath(%s) = %v, want %v", c.exe, got, c.want)
+			}
+		})
+	}
+}
+
 func TestNPMCommandGlobal(t *testing.T) {
 	gbin := filepath.Join("home", "u", "npm", "global")
 	exe := filepath.Join(gbin, "@enver-go", "enver-darwin-arm64", "bin", "enver")
