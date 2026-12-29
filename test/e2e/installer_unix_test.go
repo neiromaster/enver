@@ -15,6 +15,7 @@ func TestInstallerBash(t *testing.T) {
 		name, tools, current, want string
 		success                    bool
 	}{
+		{"one-liner", "gh", "", "gh attestation verify", true},
 		{"gh", "gh cosign", "1.0.0", "gh attestation verify", true},
 		{"cosign", "cosign", "1.0.0", "cosign verify-blob", true},
 		{"fallback", "", "1.0.0", unverified, true},
@@ -43,8 +44,11 @@ func TestInstallerBash(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			write("enver", "echo 'enver version "+tc.current+" (commit, date)'")
+			if tc.current != "" {
+				write("enver", "echo 'enver version "+tc.current+" (commit, date)'")
+			}
 			write("curl", `case "$2" in
+ */latest/download/install.sh) cat "$INSTALLER";;
  */latest) echo '{"tag_name":"v1.2.3"}';;
  */checksums.txt) echo "$HASH  $(cat "$HOME/name")" > "$4";;
  */checksums.txt.sigstore.json) echo bundle > "$4";;
@@ -59,9 +63,21 @@ func TestInstallerBash(t *testing.T) {
 			if tc.name == "bad-hash" {
 				hash = "wrong"
 			}
-			cmd := exec.Command("/bin/bash", filepath.Join(repoRoot(), "scripts", "install.sh"))
+			installer := filepath.Join(repoRoot(), "scripts", "install.sh")
+			cmd := exec.Command("/bin/bash", installer)
+			if tc.name == "one-liner" {
+				const line = "curl -fsSL https://github.com/neiromaster/enver/releases/latest/download/install.sh | bash"
+				readme := readFileString(t, filepath.Join(repoRoot(), "README.md"))
+				if !strings.Contains(readme, "\n"+line+"\n") {
+					t.Fatal("README missing standalone install command")
+				}
+				if err := os.Symlink("/bin/bash", filepath.Join(bin, "bash")); err != nil {
+					t.Fatal(err)
+				}
+				cmd = exec.Command("/bin/bash", "-c", line)
+			}
 			cmd.Dir = dir
-			cmd.Env = []string{"HOME=" + dir, "TMPDIR=" + dir, "PATH=" + bin, "ENVER_INSTALL_DIR=" + bin, "HASH=" + hash, "CASE=" + tc.name}
+			cmd.Env = []string{"INSTALLER=" + installer, "HOME=" + dir, "TMPDIR=" + dir, "PATH=" + bin, "ENVER_INSTALL_DIR=" + bin, "HASH=" + hash, "CASE=" + tc.name}
 			data, err := cmd.CombinedOutput()
 			out := string(data)
 			if (err == nil) != tc.success || !strings.Contains(out, tc.want) {
