@@ -61,19 +61,28 @@ npm install -g @enver-go/enver
 
 **Standalone install and update** (no package manager):
 
-Download and review the installer before running it. Once the latest stable
-release includes installers, use [install.sh](https://github.com/neiromaster/enver/releases/latest/download/install.sh)
-(macOS/Linux) or [install.ps1](https://github.com/neiromaster/enver/releases/latest/download/install.ps1)
-(Windows, PowerShell 5.0+). The stable release `v0.20.0` has neither the
-scripts nor signatures. Until the first signed stable release with installers,
-download [install.sh from main](https://raw.githubusercontent.com/neiromaster/enver/main/scripts/install.sh)
+Starting with the first stable release that includes installers, run this
+command to install or update enver on macOS or Linux:
+
+```sh
+curl -fsSL https://github.com/neiromaster/enver/releases/latest/download/install.sh | bash
+```
+
+Piping to Bash means trusting the installer. To review it first, download
+[install.sh](https://github.com/neiromaster/enver/releases/latest/download/install.sh),
+read it, then run `bash install.sh`. On Windows (PowerShell 5.0+), download
+[install.ps1](https://github.com/neiromaster/enver/releases/latest/download/install.ps1),
+review it, then run `.\install.ps1`.
+
+The stable release `v0.20.0` has neither installers nor signatures. Until the
+first signed stable release with installers, download
+[install.sh from main](https://raw.githubusercontent.com/neiromaster/enver/main/scripts/install.sh)
 or [install.ps1 from main](https://raw.githubusercontent.com/neiromaster/enver/main/scripts/install.ps1)
 and specify a signed release tag.
 
-Run `bash install.sh` or `.\install.ps1` to install the latest stable release.
-To update, rerun the script yourself with the same `ENVER_INSTALL_DIR` if you
-set one. enver never runs the script for you. The default destinations are
-`~/.local/bin` on macOS/Linux and `%LOCALAPPDATA%\enver\bin` on Windows.
+To update, rerun the installer with the same `ENVER_INSTALL_DIR` if you set
+one. The defaults are `~/.local/bin` on macOS/Linux and
+`%LOCALAPPDATA%\enver\bin` on Windows.
 
 Without a version, the script skips an up-to-date install and refuses to
 downgrade a newer one. To reinstall or downgrade deliberately, replace `TAG`
