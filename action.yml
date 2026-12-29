@@ -19,6 +19,7 @@ runs:
       shell: bash
       env:
         ENVER_VERSION: ${{ inputs.version }}
+        GH_TOKEN: ${{ github.token }}
         ACTION_REF: ${{ github.action_ref }}
       run: | # zizmor: ignore[github-env] the path is a fixed subdir of RUNNER_TEMP
         version="${ENVER_VERSION:-$ACTION_REF}"
@@ -36,6 +37,7 @@ runs:
       shell: pwsh
       env:
         ENVER_VERSION: ${{ inputs.version }}
+        GH_TOKEN: ${{ github.token }}
         ACTION_REF: ${{ github.action_ref }}
         ENVER_NO_COMPLETION: "1"
       run: | # zizmor: ignore[github-env] the path is a fixed subdir of RUNNER_TEMP

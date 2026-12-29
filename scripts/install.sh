@@ -32,6 +32,7 @@ case "$arch" in
 esac
 
 version="${ENVER_VERSION:-${1:-}}"
+pinned="$version"
 if [[ -z "$version" ]]; then
   echo "enver: resolving the latest release..." >&2
   version="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" |
@@ -49,6 +50,34 @@ if command -v realpath >/dev/null 2>&1 && realpath -m . >/dev/null 2>&1; then
   install_dir="$(realpath -m "$install_dir")"
 elif [[ "$install_dir" != /* ]]; then
   install_dir="$PWD/$install_dir"
+fi
+
+if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+  echo "enver: invalid release tag" >&2
+  exit 1
+fi
+
+# An explicit pin also permits a repair or a downgrade. The latest endpoint
+# only returns stable releases, so compare numeric cores before prereleases.
+if [[ -z "$pinned" && -x "$install_dir/enver" ]]; then
+  current="$("$install_dir/enver" --version)"
+  if [[ ! "$current" =~ ^enver\ version\ v?([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?(\ |$) ]]; then
+    echo "enver: unknown installed version; set ENVER_VERSION to replace it" >&2
+    exit 1
+  fi
+  core="${BASH_REMATCH[1]}"
+  if [[ "$version" == "v$core" && -z "${BASH_REMATCH[2]:-}" ]]; then
+    echo "enver: $version is up to date" >&2
+    exit 0
+  fi
+  if awk -v old="$core" -v new="${version#v}" 'BEGIN {
+    split(old, a, /[.]/); split(new, b, /[.]/)
+    for (i = 1; i <= 3; i++) if (a[i]+0 != b[i]+0) exit !(a[i]+0 > b[i]+0)
+    exit 1
+  }'; then
+    echo "enver: installed version is newer than $version; set ENVER_VERSION to downgrade" >&2
+    exit 1
+  fi
 fi
 
 work="$(mktemp -d)"
@@ -69,6 +98,20 @@ actual="${actual%% *}"
 if [[ "$actual" != "$expected" ]]; then
   echo "enver: checksum mismatch for $archive" >&2
   exit 1
+fi
+
+workflow="$REPO/.github/workflows/release.yml"
+if command -v gh >/dev/null 2>&1; then
+  gh attestation verify "$work/$archive" -R "$REPO" \
+    --source-ref "refs/tags/$version" --signer-workflow "$workflow"
+elif command -v cosign >/dev/null 2>&1; then
+  bundle=checksums.txt.sigstore.json
+  curl -fsSL "${BASE}/${version}/$bundle" -o "$work/$bundle"
+  cosign verify-blob --bundle "$work/$bundle" \
+    --certificate-identity "https://github.com/$workflow@refs/tags/$version" \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com "$work/checksums.txt"
+else
+  echo "enver: signature not verified (install gh or cosign to verify)" >&2
 fi
 
 mkdir -p "$install_dir"
