@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"github.com/neiromaster/enver/internal/render"
 	"github.com/neiromaster/enver/internal/update"
 	"github.com/neiromaster/enver/internal/version"
 	"github.com/spf13/cobra"
@@ -106,8 +107,12 @@ func (en *cli) applyUpdate(c *update.Client, exe, latest string) error {
 	if name, args, ok := sys.Command(m, exe); ok {
 		return en.delegate(name, args)
 	}
-	if err := update.SelfReplace(c, exe, latest); err != nil {
+	signed, err := update.SelfReplace(c, exe, latest)
+	if err != nil {
 		return err
+	}
+	if !signed {
+		render.Warning(en.errorOut, "release is not signed (published before signing was introduced)", en.hintSession(), nil)
 	}
 	fmt.Printf("enver updated to %s (takes effect on the next launch)\n", latest)
 	return nil

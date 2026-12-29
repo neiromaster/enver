@@ -23,31 +23,38 @@ func artifactName(tag string) string {
 }
 
 // SelfReplace downloads the release for tag and atomically replaces the binary
-// at exe after verifying the archive's SHA-256 against checksums.txt.
-func SelfReplace(c *Client, exe, tag string) error {
+// at exe. The signature of checksums.txt is verified against the release
+// workflow identity first, then the archive's SHA-256 against checksums.txt.
+// It reports whether the release is signed: a release older than signing has
+// no bundle and goes unsigned.
+func SelfReplace(c *Client, exe, tag string) (signed bool, err error) {
 	unlock, err := acquireLock(exe)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer unlock()
 
-	sums, err := c.Checksums(tag)
+	body, sums, err := c.checksums(tag)
 	if err != nil {
-		return fmt.Errorf("download checksums: %w", err)
+		return false, fmt.Errorf("download checksums: %w", err)
+	}
+	signed, err = c.verifyRelease(tag, body)
+	if err != nil {
+		return false, err
 	}
 	archive := artifactName(tag)
 	want, ok := sums[archive]
 	if !ok {
-		return fmt.Errorf("checksums.txt has no entry for %s", archive)
+		return signed, fmt.Errorf("checksums.txt has no entry for %s", archive)
 	}
 	data, err := c.Download(tag, archive)
 	if err != nil {
-		return fmt.Errorf("download %s: %w", archive, err)
+		return signed, fmt.Errorf("download %s: %w", archive, err)
 	}
 	if got := sha256Hex(data); got != want {
-		return fmt.Errorf("checksum mismatch for %s: got %s, want %s", archive, got, want)
+		return signed, fmt.Errorf("checksum mismatch for %s: got %s, want %s", archive, got, want)
 	}
-	return swapExecutable(exe, data)
+	return signed, swapExecutable(exe, data)
 }
 
 func sha256Hex(data []byte) string {

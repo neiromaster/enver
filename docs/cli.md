@@ -101,7 +101,13 @@ default file completion; the child command's own completions are not applied.
 
 `enver update` applies the latest release, dispatching to the package
 manager that owns the install (npm, brew, go install) or replacing a
-directly-installed binary from GitHub releases after verifying its SHA-256.
+directly-installed binary from GitHub releases. Before replacing, it verifies
+the release's `checksums.txt.sigstore.json` bundle — a keyless cosign
+signature by this repository's Release workflow for that tag, checked against
+the Sigstore trusted root — and then the archive's SHA-256. A release
+published before signing was introduced has no bundle and still updates, with
+a warning (`release is not signed (published before signing was introduced)`);
+from `v0.21.0-beta.3` on a missing bundle is an error.
 Exit codes: 0 up to date, 1 update available (`--check`), 2 error. The new
 binary is used on the next launch.
 

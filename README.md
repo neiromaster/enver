@@ -119,7 +119,10 @@ enver update --check      # exit 0 up to date, 1 update available, 2 error
 
 `enver update` delegates to npm / brew / `go install` when enver was
 installed that way; a directly-installed binary is replaced from GitHub
-releases. The new binary takes effect on the next launch. Version lookups
+releases after verifying the release's cosign signature of `checksums.txt`
+and the archive's SHA-256. A release older than signing updates with a
+warning; a release from `v0.21.0-beta.3` on without its signature is refused.
+The new binary takes effect on the next launch. Version lookups
 use the GitHub API (60 requests/hour unauthenticated; set `GITHUB_TOKEN`
 to raise the limit).
 

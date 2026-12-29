@@ -7,10 +7,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/neiromaster/enver/internal/update"
@@ -40,6 +42,8 @@ func TestRunUpdateSelfReplacesDirectBinary(t *testing.T) {
 	t.Cleanup(func() { en.execPath, version.Version = oldPath, oldVersion })
 
 	en.fakeUpdateSystem(t, update.System{})
+	var stderr bytes.Buffer
+	en.errorOut = &stderr
 
 	en.pointClientAt(t, mockGitHub(t, "v0.9.1", assets))
 	if err := en.runUpdate(false); err != nil {
@@ -51,6 +55,40 @@ func TestRunUpdateSelfReplacesDirectBinary(t *testing.T) {
 	}
 	if string(got) != body {
 		t.Errorf("updated binary = %q, want %q", got, body)
+	}
+	if !strings.Contains(stderr.String(), "release is not signed (published before signing was introduced)") {
+		t.Errorf("stderr = %q, want the unsigned-release warning for v0.9.1", stderr.String())
+	}
+}
+
+func TestRunUpdateRefusesUnsignedNewRelease(t *testing.T) {
+	en := newCLI()
+	exe := filepath.Join(t.TempDir(), "enver")
+	if err := os.WriteFile(exe, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// v1.0.0 is from the signed era: without its bundle the update is refused.
+	assets := map[string]string{
+		"/neiromaster/enver/releases/download/v1.0.0/checksums.txt": "abc123  enver_1.0.0_other.tar.gz\n",
+	}
+
+	oldPath, oldVersion := en.execPath, version.Version
+	en.execPath = func() (string, error) { return exe, nil }
+	version.Version = "0.0.1"
+	t.Cleanup(func() { en.execPath, version.Version = oldPath, oldVersion })
+	en.fakeUpdateSystem(t, update.System{})
+
+	en.pointClientAt(t, mockGitHub(t, "v1.0.0", assets))
+	err := en.runUpdate(false)
+	var ce *codedError
+	if !errors.As(err, &ce) || ce.code != 2 {
+		t.Fatalf("runUpdate err = %v, want an exit-2 codedError", err)
+	}
+	if !strings.Contains(err.Error(), "not signed") {
+		t.Fatalf("err = %v, want the not-signed refusal", err)
+	}
+	if got, _ := os.ReadFile(exe); string(got) != "old" {
+		t.Errorf("exe changed on refusal: %q", got)
 	}
 }
 

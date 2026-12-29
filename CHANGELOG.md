@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Security:** `enver update` verifies the release before replacing a
+  directly-installed binary: it checks the keyless cosign signature of
+  `checksums.txt` (`checksums.txt.sigstore.json`) against this repository's
+  Release workflow for that tag and the Sigstore trusted root, then the
+  archive's SHA-256 as before. Releases published before signing was
+  introduced have no bundle and update with a warning (`release is not signed
+  (published before signing was introduced)`); from `v0.21.0-beta.3` on a
+  missing bundle is an error.
+
 - Infra: every release archive and `checksums.txt` carry a GitHub
   build-provenance attestation, and `checksums.txt` is signed with cosign in
   keyless mode (`checksums.txt.sigstore.json`). `docs/contributing.md#releasing`

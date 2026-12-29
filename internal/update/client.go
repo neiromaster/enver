@@ -2,6 +2,7 @@ package update
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -9,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/sigstore/sigstore-go/pkg/root"
 )
 
 const (
@@ -32,12 +35,18 @@ var tagRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
 // repo is the owner/repo release metadata and assets are fetched from.
 const repo = "neiromaster/enver"
 
+// errNotFound marks a 404: the asset does not exist, retrying would not help.
+var errNotFound = errors.New("not found")
+
 // Client fetches release metadata and assets from GitHub.
 type Client struct {
 	apiBase      string
 	downloadBase string
 	http         *http.Client
 	token        string
+	// trustedRoot returns the Sigstore trusted root signatures verify against;
+	// NewClient fetches it through the public Sigstore TUF repository.
+	trustedRoot func() (*root.TrustedRoot, error)
 	// Backoff is the sleep before the first retry, doubled for each one
 	// after; MaxArchive caps a downloaded archive. NewClient sets both.
 	Backoff    time.Duration
@@ -51,6 +60,7 @@ func NewClient(apiBase, downloadBase string) *Client {
 		downloadBase: downloadBase,
 		http:         &http.Client{Timeout: 10 * time.Second},
 		token:        os.Getenv("GITHUB_TOKEN"),
+		trustedRoot:  root.FetchTrustedRoot,
 		Backoff:      defaultBackoff,
 		MaxArchive:   defaultMaxArchive,
 	}
@@ -79,9 +89,16 @@ func (c *Client) LatestVersion() (string, error) {
 
 // Checksums returns the SHA-256 checksums of a release keyed by filename.
 func (c *Client) Checksums(tag string) (map[string]string, error) {
+	_, sums, err := c.checksums(tag)
+	return sums, err
+}
+
+// checksums downloads checksums.txt and returns its exact bytes beside the
+// parsed sums: the signature covers the bytes, not the parse.
+func (c *Client) checksums(tag string) ([]byte, map[string]string, error) {
 	body, err := c.get(c.downloadURL(tag, "checksums.txt"), maxMetaBytes)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sums := make(map[string]string)
 	for _, line := range strings.Split(string(body), "\n") {
@@ -90,9 +107,9 @@ func (c *Client) Checksums(tag string) (map[string]string, error) {
 		}
 	}
 	if len(sums) == 0 {
-		return nil, fmt.Errorf("checksums.txt is empty")
+		return nil, nil, fmt.Errorf("checksums.txt is empty")
 	}
-	return sums, nil
+	return body, sums, nil
 }
 
 // Download returns the raw bytes of a release asset.
@@ -133,6 +150,9 @@ func (c *Client) get(url string, limit int64) ([]byte, error) {
 		}
 		if int64(len(body)) > limit {
 			return nil, fmt.Errorf("GET %s: response exceeds %d MiB", url, limit>>20)
+		}
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, fmt.Errorf("GET %s: %w", url, errNotFound)
 		}
 		if resp.StatusCode != http.StatusOK {
 			lastErr = fmt.Errorf("GET %s: %s", url, resp.Status)

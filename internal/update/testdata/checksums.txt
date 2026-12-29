@@ -1,0 +1,6 @@
+765448e398bd4c2b70043fc2bb93a117ab2c68ca781ca4a10d5714952919106d  enver_0.0.0-rc.test_darwin_amd64.tar.gz
+d6c26b078ace66cba6fbb7c10693f4b9ca4a5dfd03ac8082c73e2023785e0fc4  enver_0.0.0-rc.test_darwin_arm64.tar.gz
+d59619017f13f24c9c9f80a65b0f84c8eaeac2057f96e524bb4a1eaadd98ed45  enver_0.0.0-rc.test_linux_amd64.tar.gz
+d84d0a9acadfe3d3364d902fe8b5c0e576ae9fc9526baada9a46c588cb3fc62a  enver_0.0.0-rc.test_linux_arm64.tar.gz
+88307d5b137a40919e511838954a74aacc3c547423532f9295d28c35160b1a67  enver_0.0.0-rc.test_windows_amd64.zip
+eb9267cbb1de9b3bb4ef1d87ad7e4afb99caa44b194243146f73b1536a77aa0d  enver_0.0.0-rc.test_windows_arm64.zip
