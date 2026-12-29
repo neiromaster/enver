@@ -77,6 +77,9 @@ func TestActionManifest(t *testing.T) {
 		if strings.Contains(step.Run, "${{") {
 			t.Errorf("step %q: run interpolates an expression directly; pass inputs through env", step.Name)
 		}
+		if strings.Contains(step.Run, "install.") && step.Env["GH_TOKEN"] != "${{ github.token }}" {
+			t.Errorf("%s: gh needs authentication to verify attestations", step.Name)
+		}
 		switch {
 		case strings.Contains(step.Run, "validate --strict"):
 			if step.Env["FILES"] != "${{ inputs.files }}" {

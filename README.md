@@ -59,21 +59,34 @@ go install github.com/neiromaster/enver/cmd/enver@latest
 npm install -g @enver-go/enver
 ```
 
-**Script** (no package manager, macOS/Linux):
+**Standalone install and update** (no package manager):
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/neiromaster/enver/main/scripts/install.sh | bash
-# pin a version:
-curl -fsSL https://raw.githubusercontent.com/neiromaster/enver/main/scripts/install.sh | bash -s -- v0.9.1
-```
+Download and review the installer before running it. Once the latest stable
+release includes installers, use [install.sh](https://github.com/neiromaster/enver/releases/latest/download/install.sh)
+(macOS/Linux) or [install.ps1](https://github.com/neiromaster/enver/releases/latest/download/install.ps1)
+(Windows, PowerShell 5.0+). The stable release `v0.20.0` has neither the
+scripts nor signatures. Until the first signed stable release with installers,
+download [install.sh from main](https://raw.githubusercontent.com/neiromaster/enver/main/scripts/install.sh)
+or [install.ps1 from main](https://raw.githubusercontent.com/neiromaster/enver/main/scripts/install.ps1)
+and specify a signed release tag.
 
-Windows (PowerShell 5.0+):
+Run `bash install.sh` or `.\install.ps1` to install the latest stable release.
+To update, rerun the script yourself with the same `ENVER_INSTALL_DIR` if you
+set one. enver never runs the script for you. The default destinations are
+`~/.local/bin` on macOS/Linux and `%LOCALAPPDATA%\enver\bin` on Windows.
 
-```powershell
-irm https://raw.githubusercontent.com/neiromaster/enver/main/scripts/install.ps1 | iex
-# pin a version:
-$env:ENVER_VERSION = "v0.9.1"; irm https://raw.githubusercontent.com/neiromaster/enver/main/scripts/install.ps1 | iex
-```
+Without a version, the script skips an up-to-date install and refuses to
+downgrade a newer one. To reinstall or downgrade deliberately, replace `TAG`
+with the desired release tag in `bash install.sh TAG` or `.\install.ps1 -Version TAG`.
+Both scripts also accept `ENVER_VERSION`; unset it to resume stable updates.
+
+Every download must match the release's SHA-256 checksum. If `gh` is on
+`PATH`, sign in first: the installer uses `gh attestation verify` to check
+the archive against the repository, release workflow and tag. Otherwise, if
+`cosign` is available, it verifies the signature on `checksums.txt`. A failed
+verification stops installation, including for unsigned older releases. With
+neither tool, the script warns and checks only SHA-256. These checks cover
+the download, not the installer itself.
 
 On Windows the installer also dot-sources the bundled
 `completions/enver.ps1` from your `$PROFILE`; `ENVER_NO_COMPLETION=1` opts
@@ -85,9 +98,6 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 ```
 
 > **Piping a script to your shell runs it without review — read it first.**
-> The installer verifies the download against the release's SHA-256
-> checksums, then installs to `~/.local/bin` (macOS/Linux) or
-> `%LOCALAPPDATA%\enver\bin` (Windows); `ENVER_INSTALL_DIR` overrides.
 
 Uninstall a script install — macOS/Linux, remove the binary; Windows, let the
 installer undo what it added (binary, completion line, PATH entry):

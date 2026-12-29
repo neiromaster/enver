@@ -289,6 +289,36 @@ function Invoke-EnverUninstall {
   return $CleanedPath
 }
 
+function Test-EnverUpgrade {
+  param([string]$Current, [string]$Target)
+  if ($Current -notmatch '^enver version v?([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?( |$)') {
+    throw 'enver: unknown installed version; set ENVER_VERSION to replace it'
+  }
+  $Core = [version]$Matches[1]
+  $Latest = [version]$Target.Substring(1)
+  if ($Core -gt $Latest) { throw "enver: installed version is newer than $Target; set ENVER_VERSION to downgrade" }
+  return ($Core -lt $Latest -or [bool]$Matches[2])
+}
+
+function Assert-EnverRelease {
+  param([string]$Tag, [string]$ArchivePath, [string]$Checksums)
+  $Repo = 'neiromaster/enver'
+  $Workflow = "$Repo/.github/workflows/release.yml"
+  if (Get-Command gh -ErrorAction SilentlyContinue) {
+    gh attestation verify $ArchivePath -R $Repo --source-ref "refs/tags/$Tag" --signer-workflow $Workflow
+    if ($LASTEXITCODE -ne 0) { throw 'enver: attestation verification failed' }
+  } elseif (Get-Command cosign -ErrorAction SilentlyContinue) {
+    $Bundle = "$Checksums.sigstore.json"
+    Invoke-WebRequest -Uri "https://github.com/$Repo/releases/download/$Tag/checksums.txt.sigstore.json" -OutFile $Bundle
+    cosign verify-blob --bundle $Bundle `
+      --certificate-identity "https://github.com/$Workflow@refs/tags/$Tag" `
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com $Checksums
+    if ($LASTEXITCODE -ne 0) { throw 'enver: signature verification failed' }
+  } else {
+    Write-Warning 'enver: signature not verified (install gh or cosign to verify)'
+  }
+}
+
 function Invoke-EnverInstall {
   $Repo = "neiromaster/enver"
   $Base = "https://github.com/$Repo/releases/download"
@@ -303,6 +333,7 @@ function Invoke-EnverInstall {
 
   $TargetVersion = $Version
   if (-not $TargetVersion) { $TargetVersion = $env:ENVER_VERSION }
+  $Pinned = [bool]$TargetVersion
   if (-not $TargetVersion) {
     Write-Host "enver: resolving the latest release..." -ForegroundColor DarkGray
     $Release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest"
@@ -312,6 +343,17 @@ function Invoke-EnverInstall {
 
   $InstallDir = $env:ENVER_INSTALL_DIR
   if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA "enver\bin" }
+
+  if ($TargetVersion -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?\z') { throw 'enver: invalid release tag' }
+  $Exe = Join-Path $InstallDir 'enver.exe'
+  if (-not $Pinned -and (Test-Path -LiteralPath $Exe)) {
+    $Current = & $Exe --version
+    if ($LASTEXITCODE -ne 0) { throw 'enver: cannot read installed version' }
+    if (-not (Test-EnverUpgrade $Current $TargetVersion)) {
+      Write-Host "enver: $TargetVersion is up to date"
+      return
+    }
+  }
 
   $Work = Join-Path $env:TEMP ("enver-install-" + [guid]::NewGuid().ToString("N"))
   New-Item -ItemType Directory -Path $Work | Out-Null
@@ -333,6 +375,8 @@ function Invoke-EnverInstall {
     if (-not $Expected) { throw "enver: checksums.txt has no entry for $Archive" }
     $Actual = (Get-FileHash -Algorithm SHA256 -Path $Zip).Hash.ToLowerInvariant()
     if ($Actual -ne $Expected) { throw "enver: checksum mismatch for $Archive" }
+
+    Assert-EnverRelease -Tag $TargetVersion -ArchivePath $Zip -Checksums $ChecksumFile
 
     $Unpacked = Join-Path $Work "unpacked"
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null

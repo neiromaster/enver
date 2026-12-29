@@ -59,6 +59,9 @@ changelog:
       - "^chore:"
 
 release:
+  extra_files:
+    - glob: scripts/install.sh
+    - glob: scripts/install.ps1
   github:
     owner: neiromaster
     name: enver

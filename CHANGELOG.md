@@ -15,6 +15,15 @@
   tells how to verify a download with `gh attestation verify` and
   `cosign verify-blob`.
 
+- **Changed:** Releases now include `install.sh` and `install.ps1`. Rerun the
+  installer in the same `ENVER_INSTALL_DIR` to update a standalone install.
+  By default it installs the latest stable release, skips an up-to-date
+  install and refuses downgrades. Specify a tag to reinstall or downgrade.
+  Both scripts check SHA-256 and use
+  `gh` to verify the archive's attestation or, if `gh` is absent, `cosign` to
+  verify the signed checksums. Verification failures stop installation. If
+  neither tool is present, the installer warns and checks only SHA-256.
+
 - Infra: the npm publish refuses every `0.0.0` version, not only the bare
   `0.0.0` placeholder: a test pre-release such as `0.0.0-rc.test` exercises the
   Release workflow and must never reach the npm registry.
