@@ -130,7 +130,7 @@ func within(dir, path string) bool {
 }
 
 // Command returns the owning package manager's update invocation for this
-// install; ok is false for MethodDirect, which self-replaces instead.
+// install; ok is false for MethodDirect, which requires a manual update.
 func (s System) Command(m Method, exe string) (name string, args []string, ok bool) {
 	switch m {
 	case MethodNPM:

@@ -11,7 +11,7 @@ use anything below it, the core uses nothing above it.
 │ Use cases    internal/app                                   │
 ├────────────────────────────────────────────────────────────┤
 │ Adapters     files and paths · YAML editing · network ·     │
-│              key sources · exec · self-update               │
+│              key sources · exec · update APIs               │
 ├────────────────────────────────────────────────────────────┤
 │ Core         domain types · layer resolution · remote rules │
 │              · crypto primitives · interpolation · names    │
@@ -21,7 +21,7 @@ use anything below it, the core uses nothing above it.
 | Layer | Does | Must not |
 |---|---|---|
 | **Core** | Pure logic: types, resolving a stack of layers with provenance, remote source and projection rules, encryption primitives, `$VAR` interpolation, env-name semantics | Touch the filesystem, network, or processes; import adapters, use cases, or the shell |
-| **Adapters** | All I/O: config and key files, paths, YAML documents with comments, HTTP fetches, running the child, replacing the binary | Import use cases or the shell |
+| **Adapters** | All I/O: config and key files, paths, YAML documents with comments, HTTP fetches, running the child, invoking package managers | Import use cases or the shell |
 | **Use cases** | One scenario each (run, profiles, remotes, secrets, dotenv, publish); return structs and typed errors | Print, prompt, or import the shell |
 | **Shell** | Flags, TUI screens, formatting output, exit codes | Hold domain logic |
 

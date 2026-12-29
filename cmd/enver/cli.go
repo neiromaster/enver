@@ -215,7 +215,7 @@ func newCLI() *cli {
 	en.updateCmd = en.newUpdateCmd()
 	en.execPath = en.defaultExecPath()
 	en.delegate = en.defaultDelegate()
-	en.newUpdateClient = func() *update.Client { return update.NewClient(update.APIBase, update.DownloadBase) }
+	en.newUpdateClient = func() *update.Client { return update.NewClient(update.APIBase) }
 	en.updateSystem = update.DefaultSystem
 	en.validateCmd = en.newValidateCmd()
 	en.doctorCmd = en.newDoctorCmd()

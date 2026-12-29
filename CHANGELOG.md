@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Breaking:** `enver update` no longer replaces directly installed binaries.
+  When no package manager is detected and an update is available, it prints
+  the release URL and exits with code 1. Download the archive from that URL,
+  verify it with `gh attestation verify ARCHIVE -R neiromaster/enver`, then
+  extract it and replace the binary. To let a package manager handle updates,
+  install with Homebrew, npm or `go install` instead.
+
 - Infra: every release archive and `checksums.txt` carry a GitHub
   build-provenance attestation, and `checksums.txt` is signed with cosign in
   keyless mode (`checksums.txt.sigstore.json`). `docs/contributing.md#releasing`

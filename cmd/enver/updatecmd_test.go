@@ -14,19 +14,18 @@ import (
 	"github.com/neiromaster/enver/internal/version"
 )
 
-// mockGitHub serves the latest-release endpoint and any download paths
-// supplied in assets, returning a base URL to point the client at.
-func mockGitHub(t *testing.T, tag string, assets map[string]string) string {
+func mockGitHub(t *testing.T, tag string) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/repos/neiromaster/enver/releases/latest" {
+			if tag == "" {
+				http.NotFound(w, r)
+				return
+			}
 			_, _ = fmt.Fprintf(w, `{"tag_name":%q}`, tag)
 			return
 		}
-		if body, ok := assets[r.URL.Path]; ok {
-			_, _ = w.Write([]byte(body))
-			return
-		}
+		t.Errorf("unexpected request: %s", r.URL.Path)
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(srv.Close)
@@ -34,11 +33,11 @@ func mockGitHub(t *testing.T, tag string, assets map[string]string) string {
 }
 
 // pointClientAt routes the update client at the mock server and restores the
-// real API bases afterwards.
+// real API base afterwards.
 func (en *cli) pointClientAt(t *testing.T, base string) {
 	t.Helper()
 	old := en.newUpdateClient
-	en.newUpdateClient = func() *update.Client { return update.NewClient(base, base) }
+	en.newUpdateClient = func() *update.Client { return update.NewClient(base) }
 	t.Cleanup(func() { en.newUpdateClient = old })
 }
 
@@ -63,10 +62,45 @@ func (en *cli) fakeUpdateSystem(t *testing.T, s update.System) {
 	t.Cleanup(func() { en.updateSystem = old })
 }
 
-// TestRunUpdateRefusesUnknownVersion pins the from-source guard: a build
-// whose version resolves to nothing (dev) must refuse rather than compare as
-// v0.0.0 — always "update available" — and self-replace a locally built
-// binary with the latest release.
+// Direct installs now require manual verification instead of replacing the running executable.
+func TestRunUpdateManual(t *testing.T) {
+	en := newCLI()
+	old := version.Version
+	version.Version = "0.0.1"
+	t.Cleanup(func() { version.Version = old })
+	exe := filepath.Join(t.TempDir(), "enver")
+	if err := os.WriteFile(exe, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	en.execPath = func() (string, error) { return exe, nil }
+	en.fakeUpdateSystem(t, update.System{})
+	en.delegate = func(string, []string) error { t.Fatal("unexpected package manager"); return nil }
+	en.pointClientAt(t, mockGitHub(t, "v1.2.3"))
+	var err error
+	out := captureStdout(t, func() { err = en.runUpdate(false) })
+	var ce *codedError
+	if !errors.As(err, &ce) || ce.code != 1 || !ce.silent {
+		t.Fatalf("want silent update available, got %v", err)
+	}
+	for _, want := range []string{
+		"https://github.com/neiromaster/enver/releases/tag/v1.2.3",
+		"gh attestation verify " + update.ArtifactName("v1.2.3"),
+		"-R neiromaster/enver",
+		"--source-ref refs/tags/v1.2.3",
+		"--signer-workflow neiromaster/enver/.github/workflows/release.yml",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %q", want, out)
+		}
+	}
+	if strings.Contains(out, "updated to") {
+		t.Error("claimed installation")
+	}
+	if b, e := os.ReadFile(exe); e != nil || string(b) != "old" {
+		t.Fatal("executable changed")
+	}
+}
+
 func TestRunUpdateRefusesUnknownVersion(t *testing.T) {
 	en := newCLI()
 	oldVersion, oldPath := version.Version, en.execPath
@@ -78,7 +112,7 @@ func TestRunUpdateRefusesUnknownVersion(t *testing.T) {
 	en.execPath = func() (string, error) { return exe, nil }
 	t.Cleanup(func() { version.Version, en.execPath = oldVersion, oldPath })
 
-	en.pointClientAt(t, mockGitHub(t, "v0.9.1", nil))
+	en.pointClientAt(t, mockGitHub(t, "v0.9.1"))
 	err := en.runUpdate(false)
 	var ce *codedError
 	if !errors.As(err, &ce) || ce.code != 2 {
@@ -95,7 +129,7 @@ func TestRunUpdateUpToDate(t *testing.T) {
 	version.Version = "9.9.9"
 	t.Cleanup(func() { version.Version = oldVersion })
 
-	en.pointClientAt(t, mockGitHub(t, "v0.9.1", nil))
+	en.pointClientAt(t, mockGitHub(t, "v0.9.1"))
 	if err := en.runUpdate(false); err != nil {
 		t.Fatalf("runUpdate = %v, want nil", err)
 	}
@@ -107,8 +141,13 @@ func TestRunUpdateCheckReportsAvailable(t *testing.T) {
 	version.Version = "0.0.1"
 	t.Cleanup(func() { version.Version = oldVersion })
 
-	en.pointClientAt(t, mockGitHub(t, "v0.9.1", nil))
-	err := en.runUpdate(true)
+	en.pointClientAt(t, mockGitHub(t, "v0.9.1"))
+	en.updateSystem = func() update.System { t.Fatal("--check probed package managers"); return update.System{} }
+	var err error
+	out := captureStdout(t, func() { err = en.runUpdate(true) })
+	if out != "an update is available: 0.0.1 -> v0.9.1\n" {
+		t.Errorf("--check output = %q", out)
+	}
 	var ce *codedError
 	if !errors.As(err, &ce) {
 		t.Fatalf("runUpdate err = %v, want codedError", err)
@@ -123,7 +162,7 @@ func TestRunUpdateCheckReportsAvailable(t *testing.T) {
 
 func TestRunUpdateCheckError(t *testing.T) {
 	en := newCLI()
-	en.pointClientAt(t, mockGitHub(t, "", nil)) // server 404s the release call
+	en.pointClientAt(t, mockGitHub(t, "")) // server 404s the release call
 	err := en.runUpdate(true)
 	var ce *codedError
 	if !errors.As(err, &ce) {
@@ -150,7 +189,7 @@ func TestRunUpdateDelegatesToLocalNPM(t *testing.T) {
 	en.delegate = func(name string, args []string) error { gotName, gotArgs = name, args; return nil }
 	t.Cleanup(func() { en.delegate = oldDelegate })
 
-	en.pointClientAt(t, mockGitHub(t, "v0.9.1", nil))
+	en.pointClientAt(t, mockGitHub(t, "v0.9.1"))
 	if err := en.runUpdate(false); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +224,7 @@ func TestRunUpdateDelegateFailureExits2(t *testing.T) {
 	}
 	t.Cleanup(func() { en.delegate = oldDelegate })
 
-	en.pointClientAt(t, mockGitHub(t, "v0.9.1", nil))
+	en.pointClientAt(t, mockGitHub(t, "v0.9.1"))
 	err := en.runUpdate(false)
 	var ce *codedError
 	if !errors.As(err, &ce) {
