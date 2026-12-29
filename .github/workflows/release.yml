@@ -50,6 +50,11 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: write
+      # Keyless signing: the OIDC token is exchanged for a short-lived
+      # certificate that names this workflow and tag, and the attestations
+      # are stored against the repository.
+      id-token: write
+      attestations: write
     steps:
       # Checked first: goreleaser updates the cask in the Homebrew tap with this
       # token, and a token that expired or was revoked would fail only after the
@@ -90,6 +95,13 @@ jobs:
       - name: Generate shell completions
         run: bash scripts/generate-completions.sh
 
+      # Keyless cosign: no private key is stored anywhere. The signature is
+      # made with a short-lived certificate tied to this workflow and tag, and
+      # the certificate travels inside the bundle file next to checksums.txt.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.5
+
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           # One exact release, bumped by hand: Dependabot tracks the action,
@@ -103,6 +115,20 @@ jobs:
           # It lives in neiromaster/enver as a repository secret, and the first
           # step of this job checks that it still reaches the tap.
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+
+      # Every archive listed in checksums.txt gets a build-provenance
+      # attestation: it records the workflow, commit and tag the file was
+      # built from, and `gh attestation verify <archive> -R neiromaster/enver`
+      # checks it without any key or secret of ours.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/checksums.txt
+
+      # The checksum file is the one file the signature covers, so it is
+      # attested too and the signature can be tied to this run as well.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/checksums.txt
 
   npm:
     needs: [test, release]

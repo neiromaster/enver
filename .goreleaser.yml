@@ -34,6 +34,21 @@ archives:
 checksum:
   name_template: "checksums.txt"
 
+# cosign keyless signs checksums.txt: the signature and the Fulcio certificate
+# travel together in one bundle file next to it. The workflow installs cosign
+# and gives the job the OIDC token the keyless flow exchanges for a
+# certificate; the signer's identity is this repository's release workflow.
+signs:
+  - id: checksums
+    cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - --yes
+      - --bundle=${signature}
+      - ${artifact}
+
 changelog:
   use: git
   sort: desc

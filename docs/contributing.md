@@ -71,3 +71,25 @@ pre-release, so it stays out of `releases/latest`, which `enver update` and
 the installers read: those keep resolving the last stable release. The
 Homebrew cask is not pushed for it, and the npm packages are published under
 the suffix's dist-tag (`beta`, `rc`), not `latest`.
+
+Every release is signed. Each archive listed in `checksums.txt` and
+`checksums.txt` itself carry a GitHub build-provenance attestation, and
+`checksums.txt` is signed with cosign in keyless mode: the signature and the
+short-lived certificate that names this repository's Release workflow and the
+tag are in `checksums.txt.sigstore.json`. No key is stored in the repository.
+
+To check a downloaded file:
+
+```sh
+gh attestation verify enver_<version>_<os>_<arch>.tar.gz -R neiromaster/enver
+```
+
+and the signature over the checksums:
+
+```sh
+cosign verify-blob \
+  --bundle checksums.txt.sigstore.json \
+  --certificate-identity-regexp 'https://github.com/neiromaster/enver/.github/workflows/release.yml@refs/tags/v.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  checksums.txt
+```
