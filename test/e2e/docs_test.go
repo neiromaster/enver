@@ -12,6 +12,18 @@ import (
 	"unicode"
 )
 
+func TestHomebrewVerificationNote(t *testing.T) {
+	readme := readFileString(t, filepath.Join(repoRoot(), "README.md"))
+	_, install, _ := strings.Cut(readme, "**Homebrew**")
+	brew, _, _ := strings.Cut(install, "**Go**")
+	text := strings.Join(strings.Fields(brew), " ")
+	for _, want := range []string{"not notarized", "quarantine", "gh attestation verify ARCHIVE -R neiromaster/enver"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("Homebrew instructions missing %q", want)
+		}
+	}
+}
+
 // TestDocsReconciled pins the statements the docs make about the unset menus,
 // completion and the default check, the seal command and its CI key recipe,
 // and keeps their cross-links resolving so a moved section cannot leave a
