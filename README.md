@@ -113,15 +113,18 @@ above.
 **Update**:
 
 ```sh
-enver update              # via the owning package manager, or self-replace
+enver update              # update via package manager or show manual steps
 enver update --check      # exit 0 up to date, 1 update available, 2 error
 ```
 
-`enver update` delegates to npm / brew / `go install` when enver was
-installed that way; a directly-installed binary is replaced from GitHub
-releases. The new binary takes effect on the next launch. Version lookups
-use the GitHub API (60 requests/hour unauthenticated; set `GITHUB_TOKEN`
-to raise the limit).
+`enver update` uses npm, Homebrew or `go install` when it detects the
+package manager. Otherwise, when an update is available, it prints the
+release URL and verification instructions and exits with code 1. Download
+the archive for your platform, verify it with
+`gh attestation verify ARCHIVE -R neiromaster/enver`, then extract it and
+replace the binary yourself.
+Version lookups use the GitHub API (60 requests/hour unauthenticated; set
+`GITHUB_TOKEN` to raise the limit).
 
 Build from source (`make build` → `./bin/enver`) or grab pre-compiled
 linux/darwin/windows × amd64/arm64 archives with completions from the

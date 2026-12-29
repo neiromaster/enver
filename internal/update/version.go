@@ -1,6 +1,6 @@
 // Package update implements enver update: fetching the latest release,
 // detecting how enver was installed, and delegating to the owning package
-// manager or replacing a directly-installed binary from GitHub releases.
+// manager when one is detected.
 package update
 
 import (
@@ -31,8 +31,7 @@ func canonicalVersion(v string) string {
 // IsKnownVersion reports whether v resolves to a real release version, not
 // the v0.0.0 placeholder canonicalVersion maps unknowable values (dev,
 // (devel), empty) to. Update refuses on such builds: v0.0.0 compares below
-// every release, so an update check would always fire and a direct-install
-// update would silently replace a locally built binary.
+// every release, so an update check would always report a new version.
 func IsKnownVersion(v string) bool {
 	return canonicalVersion(v) != "v0.0.0"
 }

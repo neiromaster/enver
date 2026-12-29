@@ -45,7 +45,7 @@ enver key import [--force]                Store a key read from stdin
 enver keygen [--random] [--weak] [--force]  Create the key: passphrase or random; --weak accepts a weak passphrase
 enver encrypt [profile] [--all]          Encrypt secret candidates (--all: every value)
 enver decrypt [profile]                   Decrypt values back to plaintext
-enver update [--check]                    Update the enver binary; --check reports (0/1/2 exit codes)
+enver update [--check]                    Update via package manager or show manual steps; --check only reports
 enver completion <shell>                  Print the completion script for bash, zsh, fish, or powershell
 enver completion install [--shell <shell>] [--print-path]  Install the completion script for your shell
 ```
@@ -99,11 +99,14 @@ offers profiles at every position before `--` — already-typed members are
 excluded — while after `--` completion falls back to the shell's
 default file completion; the child command's own completions are not applied.
 
-`enver update` applies the latest release, dispatching to the package
-manager that owns the install (npm, brew, go install) or replacing a
-directly-installed binary from GitHub releases after verifying its SHA-256.
-Exit codes: 0 up to date, 1 update available (`--check`), 2 error. The new
-binary is used on the next launch.
+`enver update` checks GitHub for the latest release. If an update is
+available, it runs the package manager that owns the install (npm, Homebrew
+or `go install`). For direct installs or when no manager is detected, it
+prints the release URL and verification instructions to stdout without
+downloading an archive or changing the binary. Download the archive for
+your platform, run `gh attestation verify ARCHIVE -R neiromaster/enver`
+with its filename in place of `ARCHIVE`, then extract it and replace the
+binary. `--check` only reports availability.
 
 ## Showing the active profile
 
@@ -239,6 +242,8 @@ on stderr.
 | 5 | Remote problem | A fetch that failed; content the pull refused; a declaration tree that cannot be walked |
 | 126, 127 | Only `x` | The command was found but cannot run (126), or was not found (127) |
 
+`enver update` exits with 0 if up to date or the package manager succeeded,
+1 if an update is available and requires manual installation, and 2 on error.
 `enver update --check` keeps its own codes: 0 up to date, 1 update available,
 2 error. `enver doctor` exits 1 when any check failed and 0 otherwise. A
 cancelled `add` or `edit` leaves with 0 and writes nothing.

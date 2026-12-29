@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -14,51 +15,34 @@ import (
 const (
 	// APIBase is the GitHub REST API root used by enver update.
 	APIBase = "https://api.github.com"
-	// DownloadBase is the root of goreleaser release assets.
-	DownloadBase = "https://github.com"
 	// defaultBackoff is the sleep before the first retry, doubled after.
-	defaultBackoff = 400 * time.Millisecond
-	// defaultMaxArchive caps a downloaded release archive.
-	defaultMaxArchive int64 = 64 << 20
+	defaultBackoff       = 400 * time.Millisecond
+	maxMetaBytes   int64 = 1 << 20
 )
 
-// maxMetaBytes caps release metadata and checksums.txt, both a few KiB.
-const maxMetaBytes int64 = 1 << 20
-
-// tagRe is the shape a release tag must have before it goes into download
+// tagRe is the shape a release tag must have before it goes into release
 // URLs: semver, optional v, optional pre-release, nothing else.
 var tagRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
 
-// repo is the owner/repo release metadata and assets are fetched from.
-const repo = "neiromaster/enver"
+// Repo is the GitHub repository that publishes releases.
+const Repo = "neiromaster/enver"
 
-// Client fetches release metadata and assets from GitHub.
+// Client fetches release metadata from GitHub.
 type Client struct {
-	apiBase      string
-	downloadBase string
-	http         *http.Client
-	token        string
-	// Backoff is the sleep before the first retry, doubled for each one
-	// after; MaxArchive caps a downloaded archive. NewClient sets both.
-	Backoff    time.Duration
-	MaxArchive int64
+	apiBase string
+	http    *http.Client
+	token   string
+	Backoff time.Duration
 }
 
-// NewClient returns a Client for the given API and download bases.
-func NewClient(apiBase, downloadBase string) *Client {
-	return &Client{
-		apiBase:      apiBase,
-		downloadBase: downloadBase,
-		http:         &http.Client{Timeout: 10 * time.Second},
-		token:        os.Getenv("GITHUB_TOKEN"),
-		Backoff:      defaultBackoff,
-		MaxArchive:   defaultMaxArchive,
-	}
+// NewClient returns a release metadata client for the given API base.
+func NewClient(apiBase string) *Client {
+	return &Client{apiBase: apiBase, http: &http.Client{Timeout: 10 * time.Second}, token: os.Getenv("GITHUB_TOKEN"), Backoff: defaultBackoff}
 }
 
 // LatestVersion returns the v-prefixed tag of the latest release.
 func (c *Client) LatestVersion() (string, error) {
-	body, err := c.get(c.apiBase+"/repos/"+repo+"/releases/latest", maxMetaBytes)
+	body, err := c.get(c.apiBase+"/repos/"+Repo+"/releases/latest", maxMetaBytes)
 	if err != nil {
 		return "", err
 	}
@@ -77,31 +61,15 @@ func (c *Client) LatestVersion() (string, error) {
 	return canonicalVersion(rel.TagName), nil
 }
 
-// Checksums returns the SHA-256 checksums of a release keyed by filename.
-func (c *Client) Checksums(tag string) (map[string]string, error) {
-	body, err := c.get(c.downloadURL(tag, "checksums.txt"), maxMetaBytes)
-	if err != nil {
-		return nil, err
+// ArtifactName is the goreleaser asset name for this platform and tag, e.g.
+// enver_0.9.1_darwin_arm64.tar.gz.
+func ArtifactName(tag string) string {
+	v := strings.TrimPrefix(tag, "v")
+	ext := "tar.gz"
+	if runtime.GOOS == "windows" {
+		ext = "zip"
 	}
-	sums := make(map[string]string)
-	for _, line := range strings.Split(string(body), "\n") {
-		if f := strings.Fields(line); len(f) >= 2 {
-			sums[f[1]] = f[0]
-		}
-	}
-	if len(sums) == 0 {
-		return nil, fmt.Errorf("checksums.txt is empty")
-	}
-	return sums, nil
-}
-
-// Download returns the raw bytes of a release asset.
-func (c *Client) Download(tag, asset string) ([]byte, error) {
-	return c.get(c.downloadURL(tag, asset), c.MaxArchive)
-}
-
-func (c *Client) downloadURL(tag, asset string) string {
-	return c.downloadBase + "/" + repo + "/releases/download/" + tag + "/" + asset
+	return fmt.Sprintf("enver_%s_%s_%s.%s", v, runtime.GOOS, runtime.GOARCH, ext)
 }
 
 // get fetches url with up to 3 attempts and exponential backoff, sending an

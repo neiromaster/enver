@@ -17,14 +17,15 @@ func (en *cli) newUpdateCmd() *cobra.Command {
 		Short: "Update enver to the latest release",
 		Long: `Update enver to the latest release.
 
-The update is applied by the package manager that owns the install (npm,
-brew, go install) or, for a directly-installed binary, by downloading the
-release and replacing the binary in place.
+For npm, Homebrew and go install, enver runs the owning package manager.
+Otherwise it shows a manual download link and verification instructions
+without changing the installed binary.
 
-  enver update            apply the latest release
+  enver update            update or show manual steps
   enver update --check    only report whether an update is available
 
-Exit codes: 0 up to date, 1 update available (--check), 2 error.`,
+Exit codes: 0 up to date or updated, 1 update available but not applied,
+2 error.`,
 		Args:          cobra.NoArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -39,8 +40,7 @@ func (en *cli) initUpdatecmd() {
 	en.updateCmd.Flags().Bool("check", false, "report whether an update is available and exit, without applying it")
 }
 
-// execPath resolves the running binary to the real file (symlinks unwound), so
-// a symlinked enver updates the target, not the link. Overridable in tests.
+// Resolve symlinks before detecting which package manager owns the binary.
 func (en *cli) defaultExecPath() func() (string, error) {
 	return func() (string, error) {
 		exe, err := os.Executable()
@@ -83,32 +83,27 @@ func (en *cli) runUpdate(check bool) error {
 	}
 	current := version.Resolved()
 	if !update.IsKnownVersion(current) {
-		return exitErr(fmt.Errorf("cannot update: version %q is not a release (built from source?); a release update could silently replace it — install with `go install` from a tag or a release artifact, then update again", current), 2)
+		return exitErr(fmt.Errorf("cannot update: version %q is not a release (built from source?); install from a release tag or archive first", current), 2)
 	}
 	if update.LatestOrEqual(current, latest) {
 		fmt.Printf("enver %s is up to date\n", current)
 		return nil
 	}
-	if check {
-		fmt.Printf("an update is available: %s -> %s\n", current, latest)
-		return &codedError{err: fmt.Errorf("update available"), code: 1, silent: true}
+	if !check {
+		sys := en.updateSystem()
+		if name, args, ok := sys.Command(sys.ResolveMethod(exe), exe); ok {
+			if err := en.delegate(name, args); err != nil {
+				return exitErr(err, 2)
+			}
+			return nil
+		}
 	}
-	if err := en.applyUpdate(c, exe, latest); err != nil {
-		return exitErr(err, 2)
+	fmt.Printf("an update is available: %s -> %s\n", current, latest)
+	if !check {
+		fmt.Printf("Download the archive from https://github.com/%s/releases/tag/%s\n", update.Repo, latest)
+		fmt.Println("Verify it before replacing the binary manually:")
+		fmt.Printf("  gh attestation verify %s -R %s --source-ref refs/tags/%s --signer-workflow %s/.github/workflows/release.yml\n",
+			update.ArtifactName(latest), update.Repo, latest, update.Repo)
 	}
-	return nil
-}
-
-// applyUpdate delegates to the owning package manager or self-replaces.
-func (en *cli) applyUpdate(c *update.Client, exe, latest string) error {
-	sys := en.updateSystem()
-	m := sys.ResolveMethod(exe)
-	if name, args, ok := sys.Command(m, exe); ok {
-		return en.delegate(name, args)
-	}
-	if err := update.SelfReplace(c, exe, latest); err != nil {
-		return err
-	}
-	fmt.Printf("enver updated to %s (takes effect on the next launch)\n", latest)
-	return nil
+	return &codedError{err: fmt.Errorf("update available"), code: 1, silent: true}
 }
