@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Infra: every release archive and `checksums.txt` carry a GitHub
+  build-provenance attestation, and `checksums.txt` is signed with cosign in
+  keyless mode (`checksums.txt.sigstore.json`). `docs/contributing.md#releasing`
+  tells how to verify a download with `gh attestation verify` and
+  `cosign verify-blob`.
+
+- Infra: the npm publish refuses every `0.0.0` version, not only the bare
+  `0.0.0` placeholder: a test pre-release such as `0.0.0-rc.test` exercises the
+  Release workflow and must never reach the npm registry.
+
 ## v0.21.0-beta.2 - 2026-12-28
 
 - **New:** `enver shim <profile> <cmd> --as <name>` writes a small script that

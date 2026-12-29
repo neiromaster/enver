@@ -22,8 +22,16 @@ dist_tag() {
   fi
 }
 
-# Sourced by a test to reach dist_tag without running the publish; the guard
-# runs only when executed directly.
+# is_placeholder_version is true for 0.0.0 and its pre-release or build
+# suffixes (0.0.0-rc.test): a from-source build carries 0.0.0, and a tag on it
+# is a test of the release workflow, never a package to publish.
+is_placeholder_version() {
+  local core="${1%%[-+]*}"
+  [[ "$core" == "0.0.0" ]]
+}
+
+# Sourced by a test to reach dist_tag and is_placeholder_version without
+# running the publish; the guard runs only when executed directly.
 if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
   return 0
 fi
@@ -59,8 +67,8 @@ PLATFORMS=(
   "win32-x64:windows_amd64:zip:enver.exe"
 )
 
-if [[ "$VERSION" == "0.0.0" ]]; then
-  echo "refusing to publish placeholder version 0.0.0" >&2
+if is_placeholder_version "$VERSION"; then
+  echo "refusing to publish placeholder version $VERSION" >&2
   exit 1
 fi
 
