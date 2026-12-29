@@ -38,8 +38,14 @@ tools' control.
 ```sh
 brew tap neiromaster/tap
 brew trust neiromaster/tap       # required for third-party taps
-brew install enver               # wires shell completions; strips Gatekeeper quarantine on macOS
+brew install enver               # wires shell completions
 ```
+
+The macOS binary is not notarized by Apple. The Homebrew cask clears the macOS
+quarantine attribute during installation. For releases with attestations, verify
+manual downloads with `gh attestation verify ARCHIVE -R neiromaster/enver`,
+replacing `ARCHIVE` with the path to the downloaded release archive, not the
+extracted binary.
 
 `brew uninstall enver` keeps your data; `brew uninstall --zap enver` also
 trashes `~/.config/enver` — including the encryption key, which then comes

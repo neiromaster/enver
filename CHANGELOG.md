@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Changed:** The installation docs explain macOS notarization, Homebrew cask
+  quarantine handling, and how to verify attested release archives.
+
 - **Breaking:** `enver update` no longer replaces directly installed binaries.
   When no package manager is detected and an update is available, it prints
   the release URL and exits with code 1. Download the archive from that URL,
