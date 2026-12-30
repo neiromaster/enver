@@ -5,6 +5,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/render"
+	"github.com/neiromaster/enver/internal/runner"
 	"github.com/spf13/cobra"
 )
 
@@ -13,7 +14,8 @@ import (
 const xName = "enver x"
 
 func (en *cli) newXCmd() *cobra.Command {
-	return &cobra.Command{
+	var shim string
+	x := &cobra.Command{
 		Use:               "x [profiles...] -- <command> [args...]",
 		Short:             "Run a command with a profile's environment injected",
 		Args:              cobra.ArbitraryArgs,
@@ -24,9 +26,15 @@ func (en *cli) newXCmd() *cobra.Command {
 			ws := en.wsOf(cmd)
 			opts := ws.Opts
 			en.giveXItsOwnLines(&opts)
+			if shim != "" {
+				opts.Launch = runner.Shim(shim).Run
+			}
 			return app.Run(args, cmd.ArgsLenAtDash(), opts)
 		},
 	}
+	x.Flags().StringVar(&shim, "shim-path", "", "invoking wrapper")
+	_ = x.Flags().MarkHidden("shim-path")
+	return x
 }
 
 // giveXItsOwnLines hands the run what it needs to be heard under the name of

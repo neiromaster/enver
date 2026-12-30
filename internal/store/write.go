@@ -21,6 +21,8 @@ const (
 	// Secret always holds secret material — the key cache, a decrypted
 	// export — so an existing file that others can read is tightened too.
 	Secret
+	// Shim is an executable wrapper, never written through a final link.
+	Shim
 	// remote is fetched content and its state sidecar; Remotes.Write is the
 	// only way to write it, since the store root is part of the check.
 	remote
@@ -30,6 +32,8 @@ func (k Kind) String() string {
 	switch k {
 	case Secret:
 		return "secret"
+	case Shim:
+		return "shim"
 	case remote:
 		return "remote"
 	}
@@ -41,30 +45,43 @@ const (
 	newDirMode  os.FileMode = 0o700
 )
 
+// EnsureDir creates missing directories with the same permissions as Write.
+func EnsureDir(dir string) error { return os.MkdirAll(dir, newDirMode) }
+
 // Write replaces path with data atomically: the bytes go to a temp file in
 // the same directory, which is synced and renamed over the target, and the
 // directory is synced after (not on Windows). A reader sees the old content
 // or the new, never a torn file, and a failed write leaves the old content.
 //
-// A new file is created 0600 and missing directories 0700. An existing file
+// A Shim is installed executable (0755) and refuses a final link.
+// Otherwise a new file is created 0600 and missing directories 0700. An existing file
 // keeps its mode, except that a Secret file others can read is narrowed to
 // 0600. For Config and Secret, a symlink at path is followed: the link's
 // target is written and the link stays, so a config kept in a dotfiles repo
 // is not replaced by a copy. Remote content goes through Remotes.Write, which
 // never follows links.
 func Write(path string, data []byte, kind Kind) error {
-	if kind != remote {
+	if kind != remote && kind != Shim {
 		var err error
 		if path, err = resolveLink(path); err != nil {
 			return err
 		}
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, newDirMode); err != nil {
+	if err := EnsureDir(dir); err != nil {
 		return err
 	}
 	mode := newFileMode
-	if fi, err := os.Stat(path); err == nil {
+	if kind == Shim {
+		fi, err := os.Lstat(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err == nil && fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			return errors.New("refusing to install a shim over a link")
+		}
+		mode = 0o755
+	} else if fi, err := os.Stat(path); err == nil {
 		mode = fi.Mode().Perm()
 		if kind == Secret && mode&0o077 != 0 {
 			mode = newFileMode

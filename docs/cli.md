@@ -208,8 +208,14 @@ the run says so on stderr when it is not. Like the hook, the script embeds the
 absolute path of the binary that wrote it. On Unix it is a `#!/bin/sh` script
 that `exec`s enver, so the child replaces the script's shell; on Windows it is
 a batch file named `<name>.cmd` (a name already ending in `.cmd` is kept).
-An existing file is never overwritten without `--force`; the refusal names the
-same command with `--force` as its hint.
+An existing file is never overwritten without `--force`. An installation
+destination that is a symbolic link is refused even with `--force`.
+
+Installation refuses a command that would resolve to the shim itself. Shims
+created by this version also check the resolved command at launch, so a later
+`PATH` change cannot make the wrapper launch itself. Use the real executable's
+absolute path as `<cmd>` or pick a different `--as` name. To add the launch
+check to an older shim, recreate it with `--force`.
 
 ## Global flags
 
