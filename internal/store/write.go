@@ -131,6 +131,25 @@ func WriteIfChanged(path string, data []byte, kind Kind) error {
 	return Write(path, data, kind)
 }
 
+// TightenSecret restricts the file whose contents the caller verified, even if
+// a link or directory entry has since changed.
+func TightenSecret(f *os.File) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("expected a regular secret file")
+	}
+	if info.Mode().Perm()&0o077 == 0 {
+		return nil
+	}
+	return f.Chmod(newFileMode)
+}
+
 // OthersCanRead reports a file's mode and whether users other than its owner
 // can read it. Always false on Windows, where POSIX mode bits say nothing
 // about access, and for a file that cannot be stat'ed.

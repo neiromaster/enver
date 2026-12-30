@@ -689,6 +689,84 @@ func (c *moveKeychain) Delete() error {
 	return c.memKeychain.Delete()
 }
 
+func TestKeyMovePhysicalTarget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix symlink traversal and permissions")
+	}
+	key, salt := keyPair(57)
+	record := keyRecord(t, salt, key)
+	for _, tc := range []string{"matching", "missing", "force"} {
+		t.Run(tc, func(t *testing.T) {
+			chain := &memKeychain{available: true, record: record, hasRecord: true}
+			en, _ := newKeyCLI(t, chain)
+			path := store.KeyPath()
+			dir := filepath.Dir(path)
+			physical := filepath.Join(dir, "real", "target")
+			other := filepath.Join(dir, "target")
+			if err := store.EnsureDir(filepath.Join(dir, "real", "child")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("real/child", filepath.Join(dir, "via")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("via/../target", path); err != nil {
+				t.Fatal(err)
+			}
+			const sentinel = "unrelated"
+			if err := store.Write(other, []byte(sentinel), store.Config); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(other, 0o400); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"key", "move", "--to", "file"}
+			before := record
+			if tc == "force" {
+				args = append(args, "--force")
+				k, s := keyPair(61)
+				before = keyRecord(t, s, k)
+			}
+			if tc != "missing" {
+				if err := store.Write(physical, []byte(before), store.Secret); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(physical, 0o644); err != nil { //nolint:gosec // exercise permission repair
+					t.Fatal(err)
+				}
+			}
+			_, _, moveErr := runKey(t, en, "", args...)
+			check := func(name, want string, mode os.FileMode) {
+				t.Helper()
+				got, err := os.ReadFile(name)
+				if err != nil || string(got) != want {
+					t.Errorf("unexpected contents at %s", name)
+				}
+				if info, err := os.Stat(name); err != nil || info.Mode().Perm() != mode {
+					t.Errorf("unexpected mode at %s", name)
+				}
+			}
+			check(other, sentinel, 0o400)
+			if moveErr == nil {
+				check(physical, record, 0o600)
+				if chain.dels != 1 {
+					t.Fatal("source not removed after verification")
+				}
+				return
+			}
+			if tc == "missing" {
+				if _, err := os.Lstat(physical); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("created a file on refusal")
+				}
+			} else {
+				check(physical, before, 0o644)
+			}
+			if apperr.CodeOf(moveErr) != apperr.Key || chain.dels != 0 || chain.record != record {
+				t.Fatal("expected a key error with source intact")
+			}
+		})
+	}
+}
+
 func TestKeyMoveVerifiesDestination(t *testing.T) {
 	key, salt := keyPair(41)
 	otherKey, otherSalt := keyPair(45)

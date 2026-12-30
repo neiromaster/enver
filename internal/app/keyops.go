@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 
 	"github.com/neiromaster/enver/internal/apperr"
@@ -139,28 +141,58 @@ func moveToFile(opts Options, src keys.Key, force bool) (string, error) {
 }
 
 func ensureMoveFile(target string, src keys.Key, force bool) error {
-	data, err := os.ReadFile(target)
-	switch {
-	case err == nil:
-		rec, parseErr := crypto.ParseKeyCache(data)
-		switch {
-		case parseErr == nil && sameKey(rec, src):
-			mode, _ := store.OthersCanRead(target)
-			if mode&0o077 == 0 {
-				return nil
-			}
-		case src.Source != keys.FromKeychain:
-			return keyErrorf("the source key file at %s changed during the move", target)
-		case !force:
-			return keyErrorf("a different key is already stored at %s; pass --force to replace it", target)
-		}
-	case !errors.Is(err, os.ErrNotExist) || src.Source != keys.FromKeychain:
-		return keyErrorf("cannot read %s: %v", target, err)
+	path, err := moveFileWriteTarget(target, src, force)
+	if err != nil || path == "" {
+		return err
 	}
-	if err := store.WriteKeyCache(target, crypto.NewKeyCache(src.Salt, src.Bytes)); err != nil {
+	if err := store.WriteKeyCache(path, crypto.NewKeyCache(src.Salt, src.Bytes)); err != nil {
 		return keyErrorf("cannot write the key to %s: %v", target, err)
 	}
 	return nil
+}
+
+// moveFileWriteTarget returns an empty path when the verified file already
+// holds the key. Close it before a forced replacement, as Windows requires.
+func moveFileWriteTarget(target string, src keys.Key, force bool) (string, error) {
+	f, err := os.Open(target)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) || src.Source != keys.FromKeychain {
+			return "", keyErrorf("cannot read %s: %v", target, err)
+		}
+		if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+			return "", keyErrorf("cannot confirm that %s is absent", target)
+		}
+		return target, nil
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return "", keyErrorf("cannot read %s: %v", target, err)
+	}
+	rec, parseErr := crypto.ParseKeyCache(data)
+	switch {
+	case parseErr == nil && sameKey(rec, src):
+		if err := store.TightenSecret(f); err != nil {
+			return "", keyErrorf("cannot make %s private: %v", target, err)
+		}
+		return "", nil
+	case src.Source != keys.FromKeychain:
+		return "", keyErrorf("the source key file at %s changed during the move", target)
+	case !force:
+		return "", keyErrorf("a different key is already stored at %s; pass --force to replace it", target)
+	}
+	path, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		return "", keyError(err)
+	}
+	opened, err := f.Stat()
+	if err != nil {
+		return "", keyError(err)
+	}
+	if dest, err := os.Stat(path); err != nil || !os.SameFile(opened, dest) {
+		return "", keyErrorf("the destination at %s changed during the move", target)
+	}
+	return path, nil
 }
 
 // ImportKey stores the key read in the key file format. Without --key the

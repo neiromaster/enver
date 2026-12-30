@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Breaking:** `enver key move --to file` no longer creates the missing
+  target of a dangling key-file symlink, even with `--force`. Before retrying,
+  check where the link points and use a safe key-file path instead, or remove
+  only the dangling link if its location is safe for the key file.
+
+- **Fixed:** On macOS and Linux, `enver key move --to file` tightens the
+  permissions of the matching key file it read, even when the path follows a
+  symbolic link. It no longer risks overwriting a different file while
+  fixing those permissions.
+
 - **Security:** In Bash, child processes no longer inherit the shell hook's
   private state when `allexport` (`set -a`) is enabled. The hook leaves the
   option unchanged.
