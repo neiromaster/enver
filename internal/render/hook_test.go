@@ -19,6 +19,16 @@ func hookUseScript(t *testing.T, format, label string, env map[string]string, un
 	return b.String()
 }
 
+func TestHookUseBashClearsExportAfterStateAssignments(t *testing.T) {
+	out := hookUseScript(t, "bash", "p", map[string]string{"A": "new"}, nil, HookState{})
+	clear := strings.LastIndex(out, "export -n ENVER_PROFILE ENVER_EXPORTED ENVER_SAVED")
+	for _, key := range []string{"ENVER_PROFILE", "ENVER_EXPORTED", "ENVER_SAVED"} {
+		if assign := strings.LastIndex(out, key+"="); assign < 0 || clear <= assign {
+			t.Errorf("missing export removal after assigning %s", key)
+		}
+	}
+}
+
 func hookOffScript(t *testing.T, format string, prev HookState) string {
 	t.Helper()
 	var b bytes.Buffer

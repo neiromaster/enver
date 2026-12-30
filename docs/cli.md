@@ -175,9 +175,11 @@ untouched and returns the binary's exit code.
 
 The state lives in three shell variables that are not exported:
 `ENVER_PROFILE`, `ENVER_EXPORTED` and `ENVER_SAVED` (the saved values, which
-may include secrets of yours). Child processes do not receive them; a child
-`enver x` still sets `ENVER_PROFILE` for its own child, and `enver current`
-prints `ENVER_PROFILE` or `none` when it is not run through the function.
+may include secrets of yours). Child processes do not inherit them, even
+when Bash's `allexport` option (`set -a`) is enabled. The hook leaves that
+option unchanged. `enver x` still sets `ENVER_PROFILE` for its own child,
+and `enver current` prints `ENVER_PROFILE` or `none` when it is not run
+through the function.
 A nested shell started from a `use`d shell starts clean: `enver off` there
 finds nothing to restore and `enver current` prints `none`. `enver use`
 prints `✓ work applied (2 variables)` on stderr when stderr is a terminal,
