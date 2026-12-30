@@ -16,6 +16,54 @@ import (
 	"github.com/neiromaster/enver/internal/store"
 )
 
+func TestKeygenPassphraseWithoutService(t *testing.T) {
+	chain := &fakeKeychain{available: true, getErr: keys.ErrUnavailable}
+	h := &testHooks{interactive: true, prompt: func(string) (string, error) { return strongPassphrase, nil }}
+	path := filepath.Join(t.TempDir(), "key")
+	res, err := Keygen(h.keygen(KeygenOptions{Path: path, Scan: noCryptScan, Keychain: chain}))
+	if err != nil || res.Stored != KeyDestinationFile || res.Random || chain.has {
+		t.Fatal("expected passphrase key in file only")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := crypto.ParseKeyCache(data); err != nil {
+		t.Fatal("invalid passphrase key file")
+	}
+}
+
+func TestKeygenServiceLostOnWrite(t *testing.T) {
+	chain := &fakeKeychain{available: true, setErr: keys.ErrUnavailable}
+	path := filepath.Join(t.TempDir(), "key")
+	_, err := Keygen(KeygenOptions{Path: path, Random: true, Scan: noCryptScan, Keychain: chain})
+	if err == nil || apperr.CodeOf(err) != apperr.Key || !strings.Contains(err.Error(), "cannot store the key in the keychain") {
+		t.Fatal("expected keychain write error")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("late keychain error must not trigger file storage")
+	}
+}
+
+func TestKeygenWithoutServicePreservesExistingFile(t *testing.T) {
+	chain := &fakeKeychain{available: true, getErr: keys.ErrUnavailable}
+	path := filepath.Join(t.TempDir(), "key")
+	if err := store.GenerateKey(path, true); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Keygen(KeygenOptions{Path: path, Random: true, Scan: noCryptScan, Keychain: chain})
+	if err == nil || !strings.Contains(err.Error(), "key already exists at "+path) || chain.has {
+		t.Fatal("expected existing file refusal")
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("existing file changed")
+	}
+}
+
 func TestKeygenRisk(t *testing.T) {
 	dir := t.TempDir()
 

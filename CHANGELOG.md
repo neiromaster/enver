@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Fixed:** When creating a key without `--force` on Linux, `enver keygen`
+  uses the key file and reports its path if D-Bus is running but Secret
+  Service is absent. A keychain access denial or failed write still exits
+  with code 4 without falling back to the file.
+
 - **Fixed:** `enver key move` refuses to overwrite an unreadable destination,
   even with `--force`, and keeps the source if verification fails. On macOS
   and Linux it fixes overly broad permissions on a matching key file and

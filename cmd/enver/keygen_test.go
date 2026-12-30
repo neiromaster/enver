@@ -12,8 +12,49 @@ import (
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/keys"
 	"github.com/neiromaster/enver/internal/store"
 )
+
+func TestKeygenSelectsStoreAfterRead(t *testing.T) {
+	t.Run("service unavailable", func(t *testing.T) {
+		chain := &memKeychain{available: true, getErr: keys.ErrUnavailable}
+		en, _ := newKeyCLI(t, chain)
+		out, _, err := runKey(t, en, "", "keygen", "--random")
+		if err != nil || chain.sets != 0 || !strings.Contains(out, "key stored at "+store.KeyPath()) {
+			t.Fatalf("expected file storage, got %d keychain writes", chain.sets)
+		}
+		data, err := os.ReadFile(store.KeyPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := crypto.ParseKeyCache(data); err != nil {
+			t.Fatal("missing valid file record")
+		}
+	})
+	t.Run("empty keychain", func(t *testing.T) {
+		chain := &memKeychain{available: true, getErr: keys.ErrNotFound}
+		en, _ := newKeyCLI(t, chain)
+		out, _, err := runKey(t, en, "", "keygen", "--random")
+		if err != nil || chain.sets != 1 || !strings.Contains(out, "key stored in the keychain") {
+			t.Fatal("expected keychain storage")
+		}
+		if _, err := os.Stat(store.KeyPath()); !os.IsNotExist(err) {
+			t.Fatal("unexpected key file")
+		}
+	})
+	t.Run("read denied", func(t *testing.T) {
+		chain := &memKeychain{available: true, getErr: os.ErrPermission}
+		en, _ := newKeyCLI(t, chain)
+		out, _, err := runKey(t, en, "", "keygen", "--random")
+		if err == nil || apperr.CodeOf(err) != apperr.Key || chain.sets != 0 || out != "" {
+			t.Fatal("expected key error without a write or success message")
+		}
+		if _, err := os.Stat(store.KeyPath()); !os.IsNotExist(err) {
+			t.Fatal("unexpected key file")
+		}
+	})
+}
 
 // keygenTerminal arms the prompts keygen needs: the passphrase prompt answers
 // pass (or the prompt stub set by the test) and the menu reads from in.
