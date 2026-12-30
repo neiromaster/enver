@@ -145,11 +145,19 @@ destination cannot be read, for example because the keychain is unavailable or
 access is denied, the move exits with code 4 and leaves both stores unchanged,
 even with `--force`. If verification fails after a write, the source is kept.
 
+If the key-file path itself is a symbolic link to a missing target,
+`enver key move --to file` refuses to create that target, even with `--force`.
+Check where the link points before retrying. Use a safe key-file path instead,
+or, if the original path is safe, remove only the dangling link and retry
+so enver can create the key file at that path.
+
 On macOS and Linux, `enver key move --to file` checks that the file grants no
-group or other permissions before removing the keychain record. It rewrites a
-matching file with overly broad permissions as `0600`, even when that file is
-already the source. On Windows, the command verifies the key and salt but does
-not check Windows access permissions or report a POSIX mode.
+group or other permissions before removing the keychain record. If a matching
+key file has broader permissions, the command sets its mode to `0600` in
+place, even when that file is already the source. If the key path is a symbolic
+link, the permission change applies to the file the command read through the
+link. On Windows, the command verifies the key and salt but does not check
+Windows access permissions or report a POSIX mode.
 
 ### Transfer a key to another machine
 

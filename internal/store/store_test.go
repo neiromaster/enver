@@ -23,6 +23,35 @@ func skipOnWindows(t *testing.T) {
 	}
 }
 
+func TestTightenSecretUsesOpenedFile(t *testing.T) {
+	skipOnWindows(t)
+	dir := t.TempDir()
+	path, alias := filepath.Join(dir, "key"), filepath.Join(dir, "alias")
+	if err := Write(path, nil, Secret); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil { //nolint:gosec // exercise permission repair
+		t.Fatal(err)
+	}
+	if err := os.Link(path, alias); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if err := Write(path, nil, Config); err != nil {
+		t.Fatal(err)
+	}
+	if err := TightenSecret(f); err != nil {
+		t.Fatal(err)
+	}
+	if perm(t, alias) != 0o600 || perm(t, path) != 0o644 {
+		t.Fatal("permission repair must affect the opened file, not its replacement")
+	}
+}
+
 // TestWriteNewFilesArePrivate pins the creation modes: a new file is 0600 of
 // either kind and a new directory 0700, since config files may carry
 // plaintext secrets and the key cache always does.
