@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Security:** In Bash, child processes no longer inherit the shell hook's
+  private state when `allexport` (`set -a`) is enabled. The hook leaves the
+  option unchanged.
+
 - **Security:** `enver show` and `enver diff` now mask values that incorporate
   a `~`-marked or stored-encrypted value through variable substitution, even
   across multiple references. Nonempty derived values show only their byte

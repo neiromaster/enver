@@ -41,6 +41,50 @@ func hookSandbox(t *testing.T) *sandbox {
 	return s
 }
 
+func TestBashHookUseKeepsStatePrivateWithAllexport(t *testing.T) {
+	for _, tc := range []struct{ name, shell, setup, mode string }{
+		{"allexport", "bash", "set -a", "[[ $- == *a* ]]"},
+		{"default", "bash", "", "[[ $- != *a* ]]"},
+		{"zsh", "zsh", "export BASH_VERSION=5.3", "[[ $- != *a* ]]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin, err := exec.LookPath(tc.shell)
+			if err != nil {
+				t.Skipf("%s not found", tc.shell)
+			}
+			h := hookShell{name: tc.shell, bin: bin}
+			s := hookSandbox(t)
+			s.writeGlobal(`profiles:
+  p: {env: {A: new}}
+  q: {env: {A: next}}
+`)
+			script := h.connect() + tc.setup + `
+A=old
+check() {
+  ` + tc.mode + ` || exit 10
+  [[ $(enver current) == "$1" ]] || exit 11
+  [[ $A == "$2" ]] || exit 12
+  sh -c 'test "$A" = "$1"' sh "$2" || exit 13
+  sh -c 'test -z "${ENVER_PROFILE+x}${ENVER_EXPORTED+x}${ENVER_SAVED+x}"' || exit 14
+}
+enver use p || exit 20
+check p new
+enver use q || exit 21
+check q next
+enver off || exit 22
+check none old
+`
+			r := h.run(t, s, script)
+			if r.code == 14 {
+				t.Fatal("child inherited hook state")
+			}
+			if r.code != 0 || r.stderr != "" {
+				t.Fatalf("hook scenario failed (exit %d, stderr present: %t)", r.code, r.stderr != "")
+			}
+		})
+	}
+}
+
 type hookShell struct {
 	name string
 	bin  string

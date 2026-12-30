@@ -251,6 +251,9 @@ func hookUseBash(label string, env map[string]string, p hookUsePlan) []string {
 	}
 	lines = append(lines, hookProfileVar+"="+shellQuote(label))
 	lines = append(lines, hookExportedVar+"="+shellQuote(strings.Join(p.exported, " ")))
+	// Bash allexport marks each assignment for export. Check its version array,
+	// not BASH_VERSION, which zsh can inherit.
+	lines = append(lines, `if [[ -n ${BASH_VERSINFO[0]-} ]]; then export -n `+hookProfileVar+" "+hookExportedVar+" "+hookSavedVar+"; fi")
 	return lines
 }
 
