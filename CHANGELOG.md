@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fixed:** `enver key move` refuses to overwrite an unreadable destination,
+  even with `--force`, and keeps the source if verification fails. On macOS
+  and Linux it fixes overly broad permissions on a matching key file and
+  checks the mode before deleting the keychain record. On Windows it no
+  longer reports a POSIX file mode.
+
 - **Fixed:** `enver import` removes a matching `unset` from the target profile
   when it sets a key, even if the `unset` entry starts with `~`. Comments on
   the remaining `unset` entries are preserved. Previously, an import could

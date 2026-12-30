@@ -131,21 +131,27 @@ machine:
 
 ```sh
 enver key move --to keychain   # write to the keychain, read it back, then delete the key file
-enver key move --to file       # write the 0600 key file, read it back, then delete the keychain record
+enver key move --to file       # verify the key file before deleting the keychain record
 enver key export > key.json    # the key and its salt, in the key file's JSON format
 enver key import < key.json    # store the key on another machine
 ```
 
-`enver key move` reads the key through the same order as a run, writes it to
-the target, reads the copy back and checks it before removing the copy it came
-from, so after a move the key lives in one place. A target that already holds a
-different key is refused unless `--force` is given (`a different key is already
-stored at …; pass --force to replace it`). Moving to a keychain that is not
-available is a key problem, exit code 4:
-`the keychain is not available on this machine`. `enver key import` likewise
-refuses when a key already exists, unless `--force` is given; on a machine whose
-keychain is available and holds a key it replaces that record, otherwise it
-writes the key file.
+`enver key move` looks up the key in the same order as a run. Before removing
+the source, it reads the destination back and verifies that the key and salt
+match. To replace a different key at the destination, pass `--force`. If the
+destination cannot be read, for example because the keychain is unavailable or
+access is denied, the move exits with code 4 and leaves both stores unchanged,
+even with `--force`. If verification fails after a write, the source is kept.
+
+On macOS and Linux, `enver key move --to file` checks that the file grants no
+group or other permissions before removing the keychain record. It rewrites a
+matching file with overly broad permissions as `0600`, even when that file is
+already the source. On Windows, the command verifies the key and salt but does
+not check Windows access permissions or report a POSIX mode.
+
+`enver key import` likewise refuses when a key already exists, unless `--force`
+is given; on a machine whose keychain is available and holds a key it replaces
+that record, otherwise it writes the key file.
 
 `enver key export` prints the master key to stdout. That is what it is for, but
 a terminal also keeps it in the scrollback, so when stdout is a terminal the

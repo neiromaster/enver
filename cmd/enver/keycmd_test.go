@@ -131,7 +131,7 @@ func assertKeyFile(t *testing.T, path string, wantKey, wantSalt []byte) {
 		t.Fatalf("load key file: %v", err)
 	}
 	if !bytes.Equal(key, wantKey) || !bytes.Equal(salt, wantSalt) {
-		t.Fatalf("key file holds %x/%x, want %x/%x", key, salt, wantKey, wantSalt)
+		t.Fatal("key file has the wrong key or salt")
 	}
 }
 
@@ -664,6 +664,153 @@ func TestKeyMoveToKeychainRefusesDifferentKey(t *testing.T) {
 	if _, err := os.Stat(flagFile); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("--force move must remove the source file after verifying (stat: %v)", err)
 	}
+}
+
+type moveKeychain struct {
+	memKeychain
+	afterSet     func()
+	beforeDelete func()
+}
+
+func (c *moveKeychain) Set(record string) error {
+	if err := c.memKeychain.Set(record); err != nil {
+		return err
+	}
+	if c.afterSet != nil {
+		c.afterSet()
+	}
+	return nil
+}
+
+func (c *moveKeychain) Delete() error {
+	if c.beforeDelete != nil {
+		c.beforeDelete()
+	}
+	return c.memKeychain.Delete()
+}
+
+func TestKeyMoveVerifiesDestination(t *testing.T) {
+	key, salt := keyPair(41)
+	otherKey, otherSalt := keyPair(45)
+	record := keyRecord(t, salt, key)
+	other := keyRecord(t, otherSalt, otherKey)
+	for _, tc := range []struct {
+		name      string
+		readErr   error
+		wrongSalt bool
+	}{
+		{"unavailable", keys.ErrUnavailable, false},
+		{"denied", os.ErrPermission, false},
+		{"read after write", nil, false},
+		{"salt changed after write", nil, true},
+	} {
+		for _, force := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/force=%t", tc.name, force), func(t *testing.T) {
+				chain := &moveKeychain{memKeychain: memKeychain{available: true}}
+				wantSets := 0
+				if tc.readErr != nil {
+					chain.record, chain.hasRecord, chain.getErr = other, true, tc.readErr
+				} else {
+					wantSets = 1
+					chain.afterSet = func() {
+						if tc.wrongSalt {
+							chain.record = keyRecord(t, otherSalt, key)
+						} else {
+							chain.getErr = os.ErrPermission
+						}
+					}
+				}
+				en, _ := newKeyCLI(t, chain)
+				path := filepath.Join(t.TempDir(), "source")
+				if err := store.WriteKeyCache(path, crypto.NewKeyCache(salt, key)); err != nil {
+					t.Fatal(err)
+				}
+				before, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				args := []string{"key", "move", "--key", path, "--to", "keychain"}
+				if force {
+					args = append(args, "--force")
+				}
+				_, _, err = runKey(t, en, "", args...)
+				if err == nil || apperr.CodeOf(err) != apperr.Key {
+					t.Fatal("expected key error")
+				}
+				if chain.gets < wantSets+1 || chain.sets != wantSets || chain.dels != 0 || (tc.readErr != nil && (!chain.hasRecord || chain.record != other)) {
+					t.Fatal("unexpected keychain operations or replacement")
+				}
+				after, err := os.ReadFile(path)
+				if err != nil || !bytes.Equal(before, after) {
+					t.Fatal("source file not preserved")
+				}
+			})
+		}
+	}
+	for _, source := range []string{"keychain", "file", "flag"} {
+		t.Run(source, func(t *testing.T) {
+			chain := &moveKeychain{memKeychain: memKeychain{available: true, record: record, hasRecord: true}}
+			en, _ := newKeyCLI(t, chain)
+			path := store.KeyPath()
+			args := []string{"key", "move", "--to", "file"}
+			wantDeletes := 0
+			switch source {
+			case "keychain":
+				wantDeletes = 1
+				chain.beforeDelete = func() { assertKeyFile(t, path, key, salt) }
+			case "file":
+				chain.hasRecord = false
+			case "flag":
+				path = filepath.Join(t.TempDir(), "source")
+				args = append(args, "--key", path)
+			}
+			if err := store.WriteKeyCache(path, crypto.NewKeyCache(salt, key)); err != nil {
+				t.Fatal(err)
+			}
+			if runtime.GOOS != "windows" {
+				if err := os.Chmod(path, 0o644); err != nil { //nolint:gosec // the synthetic key file must start out readable by others
+					t.Fatal(err)
+				}
+			}
+			out, stderr, err := runKey(t, en, "", args...)
+			if err != nil || chain.dels != wantDeletes {
+				t.Fatal("move failed or wrong source removed")
+			}
+			assertKeyFile(t, path, key, salt)
+			if runtime.GOOS == "windows" && (strings.Contains(out, "(mode ") || strings.Contains(stderr, "(mode ")) {
+				t.Fatal("promised Unix permissions on Windows")
+			}
+		})
+	}
+	t.Run("private source stays in place", func(t *testing.T) {
+		en, _ := newKeyCLI(t, &memKeychain{})
+		path := store.KeyPath()
+		if err := store.WriteKeyCache(path, crypto.NewKeyCache(salt, key)); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := runKey(t, en, "", "key", "move", "--to", "file"); err != nil {
+			t.Fatal("move failed")
+		}
+		after, err := os.Stat(path)
+		if err != nil || !os.SameFile(before, after) {
+			t.Fatal("replaced an already private source file")
+		}
+	})
+	t.Run("directory", func(t *testing.T) {
+		chain := &memKeychain{available: true, record: record, hasRecord: true}
+		en, _ := newKeyCLI(t, chain)
+		if err := os.MkdirAll(store.KeyPath(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := runKey(t, en, "", "key", "move", "--to", "file", "--force")
+		if err == nil || apperr.CodeOf(err) != apperr.Key || chain.dels != 0 || !chain.hasRecord || chain.record != record {
+			t.Fatal("directory destination must fail and preserve source")
+		}
+	})
 }
 
 // lossyKeychain accepts a write but never returns what it was given: the

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/crypto"
@@ -93,7 +94,7 @@ func moveToKeychain(opts Options, src keys.Key, force bool) (string, error) {
 				return "", keyErrorf("cannot store the key in the keychain: %v", err)
 			}
 		}
-	case errors.Is(err, keys.ErrNotFound) || errors.Is(err, keys.ErrUnavailable):
+	case errors.Is(err, keys.ErrNotFound):
 		if err := chain.Set(record); err != nil {
 			return "", keyErrorf("cannot store the key in the keychain: %v", err)
 		}
@@ -111,41 +112,55 @@ func moveToKeychain(opts Options, src keys.Key, force bool) (string, error) {
 
 func moveToFile(opts Options, src keys.Key, force bool) (string, error) {
 	target := KeyCachePath(opts)
-	if src.Source != keys.FromKeychain {
-		return fmt.Sprintf("the key is already at %s (mode 0600)", target), nil
-	}
-	write := func() error {
-		if err := store.WriteKeyCache(target, crypto.NewKeyCache(src.Salt, src.Bytes)); err != nil {
-			return keyErrorf("cannot write the key to %s: %v", target, err)
-		}
-		return nil
-	}
-	data, rerr := os.ReadFile(target)
-	switch {
-	case rerr == nil:
-		rec, perr := crypto.ParseKeyCache(data)
-		if perr != nil || !sameKey(rec, src) {
-			if !force {
-				return "", apperr.New(apperr.Key, fmt.Sprintf("a different key is already stored at %s; pass --force to replace it", target))
-			}
-			if err := write(); err != nil {
-				return "", err
-			}
-		}
-	case errors.Is(rerr, os.ErrNotExist):
-		if err := write(); err != nil {
-			return "", err
-		}
-	default:
-		return "", keyErrorf("cannot read %s: %v", target, rerr)
+	if err := ensureMoveFile(target, src, force); err != nil {
+		return "", err
 	}
 	if err := verifyFile(target, src); err != nil {
 		return "", err
 	}
+	location := target
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(target)
+		if err != nil {
+			return "", keyError(err)
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			return "", keyErrorf("the key file at %s is not private", target)
+		}
+		location += fmt.Sprintf(" (mode %04o)", info.Mode().Perm())
+	}
+	if src.Source != keys.FromKeychain {
+		return "the key is already at " + location, nil
+	}
 	if err := removeSource(opts, src); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("key moved to %s (mode 0600)", target), nil
+	return "key moved to " + location, nil
+}
+
+func ensureMoveFile(target string, src keys.Key, force bool) error {
+	data, err := os.ReadFile(target)
+	switch {
+	case err == nil:
+		rec, parseErr := crypto.ParseKeyCache(data)
+		switch {
+		case parseErr == nil && sameKey(rec, src):
+			mode, _ := store.OthersCanRead(target)
+			if mode&0o077 == 0 {
+				return nil
+			}
+		case src.Source != keys.FromKeychain:
+			return keyErrorf("the source key file at %s changed during the move", target)
+		case !force:
+			return keyErrorf("a different key is already stored at %s; pass --force to replace it", target)
+		}
+	case !errors.Is(err, os.ErrNotExist) || src.Source != keys.FromKeychain:
+		return keyErrorf("cannot read %s: %v", target, err)
+	}
+	if err := store.WriteKeyCache(target, crypto.NewKeyCache(src.Salt, src.Bytes)); err != nil {
+		return keyErrorf("cannot write the key to %s: %v", target, err)
+	}
+	return nil
 }
 
 // ImportKey stores the key read in the key file format. Without --key the
