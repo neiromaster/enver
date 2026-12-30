@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fixed:** `enver shim` refuses to overwrite a symbolic link even with
+  `--force` and rejects commands that would resolve to the shim itself.
+  Newly generated shims repeat the check at launch. Recreate older shims
+  with `--force` to add the launch check; use the real command's absolute path
+  or a different shim name to avoid self-lookup.
+
 - **Security:** The key export guide now writes the plaintext key to a new
   private file outside the project and refuses to overwrite an existing file.
 

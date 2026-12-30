@@ -67,6 +67,14 @@ func (e *LookupError) ExitCode() int { return 127 }
 // one is written to execErr, the writer the caller hands in, as the bare
 // reason: the prefix and the sanitizing belong to the writer.
 func Run(cmdArgs, env, lookup []string, profile string, execErr io.Writer) (int, error) {
+	return Shim("").Run(cmdArgs, env, lookup, profile, execErr)
+}
+
+// Shim identifies the invoking script independently of the child environment.
+type Shim string
+
+// Run checks the actual lookup result before handing it to exec.
+func (shim Shim) Run(cmdArgs, env, lookup []string, profile string, execErr io.Writer) (int, error) {
 	if lookup == nil {
 		lookup = env
 	}
@@ -76,6 +84,16 @@ func Run(cmdArgs, env, lookup []string, profile string, execErr io.Writer) (int,
 			return 127, &NotFound{Command: cmdArgs[0]}
 		}
 		return 127, &LookupError{Err: err}
+	}
+	if shim != "" {
+		self, e1 := os.Stat(string(shim))
+		program, e2 := os.Stat(path)
+		if e1 != nil || e2 != nil {
+			return 127, &LookupError{Err: errors.New("cannot verify shim identity")}
+		}
+		if os.SameFile(self, program) {
+			return 127, &LookupError{Err: errShimSelf}
+		}
 	}
 	if term.IsTerminal(int(os.Stdout.Fd())) {
 		_, _ = os.Stdout.WriteString(launchTitleOSC(cmdArgs[0], profile))

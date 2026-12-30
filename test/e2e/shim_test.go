@@ -47,14 +47,15 @@ func shimChildCmd() string {
 	return cmd
 }
 
+// Each wrapper identifies itself at invocation, including after a move.
 // expectedShimScript is the script body for the built binary: the absolute
 // path of enver, the profile and the command, each quoted for the script's
 // own shell, and every argument passed through.
 func expectedShimScript(exe, profile, cmd string) string {
 	if runtime.GOOS == "windows" {
-		return "@echo off\r\n\"" + exe + "\" x \"" + profile + "\" -- \"" + cmd + "\" %*\r\n"
+		return "@echo off\r\nsetlocal DisableDelayedExpansion\r\n\"" + exe + "\" x --shim-path \"%~f0\" \"" + profile + "\" -- \"" + cmd + "\" %*\r\n"
 	}
-	return "#!/bin/sh\nexec '" + exe + "' x '" + profile + "' -- '" + cmd + "' \"$@\"\n"
+	return "#!/bin/sh\nexec '" + exe + "' x --shim-path \"$0\" '" + profile + "' -- '" + cmd + "' \"$@\"\n"
 }
 
 // TestShimCreatesScriptThatRunsTheCommandWithTheProfile pins the created
@@ -249,5 +250,88 @@ func TestShimNotesADirectoryNotOnPath(t *testing.T) {
 	}
 	if r.Stderr != "" {
 		t.Fatalf("stderr = %q, want none when the directory is on PATH", r.Stderr)
+	}
+}
+
+func TestShimForceRefusesSymlink(t *testing.T) {
+	s := newSandbox(t)
+	dir := t.TempDir()
+	target := shimTarget(dir, "wrapper")
+	victim := filepath.Join(dir, "other")
+	s.writeFile(victim, "unchanged")
+	before, err := os.Stat(victim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, target); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+		t.Fatal(err)
+	}
+	got := s.run("shim", "p", shimChildCmd(), "--dir", dir, "--as", "wrapper", "--force")
+	after, err := os.Stat(victim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ExitCode == 0 || !strings.Contains(got.Stderr, "link") || before.Mode() != after.Mode() || s.readFile(victim) != "unchanged" || !os.SameFile(before, after) {
+		t.Fatal("link target changed or not refused")
+	}
+	if to, err := os.Readlink(target); err != nil || to != victim {
+		t.Fatal("link changed")
+	}
+}
+
+// Stand in for a shim with a harmless executable so even a missing guard
+// can only print help, never recurse.
+func TestShimLaunchLookup(t *testing.T) {
+	selected, other := toolDir(t), toolDir(t)
+	file := func(dir string) string { return filepath.Join(dir, "enver-tool"+filepath.Ext(enverBin)) }
+	alias := filepath.Join(selected, "wrapper"+filepath.Ext(enverBin))
+	if err := os.Link(file(selected), alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, remote := range []bool{false, true} {
+		s := newSandbox(t)
+		profile := "p"
+		parent, child := other, selected
+		if remote {
+			parent, child = selected, other
+			profile = "llm/p"
+		}
+		body := "profiles:\n  p:\n    env:\n      PATH: '" + strings.ReplaceAll(child, "'", "''") + "'\n"
+		if remote {
+			seedPolicyRemote(s, body, "    allow_keys: [PATH]\n", "")
+		} else {
+			s.writeGlobal(body)
+		}
+		s.setEnv(pathEnvKey(), parent)
+		launch := func(identity string) result {
+			return s.run("x", "--shim-path", identity, profile, "--", "enver-tool", "--help")
+		}
+		if got := launch(alias); got.ExitCode != 127 || !strings.Contains(got.Stderr, "absolute path") || got.Stdout != "" {
+			t.Errorf("expected self refusal before launch (remote=%t), exit %d", remote, got.ExitCode)
+		}
+		if got := launch(file(other)); got.ExitCode != 0 || got.Stdout == "" {
+			t.Errorf("expected other executable to run (remote=%t), exit %d", remote, got.ExitCode)
+		}
+	}
+}
+
+func TestShimLaunchDelayedExpansion(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires cmd.exe")
+	}
+	s := newSandbox(t)
+	s.project = filepath.Join(s.project, "bang!")
+	if err := os.Mkdir(s.project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s.writeGlobal("profiles:\n  p:\n    env: {A: ok}\n")
+	if got := s.run("shim", "p", enverBin, "--as", "probe", "--dir", "."); got.ExitCode != 0 {
+		t.Fatal("install failed")
+	}
+	if got := s.runProgram("cmd", "/d", "/v:on", "/c", "probe.cmd", "--help"); got.ExitCode != 0 || got.Stdout == "" {
+		t.Fatalf("lost shim identity with delayed expansion: exit %d", got.ExitCode)
 	}
 }

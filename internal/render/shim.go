@@ -10,10 +10,10 @@ import "strings"
 // through unchanged.
 func ShimScript(execPath, profile, cmd string, windows bool) string {
 	if windows {
-		return "@echo off\r\n" +
-			winCommandWord(execPath) + " x " + winCommandWord(profile) + " -- " + winCommandWord(cmd) + " %*\r\n"
+		return "@echo off\r\nsetlocal DisableDelayedExpansion\r\n" +
+			winCommandWord(execPath) + ` x --shim-path "%~f0" ` + winCommandWord(profile) + " -- " + winCommandWord(cmd) + " %*\r\n"
 	}
-	return "#!/bin/sh\nexec " + shellQuote(execPath) + " x " + shellQuote(profile) + " -- " + shellQuote(cmd) + " \"$@\"\n"
+	return "#!/bin/sh\nexec " + shellQuote(execPath) + ` x --shim-path "$0" ` + shellQuote(profile) + " -- " + shellQuote(cmd) + " \"$@\"\n"
 }
 
 // winCommandWord spells one word inside a batch file's double quotes. A

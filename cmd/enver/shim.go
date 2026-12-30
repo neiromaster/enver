@@ -11,6 +11,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/render"
+	"github.com/neiromaster/enver/internal/runner"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -28,7 +29,9 @@ directory has to be on PATH for the name to be found on its own. It holds the
 absolute path of this enver binary, so it keeps working from any directory.
 On Windows the script is a batch file named <name>.cmd.
 
-An existing file is never overwritten without --force.`,
+An existing file requires --force. Even with --force, a symbolic link is
+refused. Both installation and launch refuse a command that resolves to the
+shim itself. Use the real command's absolute path or a different --as name.`,
 		Example: `  enver shim glm claude --as claude-glm
   enver shim work kubectl --as kubectl-work --dir ~/bin`,
 		Args:          cobra.ExactArgs(2),
@@ -60,7 +63,8 @@ func (en *cli) runShim(cmd *cobra.Command, w io.Writer, profile, cmdName string)
 	}
 	windows := runtime.GOOS == "windows"
 	target := shimTargetPath(dir, en.shimAs, windows)
-	if _, err := os.Lstat(target); err == nil {
+	existing, err := os.Lstat(target)
+	if err == nil {
 		if !en.shimForce {
 			return en.shimExists(cmd, target, profile, cmdName)
 		}
@@ -71,14 +75,24 @@ func (en *cli) runShim(cmd *cobra.Command, w io.Writer, profile, cmdName string)
 	if err != nil {
 		return err
 	}
-	script := render.ShimScript(exe, profile, cmdName, windows)
-	if err := store.Write(target, []byte(script), store.Config); err != nil {
-		return err
-	}
-	if !windows {
-		if err := os.Chmod(target, 0o755); err != nil { //nolint:gosec // the script is meant to be run as a command
+	if existing != nil {
+		binary, err := os.Stat(exe)
+		if err != nil {
 			return err
 		}
+		if os.SameFile(existing, binary) {
+			return errors.New("refusing to overwrite the enver executable; use a different shim name")
+		}
+	}
+	if err := store.EnsureDir(dir); err != nil {
+		return err
+	}
+	if err := runner.CheckShimTarget(target, cmdName); err != nil {
+		return err
+	}
+	script := render.ShimScript(exe, profile, cmdName, windows)
+	if err := store.Write(target, []byte(script), store.Shim); err != nil {
+		return err
 	}
 	if _, err := fmt.Fprintf(w, "✓ created %s\n", displayPath(target)); err != nil {
 		return err
