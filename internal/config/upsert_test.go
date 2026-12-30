@@ -15,6 +15,146 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestUpsertRejectsInvalidCandidate(t *testing.T) {
+	for mode, write := range map[string]func(string, string, Profile, bool, bool) error{
+		"merge": UpsertProfile, "replace": WriteProfile,
+	} {
+		t.Run(mode, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			before := []byte("profiles:\n  p: {env: &shared {X: old}}\n  q: {env: {<<: *shared}, unset: [A]}\n")
+			if err := os.WriteFile(path, before, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadStack("", false, path); err != nil {
+				t.Fatal(err)
+			}
+			err := write(path, "p", Profile{Env: map[string]string{"A": "one"}}, false, false)
+			after, readErr := os.ReadFile(path)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if err == nil || !strings.Contains(err.Error(), `profile "q" both sets and unsets "A"`) || !bytes.Equal(before, after) {
+				t.Fatal("expected rejection of the conflict in q without changing the file")
+			}
+		})
+	}
+}
+
+func TestUpsertRejectsSharedUnsetSource(t *testing.T) {
+	for name, fields := range map[string]string{
+		"list":    "p: {unset: &list [~A, B]}\n  q: {unset: *list}",
+		"profile": "p: &shared {unset: [~A, B]}\n  q: {<<: *shared}",
+		"item":    "first: {unset: [&key C]}\n  p: {unset: [&key ~A, B]}\n  q: {unset: [*key]}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			before := []byte("profiles:\n  " + fields + "\n")
+			if err := os.WriteFile(path, before, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadStack("", false, path); err != nil {
+				t.Fatal(err)
+			}
+			err := UpsertProfile(path, "p", Profile{Env: map[string]string{"A": "one"}}, false, false)
+			after, readErr := os.ReadFile(path)
+			if readErr != nil || err == nil || !bytes.Equal(before, after) {
+				t.Fatal("expected rejection without changing shared unset")
+			}
+		})
+	}
+}
+
+func TestUpsertMatchesDecodedUnset(t *testing.T) {
+	for _, tc := range []struct{ field, key, keep string }{
+		{"[!!binary QUJD, B]", "ABC", "unset: [B]"},
+		{"[!!binary QUJD, B]", "QUJD", "unset: [!!binary QUJD, B]"},
+		{"!!binary QUJD", "QUJD", ""},
+		{"!!binary QUJD", "ABC", "unset: !!binary QUJD"},
+	} {
+		t.Run(tc.field+"/"+tc.key, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte("profiles:\n  p:\n    unset: "+tc.field+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := UpsertProfile(path, "p", Profile{Env: map[string]string{tc.key: "one"}}, false, false); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || !bytes.Contains(data, []byte(tc.keep)) || tc.keep == "" && bytes.Contains(data, []byte("unset:")) {
+				t.Fatal("wrong unset retained")
+			}
+		})
+	}
+}
+
+func TestUpsertDetachesShadowedUnsetItem(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	before := `profiles:
+  first: {unset: [&k 'B']}
+  src:
+    unset: &list
+      - A
+      - *k # keep this
+  next: {unset: [&k C]}
+  p: {unset: *list}
+`
+	if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpsertProfile(path, "p", Profile{Env: map[string]string{"A": "one"}}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	view, err := LoadStack("", false, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles := flat(view).Profiles
+	if !slices.Equal(profiles["p"].Unset, Unsets{"B"}) || !slices.Equal(profiles["src"].Unset, Unsets{"A", "B"}) {
+		t.Fatal("detached list no longer refers to the original unset name")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || bytes.Count(data, []byte("&k")) != 2 || bytes.Count(data, []byte("# keep this")) != 2 {
+		t.Fatal("detached item duplicated an anchor or lost its comment")
+	}
+}
+
+func TestUpsertDetachesAliasedUnset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	before := `profiles:
+  source:
+    unset: &list
+      - &first ~A
+      - &second 'B' # keep this
+  p:
+    unset: *list
+  other:
+    unset: [*first, C]
+`
+	if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"p", "other"} {
+		if err := UpsertProfile(path, name, Profile{Env: map[string]string{"A": "one"}}, false, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view, err := LoadStack("", false, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles := flat(view).Profiles
+	if !slices.Equal(profiles["source"].Unset, Unsets{"A", "B"}) || !slices.Equal(profiles["p"].Unset, Unsets{"B"}) || !slices.Equal(profiles["other"].Unset, Unsets{"C"}) {
+		t.Fatal("only imported profiles should lose the matching unset")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Count(data, []byte("&second")) != 1 || bytes.Count(data, []byte("'B' # keep this")) != 2 || !bytes.Contains(data, []byte("unset: [C]")) {
+		t.Fatal("surviving sequence items lost their style or comments")
+	}
+}
+
 func TestUpsertPreservesComments(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")

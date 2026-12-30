@@ -1,10 +1,11 @@
 package config
 
 import (
-	"github.com/neiromaster/enver/internal/resolve"
+	"errors"
 	"slices"
 
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
 )
@@ -126,7 +127,9 @@ func UpsertProfile(path, name string, p Profile, setDefault, forceExtends bool) 
 	if len(p.Unset) > 0 {
 		writeUnsetNode(prof, p.Unset)
 	}
-	liftUnsets(prof, p.Env)
+	if err := liftUnsets(root, prof, p.Env); err != nil {
+		return err
+	}
 	if len(p.Env) > 0 {
 		env := yamldoc.EnsureMapping(prof, "env")
 		keys := make([]string, 0, len(p.Env))
@@ -151,27 +154,95 @@ func UpsertProfile(path, name string, p Profile, setDefault, forceExtends bool) 
 		yamldoc.SetScalar(body, "default", name)
 	}
 
-	return saveRoot(path, root)
+	return saveProfileRoot(path, root)
 }
 
 // liftUnsets drops the profile's own unset entries for the keys env sets,
 // removing the list when nothing is left. Matching follows envname.Equal, as
 // resolution does.
-func liftUnsets(prof *yaml.Node, env map[string]string) {
+func liftUnsets(root, prof *yaml.Node, env map[string]string) error {
 	i := yamldoc.FindIndex(prof, "unset")
 	if i < 0 || len(env) == 0 {
-		return
+		return nil
 	}
-	var list Unsets
-	if err := prof.Content[i].Decode(&list); err != nil {
-		return
+	sets := func(raw string) bool {
+		name, _ := envname.SplitMarked(raw)
+		return envname.Has(env, name)
 	}
-	keep := slices.DeleteFunc(slices.Clone(list), func(u string) bool { return envname.Has(env, u) })
-	switch {
-	case len(keep) == len(list):
-	case len(keep) == 0:
-		yamldoc.RemoveKey(prof, "unset")
+	field := prof.Content[i]
+	list := yamldoc.Deref(field)
+	changed := make(map[*yaml.Node]bool)
+	if prof.Anchor != "" {
+		changed[prof] = true
+	}
+	if field.Anchor != "" {
+		changed[field] = true
+	}
+	var keep []*yaml.Node
+	switch list.Kind {
+	case yaml.ScalarNode:
+		if !sets(list.Value) {
+			return nil
+		}
+	case yaml.SequenceNode:
+		for _, item := range list.Content {
+			var raw string
+			if err := item.Decode(&raw); err != nil {
+				return err
+			}
+			if !sets(raw) {
+				keep = append(keep, item)
+			} else if list == field && item.Anchor != "" {
+				changed[item] = true
+			}
+		}
+		if len(keep) == len(list.Content) {
+			return nil
+		}
 	default:
-		writeUnsetNode(prof, keep)
+		return nil
 	}
+	if len(changed) != 0 && aliasesUnset(root, changed) {
+		return errors.New("cannot change shared unset; separate the YAML aliases first")
+	}
+	if len(keep) == 0 {
+		yamldoc.RemoveKey(prof, "unset")
+		return nil
+	}
+	if list != field {
+		list = withoutAnchor(list)
+		prof.Content[i] = list
+		for j, item := range keep {
+			if item.Kind == yaml.AliasNode {
+				// The same anchor name may point elsewhere at the new location.
+				scalar := withoutAnchor(item.Alias)
+				scalar.HeadComment = item.HeadComment
+				scalar.LineComment = item.LineComment
+				scalar.FootComment = item.FootComment
+				keep[j] = scalar
+			} else if item.Anchor != "" {
+				keep[j] = withoutAnchor(item)
+			}
+		}
+	}
+	list.Content = keep
+	return nil
+}
+
+func aliasesUnset(node *yaml.Node, changed map[*yaml.Node]bool) bool {
+	if changed[node.Alias] {
+		return true
+	}
+	for _, child := range node.Content {
+		if aliasesUnset(child, changed) {
+			return true
+		}
+	}
+	return false
+}
+
+func withoutAnchor(node *yaml.Node) *yaml.Node {
+	detached := *node
+	detached.Anchor = ""
+	return &detached
 }
