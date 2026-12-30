@@ -4,13 +4,94 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode"
 )
+
+func TestDocumentedKeyExportIsPrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix file permissions")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not installed")
+	}
+	s := newSandbox(t)
+	if err := os.MkdirAll(filepath.Dir(s.keyPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	newKeyFile(t, s.keyPath(), 3)
+	want := strings.TrimSpace(s.readFile(s.keyPath()))
+	doc := s.readFile(filepath.Join(repoRoot(), "docs", "secrets.md"))
+	blocks := regexp.MustCompile("(?ms)^```bash\n(.*?)^```$").FindAllStringSubmatch(strings.ReplaceAll(doc, "\r\n", "\n"), -1)
+	var example string
+	for _, block := range blocks {
+		if strings.Contains(block[1], "enver key export") {
+			if example != "" {
+				t.Fatal("expected only one Bash key export example")
+			}
+			example = block[1]
+		}
+	}
+	if example == "" {
+		t.Fatal("missing Bash key export example in docs/secrets.md")
+	}
+	run := func(existing string) ([]byte, error) {
+		script := "umask 022\n"
+		if existing != "" {
+			script += `mktemp() { printf '%s\n' "$existing"; }` + "\n"
+		}
+		cmd := exec.Command(bash, "--noprofile", "--norc", "-c", script+example)
+		cmd.Dir = s.project
+		cmd.Env = []string{
+			"HOME=" + s.home, "XDG_CONFIG_HOME=" + filepath.Join(s.home, ".config"),
+			"TMPDIR=" + s.home, "PATH=" + filepath.Dir(enverBin) + ":/usr/bin:/bin",
+			"existing=" + existing, "GOCOVERDIR=" + os.Getenv("GOCOVERDIR"),
+		}
+		if existing == "" {
+			return cmd.CombinedOutput()
+		}
+		return cmd.Output()
+	}
+	out, err := run("")
+	if err != nil {
+		t.Fatal("documented key export failed")
+	}
+	if info, err := os.Lstat(filepath.Join(s.project, "key.json")); err == nil {
+		t.Fatalf("export created key.json in CWD with mode %04o", info.Mode().Perm())
+	}
+	paths, err := filepath.Glob(filepath.Join(s.home, "enver-key.*", "key.json"))
+	if err != nil || len(paths) != 1 || string(out) != paths[0]+"\n" {
+		t.Fatal("expected only the absolute path of one export under HOME")
+	}
+	file := paths[0]
+	dir := filepath.Dir(file)
+	d, err := os.Lstat(dir)
+	if err != nil || !d.IsDir() || d.Mode().Perm() != 0o700 {
+		t.Fatal("expected a private directory (0700)")
+	}
+	f, err := os.Lstat(file)
+	if err != nil || !f.Mode().IsRegular() || f.Mode().Perm() != 0o600 {
+		t.Fatal("expected a private regular file (0600)")
+	}
+	if strings.TrimSpace(s.readFile(file)) != want {
+		t.Fatal("export differs from the synthetic key record")
+	}
+
+	// Force a collision without changing the example's shell options or redirect.
+	newKeyFile(t, file, 7)
+	before := s.readFile(file)
+	out, err = run(dir)
+	if err == nil || len(out) != 0 || s.readFile(file) != before {
+		t.Fatal("export must refuse an existing file without changing it or reporting success")
+	}
+}
 
 func TestHomebrewVerificationNote(t *testing.T) {
 	readme := readFileString(t, filepath.Join(repoRoot(), "README.md"))
