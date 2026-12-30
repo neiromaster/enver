@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Security:** The key export guide now writes the plaintext key to a new
+  private file outside the project and refuses to overwrite an existing file.
+
 - **Fixed:** When creating a key without `--force` on Linux, `enver keygen`
   uses the key file and reports its path if D-Bus is running but Secret
   Service is absent. A keychain access denial or failed write still exits

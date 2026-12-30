@@ -11,12 +11,13 @@ enver keygen                    # choose a passphrase or a random key (asks on a
 enver keygen --random           # non-interactive: random key, stored in keychain or key file (for CI)
 enver key status                # where the key comes from, and whether it can encrypt
 enver key move --to keychain    # move the key into the system keychain (or --to file back)
-enver key export > key.json     # print the key and its salt, to carry to another machine
-enver key import < key.json     # store a key read from stdin
 enver encrypt                   # encrypt ~marked values and URL credentials
 enver encrypt glm --all         # encrypt every value in the "glm" profile
 enver decrypt                   # restore plaintext (the ~ marks stay)
 ```
+
+To copy a key to another machine, see
+[Transfer a key to another machine](#transfer-a-key-to-another-machine).
 
 ## Key generation
 
@@ -130,14 +131,11 @@ $ enver key status          # no key anywhere
 key: none (run enver keygen)
 ```
 
-The other commands move the key between the two stores or carry it to another
-machine:
+To move the key between stores on this machine:
 
 ```sh
 enver key move --to keychain   # write to the keychain, read it back, then delete the key file
 enver key move --to file       # verify the key file before deleting the keychain record
-enver key export > key.json    # the key and its salt, in the key file's JSON format
-enver key import < key.json    # store the key on another machine
 ```
 
 `enver key move` looks up the key in the same order as a run. Before removing
@@ -153,16 +151,44 @@ matching file with overly broad permissions as `0600`, even when that file is
 already the source. On Windows, the command verifies the key and salt but does
 not check Windows access permissions or report a POSIX mode.
 
-`enver key import` likewise refuses when a key already exists, unless `--force`
-is given; on a machine whose keychain is available and holds a key it replaces
-that record, otherwise it writes the key file.
+### Transfer a key to another machine
 
-`enver key export` prints the master key to stdout. That is what it is for, but
-a terminal also keeps it in the scrollback, so when stdout is a terminal the
-command prints one line to stderr first —
-`warning: this prints the master key; redirect it to a file or a pipe` — and
-prints nothing there when stdout is redirected:
-`enver key export > key.json`.
+`enver key export` writes the master key and its salt as unencrypted JSON to
+stdout. If stdout is a terminal, enver writes `warning: this prints the master
+key; redirect it to a file or a pipe` to stderr first, but the key still ends
+up in the terminal's scrollback. On macOS or Linux, run this in Bash with your
+home directory outside the project:
+
+```bash
+(
+  case ${HOME-} in
+    /*) ;;
+    *) printf '%s\n' 'HOME must be an absolute path' >&2; exit 1 ;;
+  esac
+  umask 077 || exit
+  set -C || exit
+  dir=$(mktemp -d "$HOME/enver-key.XXXXXXXX") || exit
+  enver key export > "$dir/key.json" || exit
+  printf '%s\n' "$dir/key.json"
+)
+```
+
+On success, this prints only the absolute path to the export. The directory
+has mode `0700`, the file has mode `0600`, and the redirect refuses to overwrite
+an existing regular file. On Windows, use a new file in a private directory
+outside the project whose Windows access control list (ACL) gives access only
+to the intended account; the Unix modes do not apply.
+
+Transfer the file over an encrypted channel into a private directory on the
+other machine. Import it with `enver key import < "/path/to/private/key.json"`
+(in Bash, substituting the destination path). After verifying that the new
+machine can read your encrypted config, delete the temporary copies on both
+machines. Remove any empty directories you created for the transfer, and never
+commit the export.
+
+`enver key import` refuses when a key already exists, unless `--force` is given;
+on a machine whose keychain is available and holds a key it replaces that
+record, otherwise it writes the key file.
 
 **Availability.** Whether the keychain is used is decided by trying it, not by
 the OS name: on Linux it needs a D-Bus session bus (a headless server, a
@@ -521,9 +547,9 @@ enter the passphrase when prompted — the key is derived from the salt embedded
 in your values and verified against them. enver then asks
 `Keep the key so you are not asked again? [Y/n]`: yes stores the key (in the
 system keychain when it is available, else `~/.config/enver/key`) and prints
-one line saying where, no keeps it for that run only. From then on `enver x` runs without
-prompting. To move a key you already have instead, `enver key export` on the old
-machine and `enver key import` on the new one.
+one line saying where, no keeps it for that run only. From then on `enver x`
+runs without prompting. To move a key you already have instead, follow
+[Transfer a key to another machine](#transfer-a-key-to-another-machine).
 
 > Commit the encrypted config; never commit the key file. Encryption protects
 > against accidental leaks (git, dotfiles, casual disk access), not against an
