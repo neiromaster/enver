@@ -114,6 +114,8 @@ func TestShowWrongKeyRemote(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("ENVER_KEY", "")
+	const processValue = "process-fallback"
+	t.Setenv("REMOTE_TOKEN", processValue)
 	rs := store.DefaultRemotes()
 	savedFormat := en.showFormat
 	t.Cleanup(func() { en.showFormat = savedFormat })
@@ -126,7 +128,7 @@ func TestShowWrongKeyRemote(t *testing.T) {
 		t.Fatalf("write remote state: %v", err)
 	}
 	cfgPath := filepath.Join(dir, "config.yaml")
-	writeDoc(t, cfgPath, "remotes:\n  llm:\n    url: https://example.com/enver.yaml\n")
+	writeDoc(t, cfgPath, "remotes:\n  llm:\n    url: https://example.com/enver.yaml\nprofiles:\n  llm/app:\n    env:\n      COPY: $REMOTE_TOKEN\n")
 	keyPath := filepath.Join(dir, "wrong-key")
 	if err := store.GenerateKey(keyPath, true); err != nil {
 		t.Fatalf("generate key: %v", err)
@@ -137,13 +139,16 @@ func TestShowWrongKeyRemote(t *testing.T) {
 		t.Fatalf("text show must report a remote wrong key instead of failing: %v", err)
 	}
 	if !strings.Contains(out, "REMOTE_TOKEN=(cannot decrypt: wrong key (remote))") {
-		t.Fatalf("degraded note missing:\n%s", out)
+		t.Fatal("degraded note missing")
+	}
+	if !strings.Contains(out, "\nCOPY=  #") {
+		t.Fatal("unreadable remote source must expand to empty")
 	}
 	if !strings.Contains(out, "PLAIN=remote-value") {
-		t.Fatalf("readable remote value lost:\n%s", out)
+		t.Fatal("readable remote value lost")
 	}
-	if strings.Contains(out, "enc:v4:") {
-		t.Fatalf("ciphertext reached the display:\n%s", out)
+	if strings.Contains(out, "enc:v4:") || strings.Contains(out, processValue) {
+		t.Fatal("text exposed ciphertext or the process variable")
 	}
 
 	jout, err := en.runCommand(t, "--config", cfgPath, "--key", keyPath, "--chdir", dir, "show", "--format", "json", "llm/app")
@@ -152,19 +157,22 @@ func TestShowWrongKeyRemote(t *testing.T) {
 	}
 	var got showDoc
 	if err := json.Unmarshal([]byte(jout), &got); err != nil {
-		t.Fatalf("invalid JSON: %v\n%s", err, jout)
+		t.Fatal("invalid JSON")
 	}
 	if got.Undecryptable["REMOTE_TOKEN"] != "wrong key (remote)" {
 		t.Fatalf("undecryptable report = %#v, want REMOTE_TOKEN with the remote wrong-key reason", got.Undecryptable)
 	}
 	if _, ok := got.Env["REMOTE_TOKEN"]; ok {
-		t.Fatalf("env must not carry ciphertext for an unread key: %#v", got.Env)
+		t.Fatal("env must not carry ciphertext for an unread key")
 	}
 	if got.Env["PLAIN"] != "remote-value" {
 		t.Fatalf("PLAIN = %q, want remote-value", got.Env["PLAIN"])
 	}
-	if strings.Contains(jout, "enc:v4:") {
-		t.Fatalf("ciphertext reached the JSON output:\n%s", jout)
+	if strings.Contains(jout, "enc:v4:") || strings.Contains(jout, processValue) {
+		t.Fatal("JSON exposed ciphertext or the process variable")
+	}
+	if v, ok := got.Env["COPY"]; !ok || v != "" {
+		t.Fatal("expected empty COPY in JSON")
 	}
 }
 
@@ -256,5 +264,59 @@ func TestShowInjectedWriterStaysEscapeFree(t *testing.T) {
 	}
 	if !strings.Contains(out, "A=1") {
 		t.Fatalf("show lost the value: %q", out)
+	}
+}
+
+func TestShowTracksSubstitutedSecrets(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "global.yaml")
+	t.Setenv("MODE", "")
+	if err := os.Unsetenv("MODE"); err != nil {
+		t.Fatal(err)
+	}
+	writeDoc(t, path, `profiles:
+  base:
+    env:
+      ~S: samplevalue1
+      ~SHORT: abcd
+  middle:
+    extends: [base]
+    env:
+      COPY: $S
+  child:
+    extends: [middle]
+    env:
+      PADDED: ${SHORT}-public-suffix
+      HEADER: Bearer $COPY
+      CHOICE: ${MODE:-$S}
+      CHECK: ${S:+configured}
+      LITERAL: $$S
+  public:
+    extends: [child]
+    env:
+      MODE: visible
+`)
+	for profile, choice := range map[string]string{"child": "(len=12)", "public": "visible"} {
+		out, err := newCLI().runCommand(t, "--config", path, "--chdir", dir, "show", profile)
+		if err != nil {
+			t.Fatal("show failed")
+		}
+		if strings.Contains(out, "samplevalue1") || strings.Count(out, "~ marked, not encrypted") != 2 {
+			t.Errorf("%s: exposed a secret or changed the mark", profile)
+		}
+		for key, want := range map[string]string{
+			"S":       "samp…(len=12)",
+			"SHORT":   "(len=4)",
+			"PADDED":  "(len=18)",
+			"COPY":    "(len=12)",
+			"HEADER":  "(len=19)",
+			"CHOICE":  choice,
+			"CHECK":   "configured",
+			"LITERAL": "$S",
+		} {
+			if !strings.Contains(out, "\n"+key+"="+want+"  #") {
+				t.Errorf("%s: incorrect preview for %s", profile, key)
+			}
+		}
 	}
 }

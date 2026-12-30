@@ -213,3 +213,98 @@ func TestDiffRefusesMistakes(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewsMaskDerivedValues(t *testing.T) {
+	s := newSandbox(t)
+	s.writeLocal(`profiles:
+  left:
+    env:
+      ~S: samplevalue1
+      COPY: $S
+  base:
+    env:
+      S: samplevalue2
+  right:
+    extends: [base]
+    env:
+      COPY: $S
+`)
+	requireKeygen(t, s)
+	if r := s.run("encrypt", "--all", "base"); r.ExitCode != 0 || !strings.Contains(s.readLocal(), "enc:v4:") {
+		t.Fatal("could not encrypt source")
+	}
+	for _, format := range []string{"text", "json"} {
+		for _, reveal := range []bool{false, true} {
+			flags := []string{"--format", format}
+			a, b := "(len=12)", "(len=12)"
+			if reveal {
+				flags = append(flags, "--no-mask")
+				a, b = "samplevalue1", "samplevalue2"
+			}
+			show := s.run(append([]string{"show", "right", "-k", "COPY"}, flags...)...)
+			diff := s.run(append([]string{"diff", "left", "right"}, flags...)...)
+			if show.ExitCode != 0 || diff.ExitCode != 0 {
+				t.Fatal("preview failed")
+			}
+			output := show.Stdout + diff.Stdout
+			if strings.Contains(output, "enc:v4:") || (!reveal && strings.Contains(output, "samplevalue")) {
+				t.Errorf("%s: leaked source value", format)
+			}
+			if format == "text" {
+				if !strings.Contains(show.Stdout, "\nCOPY="+b+"  #") || strings.Contains(show.Stdout, "\nS=") || strings.Contains(show.Stdout, "~ marked") {
+					t.Errorf("text show: wrong selection or mask (reveal=%t)", reveal)
+				}
+				if !strings.Contains(diff.Stdout, "-COPY="+a+"\n+COPY="+b+"\n") {
+					t.Errorf("text diff: missing or incorrect change (reveal=%t)", reveal)
+				}
+			} else {
+				var listing struct{ Env map[string]string }
+				var delta struct {
+					Changed map[string]struct{ A, B string }
+				}
+				if json.Unmarshal([]byte(show.Stdout), &listing) != nil || len(listing.Env) != 1 || listing.Env["COPY"] != b {
+					t.Errorf("JSON show: wrong selection or mask (reveal=%t)", reveal)
+				}
+				if json.Unmarshal([]byte(diff.Stdout), &delta) != nil || delta.Changed["COPY"].A != a || delta.Changed["COPY"].B != b {
+					t.Errorf("JSON diff: missing or incorrect change (reveal=%t)", reveal)
+				}
+			}
+		}
+	}
+	s.removeFile(s.keyPath())
+	for _, args := range [][]string{{"show", "right", "-k", "COPY"}, {"diff", "left", "right"}} {
+		for _, format := range []string{"text", "json"} {
+			if r := s.run(append(args, "--format", format)...); r.ExitCode != 4 || r.Stdout != "" || strings.Contains(r.Stderr, "enc:v4:") {
+				t.Errorf("%s %s: missing key must refuse preview without exposing ciphertext", args[0], format)
+			}
+		}
+	}
+}
+
+func TestPreviewsHideShortSourcePrefix(t *testing.T) {
+	s := newSandbox(t)
+	s.writeLocal(`profiles:
+  left:
+    env:
+      ~S: abcd
+      COPY: ${S}-public-suffix
+  right:
+    env:
+      ~S: efgh
+      COPY: ${S}-public-suffix
+`)
+	for _, format := range []string{"text", "json"} {
+		show := s.run("show", "right", "-k", "COPY", "--format", format)
+		diff := s.run("diff", "left", "right", "--format", format)
+		for _, tc := range []struct {
+			command string
+			result  result
+			masks   int
+		}{{"show", show, 1}, {"diff", diff, 2}} {
+			out := tc.result.Stdout
+			if tc.result.ExitCode != 0 || strings.Contains(out, "abcd") || strings.Contains(out, "efgh") || strings.Count(out, "(len=18)") != tc.masks {
+				t.Errorf("%s %s: expected length only for each derived value", tc.command, format)
+			}
+		}
+	}
+}

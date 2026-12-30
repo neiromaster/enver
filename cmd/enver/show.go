@@ -53,6 +53,7 @@ func (en *cli) newShowCmd() *cobra.Command {
 				Unsets:        r.Unsets,
 				Marked:        r.Marked,
 				Encrypted:     r.Encrypted,
+				Derived:       r.Derived,
 				Undecryptable: r.Undecryptable,
 				Requires:      r.Requires,
 			}, en.showOnly)

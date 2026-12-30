@@ -37,6 +37,8 @@ type EnvListing struct {
 	// encryption state, both nil when empty.
 	Marked    map[string]bool
 	Encrypted map[string]bool
+	// Derived is for preview masking only, not a secret mark at rest.
+	Derived map[string]bool
 	// Undecryptable maps a key to why its ciphertext stayed unread; nil unless
 	// no key source resolved.
 	Undecryptable map[string]string
@@ -150,7 +152,7 @@ func Env(w io.Writer, l EnvListing, opts EnvOptions) error {
 		if reason, ok := l.Undecryptable[k]; ok {
 			v = "(cannot decrypt: " + reason + ")"
 		} else if !opts.Unmasked {
-			v = config.MaskValue(v, config.ShouldMask(v, marked, encrypted))
+			v = l.maskedValue(k)
 		}
 		comment := ""
 		if s, ok := l.Sources[k]; ok {
@@ -187,7 +189,7 @@ type showJSON struct {
 }
 
 // EnvJSON writes the resolved env as JSON. A value the text listing masks —
-// marked with ~, ciphertext at rest, or credentials inside a URL — is printed
+// marked, encrypted, derived from either, or carrying URL credentials — is printed
 // with the same mask unless opts.Unmasked is set (--no-mask), so the machine
 // payload does not hand out a secret the text would hide. Provenance rides
 // along per key, as do the unset tombstones — omitted entirely when there are
@@ -208,6 +210,15 @@ func EnvJSON(w io.Writer, l EnvListing, opts EnvOptions) error {
 	})
 }
 
+func (l EnvListing) maskedValue(k string) string {
+	v := l.Env[k]
+	// Even a four-byte prefix could reveal an entire substituted secret.
+	if l.Derived[k] && v != "" {
+		return fmt.Sprintf("(len=%d)", len(v))
+	}
+	return config.MaskValue(v, config.ShouldMask(v, l.Marked[k], l.Encrypted[k]))
+}
+
 // jsonEnv is the env of the JSON payload: unreadable keys dropped and, unless
 // unmasked, every value the text listing masks replaced by its mask.
 func jsonEnv(l EnvListing, unmasked bool) map[string]string {
@@ -216,11 +227,8 @@ func jsonEnv(l EnvListing, unmasked bool) map[string]string {
 		return env
 	}
 	out := make(map[string]string, len(env))
-	for k, v := range env {
-		if config.ShouldMask(v, l.Marked[k], l.Encrypted[k]) {
-			v = config.MaskValue(v, true)
-		}
-		out[k] = v
+	for k := range env {
+		out[k] = l.maskedValue(k)
 	}
 	return out
 }
@@ -282,6 +290,7 @@ func Select(l EnvListing, only []string) (EnvListing, error) {
 		Unsets:        subset(l.Unsets, keep),
 		Marked:        subset(l.Marked, keep),
 		Encrypted:     subset(l.Encrypted, keep),
+		Derived:       subset(l.Derived, keep),
 		Undecryptable: subset(l.Undecryptable, keep),
 		Requires:      l.Requires,
 	}, nil

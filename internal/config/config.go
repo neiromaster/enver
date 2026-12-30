@@ -298,6 +298,8 @@ type Resolved struct {
 	// Encrypted holds the keys whose value was ciphertext at rest before
 	// resolution decrypted it; nil when no value was encrypted.
 	Encrypted map[string]bool
+	// Derived is for preview masking only, not a secret mark at rest.
+	Derived map[string]bool
 	// Undecryptable holds the keys whose ciphertext stayed unread because no key
 	// source resolved, each with the reason to display; nil when every value was
 	// readable.

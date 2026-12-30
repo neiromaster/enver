@@ -659,7 +659,7 @@ func expand(r config.Resolved, unreadable map[string]bool, opts Options) (config
 		}
 		seeded.Env[k] = v
 	}
-	out, err := config.ExpandResolved(seeded, interpolationEnv())
+	out, derived, err := config.ExpandPreview(seeded, interpolationEnv())
 	if err != nil {
 		return config.Resolved{}, err
 	}
@@ -667,6 +667,7 @@ func expand(r config.Resolved, unreadable map[string]bool, opts Options) (config
 		out[k] = raw[k]
 	}
 	r.Env = out
+	r.Derived = derived
 	return r, nil
 }
 

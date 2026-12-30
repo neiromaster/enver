@@ -5,10 +5,10 @@ import (
 	"testing"
 )
 
-func testLookup(m map[string]string) func(string) (string, bool) {
-	return func(name string) (string, bool) {
+func testLookup(m map[string]string) func(string) (expansion, bool) {
+	return func(name string) (expansion, bool) {
 		v, ok := m[name]
-		return v, ok
+		return expansion{text: v}, ok
 	}
 }
 
@@ -26,7 +26,7 @@ func TestExpandValueBare(t *testing.T) {
 		{"trailing$", "trailing$"}, // trailing $ literal
 	}
 	for _, c := range cases {
-		if got := expandValue(c.in, lk); got != c.want {
+		if got := expandValue(c.in, lk).text; got != c.want {
 			t.Errorf("expandValue(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
@@ -56,7 +56,7 @@ func TestExpandValueBraced(t *testing.T) {
 		{"${A:-${B}", "${A:-${B}"},  // unclosed nested -> literal
 	}
 	for _, c := range cases {
-		if got := expandValue(c.in, lk); got != c.want {
+		if got := expandValue(c.in, lk).text; got != c.want {
 			t.Errorf("expandValue(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
@@ -293,5 +293,44 @@ func TestExpandRulesRestrictedSelfReferenceSkipsProcessEnv(t *testing.T) {
 	}
 	if got["R"] != "/h!/x" || got["DIR"] != "/h!" {
 		t.Errorf("R = %q, DIR = %q, want /h!/x and /h!", got["R"], got["DIR"])
+	}
+}
+
+func TestExpandPreviewSelectedValues(t *testing.T) {
+	rules := Rules{Secret: func(k string) bool { return k == "S" }}
+	for _, tc := range []struct {
+		expr, want string
+		derived    bool
+	}{
+		{"$COPY/$MODE", "value/public", true},
+		{"${MODE:-$S}", "public", false},
+		{"${MISSING:-${COPY}}", "value", true},
+		{"${S:-public}", "value", true},
+		{"${S-public}", "value", true},
+		{"${EMPTY-$S}", "", false},
+		{"${EMPTY:-$S}", "value", true},
+		{"${S:+configured}", "configured", false},
+		{"${COPY+configured}", "configured", false},
+		{"${MODE:+$S}", "value", true},
+		{"${EMPTY+$COPY}", "value", true},
+		{"${EMPTY:+$S}", "", false},
+		{"$$S", "$S", false},
+		{"${S:invalid}", "${S:invalid}", false},
+	} {
+		env := map[string]string{"S": "value", "COPY": "$S", "MODE": "public", "EMPTY": "", "OUT": tc.expr}
+		values, derived, err := ExpandPreview(env, nil, rules)
+		if err != nil || values["OUT"] != tc.want || derived["OUT"] != tc.derived || !derived["COPY"] || derived["S"] {
+			t.Errorf("wrong expansion or sensitivity for %s", tc.expr)
+		}
+	}
+}
+
+func TestExpandPreviewRestrictedCondition(t *testing.T) {
+	rules := Rules{Restricted: func(k string) bool { return k == "REMOTE" }, Secret: func(k string) bool { return k == "S" }}
+	env := map[string]string{"REMOTE": "$CHECK", "CHECK": "${S:+configured}", "S": "value"}
+	values, derived, err := ExpandPreview(env, nil, rules)
+	var ref *SecretRefError
+	if !errors.As(err, &ref) || ref.Key != "REMOTE" || ref.Ref != "S" || values != nil || derived != nil {
+		t.Fatal("restricted condition must still refuse secret reads")
 	}
 }
