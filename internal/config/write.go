@@ -82,7 +82,16 @@ func WriteProfile(path, name string, p Profile, setDefault, clearDefault bool) e
 		yamldoc.RemoveKey(body, "default")
 	}
 
-	return saveRoot(path, root)
+	return saveProfileRoot(path, root)
+}
+
+// A profile edit can also change other profiles through YAML anchors.
+func saveProfileRoot(path string, root *yaml.Node) error {
+	out, err := yaml.Marshal(root)
+	if err != nil {
+		return err
+	}
+	return WriteDocument(path, out)
 }
 
 func writeProfileRelations(prof *yaml.Node, p Profile) {

@@ -50,8 +50,11 @@ cycle: nothing can then say whether the key comes from a parent, where it may
 be stored encrypted.
 The summary prints a diff of what changed: `+` added, `~` overridden,
 `-` removed (values shown in full — the data came from your own .env file).
-Keys the profile's own `unset` list fences are marked `!` — written, though
-they never reach `show`, `export`, or `enver x`.
+When merging, `import` removes and reports any matching `unset` in the target
+profile copy, including `~A` when importing `A`. A `!` marks a key that was
+written but is still hidden by an `unset` in a higher layer.
+If removing an `unset` would affect a YAML anchor used by an alias, `import`
+refuses the merge without writing. Separate the aliases first, then retry.
 Lines the parser cannot read — an invalid key name or a line without `=` —
 are skipped and listed in the summary, so a half-landed import is never silent.
 

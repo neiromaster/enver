@@ -2,9 +2,52 @@ package e2e
 
 import (
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestImportRejectsSharedUnsetSource(t *testing.T) {
+	s := newSandbox(t)
+	s.writeLocal("profiles:\n  p: {unset: &list [~A, B]}\n  q: {unset: *list}\n")
+	before := s.readLocal()
+	s.writeFile(filepath.Join(s.project, "in.env"), "A=one\n")
+	if r := s.run("import", "in.env", "p"); r.ExitCode == 0 || !strings.Contains(r.Stderr, "shared unset") || before != s.readLocal() {
+		t.Fatal("expected shared unset error without changing the file")
+	}
+}
+
+func TestImportLiftsMarkedFence(t *testing.T) {
+	for _, tc := range []struct{ name, field, keep string }{
+		{"marked", "unset:\n      - ~A\n      - B # keep this", "- B # keep this"},
+		{"plain", "unset:\n      - A\n      - B # keep this", "- B # keep this"},
+		{"scalar", "unset: ~A", ""},
+		{"binary", "unset: [!!binary QQ==, B]", "unset: [B]"},
+		{"absent", "env: {}", ""},
+		{"case", "unset: ~a", "unset: ~a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSandbox(t)
+			s.writeLocal("profiles:\n  p:\n    " + tc.field + "\n")
+			s.writeFile(filepath.Join(s.project, "in.env"), "A=one\n")
+			if r := s.run("import", "in.env", "p"); r.ExitCode != 0 {
+				t.Fatalf("import exit = %d", r.ExitCode)
+			}
+			shown := s.run("show", "p", "-k", "A")
+			if shown.ExitCode != 0 || !strings.Contains(shown.Stdout, "A=one") {
+				t.Fatalf("imported A not visible on reload (exit %d)", shown.ExitCode)
+			}
+			got := s.readLocal()
+			if tc.keep == "" || (tc.name == "case" && runtime.GOOS == "windows") {
+				if strings.Contains(got, "unset:") {
+					t.Fatal("unexpected unset after import")
+				}
+			} else if !strings.Contains(got, tc.keep) {
+				t.Fatal("unrelated unset or comment lost")
+			}
+		})
+	}
+}
 
 // TestImportRefusesANewKeyOnAChainThatCannotBeWalked pins the protection an
 // import shares with every other write: when the extends chain of the profile

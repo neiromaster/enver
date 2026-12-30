@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Fixed:** `enver import` removes a matching `unset` from the target profile
+  when it sets a key, even if the `unset` entry starts with `~`. Comments on
+  the remaining `unset` entries are preserved. Previously, an import could
+  report success but leave the config unreadable.
+
 - **Changed:** The installation docs explain macOS notarization, Homebrew cask
   quarantine handling, and how to verify attested release archives.
 
