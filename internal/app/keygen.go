@@ -112,15 +112,16 @@ func keygenStoreFor(o KeygenOptions) keygenStore {
 // names where it was found: "in the keychain" or "at <path>". The keychain
 // outranks the file, so a record there answers; with no record the file is
 // checked too, since a new keychain record would shadow it.
-func (s keygenStore) present() (place string, exists bool, err error) {
+// If the read reveals an unavailable service, it also selects the file for writing.
+func (s *keygenStore) present() (place string, exists bool, err error) {
 	if s.chain != nil {
 		_, gerr := s.chain.Get()
 		switch {
 		case gerr == nil:
 			return "in the keychain", true, nil
-		case errors.Is(gerr, keys.ErrNotFound), errors.Is(gerr, keys.ErrUnavailable):
-			// The keychain is empty or gone; the file may still hold a key.
-		default:
+		case errors.Is(gerr, keys.ErrUnavailable):
+			s.chain = nil
+		case !errors.Is(gerr, keys.ErrNotFound):
 			return "", false, keyErrorf("cannot read the key from the keychain: %v", gerr)
 		}
 	}

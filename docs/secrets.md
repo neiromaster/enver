@@ -69,10 +69,14 @@ terminal, keygen still prints the Recovery line, telling you to run
 `enver x <profile> -- <command>` on a new machine and enter your passphrase
 when prompted.
 
-`enver keygen` writes the key to the system keychain when one is available and
-to `~/.config/enver/key` (JSON, mode `0600`) otherwise, at a terminal and
-outside it alike. `--key <path>` names the key file to use even when the
-keychain is available. The one-line summary says where the key went:
+When creating a key without `--force`, `enver keygen` uses the system keychain
+if the keychain is reachable and has no key. If the keychain is unavailable,
+it uses `~/.config/enver/key` (JSON, mode `0600`). On Linux that includes a
+working D-Bus session with no Secret Service. If the keychain denies access,
+or a write to the selected keychain fails, keygen exits with code 4 instead
+of writing a key file. The same rules apply at a terminal and outside it.
+`--key <path>` names the key file to use even when the keychain is available.
+The one-line summary says where the key went:
 `✓ key stored in the keychain` or `✓ key stored at <path> (mode 0600)`. After
 a random key stored in the file it adds
 `Keep this file private. Commit encrypted configs, never the key.` A key that
