@@ -307,10 +307,10 @@ resolve to the same env print nothing and exit 0.
 +ONLY_PROD=own
 ```
 
-Values are masked as in `show` — a `~`-marked value, ciphertext at rest and
-credentials in a URL — unless `--no-mask` is passed. The comparison runs on
-the values, so two secrets that mask to the same text are still reported as
-different. A key whose ciphertext cannot be read shows
+Both sides follow the same [masking rules](#masking) as `show` unless
+`--no-mask` is passed. `diff` compares the actual values before masking, so
+two values that differ but get the same mask are still reported as different.
+A key whose ciphertext cannot be read shows
 `(cannot decrypt: …)` in place of its value, as `show` does. Keys and values
 are escaped like the `show` text listing.
 
@@ -386,12 +386,12 @@ shape, so a machine reader can tell a deliberately unset key from an
 accidental absence. A key whose ciphertext this key cannot read is reported
 per key instead of rendered: `show` shows `(cannot decrypt: …)` on its row,
 `--format json` carries an `undecryptable` map (`key → reason`) and leaves
-those keys out of `env` entirely. Values are masked as in text — a `~`-marked
-value, ciphertext at rest and credentials in a URL — unless `--no-mask` is
-passed; `enver export` and `enver dotenv` stay unmasked. No key at all is a
-refusal in both formats, with nothing on stdout. A key that is present but
-cannot read a value a remote supplied is the exception — it degrades per key in
-both formats (see [`secrets.md`](./secrets.md#ciphertext-someone-else-wrote)).
+those keys out of `env` entirely. JSON follows the same [masking rules](#masking)
+as text unless `--no-mask` is passed; `enver export` and `enver dotenv` stay
+unmasked. With no key, both formats refuse to print anything on stdout. A key
+that is present but cannot read a value a remote supplied is the exception — it
+degrades per key in both formats (see
+[`secrets.md`](./secrets.md#ciphertext-someone-else-wrote)).
 `enver list` marks a profile whose chain cannot resolve the same way — its
 TOTAL cell reads `?` — while `--format json` errors instead of listing a
 partial config. `show --format json` and `list --format json` carry a `requires`
@@ -416,10 +416,22 @@ key's name never matters (see
 those values and `enver encrypt` seals them (use `--no-mask` to reveal); a
 value already stored encrypted (`enc:v4:`) stays masked and is skipped by `encrypt`.
 Plain URLs without credentials (`https://api.example.com`) are left alone.
-Masking applies to both `show` formats: the text listing and `--format json`
-print the same mask, and `--no-mask` reveals the value in either; a marked
-key whose value is still plaintext is masked and, in text, annotated
-`~ marked, not encrypted`, while the file itself stays as it is.
+
+`show` and `diff` also mask a value that incorporates a `~`-marked or
+stored-encrypted value through variable substitution. This follows the
+expanded value through chains of references, including across inherited
+profiles: if `S` is a secret, `COPY=$S` and `HEADER=Bearer $COPY` are both
+masked. A nonempty derived value shows only its byte length, such as
+`(len=16)`, even if the destination key is also marked with `~`. An empty
+value stays empty. `${MODE:-$S}` is masked only when it uses the secret
+fallback (assuming `MODE` is public), and `${S:+configured}` can print
+`configured` because it tests `S` without inserting it.
+
+The same rules apply in text and JSON, including when `show -k` selects an
+individual key. Pass `--no-mask` to reveal the resolved values. This only
+changes the preview: it neither marks the derived key in YAML nor selects
+it for encryption. An explicitly marked key whose value is still plaintext
+is masked and, in text, annotated `~ marked, not encrypted`.
 `enver validate` reports a URL credential stored in plaintext the same way it
 reports such a marked key — a `plaintext-secret` warning, which `--strict`
 turns into a failure.

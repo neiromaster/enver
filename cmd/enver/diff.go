@@ -62,6 +62,7 @@ func diffListing(opts app.Options, profile string) (render.EnvListing, error) {
 		Unsets:        r.Unsets,
 		Marked:        r.Marked,
 		Encrypted:     r.Encrypted,
+		Derived:       r.Derived,
 		Undecryptable: r.Undecryptable,
 	}, nil
 }

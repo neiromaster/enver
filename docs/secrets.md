@@ -562,11 +562,17 @@ runs without prompting. To move a key you already have instead, follow
   prefixes (older formats) are rejected. The key lives in the system keychain
   when it is available, or at `~/.config/enver/key` (mode `0600`) — **never
   commit the key**.
-- **Preview masking** — `enver show` and `enver diff` redact a value whose key
-  is marked with `~`, whose value is encrypted at rest, or which embeds
-  credentials in a URL, in text and in `--format json`; use `--no-mask` or
-  `enver export` to reveal them. Masking is display only — the file stays as
-  it is — so a marked key still in plaintext is flagged, not fixed.
+- **Preview masking** — `enver show` and `enver diff` mask values marked
+  with `~`, encrypted at rest, or containing credentials in a URL, in text
+  and JSON. They also mask values that incorporate a marked or encrypted
+  value through substitution, even across a chain of references. Only the
+  selected result counts: testing a secret without inserting it does not
+  by itself cause masking. For nonempty derived values the mask shows only
+  the byte length, even when the destination key is explicitly marked. For
+  secrets that aren't derived, the mask also shows the first four bytes
+  when the value is at least 12 bytes long. `--no-mask` reveals the resolved
+  values; `enver export` and `enver dotenv` are unmasked. Masking changes
+  only the preview, not what is marked or encrypted on disk.
 - **Scope** — encryption protects against accidental leaks (git, dotfiles,
   casual disk access), not against an attacker with read access to both the
   config and the key on the same machine. For stronger key storage, keep the

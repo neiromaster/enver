@@ -9,12 +9,22 @@ import (
 	"strings"
 )
 
+type expansion struct {
+	text      string
+	sensitive bool
+}
+
 // expandValue expands $VAR and ${VAR} (with the :-, -, :+, + operators) in s. $$
 // is a literal $. A $ that does not start a reference ($(…), $5, trailing $) is
 // left literal. lookup returns the value and whether the name is set. Operands of
 // braced operators are themselves expanded.
-func expandValue(s string, lookup func(name string) (string, bool)) string {
+func expandValue(s string, lookup func(name string) (expansion, bool)) expansion {
 	var b strings.Builder
+	var sensitive bool
+	insert := func(v expansion) {
+		b.WriteString(v.text)
+		sensitive = sensitive || v.sensitive
+	}
 	i := 0
 	for i < len(s) {
 		if s[i] != '$' {
@@ -33,9 +43,9 @@ func expandValue(s string, lookup func(name string) (string, bool)) string {
 				// Unmatched ${: the remainder is literal, not a mix of literal
 				// text and any well-formed reference nested inside it.
 				b.WriteString(s[i:])
-				return b.String()
+				return expansion{text: b.String(), sensitive: sensitive}
 			}
-			b.WriteString(evalBraced(s[i+2:i+2+end], lookup))
+			insert(evalBraced(s[i+2:i+2+end], lookup))
 			i += 2 + end + 1
 			continue
 		}
@@ -46,10 +56,10 @@ func expandValue(s string, lookup func(name string) (string, bool)) string {
 			continue
 		}
 		v, _ := lookup(name)
-		b.WriteString(v)
+		insert(v)
 		i += 1 + n
 	}
-	return b.String()
+	return expansion{text: b.String(), sensitive: sensitive}
 }
 
 // closingBrace returns the index of the `}` that closes a braced expression
@@ -95,10 +105,10 @@ func isNamePart(c byte) bool {
 // evalBraced evaluates the inside of ${...}: a name plus an optional operator
 // (:-, -, :+, +) and operand. An invalid name or unknown operator is returned
 // literally as ${expr}.
-func evalBraced(expr string, lookup func(name string) (string, bool)) string {
+func evalBraced(expr string, lookup func(name string) (expansion, bool)) expansion {
 	name, n := readName(expr)
 	if n == 0 {
-		return "${" + expr + "}"
+		return expansion{text: "${" + expr + "}"}
 	}
 	rest := expr[n:]
 	v, ok := lookup(name)
@@ -107,9 +117,9 @@ func evalBraced(expr string, lookup func(name string) (string, bool)) string {
 		if ok {
 			return v
 		}
-		return ""
+		return expansion{}
 	case strings.HasPrefix(rest, ":-"):
-		if ok && v != "" {
+		if ok && v.text != "" {
 			return v
 		}
 		return expandValue(rest[2:], lookup)
@@ -119,17 +129,17 @@ func evalBraced(expr string, lookup func(name string) (string, bool)) string {
 		}
 		return expandValue(rest[1:], lookup)
 	case strings.HasPrefix(rest, ":+"):
-		if ok && v != "" {
+		if ok && v.text != "" {
 			return expandValue(rest[2:], lookup)
 		}
-		return ""
+		return expansion{}
 	case strings.HasPrefix(rest, "+"):
 		if ok {
 			return expandValue(rest[1:], lookup)
 		}
-		return ""
+		return expansion{}
 	default:
-		return "${" + expr + "}"
+		return expansion{text: "${" + expr + "}"}
 	}
 }
 
@@ -173,25 +183,34 @@ func Expand(env, osEnv map[string]string) map[string]string {
 // Keys are expanded in name order and the first violation is returned, so the
 // same input always reports the same key; the map is nil then.
 func ExpandRules(env, osEnv map[string]string, rules Rules) (map[string]string, error) {
+	out, _, err := ExpandPreview(env, osEnv, rules)
+	return out, err
+}
+
+// ExpandPreview also reports which values incorporate a secret through
+// substitution. Testing a value in a condition is still a read for policy
+// purposes, but only the selected result contributes to the preview mask.
+func ExpandPreview(env, osEnv map[string]string, rules Rules) (map[string]string, map[string]bool, error) {
 	restricted := func(k string) bool { return rules.Restricted != nil && rules.Restricted(k) }
 	secret := func(k string) bool { return rules.Secret != nil && rules.Secret(k) }
 	var failure *SecretRefError
 	// origin is the restricted key whose expansion is under way, "" outside
 	// one; owner is the key whose value is being read.
-	var resolve func(s, owner, origin string, visited map[string]bool) string
-	lookup := func(name, owner, origin string, visited map[string]bool) (string, bool) {
+	var resolve func(s, owner, origin string, visited map[string]bool) expansion
+	lookup := func(name, owner, origin string, visited map[string]bool) (expansion, bool) {
 		v, ok := env[name]
 		// A value naming its own key (PATH: "/x:$PATH") extends what the
 		// process has, so the lookup falls through to osEnv.
 		if ok && visited[name] && name != owner {
-			return "", false // a cycle through other keys: act as unset
+			return expansion{}, false // a cycle through other keys: act as unset
 		}
 		if ok && !visited[name] {
-			if origin != "" && secret(name) {
+			isSecret := secret(name)
+			if origin != "" && isSecret {
 				if failure == nil {
 					failure = &SecretRefError{Key: origin, Ref: name}
 				}
-				return "", true
+				return expansion{}, true
 			}
 			if origin == "" && restricted(name) {
 				origin = name
@@ -199,31 +218,40 @@ func ExpandRules(env, osEnv map[string]string, rules Rules) (map[string]string, 
 			visited[name] = true
 			r := resolve(v, name, origin, visited)
 			delete(visited, name)
+			r.sensitive = isSecret || r.sensitive
 			return r, true
 		}
 		if restricted(owner) {
-			return "", false
+			return expansion{}, false
 		}
 		if v, ok := osEnv[name]; ok {
-			return v, true
+			return expansion{text: v}, true
 		}
-		return "", false
+		return expansion{}, false
 	}
-	resolve = func(s, owner, origin string, visited map[string]bool) string {
-		return expandValue(s, func(name string) (string, bool) {
+	resolve = func(s, owner, origin string, visited map[string]bool) expansion {
+		return expandValue(s, func(name string) (expansion, bool) {
 			return lookup(name, owner, origin, visited)
 		})
 	}
 	out := make(map[string]string, len(env))
+	var derived map[string]bool
 	for _, k := range slices.Sorted(maps.Keys(env)) {
 		origin := ""
 		if restricted(k) {
 			origin = k
 		}
-		out[k] = resolve(env[k], k, origin, map[string]bool{k: true})
+		v := resolve(env[k], k, origin, map[string]bool{k: true})
 		if failure != nil {
-			return nil, failure
+			return nil, nil, failure
+		}
+		out[k] = v.text
+		if v.sensitive {
+			if derived == nil {
+				derived = make(map[string]bool)
+			}
+			derived[k] = true
 		}
 	}
-	return out, nil
+	return out, derived, nil
 }

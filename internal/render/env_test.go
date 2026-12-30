@@ -511,6 +511,7 @@ func TestSelectKeepsTheChosenKeys(t *testing.T) {
 		Unsets:        map[string]config.Source{"TRACE": {Profile: "work", Layer: config.LayerLocal}, "GONE": {Profile: "work", Layer: config.LayerLocal}},
 		Marked:        map[string]bool{"API_KEY": true, "PORT": true, "DEBUG": true},
 		Encrypted:     map[string]bool{"API_KEY": true, "DEBUG": true},
+		Derived:       map[string]bool{"PORT": true, "DEBUG": true},
 		Undecryptable: map[string]string{"API_KEY": "wrong key (remote)", "DEBUG": "no key"},
 	}
 
@@ -529,6 +530,9 @@ func TestSelectKeepsTheChosenKeys(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Marked, map[string]bool{"PORT": true}) {
 		t.Errorf("marked = %v, want only PORT", got.Marked)
+	}
+	if !reflect.DeepEqual(got.Derived, map[string]bool{"PORT": true}) {
+		t.Error("derived mask must follow the selected keys")
 	}
 	if len(got.Encrypted) != 0 {
 		t.Errorf("encrypted = %v, want none of the unselected keys", got.Encrypted)
@@ -671,5 +675,18 @@ func TestEnvKeysOnlyPrintsTheNames(t *testing.T) {
 	}
 	if got, want := out.String(), "A\nAPI_KEY\nB\\x07\n"; got != want {
 		t.Errorf("keys-only listing = %q, want %q", got, want)
+	}
+}
+
+func TestDerivedMaskNeverShowsPrefix(t *testing.T) {
+	l := EnvListing{
+		Env:     map[string]string{"DIRECT": "abcdefghijkl", "BOTH": "abcdefghijkl", "EMPTY": ""},
+		Marked:  map[string]bool{"DIRECT": true, "BOTH": true},
+		Derived: map[string]bool{"BOTH": true, "EMPTY": true},
+	}
+	for key, want := range map[string]string{"DIRECT": "abcd…(len=12)", "BOTH": "(len=12)", "EMPTY": ""} {
+		if l.maskedValue(key) != want {
+			t.Errorf("incorrect mask for %s", key)
+		}
 	}
 }

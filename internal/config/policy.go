@@ -103,7 +103,14 @@ func remoteLayerOf(sources map[string]Source, k string) (string, bool) {
 // reads only the profile's non-secret keys (no ~ mark, not encrypted at rest).
 // A remote value reaching a secret is a PolicyError naming both keys.
 func ExpandResolved(r Resolved, osEnv map[string]string) (map[string]string, error) {
-	out, err := varsubst.ExpandRules(r.Env, osEnv, varsubst.Rules{
+	out, _, err := ExpandPreview(r, osEnv)
+	return out, err
+}
+
+// ExpandPreview applies ExpandResolved's layer policy and tracks the keys
+// whose expanded values include a secret.
+func ExpandPreview(r Resolved, osEnv map[string]string) (map[string]string, map[string]bool, error) {
+	out, derived, err := varsubst.ExpandPreview(r.Env, osEnv, varsubst.Rules{
 		Restricted: func(k string) bool {
 			_, ok := remoteLayerOf(r.Sources, k)
 			return ok
@@ -113,12 +120,12 @@ func ExpandResolved(r Resolved, osEnv map[string]string) (map[string]string, err
 	var ref *varsubst.SecretRefError
 	if errors.As(err, &ref) {
 		layer, _ := remoteLayerOf(r.Sources, ref.Key)
-		return nil, &PolicyError{
+		return nil, nil, &PolicyError{
 			msg:  fmt.Sprintf("remote value of %s (%s) references secret %s", ref.Key, layer, ref.Ref),
 			Hint: apperr.Hint{Text: fmt.Sprintf("patch %s in your layer", ref.Key)},
 		}
 	}
-	return out, err
+	return out, derived, err
 }
 
 // secretAtRest reports a key the user keeps secret: written with a ~ mark, or

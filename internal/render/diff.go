@@ -6,7 +6,6 @@ import (
 	"io"
 
 	"charm.land/lipgloss/v2"
-	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/envname"
 )
 
@@ -19,11 +18,10 @@ func diffValue(l EnvListing, k string, unmasked bool) string {
 	if reason, ok := l.Undecryptable[k]; ok {
 		return "(cannot decrypt: " + reason + ")"
 	}
-	v := l.Env[k]
-	if !unmasked {
-		v = config.MaskValue(v, config.ShouldMask(v, l.Marked[k], l.Encrypted[k]))
+	if unmasked {
+		return l.Env[k]
 	}
-	return v
+	return l.maskedValue(k)
 }
 
 // Diff writes the differences between two resolved compositions as text:

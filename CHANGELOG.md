@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Security:** `enver show` and `enver diff` now mask values that incorporate
+  a `~`-marked or stored-encrypted value through variable substitution, even
+  across multiple references. Nonempty derived values show only their byte
+  length. A secret used only to test a condition does not
+  trigger masking. This applies to text and JSON unless `--no-mask` is passed.
+
 - **Fixed:** `enver shim` refuses to overwrite a symbolic link even with
   `--force` and rejects commands that would resolve to the shim itself.
   Newly generated shims repeat the check at launch. Recreate older shims
