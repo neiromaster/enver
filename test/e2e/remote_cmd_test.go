@@ -668,6 +668,44 @@ func TestRemoteGitHubRefTracking(t *testing.T) {
 	}
 }
 
+func TestRemotePinRejectsRepointedCache(t *testing.T) {
+	skipNoCertTrust(t)
+	s := newSandbox(t)
+	gh := startFakeGitHub(t, s)
+	gh.setHead("team/presets", refOne)
+	gh.rawBody("raw.githubusercontent.com", "/team/presets/"+refOne+"/enver.yaml", githubContent)
+	if s.run("remote", "add", "github:team/presets@HEAD", "--allow-private").ExitCode != 0 {
+		t.Fatal("add failed")
+	}
+	a := s.readFile(s.configPath())
+	b := strings.Replace(a, "github:team/presets", "github:other/presets", 1)
+	s.writeGlobal(b)
+	meta := filepath.Join(s.remotesDir(), "presets.meta")
+	body := filepath.Join(s.remotesDir(), "presets.yaml")
+	state, content, requests := s.readFile(meta), s.readFile(body), gh.count()
+	refuse := func(hint string, flags ...string) {
+		t.Helper()
+		r := s.run(append([]string{"remote", "pin", "presets"}, flags...)...)
+		if r.ExitCode != 3 || !strings.Contains(r.Stderr, hint) {
+			t.Fatal("pin did not refuse with the selected source's update command")
+		}
+		if s.readFile(s.configPath()) != b || state != s.readFile(meta) || content != s.readFile(body) || gh.count() != requests {
+			t.Fatal("refused pin changed files or used the network")
+		}
+	}
+	refuse("enver remote update presets")
+	s.writeLocal(a)
+	refuse("enver remote update --no-local presets", "--global")
+	gh.setHead("other/presets", refTwo)
+	gh.rawBody("raw.githubusercontent.com", "/other/presets/"+refTwo+"/enver.yaml", githubContent)
+	if s.run("remote", "update", "--no-local", "presets", "--allow-private").ExitCode != 0 || s.run("remote", "pin", "presets", "--global").ExitCode != 0 {
+		t.Fatal("updating the global source did not restore pinning")
+	}
+	if !strings.Contains(s.readFile(s.configPath()), refTwo) || s.readFile(s.localPath()) != a {
+		t.Fatal("pinned the wrong layer or revision")
+	}
+}
+
 func TestRemotePinKeepsDownloadedBytes(t *testing.T) {
 	skipNoCertTrust(t)
 	s := newSandbox(t)
@@ -850,5 +888,21 @@ func TestRemoteLegacySHAPin(t *testing.T) {
 		if s.run("remote", "pin", "presets").ExitCode != 0 {
 			t.Fatal("verified pin failed")
 		}
+	}
+}
+
+func TestRemotePinCustomConfigInCache(t *testing.T) {
+	skipNoCertTrust(t)
+	s := newSandbox(t)
+	gh := startFakeGitHub(t, s)
+	gh.setHead("team/presets", refOne)
+	gh.rawBody("raw.githubusercontent.com", "/team/presets/"+refOne+"/enver.yaml", githubContent)
+	cfg := filepath.Join(s.remotesDir(), "custom.yaml")
+	if s.run("--config", cfg, "remote", "add", "github:team/presets@HEAD", "--allow-private").ExitCode != 0 {
+		t.Fatal("custom config add failed")
+	}
+	before := gh.count()
+	if s.run("--config", cfg, "remote", "pin", "presets").ExitCode != 0 || !strings.Contains(s.readFile(cfg), refOne) || gh.count() != before {
+		t.Fatal("failed to pin custom config offline inside the cache directory")
 	}
 }

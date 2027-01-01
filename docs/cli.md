@@ -539,23 +539,30 @@ it writes nothing and does not fall back to `HEAD` if a named lookup fails.
 An empty registry prints `# no remotes registered; register one with enver remote add <source>`.
 `remote list` reads the merged view and refuses `-g`/`--local`.
 
-`remote pin <name>` pins the record offline to the commit in its sidecar if
-its stored copy passes its checksum check and is not pending. That copy can
-be kept on the next update. Older GitHub `HEAD`, branch, tag and full-SHA
-copies without `revision_verified: true` cannot supply a commit for pinning,
-even if the sidecar lists one. For those copies or a registration that fell
-back to the moving `HEAD` URL, run `enver remote update <name>` to fetch by
-SHA and review the refreshed content before retrying. An unchanged fetch can
-still record revision verification. A record
-with no downloaded commit is refused with exit code 3 and
-`hint: enver remote pin presets <ref>`. With an explicit ref, the command
-sets the declared ref without changing the stored copy or its provenance.
-For an unqualified GitHub tag, it may save the tag selection separately in
-that same sidecar. Named GitHub refs, including `refs/heads/<name>` and
-`refs/tags/<name>`, require a GitHub API lookup that accepts `--allow-private`.
-`HEAD` and a full GitHub commit SHA need no lookup. A branch selection is
-saved as `refs/heads/<name>` and reported as tracking. Run
-`enver remote update <name>` to fetch the newly selected ref.
+`remote pin <name>` pins the selected record offline to a downloaded
+commit. The saved source URL and ref must match the selected layer's
+normalized declaration, the commit must be usable, and the cached bytes
+must match their checksum with no write pending. A source or ref mismatch
+fails with exit code 3 and leaves the config, cached content, and sidecar
+unchanged. A successful pin can keep that copy on the next update.
+
+Run `enver remote update <name>` to refresh the selected source and review
+its content before retrying. If a local `presets` declaration shadows the
+global one, run `enver remote update --no-local presets` before retrying
+`enver remote pin --global presets`. Older GitHub `HEAD`, branch, tag and
+full-SHA copies without `revision_verified: true`, and fallbacks to the
+moving `HEAD` URL, cannot supply a commit for pinning. An unchanged fetch
+can still record revision verification. If there is no usable downloaded
+commit, pin can suggest `enver remote pin presets <ref>` instead.
+
+`remote pin <name> <ref>` sets the declared ref without downloading content
+or changing the stored copy's provenance. For an unqualified GitHub tag,
+it may save the tag selection separately in that same sidecar. Named GitHub
+refs, including `refs/heads/<name>` and `refs/tags/<name>`, require a GitHub
+API lookup that accepts `--allow-private`. `HEAD` and a full GitHub commit
+SHA need no lookup. A branch selection is saved as `refs/heads/<name>` and
+reported as tracking. Update the selected source to fetch the newly selected
+ref.
 
 `remote rm <name>` removes the closest declaration in the merged view, or an
 explicit layer with `-g`/`--local`, and deletes the content only when no layer

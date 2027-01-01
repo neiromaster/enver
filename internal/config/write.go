@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/neiromaster/enver/internal/envname"
@@ -96,16 +97,24 @@ func saveRoot(path string, root *yaml.Node) error {
 }
 
 func saveRootAt(path string, root *yaml.Node, expected Version) error {
-	out, err := yaml.Marshal(root)
+	out, err := marshalRoot(path, root)
 	if err != nil {
 		return err
 	}
+	return writeConfigFileAt(path, out, store.Config, expected)
+}
+
+func marshalRoot(path string, root *yaml.Node) ([]byte, error) {
+	out, err := yaml.Marshal(root)
+	if err != nil {
+		return nil, err
+	}
 	if model.HasSnapshotFields(root) {
 		if _, err := model.DecodeFile(out, path); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return writeConfigFileAt(path, out, store.Config, expected)
+	return out, nil
 }
 
 // WriteProfile replaces a profile's own env wholesale (keys absent from p.Env are
@@ -339,10 +348,67 @@ func writeCandidate(path string, data []byte, expected Version, replace Replace,
 // source the resolver cannot read would otherwise land in the config and only
 // fail on the next pull.
 func WriteRemotes(path string, remotes map[string]RemoteRecord) error {
+	return writeRemotesAt(path, remotes, Version{}, "")
+}
+
+// RemotePin binds a declaration to the file opened before ref resolution.
+type RemotePin struct {
+	path, name string
+	version    Version
+	original   RemoteRecord
+}
+
+func OpenRemotePin(path, name string, original RemoteRecord, expected Version) (RemotePin, error) {
+	cfg, version, err := ReadTargetAt(path, false, expected)
+	if err != nil {
+		return RemotePin{}, err
+	}
+	if !cfg.Remotes[name].Equal(original) {
+		return RemotePin{}, versionConflict(path)
+	}
+	return RemotePin{path, name, version, original}, nil
+}
+
+func (p RemotePin) Write(ref string) error { return p.write(ref, "") }
+
+func (p RemotePin) WriteTag(rs store.Remotes, url, ref string) error {
+	if _, _, err := p.version.read(p.path); err != nil {
+		return err
+	}
+	return PinRemoteTag(rs, p.name, url, ref, func() error { return p.write(ref, rs.Root()) })
+}
+
+func (p RemotePin) WriteDownload(rs store.Remotes, meta RemoteMetadata, recheck func() error) error {
+	return rs.WithLock(false, func() error {
+		if err := recheck(); err != nil {
+			return err
+		}
+		if err := p.write(meta.Ref, rs.Root()); err != nil {
+			return err
+		}
+		return writeRemoteMetadata(rs, p.name, meta)
+	})
+}
+
+func (p RemotePin) write(ref, lockedRoot string) error {
+	cfg, _, err := ReadTargetAt(p.path, false, p.version)
+	if err != nil {
+		return err
+	}
+	if p.original.Ref == ref {
+		return nil
+	}
+	rec := p.original
+	rec.Ref = ref
+	cfg.Remotes[p.name] = rec
+	return writeRemotesAt(p.path, cfg.Remotes, p.version, lockedRoot)
+}
+
+func writeRemotesAt(path string, remotes map[string]RemoteRecord, expected Version, lockedRoot string) error {
 	if err := ValidateRemotes(remotes); err != nil {
 		return err
 	}
-	root, err := loadOrInitRoot(path)
+	root, _, err := readRoot(path, expected)
 	if err != nil {
 		return err
 	}
@@ -359,7 +425,24 @@ func WriteRemotes(path string, remotes map[string]RemoteRecord) error {
 			section.Content = append(section.Content, remoteEntry(name, remotes[name])...)
 		}
 	}
-	return saveRoot(path, root)
+	if lockedRoot != "" {
+		rootInfo, err := os.Stat(lockedRoot)
+		if err != nil {
+			return err
+		}
+		dir, err := os.Stat(filepath.Dir(expected.target))
+		if err != nil {
+			return err
+		}
+		if os.SameFile(rootInfo, dir) {
+			out, err := marshalRoot(path, root)
+			if err != nil {
+				return err
+			}
+			return writeConfigLocked(path, expected.target, out, store.Config, expected, store.Write)
+		}
+	}
+	return saveRootAt(path, root, expected)
 }
 
 // ValidateRemotes rejects a record set the pull and load paths could not use,

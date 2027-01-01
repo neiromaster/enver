@@ -440,83 +440,118 @@ func Pin(name, ref string, opts PullOptions) (string, error) {
 	if !config.ValidRecordPath(name) {
 		return "", fmt.Errorf("remote name %q is not a valid record name", name)
 	}
-	from, _, err := layerFor(name, opts)
+	from, other, err := layerFor(name, opts)
 	if err != nil {
 		return "", err
 	}
 	rec := from.cfg.Remotes[name]
-	nextRef := ref
-	var st config.RemoteState
-	pinToState := false
-	if ref == "" {
-		meta, readErr := config.ReadRemoteMetadata(opts.View.Store, name)
-		currentURL, currentRef, _ := source.ResolveRecord(rec.URL, rec.Ref)
-		st = meta.RemoteState
-		if readErr != nil || st.URL == "" || st.Commit == "" || meta.TagSelected(currentURL, currentRef) {
-			return "", apperr.New(apperr.Config, fmt.Sprintf("remote %q has no downloaded commit to pin", name)).
-				WithHint(apperr.Hint{Run: &apperr.Command{Verb: "remote pin", Args: []string{name, "<ref>"}}})
-		}
-		if _, ok := (storedRemotes{rs: opts.View.Store}).Content(name, st.SHA256); !ok {
-			return "", apperr.New(apperr.Config, fmt.Sprintf("remote %q has no verified content to pin", name)).WithHint(apperr.Hint{Run: &apperr.Command{Verb: "remote update", Args: []string{name}}})
-		}
-		nextRef = st.Commit
-		pinToState = true
+	target, err := config.OpenRemotePin(from.path, name, rec, from.version)
+	if err != nil {
+		return "", err
 	}
-	url, _, err := source.ResolveRecord(rec.URL, nextRef)
+	rs := opts.View.Store
+	if sameFile(from.path, rs.ContentPath(name)) || sameFile(from.path, rs.StatePath(name)) {
+		return "", apperr.New(apperr.Config, fmt.Sprintf("remote %q: config file overlaps its cache", name))
+	}
+	if ref == "" {
+		args := []string{name}
+		if from.global && (opts.OtherHidden || declaresRemote(other.cfg, name)) {
+			args = []string{"--no-local", name}
+		}
+		ref, err = pinDownloaded(rs, target, name, rec, args)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("\n✓ pinned remote %q to %s\n", name, ref), nil
+	}
+	url, _, err := source.ResolveRecord(rec.URL, ref)
 	if err != nil {
 		return "", apperr.Wrap(err, apperr.Usage, err.Error())
 	}
 	var kind source.RefKind
 	if owner, repo, ok := source.GitHubRepo(rec.URL); ok {
-		kind = source.GitHubKind(nextRef, "")
-		if !pinToState && kind != source.RefCommit && kind != source.RefHead {
-			kind, _, err = opts.refResolver()(owner, repo, nextRef)
+		kind = source.GitHubKind(ref, "")
+		if kind != source.RefCommit && kind != source.RefHead {
+			kind, _, err = opts.refResolver()(owner, repo, ref)
 			if err != nil {
 				return "", apperr.Wrap(err, apperr.Remote, err.Error())
 			}
 			if kind == source.RefBranch {
-				nextRef = kind.Qualified(nextRef)
+				ref = kind.Qualified(ref)
 			}
 		}
 	}
-	next := maps.Clone(from.cfg.Remotes)
-	updated := rec
-	updated.Ref = nextRef
-	next[name] = updated
-	writeRecord := func() error {
-		if updated.Equal(rec) {
-			return nil
-		}
-		return config.WriteRemotes(from.path, next)
+	if kind == source.RefTag && source.GitHubKind(ref, "") == "" {
+		err = target.WriteTag(rs, url, ref)
+	} else {
+		err = target.Write(ref)
 	}
-	rs := opts.View.Store
-	if kind == source.RefTag && source.GitHubKind(nextRef, "") == "" {
-		if err := config.PinRemoteTag(rs, name, url, nextRef, writeRecord); err != nil {
-			return "", err
-		}
-	} else if err := writeRecord(); err != nil {
+	if err != nil {
 		return "", err
 	}
-	if pinToState {
-		_, resolvedRef, err := source.ResolveRecord(rec.URL, nextRef)
-		if err != nil {
-			return "", apperr.Wrap(err, apperr.Usage, err.Error())
-		}
-		if err := store.WithDirLock(rs.Root(), func() error {
-			current, ok := config.ReadRemoteState(rs, name)
-			if !ok || current != st || config.RemotePending(rs, name) {
-				return fmt.Errorf("remote %q changed while pinning; run remote update", name)
-			}
-			st.URL, st.Ref, st.RefKind = url, resolvedRef, kind
-			return config.WriteRemoteState(rs, name, st)
-		}); err != nil {
-			return "", err
-		}
-	}
 	if kind == source.RefBranch || kind == source.RefHead {
-		return fmt.Sprintf("\n✓ remote %q is tracking %s\n", name, nextRef), nil
+		return fmt.Sprintf("\n✓ remote %q is tracking %s\n", name, ref), nil
 	}
-	return fmt.Sprintf("\n✓ pinned remote %q to %s\n", name, nextRef), nil
+	return fmt.Sprintf("\n✓ pinned remote %q to %s\n", name, ref), nil
+}
+
+func pinDownloaded(rs store.Remotes, target config.RemotePin, name string, rec config.RemoteRecord, args []string) (string, error) {
+	update := apperr.Hint{Run: &apperr.Command{Verb: "remote update", Args: args}}
+	url, ref, err := source.ResolveRecord(rec.URL, rec.Ref)
+	if err != nil {
+		return "", err
+	}
+	verified := func() (config.RemoteMetadata, error) {
+		meta, err := config.ReadRemoteMetadata(rs, name)
+		st := meta.RemoteState
+		if err != nil || st.URL != "" && (st.URL != url || st.Ref != ref) || meta.TagSelected(url, ref) {
+			return meta, apperr.New(apperr.Config, fmt.Sprintf("remote %q has no matching download for this source", name)).WithHint(update)
+		}
+		if st.URL == "" || st.Commit == "" {
+			return meta, apperr.New(apperr.Config, fmt.Sprintf("remote %q has no downloaded commit to pin", name)).
+				WithHint(apperr.Hint{Run: &apperr.Command{Verb: "remote pin", Args: append(args, "<ref>")}})
+		}
+		gistMatches := source.IsGist(rec.URL) && (ref == "" || ref == st.Commit)
+		if !source.IsGitHub(rec.URL) && !gistMatches {
+			return meta, apperr.New(apperr.Config, fmt.Sprintf("remote %q has no matching commit for this source", name)).WithHint(update)
+		}
+		if _, ok := (storedRemotes{rs: rs}).Content(name, st.SHA256); !ok {
+			return meta, apperr.New(apperr.Config, fmt.Sprintf("remote %q has no verified content to pin", name)).WithHint(update)
+		}
+		return meta, nil
+	}
+	st, err := verified()
+	if err != nil {
+		return "", err
+	}
+	pinnedURL, pinnedRef, err := source.ResolveRecord(rec.URL, st.Commit)
+	if err != nil {
+		return "", apperr.Wrap(err, apperr.Usage, err.Error())
+	}
+	var pinned string
+	next := st
+	next.URL, next.Ref = pinnedURL, pinnedRef
+	if source.IsGitHub(rec.URL) {
+		next.RefKind = source.RefCommit
+	}
+	err = target.WriteDownload(rs, next, func() error {
+		current, err := verified()
+		if err != nil {
+			return err
+		}
+		if current != st {
+			return apperr.New(apperr.Config, fmt.Sprintf("remote %q changed while pinning", name)).WithHint(update)
+		}
+		pinned = st.Commit
+		return nil
+	})
+	if err == nil && pinned == "" {
+		return "", apperr.New(apperr.Config, fmt.Sprintf("remote %q disappeared while pinning", name)).WithHint(update)
+	}
+	if err != nil {
+		return "", err
+	}
+	return pinned, nil
 }
 
 // RemoteLookups are the network seams a listing refresh compares each record
