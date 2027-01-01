@@ -419,6 +419,9 @@ func TestValidateGlobalOverRemotes(t *testing.T) {
 	if err := WriteRemoteContent(rs, "llm", []byte("profiles:\n  base:\n    env:\n      K: v\n")); err != nil {
 		t.Fatal(err)
 	}
+	if err := WriteRemoteState(rs, "llm", RemoteState{URL: "https://example.com/llm.yaml"}); err != nil {
+		t.Fatal(err)
+	}
 	proj := t.TempDir()
 	if err := os.WriteFile(filepath.Join(proj, store.LocalFilename), []byte("profiles:\n  localprov:\n    env:\n      L: v\n"), 0o644); err != nil {
 		t.Fatal(err)

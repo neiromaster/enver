@@ -35,6 +35,9 @@ func TestLoadStandalone(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(storeDir, "r.yaml"), []byte("profiles:\n  default:\n    env:\n      R: from-store\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := WriteRemoteState(store.FileRemotes(file), "r", RemoteState{URL: "https://example.invalid/r.yaml"}); err != nil {
+		t.Fatal(err)
+	}
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	if err := os.MkdirAll(filepath.Join(xdg, "enver"), 0o700); err != nil {
@@ -112,22 +115,42 @@ func TestUnpulledRecords(t *testing.T) {
 		if err := os.WriteFile(rs.ContentPath(name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		if err := WriteRemoteState(rs, name, RemoteState{URL: "https://example.invalid/" + filepath.Base(name) + ".yaml", SHA256: RemoteChecksum([]byte(body))}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	cfg := viewOf(Config{Remotes: map[string]RemoteRecord{
-		"a": {URL: "https://example.invalid/a.yaml"},
-		"b": {URL: "https://example.invalid/b.yaml"},
-	}})
-	cfg.Store = rs
+	file := store.GlobalPath("")
+	if err := os.WriteFile(file, []byte("remotes:\n  a: {url: https://example.invalid/a.yaml}\n  b: {url: https://example.invalid/b.yaml}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	load := func() StackView {
+		t.Helper()
+		v, err := LoadStack("", false, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
 	write("a", "profiles:\n  x:\n    env:\n      K: v\nremotes:\n  sub:\n    url: https://example.invalid/sub.yaml\n")
 
+	cfg := load()
 	if got := cfg.UnpulledRecords(); !slices.Equal(got, []string{"a/sub", "b"}) {
 		t.Fatalf("UnpulledRecords() = %q, want the nested child before the missing top-level record", got)
 	}
 	write("a/sub", "profiles:\n  y:\n    env:\n      K: v\n")
+	// A repair is visible only in the next view, not in the documents already composed.
+	if got := cfg.UnpulledRecords(); !slices.Equal(got, []string{"a/sub", "b"}) {
+		t.Error("a repaired child changed the previously composed view")
+	}
+	cfg = load()
 	if got := cfg.UnpulledRecords(); !slices.Equal(got, []string{"b"}) {
 		t.Fatalf("UnpulledRecords() = %q, want only b", got)
 	}
 	write("b", "profiles:\n  z:\n    env:\n      K: v\n")
+	if got := cfg.UnpulledRecords(); !slices.Equal(got, []string{"b"}) {
+		t.Error("a repaired root changed the previously composed view")
+	}
+	cfg = load()
 	if got := cfg.UnpulledRecords(); len(got) != 0 {
 		t.Fatalf("UnpulledRecords() = %q, want none", got)
 	}

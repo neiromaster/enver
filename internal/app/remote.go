@@ -17,6 +17,7 @@ import (
 	"github.com/neiromaster/enver/internal/remote/project"
 	"github.com/neiromaster/enver/internal/remote/source"
 	"github.com/neiromaster/enver/internal/resolve"
+	"github.com/neiromaster/enver/internal/store"
 )
 
 // AddName resolves the record name a source registers under. An explicit name
@@ -454,6 +455,9 @@ func Pin(name, ref string, opts PullOptions) (string, error) {
 			return "", apperr.New(apperr.Config, fmt.Sprintf("remote %q has no downloaded commit to pin", name)).
 				WithHint(apperr.Hint{Run: &apperr.Command{Verb: "remote pin", Args: []string{name, "<ref>"}}})
 		}
+		if _, ok := (storedRemotes{rs: opts.View.Store}).Content(name, st.SHA256); !ok {
+			return "", apperr.New(apperr.Config, fmt.Sprintf("remote %q has no verified content to pin", name)).WithHint(apperr.Hint{Run: &apperr.Command{Verb: "remote update", Args: []string{name}}})
+		}
 		nextRef = st.Commit
 		pinToState = true
 	}
@@ -475,8 +479,15 @@ func Pin(name, ref string, opts PullOptions) (string, error) {
 		if err != nil {
 			return "", apperr.Wrap(err, apperr.Usage, err.Error())
 		}
-		st.URL, st.Ref = url, resolvedRef
-		if err := config.WriteRemoteState(opts.View.Store, name, st); err != nil {
+		rs := opts.View.Store
+		if err := store.WithDirLock(rs.Root(), func() error {
+			current, ok := config.ReadRemoteState(rs, name)
+			if !ok || current != st || config.RemotePending(rs, name) {
+				return fmt.Errorf("remote %q changed while pinning; run remote update", name)
+			}
+			st.URL, st.Ref = url, resolvedRef
+			return config.WriteRemoteState(rs, name, st)
+		}); err != nil {
 			return "", err
 		}
 	}

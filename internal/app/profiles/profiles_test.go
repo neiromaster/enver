@@ -839,10 +839,11 @@ func TestApplyWritesTheChosenLayer(t *testing.T) {
 func TestApplyPatchesAProfileOnlyARemoteGives(t *testing.T) {
 	f := newFixture(t)
 	rs := store.DefaultRemotes()
-	if err := os.MkdirAll(rs.Root(), 0o700); err != nil {
+	data := []byte("profiles:\n  qwen:\n    env:\n      A: '1'\n      B: '2'\n")
+	if err := config.WriteRemoteContent(rs, "llm", data); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(rs.ContentPath("llm"), []byte("profiles:\n  qwen:\n    env:\n      A: '1'\n      B: '2'\n"), 0o600); err != nil {
+	if err := config.WriteRemoteState(rs, "llm", config.RemoteState{URL: "https://example.com/llm.yaml", SHA256: config.RemoteChecksum(data)}); err != nil {
 		t.Fatal(err)
 	}
 	f.write(t, f.global, "remotes:\n  llm:\n    url: https://example.com/llm.yaml\n")

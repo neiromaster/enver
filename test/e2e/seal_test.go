@@ -45,8 +45,8 @@ remotes:
 const sealExtra = "profiles:\n  tuned:\n    env:\n      NESTED: \"1\"\n"
 
 func seedSealStore(s *sandbox, llm string) {
-	s.writeFile(filepath.Join(s.project, ".enver", "team.yaml", "llm.yaml"), llm)
-	s.writeFile(filepath.Join(s.project, ".enver", "team.yaml", "llm", "extra.yaml"), sealExtra)
+	s.seedCache(filepath.Join(s.project, ".enver", "team.yaml"), "llm", "https://example.invalid/llm.yaml", llm)
+	s.seedCache(filepath.Join(s.project, ".enver", "team.yaml", "llm"), "extra", "https://example.invalid/extra.yaml", sealExtra)
 }
 
 // showJSON runs show --format json and drops sources, the one field sealing is
@@ -166,7 +166,7 @@ func TestSealForeignCiphertextFailsLoudly(t *testing.T) {
 	s := newSandbox(t)
 	requireKeygen(t, s)
 	s.writeFile(filepath.Join(s.project, "team.yaml"), "remotes:\n  llm:\n    url: https://example.invalid/llm.yaml\n")
-	s.writeFile(filepath.Join(s.project, ".enver", "team.yaml", "llm.yaml"), "profiles:\n  base:\n    env:\n      ~SECRET: "+ciphertext+"\n")
+	s.seedCache(filepath.Join(s.project, ".enver", "team.yaml"), "llm", "https://example.invalid/llm.yaml", "profiles:\n  base:\n    env:\n      ~SECRET: "+ciphertext+"\n")
 	if r := s.run("seal", "--file", "team.yaml", "-o", "sealed.yaml"); r.ExitCode != 0 {
 		t.Fatalf("seal must copy foreign ciphertext verbatim: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
@@ -218,7 +218,7 @@ func TestSealedIngress(t *testing.T) {
 		}
 	}
 	s.writeFile(filepath.Join(s.project, "input.yaml"), "remotes: {team: {url: 'file:./r.yaml'}}")
-	s.writeFile(filepath.Join(s.project, ".enver", "input.yaml", "team.yaml"), before)
+	s.seedCache(filepath.Join(s.project, ".enver", "input.yaml"), "team", "file:./r.yaml", before)
 	if r := s.run("show", "--file", "input.yaml", "team/p"); r.ExitCode == 0 || !strings.Contains(r.Stderr, "sealed") {
 		t.Error("accepted snapshot from cache")
 	}
@@ -242,7 +242,7 @@ profiles:
 func TestSealedOfflineEdits(t *testing.T) {
 	s := newSandbox(t)
 	s.writeFile(filepath.Join(s.project, "team.yaml"), "remotes: {team: {url: 'file:./r.yaml', no_prefix: true}}\nprofiles: {other: {env: {~Z: dummy}}}")
-	s.writeFile(filepath.Join(s.project, ".enver", "team.yaml", "team.yaml"), "profiles: {p: {env: {H: $Z, Z: one}}}")
+	s.seedCache(filepath.Join(s.project, ".enver", "team.yaml"), "team", "file:./r.yaml", "profiles: {p: {env: {H: $Z, Z: one}}}")
 	if r := s.run("seal", "--file", "team.yaml", "-o", "sealed.yaml"); r.ExitCode != 0 {
 		t.Fatal("seal failed")
 	}
@@ -297,7 +297,7 @@ func TestSealedPathLookup(t *testing.T) {
 	s := newSandbox(t)
 	dir := toolDir(t)
 	s.writeFile(filepath.Join(s.project, "team.yaml"), "remotes: {team: {url: 'file:./r.yaml', allow_keys: [PATH]}}\n")
-	s.writeFile(filepath.Join(s.project, ".enver", "team.yaml", "team.yaml"), "profiles: {p: {env: {PATH: '"+dir+"'}}}")
+	s.seedCache(filepath.Join(s.project, ".enver", "team.yaml"), "team", "file:./r.yaml", "profiles: {p: {env: {PATH: '"+dir+"'}}}")
 	if r := s.run("seal", "--file", "team.yaml", "-o", "sealed.yaml"); r.ExitCode != 0 {
 		t.Fatal("seal failed")
 	}
@@ -352,7 +352,7 @@ func TestSealedImportUnmarkedCiphertext(t *testing.T) {
 func TestSealCompositionCLI(t *testing.T) {
 	s := newSandbox(t)
 	s.writeFile(filepath.Join(s.project, "team.yaml"), "remotes: {team: {url: 'file:./r.yaml', no_prefix: true}}\nprofiles: {base: {env: {Z: one}}, child: {extends: base, env: {Z: two}}, other: {env: {Z: three}}, combo: {extends: [child, other]}}")
-	s.writeFile(filepath.Join(s.project, ".enver", "team.yaml", "team.yaml"), "profiles: {base: {env: {Z: zero, H: $Z}}}")
+	s.seedCache(filepath.Join(s.project, ".enver", "team.yaml"), "team", "file:./r.yaml", "profiles: {base: {env: {Z: zero, H: $Z}}}")
 	if r := s.run("seal", "--file", "team.yaml", "-o", "sealed.yaml"); r.ExitCode != 0 {
 		t.Fatal("seal failed")
 	}

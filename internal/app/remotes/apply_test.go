@@ -223,3 +223,112 @@ func loadRemotes(t *testing.T, path string) map[string]config.RemoteRecord {
 	}
 	return cfg.Remotes
 }
+
+func TestApplyInterruptedMigrationOfUnchangedParent(t *testing.T) {
+	rs := store.Remotes{Dir: t.TempDir()}
+	const url = "https://example.com/a.yaml"
+	const body = "remotes:\n  b:\n    url: https://example.com/b.yaml\n"
+	if err := config.WriteRemoteContent(rs, "a", []byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteRemoteState(rs, "a", config.RemoteState{URL: url}); err != nil {
+		t.Fatal(err)
+	}
+	obstacle := rs.ContentPath("a/b")
+	if err := os.MkdirAll(obstacle, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := plan.Plan{Root: "a", Steps: []plan.Step{
+		fetchStep("a", url, "", body, ""),
+		fetchStep("a/b", "https://example.com/b.yaml", "", "profiles: {}\n", ""),
+	}}
+	if err := Apply(p, Options{Store: rs}); err == nil {
+		t.Fatal("expected child failure")
+	}
+	if _, legacy, err := config.ReadRemoteContent(rs, "a", config.RemoteRecord{URL: url}); err == nil || legacy {
+		t.Fatal("interrupted migration became a legacy read")
+	}
+	if err := os.Remove(obstacle); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(p, Options{Store: rs}); err != nil {
+		t.Fatal(err)
+	}
+	if _, legacy, err := config.ReadRemoteContent(rs, "a", config.RemoteRecord{URL: url}); err != nil || legacy {
+		t.Fatal("retry did not publish the checksum")
+	}
+}
+
+func TestApplySerializesCachePublication(t *testing.T) {
+	rs := store.Remotes{Dir: t.TempDir()}
+	p := plan.Plan{Root: "a", Steps: []plan.Step{fetchStep("a", "https://example.com/a.yaml", "v1", "profiles: {}\n", "first")}}
+	done := make(chan error, 1)
+	err := store.WithDirLock(rs.Root(), func() error {
+		started := make(chan struct{})
+		go func() { close(started); done <- Apply(p, Options{Store: rs}) }()
+		<-started
+		select {
+		case err := <-done:
+			t.Error("publication completed while another writer owned the store")
+			done <- err
+		case <-time.After(150 * time.Millisecond):
+		}
+		requireGone(t, rs.ContentPath("a"))
+		requireGone(t, rs.StatePath("a"))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, legacy, err := config.ReadRemoteContent(rs, "a", config.RemoteRecord{URL: "https://example.com/a.yaml", Ref: "v1"}); err != nil || legacy {
+		t.Fatal("unverified publication")
+	}
+}
+
+func TestApplyRepeatCaseRename(t *testing.T) {
+	rs := store.Remotes{Dir: t.TempDir()}
+	const url = "https://example.com/team.yaml"
+	if err := config.WriteRemoteContent(rs, "Team", []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	root := fetchStep("team", url, "v1", "remotes:\n  child:\n    url: https://example.com/child.yaml\n", "first")
+	root.RenamedFrom = "Team"
+	child := fetchStep("team/child", "https://example.com/child.yaml", "", "profiles: {}\n", "second")
+	child.RenamedFrom = "Team/child"
+	p := plan.Plan{Root: "team", Steps: []plan.Step{root, child}}
+	if err := Apply(p, Options{Store: rs}); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Unix(1600000000, 0)
+	files := []string{rs.ContentPath("team"), rs.StatePath("team"), rs.ContentPath("team/child"), rs.StatePath("team/child")}
+	for _, file := range files {
+		if err := os.Chtimes(file, past, past); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Apply(p, Options{Store: rs}); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if fi, err := os.Stat(file); err != nil || !fi.ModTime().Equal(past) {
+			t.Error("repeated rename touched " + file)
+		}
+	}
+}
+
+func TestApplyRefusesLinkedStoreBeforeCreation(t *testing.T) {
+	dir := t.TempDir()
+	target := t.TempDir()
+	if err := os.Symlink(target, filepath.Join(dir, ".enver")); err != nil {
+		t.Skip(err)
+	}
+	rs := store.FileRemotes(filepath.Join(dir, "team.yaml"))
+	p := plan.Plan{Root: "a", Steps: []plan.Step{fetchStep("a", "https://example.com/a.yaml", "v1", "profiles: {}\n", "first")}}
+	if err := Apply(p, Options{Store: rs}); err == nil {
+		t.Fatal("accepted linked store parent")
+	}
+	requireGone(t, filepath.Join(target, "team.yaml"))
+}

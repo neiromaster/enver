@@ -10,6 +10,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/remote/source"
 	"github.com/neiromaster/enver/internal/store"
 )
 
@@ -34,13 +35,14 @@ func Seal(opts Options, out string, force bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	unpulled := view.UnpulledRecords()
 	out, err = store.ResolveLink(out, func(path string) error {
-		return checkSealOutput(view, opts.FilePath, path)
+		return checkSealOutput(view, unpulled, opts.FilePath, path)
 	})
 	if err != nil {
 		return "", err
 	}
-	if unpulled := view.UnpulledRecords(); len(unpulled) > 0 {
+	if len(unpulled) > 0 {
 		quoted := make([]string, len(unpulled))
 		for i, name := range unpulled {
 			quoted[i] = fmt.Sprintf("%q", name)
@@ -69,7 +71,7 @@ func Seal(opts Options, out string, force bool) (string, error) {
 	return fmt.Sprintf("✓ sealed %d profiles from %s to %s\n", len(view.ProfileNames()), opts.FilePath, out), nil
 }
 
-func checkSealOutput(view config.StackView, source, out string) error {
+func checkSealOutput(view config.StackView, unpulled []string, source, out string) error {
 	absOut, err := filepath.Abs(out)
 	if err != nil {
 		return err
@@ -81,11 +83,14 @@ func checkSealOutput(view config.StackView, source, out string) error {
 	if absOut == absFile || sameFile(out, source) {
 		return fmt.Errorf("--out must differ from --file: the sealed file drops the remotes and cannot replace %s", source)
 	}
+	records := slices.Clone(unpulled)
 	for _, layer := range view.Stack {
-		if layer.Record == "" {
-			continue
+		if layer.Record != "" {
+			records = append(records, layer.Record)
 		}
-		for _, input := range []string{view.Store.ContentPath(layer.Record), view.Store.StatePath(layer.Record)} {
+	}
+	for _, record := range records {
+		for _, input := range []string{view.Store.ContentPath(record), view.Store.StatePath(record), view.Store.StatePath(record) + ".pending"} {
 			abs, err := filepath.Abs(input)
 			if err != nil {
 				return err
@@ -120,9 +125,21 @@ func sameFile(out, file string) bool {
 func sealHeader(view config.StackView, file string) []string {
 	header := []string{"sealed from " + filepath.Base(file)}
 	records := view.Records()
-	for _, name := range slices.Sorted(maps.Keys(records)) {
-		line := name + ": " + recordSource(records[name])
-		if st, ok := config.ReadRemoteState(view.Store, name); ok && st.Commit != "" {
+	states := view.RemoteStates()
+	for _, name := range slices.Sorted(maps.Keys(states)) {
+		st := states[name]
+		label, safe := config.RemoteSourceLabel(st.URL, st.Ref)
+		if !safe {
+			header = append(header, name+": "+label)
+			continue
+		}
+		if rec, ok := records[name]; ok && !source.IsFile(rec.URL) {
+			if url, ref, err := source.ResolveRecord(rec.URL, rec.Ref); err == nil && st.URL == url && st.Ref == ref {
+				label = sourceLabel(rec, ref)
+			}
+		}
+		line := name + ": " + label
+		if st.Commit != "" {
 			line += " (commit " + st.Commit + ")"
 		}
 		header = append(header, line)

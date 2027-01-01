@@ -428,10 +428,8 @@ func PullRemove(name string, opts PullOptions) (string, error) {
 			name, into.layerName(), recordSource(rec), opts.command("pull", name))
 		return b.String(), nil
 	}
-	if err := config.RemoveRemoteContent(opts.View.Store, name); err != nil {
-		return "", err
-	}
-	if err := config.RemoveRemoteState(opts.View.Store, name); err != nil {
+	sweep := plan.Plan{Root: name, Steps: []plan.Step{{Path: name, Kind: plan.Sweep}}}
+	if err := remotes.Apply(sweep, remotes.Options{Store: opts.View.Store}); err != nil {
 		return "", err
 	}
 	b.WriteString("  its stored content and pull state are deleted\n")
@@ -953,19 +951,19 @@ func (s storedRemotes) State(path string) (plan.State, bool) {
 	if !ok {
 		return plan.State{}, false
 	}
-	return plan.State{URL: st.URL, Ref: st.Ref, Commit: st.Commit}, true
+	return plan.State{SHA256: st.SHA256, URL: st.URL, Ref: st.Ref, Commit: st.Commit}, true
 }
 
 // Content returns the content saved for path, a missing or non-regular entry
 // reading as none.
-func (s storedRemotes) Content(path string) ([]byte, bool) {
+func (s storedRemotes) Content(path, checksum string) ([]byte, bool) {
 	p := s.rs.ContentPath(path)
 	fi, err := os.Stat(p)
 	if err != nil || fi.IsDir() {
 		return nil, false
 	}
 	data, err := os.ReadFile(p)
-	if err != nil {
+	if err != nil || config.RemotePending(s.rs, path) || config.CheckRemoteContent(config.RemoteState{SHA256: checksum}, data) != nil {
 		return nil, false
 	}
 	return data, true

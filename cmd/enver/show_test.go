@@ -231,6 +231,12 @@ func TestUnpulledRemoteReferenceNamesPull(t *testing.T) {
 	if err := config.WriteRemoteContent(rs, "other", []byte("profiles:\n  app:\n    env:\n      K: v\n")); err != nil {
 		t.Fatal(err)
 	}
+	if err := config.WriteRemoteState(rs, "other", config.RemoteState{URL: "https://example.com/other.yaml"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := en.runCommand(t, "--config", cfgPath, "--chdir", dir, "show", "other/app"); err != nil {
+		t.Fatal("expected the pulled profile to be available")
+	}
 	if _, err := en.runCommand(t, "--config", cfgPath, "--chdir", dir, "show", "other/base"); err == nil || strings.Contains(err.Error(), "enver pull") {
 		t.Fatalf("a pulled record that lacks the profile must keep the plain miss, got: %v", err)
 	}

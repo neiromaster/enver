@@ -317,7 +317,10 @@ func TestFileCompletionOffersTheFileToMutators(t *testing.T) {
 	s.writeGlobal("profiles:\n  g:\n    env:\n      A: \"1\"\n")
 	s.writeFile(filepath.Join(s.project, "team.yaml"), "profiles:\n  t:\n    env:\n      A: \"1\"\nremotes:\n  r:\n    url: https://example.invalid/r.yaml\n")
 	store := filepath.Join(s.project, ".enver", "team.yaml")
-	s.writeFile(filepath.Join(store, "r.yaml"), "profiles:\n  default:\n    env:\n      R: \"1\"\n")
+	s.seedCache(store, "r", "https://example.invalid/r.yaml", "profiles:\n  default:\n    env:\n      R: \"1\"\n")
+	if r := s.run("show", "--file", "team.yaml", "r/default"); r.ExitCode != 0 {
+		t.Fatal("expected the remote profile to be available for reads")
+	}
 	tokens := completionTokens(s.run("__complete", "remove", "--file", "team.yaml", "").Stdout)
 	if !slices.Contains(tokens, "t") || slices.Contains(tokens, "g") || slices.Contains(tokens, "r/default") {
 		t.Fatalf("completion under --file = %q", tokens)

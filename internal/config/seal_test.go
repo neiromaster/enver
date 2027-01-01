@@ -59,12 +59,23 @@ func sealRoundTrip(t *testing.T, source string, storeFiles map[string]string) (S
 	if err := os.WriteFile(src, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	cfg, err := LoadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rs := store.FileRemotes(src)
 	for name, body := range storeFiles {
 		if err := os.MkdirAll(filepath.Dir(rs.ContentPath(name)), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(rs.ContentPath(name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		url := cfg.Remotes[name].URL
+		if name == "llm/extra" {
+			url = "https://example.invalid/extra.yaml"
+		}
+		if err := WriteRemoteState(rs, name, RemoteState{URL: url, SHA256: RemoteChecksum([]byte(body))}); err != nil {
 			t.Fatal(err)
 		}
 	}

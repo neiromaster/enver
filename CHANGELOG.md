@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Breaking:** Offline reads skip pending remote copies, copies with missing
+  or invalid sidecars, and files whose bytes do not match the saved SHA-256
+  checksum. `enver seal` refuses if any declared remote lacks a usable copy.
+  Older copies without a checksum still load offline with one warning per
+  command if their valid sidecar matches the declared source, but
+  `enver remote pin <name>` cannot use their saved commit. Run
+  `enver remote update <name>` for the top-level record to recover or migrate.
+  It refetches unverified copies, including nested ones, so a branch that has
+  moved may bring different content. The checksum checks local consistency,
+  not publisher authenticity.
+
+- **Security:** `enver seal` records the sources it loaded, including nested
+  remotes. Unsafe source labels, such as HTTPS URLs with user information, a
+  query, or a fragment, appear as `[redacted]` without a commit in the snapshot
+  header. Source divergence warnings redact unsafe labels too. Do not put
+  secrets in URL or file paths; this check cannot reliably identify them.
+
 - **Fixed:** `enver validate <file>` and `enver validate --file <file>` check
   `sealed: 1` files as standalone snapshots and identify them separately on
   success. Malformed ciphertext fails with exit code 3 even without `--strict`;

@@ -1186,6 +1186,9 @@ func TestEditOverrideResealsInheritedCiphertext(t *testing.T) {
 	if err := os.WriteFile(rs.ContentPath("llm"), []byte(remoteBody), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := config.WriteRemoteState(rs, "llm", config.RemoteState{URL: "https://example.com/llm.yaml", SHA256: config.RemoteChecksum([]byte(remoteBody))}); err != nil {
+		t.Fatal(err)
+	}
 
 	path := filepath.Join(dir, "config.yaml")
 	body := "remotes:\n  llm:\n    url: https://example.com/llm.yaml\nprofiles:\n  llm/local:\n    extends: [llm/base]\n    env:\n      OWN: x\n"

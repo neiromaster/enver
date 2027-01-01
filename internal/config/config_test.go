@@ -1398,7 +1398,7 @@ func useRemoteFixture(t *testing.T, global, local string, content map[string]str
 	write(filepath.Join(xdg, "enver", "config.yaml"), global)
 	for name, body := range content {
 		write(store.DefaultRemotes().ContentPath(name), body)
-		if err := WriteRemoteState(store.DefaultRemotes(), name, RemoteState{URL: remoteContentSource(name)}); err != nil {
+		if err := WriteRemoteState(store.DefaultRemotes(), name, RemoteState{URL: remoteContentSource(name), SHA256: RemoteChecksum([]byte(body))}); err != nil {
 			t.Fatal(err)
 		}
 	}

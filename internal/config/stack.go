@@ -20,16 +20,19 @@ import (
 // there is one thing to do. A re-pull is a command; a removal or a repair is a
 // sentence. An advisory with no next step is a fact alone.
 type Warning struct {
-	Text string
-	Hint apperr.Hint
+	LegacyCache bool
+	Text        string
+	Hint        apperr.Hint
 }
 
 // StackView is the stack of documents one invocation reads, with the remote
 // store the remote layers came from and the load-time advisories.
 type StackView struct {
-	Stack    resolve.Stack
-	Store    store.Remotes
-	Warnings []Warning
+	remoteStates map[string]RemoteState
+	unpulled     []string
+	Stack        resolve.Stack
+	Store        store.Remotes
+	Warnings     []Warning
 	// TrustNotice is what to print when the local file was skipped as
 	// untrusted without a question: the fact, and the next step. Both are
 	// zero otherwise.
@@ -121,13 +124,14 @@ func LoadStackWith(o LoadOptions) (StackView, error) {
 			records[string(name)] = recordFromModel(r)
 		}
 	}
-	stack, skipped, err := composeRemotes(rs, records)
+	view := StackView{Store: rs, TrustNotice: notice, TrustHint: next, Ignored: ignored, remoteStates: make(map[string]RemoteState, len(records))}
+	stack, skipped, err := view.composeRemotes(records)
 	if err != nil {
 		return StackView{}, err
 	}
-	stack = append(stack, user...)
-	warnings := slices.Concat(skipped, orphanWarnings(rs, records), remoteWarnings(rs, records))
-	return StackView{Stack: stack, Store: rs, Warnings: warnings, TrustNotice: notice, TrustHint: next, Ignored: ignored}, nil
+	view.Stack = slices.Concat(stack, user)
+	view.Warnings = slices.Concat(skipped, orphanWarnings(rs, records), remoteWarnings(rs, records))
+	return view, nil
 }
 
 // composeRemotes returns the stored content of every record that has some,
@@ -137,26 +141,36 @@ func LoadStackWith(o LoadOptions) (StackView, error) {
 // The warnings cover content that is on disk but unreadable, which resolution
 // had to skip, children declared but never pulled, and duplicate profile
 // names, where the fold makes one record's version of a profile unreachable.
-func composeRemotes(rs store.Remotes, records map[string]RemoteRecord) (resolve.Stack, []Warning, error) {
+func (v *StackView) composeRemotes(records map[string]RemoteRecord) (resolve.Stack, []Warning, error) {
+	rs := v.Store
 	var stack resolve.Stack
 	var warnings []Warning
 	owner := map[string]string{}
-	read := func(path string) ([]byte, bool) {
-		data, err := os.ReadFile(rs.ContentPath(path))
+	warned := false
+	read := func(path string, rec RemoteRecord) ([]byte, error) {
+		data, st, err := readRemoteCopy(rs, path, rec)
 		if err != nil {
-			if _, statErr := os.Stat(rs.ContentPath(path)); statErr != nil {
-				return nil, false
+			v.unpulled = append(v.unpulled, path)
+			if !os.IsNotExist(err) {
+				if _, statErr := os.Stat(rs.ContentPath(path)); statErr != nil {
+					return nil, errRemoteDiverged
+				}
 			}
-			warnings = append(warnings, Warning{
-				Text: fmt.Sprintf("remote %q: stored content cannot be read (%v), so none of its profiles are loaded", path, err),
-				Hint: apperr.Hint{Text: fmt.Sprintf("fix its permissions, or run enver pull %s to re-fetch it", path)},
-			})
-			return nil, false
+			return nil, err
 		}
-		return data, true
+		v.remoteStates[path] = st
+		if st.SHA256 == "" && !warned {
+			warned = true
+			warnings = append(warnings, Warning{
+				LegacyCache: true,
+				Text:        "using legacy remote cache without a checksum",
+				Hint:        apperr.Hint{Run: &apperr.Command{Verb: "remote update"}},
+			})
+		}
+		return data, nil
 	}
 	for _, name := range slices.Sorted(maps.Keys(records)) {
-		sub, subWarnings, err := composeTree(name, recordPrefix(name, records[name].NoPrefix), read, owner, nil)
+		sub, subWarnings, err := composeTree(name, recordPrefix(name, records[name].NoPrefix), records[name], read, owner, nil)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -176,7 +190,14 @@ func composeRemotes(rs store.Remotes, records map[string]RemoteRecord) (resolve.
 // which keeps composition independent of where the content lives. See
 // composeTree for the full composition contract.
 func ComposeTree(root string, rootNoPrefix bool, contentOf func(path string) ([]byte, bool)) (resolve.Stack, []Warning, error) {
-	return composeTree(root, recordPrefix(root, rootNoPrefix), contentOf, map[string]string{}, nil)
+	read := func(path string, _ RemoteRecord) ([]byte, error) {
+		data, ok := contentOf(path)
+		if !ok {
+			return nil, os.ErrNotExist
+		}
+		return data, nil
+	}
+	return composeTree(root, recordPrefix(root, rootNoPrefix), RemoteRecord{}, read, map[string]string{}, nil)
 }
 
 // composeTree is ComposeTree with the fold state threaded through the
@@ -189,13 +210,26 @@ func ComposeTree(root string, rootNoPrefix bool, contentOf func(path string) ([]
 // is present but unparseable or invalid is an error, exactly as it would be for
 // a user layer: resolving without the user's declared remote would hide the
 // breakage. A duplicate profile name warns, naming the record that wins it.
-func composeTree(path, prefix string, contentOf func(path string) ([]byte, bool), owner map[string]string, chain []string) (resolve.Stack, []Warning, error) {
+func composeTree(path, prefix string, rec RemoteRecord, contentOf func(path string, rec RemoteRecord) ([]byte, error), owner map[string]string, chain []string) (resolve.Stack, []Warning, error) {
 	chain = append(slices.Clone(chain), path)
 	if len(chain) > MaxRemoteDepth {
 		return nil, nil, fmt.Errorf("remote %q: nested remotes stack deeper than the %d record cap: %s", path, MaxRemoteDepth, strings.Join(chain, " -> "))
 	}
-	data, ok := contentOf(path)
-	if !ok {
+	data, err := contentOf(path, rec)
+	if errors.Is(err, errRemoteDiverged) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		if !os.IsNotExist(err) {
+			hint := apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{chain[0]}}}
+			if os.IsPermission(err) {
+				hint = apperr.Hint{Text: fmt.Sprintf("fix its permissions, or run enver pull %s to re-fetch it", chain[0])}
+			}
+			return nil, []Warning{{
+				Text: fmt.Sprintf("remote %q: stored content cannot be read (%v), so none of its profiles are loaded", path, err),
+				Hint: hint,
+			}}, nil
+		}
 		if len(chain) == 1 {
 			return nil, nil, nil
 		}
@@ -224,7 +258,7 @@ func composeTree(path, prefix string, contentOf func(path string) ([]byte, bool)
 				childPrefix = prefix + "/" + string(child)
 			}
 		}
-		sub, subWarnings, err := composeTree(path+"/"+string(child), childPrefix, contentOf, owner, chain)
+		sub, subWarnings, err := composeTree(path+"/"+string(child), childPrefix, recordFromModel(doc.Remotes[child]), contentOf, owner, chain)
 		if err != nil {
 			return nil, nil, err
 		}

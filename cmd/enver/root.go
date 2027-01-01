@@ -188,6 +188,12 @@ func (en *cli) renderLoadWarnings(warnings []config.Warning) {
 func (en *cli) renderWarnings(w io.Writer, warnings ...config.Warning) {
 	session := en.hintSession()
 	for _, warning := range warnings {
+		if warning.LegacyCache {
+			if en.warnedLegacyCache {
+				continue
+			}
+			en.warnedLegacyCache = true
+		}
 		render.Warning(w, warning.Text, session, &warning.Hint)
 	}
 }

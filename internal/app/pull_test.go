@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/neiromaster/enver/internal/app/remotes"
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/remote/plan"
 	"github.com/neiromaster/enver/internal/store"
 )
 
@@ -2672,5 +2674,180 @@ func TestPullHTTPSStaysUnpinned(t *testing.T) {
 	want := "warning: an https source has no ref: the record is unpinned, and its content is whatever the address serves"
 	if !strings.Contains(summary, want) {
 		t.Errorf("summary misses %q:\n%s", want, summary)
+	}
+}
+
+func TestApplyRebuildAfterChildFailure(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
+			f := newPullFixture(t)
+			rs := store.DefaultRemotes()
+			a := config.RemoteRecord{URL: "https://example.com/ollama.yaml", Ref: "A"}
+			b := a
+			b.Ref = "B"
+			f.write(t, f.globalPath, "remotes:\n  root:\n    url: "+a.URL+"\n    ref: A\n")
+			fetch := func(url, ref string) ([]byte, string, error) {
+				if ref == "A" {
+					return []byte(goodRemoteContent), "commit-A", nil
+				}
+				return serveNested(t, url, ref)
+			}
+			build := func(rec config.RemoteRecord) plan.Plan {
+				t.Helper()
+				p, err := buildPlan("root", rec, f.options(t, true, fetch))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return p
+			}
+			opts := remotes.Options{Store: rs}
+			if err := remotes.Apply(build(a), opts); err != nil {
+				t.Fatal(err)
+			}
+			if legacy {
+				f.write(t, rs.StatePath("root"), "url: "+a.URL+"\nref: A\ncommit: commit-A\n")
+			}
+			replacement := build(b)
+			obstacle := rs.ContentPath("root/claude")
+			if err := os.MkdirAll(obstacle, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := remotes.Apply(replacement, opts); err == nil {
+				t.Fatal("expected child write failure")
+			}
+			if data, _ := readOrMissing(t, rs.ContentPath("root")); data != nestedOllamaContent {
+				t.Fatal("root content was not replaced")
+			}
+			if st, ok := f.state(t, "root"); !ok || st.Ref != "A" {
+				t.Fatal("root sidecar changed before child content")
+			}
+			offline := f.options(t, true, fetch)
+			if offline.View.Layer("root/glm-models") != "" {
+				t.Error("interrupted replacement loaded offline")
+			}
+			rebuilt := build(a)
+			if rebuilt.Steps[0].Kind != plan.Fetch {
+				t.Fatal("mixed root kept")
+			}
+			if _, err := Pin("root", "", offline); err == nil {
+				t.Error("pinned an incomplete replacement")
+			}
+			if err := os.Remove(obstacle); err != nil {
+				t.Fatal(err)
+			}
+			if err := remotes.Apply(replacement, opts); err != nil {
+				t.Fatal(err)
+			}
+			if got := build(b); len(got.Steps) != 2 || got.Steps[0].Kind != plan.Keep || got.Steps[1].Kind != plan.Keep {
+				t.Fatal("retry did not complete both records")
+			}
+		})
+	}
+}
+
+func TestLegacyRemoteTreeMigration(t *testing.T) {
+	f := newPullFixture(t)
+	rs := store.DefaultRemotes()
+	f.write(t, f.globalPath, "remotes:\n  root:\n    url: https://example.com/ollama.yaml\n    ref: v1\n")
+	f.write(t, rs.ContentPath("root"), nestedOllamaContent)
+	f.write(t, rs.ContentPath("root/claude"), nestedClaudeContent)
+	rootState := "url: https://example.com/ollama.yaml\nref: v1\ncommit: ollama-commit\n"
+	childState := "url: https://example.com/claude.yaml\ncommit: claude-commit\n"
+	f.write(t, rs.StatePath("root"), rootState)
+	f.write(t, rs.StatePath("root/claude"), childState)
+	calls := 0
+	fetch := func(url, ref string) ([]byte, string, error) { calls++; return serveNested(t, url, ref) }
+	opts := f.options(t, true, fetch)
+	if opts.View.Layer("root/glm-models") == "" || opts.View.Layer("root/claude/default") == "" {
+		t.Fatal("legacy tree unavailable")
+	}
+	if len(opts.View.Warnings) != 1 || !strings.Contains(opts.View.Warnings[0].Text, "checksum") {
+		t.Error("expected one migration warning")
+	}
+	if _, err := Pin("root", "", opts); err == nil {
+		t.Error("legacy commit accepted for pin")
+	}
+	if f.remotes(t, f.globalPath)["root"].Ref != "v1" {
+		t.Fatal("legacy pin changed declaration")
+	}
+	if _, err := Diff("root", opts); err != nil {
+		t.Fatal(err)
+	}
+	if len(RemoteStatuses(opts.View)) != 2 {
+		t.Fatal("legacy child missing from offline list")
+	}
+	opts.DryRun = true
+	if _, err := PullUpdate("root", opts); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"root": rootState, "root/claude": childState} {
+		if data, _ := readOrMissing(t, rs.StatePath(name)); data != want {
+			t.Fatal("dry run changed state")
+		}
+	}
+	calls = 0
+	if _, err := PullUpdate("root", f.options(t, true, fetch)); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("migration fetched %d records, want 2", calls)
+	}
+	opts = f.options(t, true, fetch)
+	if len(opts.View.Warnings) != 0 {
+		t.Fatal("warning after migration")
+	}
+	if _, err := PullUpdate("root", opts); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatal("second update did not keep migrated copies")
+	}
+	f.write(t, rs.ContentPath("root/claude"), goodRemoteContent)
+	damaged := f.options(t, true, fetch)
+	if damaged.View.Layer("root/claude/ollama") != "" {
+		t.Fatal("mismatched child loaded")
+	}
+	if rows := RemoteStatuses(damaged.View); len(rows) != 2 || rows[1].Pulled {
+		t.Error("listed a mismatched child as current")
+	}
+	if _, err := PullUpdate("root", f.options(t, true, fetch)); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := readOrMissing(t, rs.ContentPath("root/claude")); calls != 3 || data != nestedClaudeContent {
+		t.Fatal("expected only mismatched child to be fetched again")
+	}
+}
+
+func TestPendingRemoteWithMatchingBytes(t *testing.T) {
+	f := newPullFixture(t)
+	rs := store.DefaultRemotes()
+	f.write(t, f.globalPath, "remotes:\n  root:\n    url: https://example.com/ollama.yaml\n    ref: v1\n")
+	fetch := func(url, ref string) ([]byte, string, error) { return []byte(goodRemoteContent), "commit", nil }
+	opts := f.options(t, true, fetch)
+	if _, err := PullUpdate("root", opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.BeginRemoteWrite(rs, "root"); err != nil {
+		t.Fatal(err)
+	}
+	opts = f.options(t, true, fetch)
+	if opts.View.Layer("root/ollama") != "" {
+		t.Fatal("pending copy was used offline")
+	}
+	p, err := buildPlan("root", opts.Target.Remotes["root"], opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Steps[0].Kind != plan.Fetch {
+		t.Fatal("kept pending copy")
+	}
+	if !config.RemotePending(rs, "root") {
+		t.Fatal("Build cleared marker")
+	}
+	if err := remotes.Apply(p, remotes.Options{Store: rs}); err != nil {
+		t.Fatal(err)
+	}
+	if config.RemotePending(rs, "root") {
+		t.Fatal("retry did not remove marker")
 	}
 }

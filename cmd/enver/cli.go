@@ -108,7 +108,8 @@ type cli struct {
 	// loadWarningsOut is where the advisories a merged load collects are printed:
 	// stderr, so a command's stdout stays the machine-readable output it promises.
 	// A var so tests can capture the stream.
-	loadWarningsOut io.Writer
+	loadWarningsOut   io.Writer
+	warnedLegacyCache bool
 	// errorOut is where a refusal is printed before the process exits. A var so
 	// tests can capture the stream.
 	errorOut       io.Writer

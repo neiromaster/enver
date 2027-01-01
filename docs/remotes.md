@@ -2,16 +2,17 @@
 
 Remote configs: the `remote` command group (registering sources, prefix
 projection, nesting, the fetch gate, trust), authoring a file to publish, and
-`validate`. The only commands that fetch are `enver remote add` and
-`enver remote update` (`enver pull` is an alias of the latter). Layering and
-merge rules are in [`config.md`](./config.md); commands in [`cli.md`](./cli.md).
+`validate`. `enver remote add` and `enver remote update` (`enver pull` is an
+alias of the latter) fetch and store content. `remote diff` and
+`remote list --refresh` can contact sources without updating the store.
+Layering and merge rules are in [`config.md`](./config.md); commands in
+[`cli.md`](./cli.md).
 
 ## Remotes
 
 A remote is a config file someone else publishes — typically in a GitHub repo —
 that enver fetches on request and stores locally. Resolution never touches the
-network: `show`, `x`, `list` and the TUI read the stored copy, and only the
-`remote` group fetches — `enver remote add` and `enver remote update`.
+network: `show`, `x`, `list` and the TUI use only the copies on disk.
 
 [Records](./glossary.md#record) live in the `remotes:` section of a config
 file, layer-scoped like everything else:
@@ -207,9 +208,11 @@ A fetched file can declare its own `remotes:`, and one fetch of it — a
 that declares the base it extends brings both:
 its own `model` and the base's `default` land as `ollama/model` and
 `ollama/claude/default`, with the `extends` between them rewritten to the
-composed names. A fetch gates every file it fetches, then checks the composed
-tree before anything is written — a fetch that fails anywhere leaves the
-previous content, sidecars and record set exactly as they were.
+composed names. An update checks each fetched file and validates the composed
+plan before applying it, so a fetch or validation failure leaves the store
+and declarations unchanged. A failure during writes is different: changes
+already written are not rolled back. See [Stored content, and what pull
+guarantees](#stored-content-and-what-pull-guarantees) for recovery.
 
 A fetched file may not declare a nested `file:` source: a fetch refuses such
 a declaration, since a remote file must not make enver read local files. Only
@@ -249,9 +252,9 @@ An update syncs the subtree to the parent's current declaration. Newly
 declared children are fetched; a child whose declaration changed URL or ref is
 fetched fresh under the same name; children the declaration dropped have their
 stored files deleted — they are reproducible cache, and each deletion is
-listed in the update output. A child whose stored content and sidecar still
-match its declaration is left untouched, and so is a pinned top-level record
-whose stored content and sidecar match its declaration. A declaration tree
+listed in the update output. A child or pinned top-level record can be kept
+only if its sidecar matches the declaration, its content matches the sidecar's
+checksum, and no update is pending for that copy. A declaration tree
 that loops back to a source already being fetched is refused naming the chain
 of records, and a chain deeper than 8 records is refused loudly — both before
 anything is written. The limits count network records: a `file:` record itself
@@ -264,32 +267,54 @@ subtree again.
 
 - **Content** lives in `$XDG_CONFIG_HOME/enver/remotes/` at each record's
   path — `ollama.yaml`, and `ollama/claude.yaml` for a nested record — one
-  file per record, replaced whole whenever a fetch writes it (temp file plus
-  rename; a child whose stored copy still matches its declaration is not
-  rewritten at all). It is config, not cache: XDG cache is disposable by
+  file per record, replaced whole whenever its bytes change (temp file plus
+  rename). It is config, not cache: XDG cache is disposable by
   convention, and deleting it must never silently change what `enver x`
   exports. Under `--file` the same content and sidecars live in
   `.enver/<file>/` beside the file (see
   [Working on one file](./config.md#working-on-one-file)).
 - **Provenance** lives in a machine-local [sidecar](./glossary.md#sidecar),
-  `remotes/<name>.meta`: the
-  fetched URL, the resolved ref, the commit sha a fetch resolved, and when the
-  pull ran. Recording it in the record would dirty a checked-in `.enver.yaml`
-  with machine-local state.
+  `remotes/<name>.meta`: the fetched URL, resolved ref, recorded commit,
+  pull time, and `sha256` checksum of the stored bytes. The checksum checks
+  that the local file matches its sidecar; it is not a signature and does not
+  authenticate the publisher or prove which commit served those bytes. The
+  sidecar keeps machine-local state out of a checked-in `.enver.yaml`.
 - **A fetch is the validation gate.** Before replacing anything a fetch checks the
   fetched file: it must parse, carry valid env names and unsets, have no
   profile that sets and unsets the same key, hold no in-file `extends` cycle, and contain only `enc:v4` encrypted values whose
   KDF parameters parse within the caps (with a count cap on encrypted values).
   A refused upstream fails the fetch and leaves the record, the content and the
   sidecar exactly as they were.
-- **Divergence.** At load, the record's resolved source is compared with the
-  sidecar, and the check recurses into the subtree: a nested record is judged
-  against the declaration its parent carries. When they disagree — a
-  hand-edited ref, a re-pointed record, a child whose sync was interrupted —
-  the stored content still serves (resolution stays offline) but the command
-  warns loudly on stderr, naming both sources and the `enver pull <name>` —
-  the top-level record — that re-syncs the subtree. Serving stale content
-  silently is the failure the sidecar exists to prevent.
+- **Interrupted writes and mismatched bytes.** enver marks a replacement as
+  pending before writing it and clears the marker after saving the matching
+  sidecar. A pending copy or one whose bytes do not match its saved checksum
+  is skipped during offline resolution, and an update refetches it instead of
+  keeping it. Writes are not rolled back as a group: a failure can leave some
+  files changed. Fix the cause of the failure, then run
+  `enver remote update <name>` to recover, naming the top-level record even
+  if the affected copy is nested.
+- **Source divergence.** The offline check compares a copy's sidecar with its
+  current declaration, including declarations inside a parent remote. After a
+  URL or ref change, a copy that still matches its checksum can serve with a
+  warning until you update it. An old sidecar without a checksum must match
+  the declaration or its content is skipped. Content with a missing,
+  unreadable, or invalid sidecar is also skipped. Run
+  `enver remote update <name>` for the top-level record to fetch a usable copy.
+
+#### Migrating older stored copies
+
+If an old sidecar has no checksum but matches the declared source, enver can
+still load the copy offline and warns once per command when it uses one or
+more such copies. `enver remote pin <name>` cannot pin from that saved commit
+until the copy has been updated and verified against its new checksum.
+
+Run `enver remote update <name>` for the affected top-level record (add
+`--file <path>` if you use a separate config file), or omit the name to update
+all records. The first applied update refetches unverified copies, including
+nested ones, rather than calculating checksums from the old files. A tracked
+branch may have moved since the previous fetch, so review what changed before
+using the refreshed profiles. `--dry-run`, `remote diff` and `remote list` do
+not migrate stored copies.
 
 ## The remote command group
 
@@ -406,12 +431,17 @@ left empty.
 
 ### Pinning
 
-`remote pin <name>` without a ref pins the record to the commit its sidecar
-recorded as downloaded: it rewrites the sidecar to that pinned source, prints
-`✓ pinned remote "presets" to <sha>`, and the next update fetches nothing.
-With a ref it sets the record's ref to it (the sidecar is untouched), and the
-next update fetches that ref. A record with no downloaded commit is refused
-with exit code 3:
+`remote pin <name>` without a ref pins the record to the downloaded commit
+in its sidecar. It requires a stored copy that matches its checksum and is not
+pending. If the copy is unverified, run `enver remote update <name>` before
+retrying. A successful pin rewrites the sidecar to the pinned source and
+prints `✓ pinned remote "presets" to <sha>`. The next update can keep that
+copy; it still checks nested records separately.
+
+With an explicit ref, the command sets the record's ref without rewriting
+its sidecar. Run `enver remote update <name>` to fetch the newly selected ref.
+A pin without a ref and without a downloaded commit is refused with exit
+code 3:
 
 ```text
 enver: remote "presets" has no downloaded commit to pin
@@ -756,7 +786,10 @@ The refresh cycle is to update the store, re-seal, and commit:
     enver seal --file team.yaml -o sealed.yaml --force
 
 `pull` is a separate step and stays one: `seal` reads the store offline and
-refuses when a declared record has no pulled content. `--force` on `remote update`
+refuses if any declared record, including a nested one, has no usable stored
+copy. This includes pending copies, checksum mismatches, and missing or
+invalid sidecars. A legacy copy with a valid sidecar that matches its declared
+source can still be sealed with a warning. `--force` on `remote update`
 (or its `pull` alias) accepts the takeover gate without asking — the only
 non-interactive way through it — and on `seal` lets it replace the previous
 sealed file. When one record fails partway, `pull` still prints its per-record
@@ -786,9 +819,9 @@ run leaves the target as it was:
   cannot replace team.yaml` — the sealed file is a different document; it
   cannot be the source.
 - ``cannot seal team.yaml: no pulled content for "llm"``, then
-  `  hint: enver pull --file team.yaml` — every record named, a nested child
-  included, has no stored content, and sealing would freeze a view missing its
-  profiles. Pull, then seal.
+  `  hint: enver pull --file team.yaml` — a declared record, possibly a nested
+  child, has no usable stored copy. Run `enver remote update --file team.yaml`,
+  then seal again.
 - `--out must differ from the input cache` — the output cannot replace a
   pulled content file or its state file, even through a filesystem alias.
 - `sealed.yaml exists`, then `  hint: pass --force to overwrite it, which
@@ -798,10 +831,17 @@ On success it prints `✓ sealed <N> profiles from team.yaml to sealed.yaml`.
 
 ### What the snapshot contains
 
-The header records the source file, each remote source, and its commit when
-available. Sealing combines copies of the **same profile name**, but keeps
-`extends`, descriptions, `unset` fences, `requires`, secret marks, and the
-default. It drops remote registrations and the `publish:` mark.
+The header identifies the source config and the remote copies loaded into
+that snapshot, including nested remotes. It lists each loaded source and
+its recorded commit when available. Unsafe source labels, such as HTTPS URLs
+with user information, a query, or a fragment, appear as `[redacted]` without
+a commit in the header. Source divergence warnings also redact unsafe labels.
+Do not put secrets in URL or file paths: enver cannot reliably recognize
+arbitrary secrets embedded in paths.
+
+Sealing combines copies of the **same profile name**, but keeps `extends`,
+descriptions, `unset` fences, `requires`, secret marks, and the default. It
+drops remote registrations and the `publish:` mark.
 
 For example, remote `team` supplies `BUILD_CMD`, `JOBS`, and `CC` in
 `team/base`. A local patch of `team/base` supplies a replacement `CC`, and
