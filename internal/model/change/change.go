@@ -18,10 +18,11 @@ import (
 // open it and the ciphertext as the file holds it otherwise; Sealed remembers
 // that the file stores the value encrypted, so it is sealed again on save.
 type Var struct {
-	Value   string
-	Marked  bool
-	Comment string
-	Sealed  bool
+	Restriction model.Restriction
+	Value       string
+	Marked      bool
+	Comment     string
+	Sealed      bool
 }
 
 // Draft is a profile as the file will hold it after the save. Env keeps the
@@ -88,11 +89,12 @@ type Change interface {
 // encrypted variable hands back plaintext under the new name and asks for it
 // to be sealed again).
 type SetVar struct {
-	Key     string
-	Value   string
-	Comment string
-	Marked  *bool
-	Sealed  *bool
+	Restriction model.Restriction
+	Key         string
+	Value       string
+	Comment     string
+	Marked      *bool
+	Sealed      *bool
 }
 
 // DeleteVar removes the profile's own entry for the key. A fence of the key
@@ -218,12 +220,15 @@ func (c SetVar) apply(d *Draft, ctx *Context) ([]Note, error) {
 	// The entry keeps what the profile already holds for the key and takes
 	// the rest from the copy below: the profile's own choice is never replaced
 	// by an inherited one, and an inherited secret is never opened by adding it.
-	v := inherited
-	v.Value = c.Value
-	if own, ok := d.Env.Get(key); ok {
-		v = own
-		v.Value = c.Value
+	v, own := d.Env.Get(key)
+	if !own {
+		v = inherited
+		v.Restriction = model.Restriction{}
 	}
+	if c.Restriction.Source != "" {
+		v.Restriction = c.Restriction
+	}
+	v.Value = c.Value
 	if c.Marked != nil {
 		v.Marked = *c.Marked
 	}
@@ -294,7 +299,7 @@ func (c Mark) apply(d *Draft, ctx *Context) ([]Note, error) {
 		if !inherits {
 			return nil, fmt.Errorf("%s does not define %s", d.Name, key)
 		}
-		v = Var{Value: inherited.Value, Comment: inherited.Comment, Sealed: inherited.Sealed}
+		v = inherited
 	}
 	v.Marked = true
 	d.Env.Set(key, v)

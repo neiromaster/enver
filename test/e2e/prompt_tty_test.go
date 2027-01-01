@@ -314,3 +314,21 @@ func TestEditEditorDeclineOnATerminalLeavesTheFile(t *testing.T) {
 		t.Fatalf("the editor ran %d times, want 1", len(runs))
 	}
 }
+
+func TestSealedOfflineEditAddTTY(t *testing.T) {
+	s := newSandbox(t)
+	s.writeFile(filepath.Join(s.project, "snapshot.yaml"), "sealed: 1\nprofiles:\n  base:\n    env: {H: $Z, Z: one}\n    restricted: {team: [H]}\n")
+	if _, exit := runInPTY(t, s, []string{"j", "\r", "\t", "Z", "\t", "\r", "G", "\r"}, "edit", "--file", "snapshot.yaml", "base"); exit != 0 {
+		t.Fatalf("edit exit %d", exit)
+	}
+	compiler := filepath.Join(t.TempDir(), "compiler")
+	if _, exit := runInPTY(t, s, []string{" ", "\r", "CC", "\t", compiler, "\t", "\r", "\r", "n", "\r"}, "add", "--file", "snapshot.yaml", "child"); exit != 0 {
+		t.Fatalf("add exit %d", exit)
+	}
+	for k, want := range map[string]string{"H": "oneZ", "CC": compiler} {
+		r := s.run(append([]string{"x", "--file", "snapshot.yaml", "child", "--"}, childPrinter(k)...)...)
+		if r.ExitCode != 0 || strings.TrimSpace(r.Stdout) != want {
+			t.Errorf("child: wrong %s (exit %d)", k, r.ExitCode)
+		}
+	}
+}

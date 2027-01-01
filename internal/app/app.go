@@ -427,7 +427,7 @@ func Run(args []string, dashAt int, opts Options) error {
 	// A PATH from remote content reaches the child, but the program itself is
 	// found by the PATH enver was started with.
 	var lookup []string
-	if remoteSourced(r.Sources, "PATH") {
+	if source, _ := envname.Get(r.Sources, "PATH"); source.Restriction.Source != "" || remoteSourced(r.Sources, "PATH") {
 		lookup = os.Environ()
 	}
 	launch := opts.Launch

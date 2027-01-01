@@ -60,6 +60,13 @@ func (v StackView) CheckRemoteKeys(r Resolved) error {
 		if !ok || !DangerousKey(k) {
 			continue
 		}
+		s, _ := envname.Get(r.Sources, k)
+		if s.Restriction.Source != "" && !IsRemoteLayer(s.Layer) {
+			if s.Restriction.ApprovedKey != k || s.Restriction.ApprovedSource != s.Restriction.Source {
+				return fmt.Errorf("restricted key %s lacks approval", k)
+			}
+			continue
+		}
 		record, _ := RemoteName(layer)
 		top, _, _ := strings.Cut(record, "/")
 		if slices.ContainsFunc(records[top].AllowKeys, func(a string) bool { return strings.EqualFold(a, k) }) {
@@ -92,6 +99,9 @@ func topRecordOf(sources map[string]Source, refused []string) string {
 // supplied it.
 func remoteLayerOf(sources map[string]Source, k string) (string, bool) {
 	s, ok := envname.Get(sources, k)
+	if s.Restriction.Source != "" && !IsRemoteLayer(s.Layer) {
+		return "remote:" + s.Restriction.Source, true
+	}
 	if !ok || !IsRemoteLayer(s.Layer) {
 		return "", false
 	}

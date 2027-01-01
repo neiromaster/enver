@@ -112,6 +112,9 @@ func (o PullOptions) command(verb string, args ...string) string {
 // refused upstream leaves the record, the stored content, and the sidecar as
 // they were.
 func Pull(rawSource, name string, opts PullOptions) (string, error) {
+	if opts.Target.Sealed {
+		return "", fmt.Errorf("sealed snapshots cannot register remotes")
+	}
 	body, ref, err := remote.SplitRef(rawSource)
 	if err != nil {
 		return "", err
@@ -285,6 +288,9 @@ func PullUpdate(name string, opts PullOptions) (string, error) {
 // each outcome is reported, and the run fails if any of them did. Each record
 // passes the same takeover gate a single re-fetch does before it is fetched.
 func PullAll(opts PullOptions) (string, error) {
+	if opts.Target.Sealed {
+		return "", fmt.Errorf("sealed snapshots cannot pull remotes")
+	}
 	var b strings.Builder
 	var errs []error
 	for _, name := range slices.Sorted(maps.Keys(opts.View.Records())) {

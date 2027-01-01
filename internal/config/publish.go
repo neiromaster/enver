@@ -26,6 +26,8 @@ func PublishState(path string) (bool, error) {
 		return false, publishRefusal(err)
 	}
 	switch kind {
+	case FileSealed:
+		return false, publishRefusal(fmt.Errorf("cannot publish a sealed snapshot"))
 	case FilePublish:
 		return true, nil
 	case FileLocal:
@@ -49,6 +51,9 @@ func PublishCandidate(path string, mark bool) ([]byte, error) {
 		return nil, publishRefusal(err)
 	}
 	kind, _, err := InspectFile(data)
+	if kind == FileSealed {
+		return nil, fmt.Errorf("cannot publish a sealed snapshot")
+	}
 	if err != nil {
 		return nil, publishRefusal(err)
 	}

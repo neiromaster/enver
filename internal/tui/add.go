@@ -117,7 +117,7 @@ func Add(sess AddSession) (AddResult, error) {
 	if _, err := profiles.Save(ws, name, profiles.Options{}, draft); err != nil {
 		return AddResult{}, err
 	}
-	if err := saveDefault(ws.WriteTarget(), name, setDefault, false); err != nil {
+	if err := saveDefault(ws, name, setDefault, false); err != nil {
 		return AddResult{}, err
 	}
 	return AddResult{Written: true, SetDefault: setDefault}, nil
@@ -335,7 +335,7 @@ func ciphertextClobberError(ws *workspace.Workspace, path, name string, entries 
 	if app.KeyAvailable(ws.Opts) {
 		return nil
 	}
-	prof, _, ok, err := config.ReadProfile(path, name)
+	prof, _, ok, err := config.ReadTargetProfile(path, name, ws.File != "")
 	if err != nil {
 		return err
 	}

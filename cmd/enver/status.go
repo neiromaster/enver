@@ -60,7 +60,7 @@ func (en *cli) runStatus(cmd *cobra.Command, w io.Writer) error {
 	if ws.File != "" {
 		cfgPath = ws.File
 	}
-	n, exists := fileCount(cfgPath)
+	n, exists := fileCount(cfgPath, ws.File != "")
 	if exists {
 		row("config", displayPath(cfgPath)+" · "+profilesText(n))
 	} else {
@@ -69,7 +69,7 @@ func (en *cli) runStatus(cmd *cobra.Command, w io.Writer) error {
 	if ws.File == "" && !ws.NoLocal {
 		if state, ok := localTrustState(ws.LocalPath()); ok {
 			if state == store.Trusted {
-				n, _ := fileCount(ws.LocalPath())
+				n, _ := fileCount(ws.LocalPath(), false)
 				row("local", localShown()+" · "+profilesText(n))
 			} else {
 				row("local", localShown()+" · not loaded: untrusted ("+trustWhy(state)+")")
@@ -125,11 +125,11 @@ func localTrustState(path string) (store.TrustState, bool) {
 
 // fileCount is the profiles one config file declares itself, and whether the
 // file exists at all.
-func fileCount(path string) (int, bool) {
+func fileCount(path string, explicit bool) (int, bool) {
 	if _, err := os.Stat(path); err != nil {
 		return 0, false
 	}
-	cfg, err := config.LoadFile(path)
+	cfg, err := config.LoadTarget(path, explicit)
 	if err != nil {
 		return 0, true
 	}

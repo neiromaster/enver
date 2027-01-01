@@ -32,7 +32,7 @@ enver remote diff <name> [--allow-private]  Plan an update without applying it
 enver remote rm <name>                    Remove the record (and its content)
 enver remote pin <name> [ref]             Pin the record to its downloaded commit or a ref
 enver pull [name…]                        Alias of remote update
-enver seal --file <file> -o <out> [--force]  Write the file and its pulled remotes as one self-contained config
+enver seal --file <file> -o <out> [--force]  Write an editable offline snapshot of the file and its pulled remotes
 enver publish init [--file <path>]        Create a starter config file marked for publication
 enver publish --file <file> [--set|--clear]  Show, set, or clear the file's publish mark (--set validates softly)
 enver allow [path]                        Trust ./.enver.yaml (or path) as it is now, so it loads
@@ -610,23 +610,23 @@ fetch gate, the divergence warning and the patch flow are documented in
 ## Sealed configs
 
 `enver seal --file team.yaml -o sealed.yaml` [seals](./glossary.md#seal) a
-config: it writes that file and the content pulled for it as a single
-self-contained config, so a CI job reads it with `--file` offline, with no
-store beside it. The sealed file is an ordinary, editable config; `--force`
-overwrites an existing target, discarding the hand edits in it.
+config and its pulled remotes into one editable file. Use `--file sealed.yaml`
+with `show`, `list`, `x`, `export`, `dotenv`, `validate`, `edit`, or `add`
+without network access, the source file, or its store. `--force` replaces an
+existing output and discards offline edits in it.
 
-Every read command takes the result with `--file` — `show`, `list`, `x`,
-`export`, `dotenv`, `validate` — and resolves each profile exactly as the
-source did, since every profile of the view is written into it: the local ones
-and the projected ones (`llm/base`) alike, each with the `extends` it resolves
-through and the `unset` fences the view attributes to it. Its provenance
-collapses to one layer (`file`), so the per-record `remote:<name>` annotations
-the source showed are gone, and ciphertext a remote encrypted for its author —
-a per-key `undecryptable` note in the source — becomes a hard error naming the
-key: patch such keys with plaintext in the source before sealing. Values are
-copied as they stand and no key is needed to seal. The refresh cycle, the two
-repository layouts, every refusal and the `validate --strict` gate are in
-[`remotes.md`](./remotes.md#a-self-contained-config-for-ci).
+Sealing combines copies of the same profile name and preserves inheritance.
+Expressions expand after composition, not when the file is written. When
+remote declarations survive, the snapshot has `sealed: 1` and per-profile
+`restricted` lists that preserve their [trust rules](./remotes.md#trust).
+Use a version of enver that supports that format both to create and to read
+the snapshot. Do not use a versioned snapshot as a global or project config
+layer or publish it as a remote.
+
+No key is needed to seal. Commands that decrypt snapshot values fail if the
+key cannot open the ciphertext, including `show`. See the
+[offline workflow](./remotes.md#a-self-contained-config-for-ci) for an example,
+validation, and how to replace older snapshots.
 
 ## Removed forms
 

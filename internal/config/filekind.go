@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 
+	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
 )
@@ -17,6 +18,7 @@ const (
 	FileLocal
 	// FilePublish carries `publish: true`.
 	FilePublish
+	FileSealed
 )
 
 // InspectFile parses data as one enver document and reports what it is, the
@@ -33,6 +35,10 @@ func InspectFile(data []byte) (kind FileKind, unknownKeys []string, err error) {
 	root := yamldoc.FirstRoot(doc)
 	if root == nil || root.Kind != yaml.MappingNode {
 		return FileNotEnver, nil, nil
+	}
+	if model.HasSnapshotFields(&doc) {
+		_, err := model.DecodeFile(data, "snapshot")
+		return FileSealed, nil, err
 	}
 	if err := publishInsideProfile(root); err != nil {
 		return FileNotEnver, nil, err

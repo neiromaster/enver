@@ -7,6 +7,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
@@ -141,6 +142,11 @@ func EncryptFile(path string, key, salt []byte, profile string, all bool) (int, 
 	if err != nil {
 		return count, err
 	}
+	if model.HasSnapshotFields(root) {
+		if _, err := model.DecodeFile(out, path); err != nil {
+			return 0, err
+		}
+	}
 	return count, writeConfigFile(path, out, store.Config)
 }
 
@@ -192,6 +198,9 @@ func DecryptFile(path string, key []byte, profile string) (int, error) {
 		if err != nil {
 			return fmt.Errorf("decrypt %s: %w", strings.TrimPrefix(keyNode.Value, "~"), err)
 		}
+		if yamldoc.FindIndex(body, "sealed") >= 0 && !strings.HasPrefix(keyNode.Value, "~") {
+			keyNode.Value = "~" + keyNode.Value
+		}
 		valNode.Value = plain
 		valNode.Tag = "!!str"
 		count++
@@ -209,6 +218,11 @@ func DecryptFile(path string, key []byte, profile string) (int, error) {
 	}
 	// Decrypted values sit in plaintext now: the file is treated as secret, so
 	// a copy others could read is narrowed to the owner.
+	if model.HasSnapshotFields(root) {
+		if _, err := model.DecodeFile(out, path); err != nil {
+			return 0, err
+		}
+	}
 	return count, writeConfigFile(path, out, store.Secret)
 }
 
@@ -216,7 +230,11 @@ func DecryptFile(path string, key []byte, profile string) (int, error) {
 // Foreign enc: values and encrypted values disagreeing on salt or KDF parameters
 // are errors, so a scan that returns nil saw values from a single key era.
 func ScanCrypt(path string, salts *crypto.SaltScan) error {
-	c, err := load(path)
+	return ScanTargetCrypt(path, salts, false)
+}
+
+func ScanTargetCrypt(path string, salts *crypto.SaltScan, explicit bool) error {
+	c, err := LoadTarget(path, explicit)
 	if err != nil {
 		return err
 	}
@@ -238,8 +256,12 @@ func ScanCrypt(path string, salts *crypto.SaltScan) error {
 // params are errors: recovery must not silently pick from what it cannot
 // fully read.
 func FirstSaltAndSample(path string) (salt []byte, p crypto.Argon2Params, sample crypto.Sample, err error) {
+	return TargetSaltAndSample(path, false)
+}
+
+func TargetSaltAndSample(path string, explicit bool) (salt []byte, p crypto.Argon2Params, sample crypto.Sample, err error) {
 	var scan crypto.SaltScan
-	if err := ScanCrypt(path, &scan); err != nil {
+	if err := ScanTargetCrypt(path, &scan, explicit); err != nil {
 		return nil, crypto.Argon2Params{}, crypto.Sample{}, err
 	}
 	salt, p, sample = scan.Result()

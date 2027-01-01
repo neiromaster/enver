@@ -218,3 +218,119 @@ func TestSealKeepsTargetModeAndSealsEmpty(t *testing.T) {
 		t.Fatalf("empty view: line %q, err %v", line, err)
 	}
 }
+
+func TestSealForceRejectsInputCacheAliases(t *testing.T) {
+	for _, kind := range []string{"content", "state"} {
+		for _, alias := range []string{"direct", "hard", "sym"} {
+			t.Run(kind+alias, func(t *testing.T) {
+				f := newSealFixture(t, "remotes: {team: {url: 'file:./r.yaml'}}")
+				f.store(t, "team", "profiles: {p: {env: {K: v}}}")
+				rs := store.FileRemotes(f.source)
+				src := rs.ContentPath("team")
+				if kind == "state" {
+					src = rs.StatePath("team")
+					if err := os.WriteFile(src, []byte("{}"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				out := filepath.Join(f.dir, "out.yaml")
+				switch alias {
+				case "direct":
+					out = src
+				case "sym":
+					if err := os.Symlink(src, out); err != nil {
+						t.Skip(err)
+					}
+				case "hard":
+					if err := os.Link(src, out); err != nil {
+						t.Skip(err)
+					}
+				}
+				if _, err := Seal(f.opts, out, true); err == nil {
+					t.Error("overwrote input cache alias")
+				}
+			})
+		}
+	}
+}
+
+func TestSealForcePreservesTargetOnPolicyError(t *testing.T) {
+	for _, value := range []string{"$Z", "enc:v2:AAAA", "enc:v4:AAAA"} {
+		f := newSealFixture(t, "remotes: {team: {url: 'file:./r.yaml'}}\nprofiles: {team/p: {env: {~Z: dummy}}}")
+		f.store(t, "team", "profiles: {p: {env: {H: '"+value+"'}}}")
+		out := filepath.Join(f.dir, "out.yaml")
+		if err := os.WriteFile(out, []byte("original"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Seal(f.opts, out, true); err == nil {
+			t.Fatal("unexpected seal success")
+		}
+		if b, err := os.ReadFile(out); err != nil || string(b) != "original" {
+			t.Fatal("failed seal changed target")
+		}
+	}
+}
+
+func TestSealRejectsDanglingStateLink(t *testing.T) {
+	for _, kind := range []string{"direct", "via-output-link"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newSealFixture(t, "remotes: {team: {url: 'file:./r.yaml'}}")
+			f.store(t, "team", sealLLM)
+			state := store.FileRemotes(f.source).StatePath("team")
+			target := filepath.Join(f.dir, "unrelated.yaml")
+			if err := os.Symlink(target, state); err != nil {
+				t.Skip(err)
+			}
+			out := state
+			if kind == "via-output-link" {
+				out = filepath.Join(f.dir, "out.yaml")
+				if err := os.Symlink(state, out); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := Seal(f.opts, out, true); err == nil || !strings.Contains(err.Error(), "input cache") {
+				t.Error("expected refusal at the cache link")
+			}
+			if _, err := os.Lstat(target); !os.IsNotExist(err) {
+				t.Error("seal created the cache link target")
+			}
+			if got, err := os.Readlink(state); err != nil || got != target {
+				t.Error("seal changed the cache link")
+			}
+		})
+	}
+}
+
+func TestSealRejectsMissingStateAliases(t *testing.T) {
+	for _, kind := range []string{"parent", "dangling", "both"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newSealFixture(t, "remotes: {team: {url: 'file:./r.yaml'}}")
+			f.store(t, "team", "profiles: {p: {env: {K: v}}}")
+			state := store.FileRemotes(f.source).StatePath("team")
+			out := state
+			if kind != "dangling" {
+				alias := filepath.Join(f.dir, "alias")
+				if err := os.Symlink(filepath.Dir(state), alias); err != nil {
+					t.Skip(err)
+				}
+				out = filepath.Join(alias, filepath.Base(state))
+			}
+			if kind != "parent" {
+				link := filepath.Join(f.dir, "out.yaml")
+				if err := os.Symlink(out, link); err != nil {
+					t.Skip(err)
+				}
+				out = link
+			}
+			if _, err := Seal(f.opts, out, true); err == nil || !strings.Contains(err.Error(), "input cache") {
+				t.Error("missing sidecar not protected")
+			}
+			if _, err := os.Lstat(state); !os.IsNotExist(err) {
+				t.Error("sidecar must remain absent")
+			}
+			if _, err := Seal(f.opts, filepath.Join(f.dir, filepath.Base(state)), false); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

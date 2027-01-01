@@ -78,6 +78,9 @@ func LoadStackWith(o LoadOptions) (StackView, error) {
 		}
 		user = []resolve.Layer{l}
 		rs = store.FileRemotes(filePath)
+		if l.Doc.Sealed {
+			return StackView{Stack: user, Store: rs}, nil
+		}
 	} else {
 		l, err := readLayer(resolve.Global, store.GlobalPath(globalOverride))
 		if err != nil {
@@ -265,7 +268,11 @@ func readLayer(kind resolve.LayerKind, path string) (resolve.Layer, error) {
 		}
 		return resolve.Layer{}, fmt.Errorf("read %s: %w", path, err)
 	}
-	doc, err := model.Decode(data, path)
+	decode := model.Decode
+	if kind == resolve.File {
+		decode = model.DecodeFile
+	}
+	doc, err := decode(data, path)
 	if err != nil {
 		return resolve.Layer{}, err
 	}
@@ -353,7 +360,8 @@ func (v StackView) Resolve(names []string) (Resolved, error) {
 		}
 	}
 	for k, src := range r.Sources.All() {
-		out.Sources[k] = Source{Profile: string(src.Profile), Layer: layerLabel(src)}
+		entry, _ := r.Env.Get(k)
+		out.Sources[k] = Source{Restriction: entry.Restriction, Profile: string(src.Profile), Layer: layerLabel(src)}
 	}
 	for k, src := range r.Unsets.All() {
 		out.Unsets[k] = Source{Profile: string(src.Profile), Layer: layerLabel(src)}
@@ -551,7 +559,8 @@ func (p Profile) Model() model.Profile {
 	for _, k := range slices.Sorted(maps.Keys(p.Env)) {
 		marked, _ := envname.Get(p.Marked, k)
 		comment, _ := envname.Get(p.Comments, k)
-		out.Env.Set(k, model.EnvEntry{Value: p.Env[k], Marked: marked, Comment: comment})
+		restriction, _ := envname.Get(p.Restrictions, k)
+		out.Env.Set(k, model.EnvEntry{Restriction: restriction, Value: p.Env[k], Marked: marked, Comment: comment})
 	}
 	out.Requires = slices.Clone([]model.Requirement(p.Requires))
 	return out
@@ -560,7 +569,7 @@ func (p Profile) Model() model.Profile {
 // Model converts a decoded file to the document model, so a file a write has
 // in hand can stand as a layer of a stack.
 func (c Config) Model() model.Document {
-	doc := model.Document{Default: model.ProfileName(c.Default)}
+	doc := model.Document{Sealed: c.Sealed, Default: model.ProfileName(c.Default)}
 	for n, p := range c.Profiles {
 		if doc.Profiles == nil {
 			doc.Profiles = map[model.ProfileName]model.Profile{}
@@ -579,7 +588,7 @@ func (c Config) Model() model.Document {
 // FromModel converts a decoded document to the file view the config checks
 // and writers take, the way Model converts the other direction.
 func FromModel(doc model.Document) Config {
-	cfg := Config{Default: string(doc.Default)}
+	cfg := Config{Sealed: doc.Sealed, Default: string(doc.Default)}
 	for n, p := range doc.Profiles {
 		if cfg.Profiles == nil {
 			cfg.Profiles = map[string]Profile{}
@@ -633,6 +642,12 @@ func profileFromModel(p model.Profile) Profile {
 		out.Extends = append(out.Extends, string(n))
 	}
 	for k, e := range p.Env.All() {
+		if e.Restriction.Source != "" {
+			if out.Restrictions == nil {
+				out.Restrictions = map[string]model.Restriction{}
+			}
+			out.Restrictions[k] = e.Restriction
+		}
 		if out.Env == nil {
 			out.Env = map[string]string{}
 		}

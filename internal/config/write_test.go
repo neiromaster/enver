@@ -507,3 +507,96 @@ func TestWriteRemotesRejectsUnwritableRecords(t *testing.T) {
 		})
 	}
 }
+
+func TestRestrictedWriterRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshot.yaml")
+	if err := os.WriteFile(path, []byte(restrictedSample), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadExplicitFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := cfg.Profiles["p"]
+	p.Env["H"] = "x$Z"
+	if err := CreateProfile(path, "q", p); err != nil {
+		t.Fatal(err)
+	}
+	assertRestrictedReference(t, path, "q")
+	if err := WriteProfile(path, "p", Profile{Env: map[string]string{"H": "$Z!"}}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	assertRestrictedReference(t, path, "p")
+}
+func assertRestrictedReference(t *testing.T, path, name string) {
+	t.Helper()
+	v, err := LoadStack("", false, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := v.Resolve([]string{name, "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ExpandResolved(r, nil); err == nil {
+		t.Error("lost restricted reference")
+	}
+}
+func TestRestrictedApprovalBinding(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshot.yaml")
+	if err := os.WriteFile(path, []byte("sealed: 1\nprofiles: {p: {env: {PATH: x}, restricted: {team/sub: [PATH]}}}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadExplicitFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := cfg.Profiles["p"]
+	r := p.Restrictions["PATH"]
+	delete(p.Env, "PATH")
+	delete(p.Restrictions, "PATH")
+	p.Env["Path"] = "x"
+	p.Restrictions["Path"] = r
+	if err := CreateProfile(path, "q", p); err == nil {
+		t.Error("case change transferred approval")
+	}
+	r.Source = "team/other"
+	delete(p.Env, "Path")
+	delete(p.Restrictions, "Path")
+	p.Env["PATH"] = "x"
+	p.Restrictions["PATH"] = r
+	if err := CreateProfile(path, "q", p); err == nil {
+		t.Error("source change transferred approval")
+	}
+}
+
+func TestRestrictedDocumentRejectsInvalidInput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshot.yaml")
+	before := []byte("sealed: 2\nprofiles: {}\n")
+	if err := os.WriteFile(path, before, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteDocument(path, []byte("profiles: {}\n")); err == nil {
+		t.Error("rewrote unsupported snapshot as ordinary document")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != string(before) {
+		t.Error("changed unsupported snapshot")
+	}
+}
+func TestRestrictedUpsertRejectsChangedSource(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshot.yaml")
+	if err := os.WriteFile(path, []byte(restrictedSample), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadExplicitFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := cfg.Profiles["p"]
+	r := p.Restrictions["H"]
+	r.Source = "other"
+	p.Restrictions["H"] = r
+	if err := UpsertProfile(path, "p", p, false, false); err == nil {
+		t.Error("silently discarded provenance on merge")
+	}
+}

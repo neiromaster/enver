@@ -472,3 +472,25 @@ func TestLoadStackIsQuietAboutRetiredValues(t *testing.T) {
 		t.Fatalf("want no warning, got %v", view.Warnings)
 	}
 }
+
+func TestRestrictedCryptRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshot.yaml")
+	if err := os.WriteFile(path, []byte(restrictedSample), 0600); err != nil {
+		t.Fatal(err)
+	}
+	key := make([]byte, 32)
+	if _, err := EncryptFile(path, key, make([]byte, 16), "p", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecryptFile(path, key, "p"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadExplicitFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Profiles["p"].Marked["Z"] {
+		t.Error("decrypt exposed an unmarked ciphertext")
+	}
+	assertRestrictedReference(t, path, "p")
+}

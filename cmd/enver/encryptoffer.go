@@ -74,8 +74,8 @@ func (en *cli) offerEncryptKey(cmd *cobra.Command, ws *workspace.Workspace) (boo
 // profile as the file stands before a session's save. A file that is not
 // there yet, or cannot be read, holds none: the save is what reports a file
 // it cannot write.
-func markedPlaintextBefore(path, profile string) []string {
-	cfg, err := config.LoadFile(path)
+func markedPlaintextBefore(path, profile string, explicit bool) []string {
+	cfg, err := config.LoadTarget(path, explicit)
 	if err != nil {
 		return nil
 	}
@@ -105,7 +105,8 @@ func saveEncryptQuestion(n int, keyAtHand bool) string {
 // but cannot seal makes no offer either: the encrypt step would only note the
 // marks. Any failure here comes after the save and is the caller's to wrap.
 func (en *cli) offerEncryptSaved(cmd *cobra.Command, ws *workspace.Workspace, path, profile string, before []string) error {
-	cfg, err := config.LoadFile(path)
+	explicit := ws.File != ""
+	cfg, err := config.LoadTarget(path, explicit)
 	if err != nil {
 		return err
 	}

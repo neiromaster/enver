@@ -167,6 +167,7 @@ store, inherits like code, and hands the result to a single child process.
 | Layered configs: remote content ⊕ global store ⊕ project file, per-key overlay, no walk-up | [`config.md`](docs/config.md#layers) |
 | Work on one config file as the whole config (`--file`), with the content pulled for it stored beside it in `.enver/<file>/` | [`config.md`](docs/config.md#working-on-one-file) |
 | Ship a config repository to CI as one self-contained file: `enver seal --file team.yaml -o sealed.yaml` | [`remotes.md`](docs/remotes.md#a-self-contained-config-for-ci) |
+| Edit the snapshot or add profiles offline with `enver edit --file sealed.yaml build` or `enver add --file sealed.yaml ci-build`, without the source config, cache, or another `seal` | [`remotes.md`](docs/remotes.md#editing-and-trust) |
 | Check a config before publishing it: `enver validate --strict <file>`, from a pre-commit hook | [`remotes.md`](docs/remotes.md#validate) |
 | Write a publishable config from scratch and check it in CI: `enver publish init`, the enver GitHub Action | [`remotes.md`](docs/remotes.md#authoring-a-remote-config) |
 | Manage the `publish: true` mark from the CLI: `enver publish --file <file> [--set\|--clear]` | [`remotes.md`](docs/remotes.md#authoring-a-remote-config) |

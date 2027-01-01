@@ -41,6 +41,9 @@ func DecodeRemote(data []byte, label string) (Document, error) {
 // spellings of one variable in one env mapping, a name list of the wrong shape
 // — are still errors.
 func DecodeLenient(root *yaml.Node) (Document, error) {
+	if HasSnapshotFields(root) {
+		return Document{}, errSnapshot
+	}
 	var raw rawDocument
 	if err := root.Decode(&raw); err != nil {
 		return Document{}, err
@@ -49,8 +52,15 @@ func DecodeLenient(root *yaml.Node) (Document, error) {
 }
 
 func decodeDocument(data []byte, label string, published bool, class apperr.Code) (Document, error) {
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		return Document{}, apperr.Wrap(err, class, fmt.Sprintf("parse %s: %v", label, err))
+	}
+	if HasSnapshotFields(&root) {
+		return Document{}, apperr.Wrap(errSnapshot, class, fmt.Sprintf("parse %s: %v", label, errSnapshot))
+	}
 	var raw rawDocument
-	if err := yaml.Unmarshal(data, &raw); err != nil {
+	if err := root.Decode(&raw); err != nil {
 		return Document{}, apperr.Wrap(err, class, fmt.Sprintf("parse %s: %v", label, err))
 	}
 	doc, err := documentFromRaw(raw, published, false)

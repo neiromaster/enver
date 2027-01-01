@@ -2,9 +2,13 @@ package config
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 
+	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/envname"
 	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
 )
@@ -20,6 +24,7 @@ import (
 func Seal(view StackView, header []string) ([]byte, error) {
 	root := &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode}}}
 	body := root.Content[0]
+	expected := Config{Default: view.Default(), Profiles: map[string]Profile{}}
 	if d := view.Default(); d != "" {
 		yamldoc.SetScalar(body, "default", d)
 	}
@@ -30,16 +35,21 @@ func Seal(view StackView, header []string) ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
-			appendProfile(profiles, name, p)
+			expected.Profiles[name] = p
+			expected.Sealed = expected.Sealed || len(p.Restrictions) > 0
+			if err := appendProfile(profiles, name, p); err != nil {
+				return nil, err
+			}
 		}
+	}
+	if expected.Sealed {
+		body.Content = append([]*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: "sealed"}, {Kind: yaml.ScalarNode, Tag: "!!int", Value: "1"}}, body.Content...)
 	}
 	out, err := yaml.Marshal(root)
 	if err != nil {
 		return nil, err
 	}
-	if len(header) == 0 {
-		return out, nil
-	}
+
 	var block strings.Builder
 	for _, line := range header {
 		// A header line is one comment line, and a source URL may carry a line break because a standalone load does not validate remotes.
@@ -48,17 +58,26 @@ func Seal(view StackView, header []string) ([]byte, error) {
 		block.WriteString(line)
 		block.WriteByte('\n')
 	}
-	return append([]byte(block.String()), out...), nil
+	out = append([]byte(block.String()), out...)
+	doc, err := model.DecodeFile(out, "sealed output")
+	if err != nil {
+		return nil, err
+	}
+	if !reflect.DeepEqual(expected.Model(), doc) {
+		return nil, fmt.Errorf("sealed output changed profile data")
+	}
+	snapshot := StackView{Stack: resolve.Stack{{Kind: resolve.File, Doc: doc}}}
+	for _, name := range snapshot.ProfileNames() {
+		if _, err := snapshot.Resolve([]string{name}); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // sealedProfile is name's one copy for a sealed document. A profile the view
 // cannot resolve is refused: the sealed file would only carry the breakage.
-//
-// The sealed file loads as the user's own layer, where interpolation reads
-// the process environment and every key. So a value a remote supplied is
-// judged and expanded here by the remote rules, and stored with each $
-// doubled: it reads back as exactly what it resolved to, and a refused
-// remote value refuses the seal.
+// Check visible references now but defer substitution until composition.
 func sealedProfile(view StackView, name string) (Profile, error) {
 	r, err := view.Resolve([]string{name})
 	if err != nil {
@@ -67,14 +86,21 @@ func sealedProfile(view StackView, name string) (Profile, error) {
 	if err := view.CheckRemoteKeys(r); err != nil {
 		return Profile{}, fmt.Errorf("sealing profile %q: %w", name, err)
 	}
-	expanded, err := ExpandResolved(r, nil)
+	_, err = ExpandResolved(r, nil)
 	if err != nil {
 		return Profile{}, fmt.Errorf("sealing profile %q: %w", name, err)
 	}
 	p := profileFromModel(view.Stack.Flatten(model.ProfileName(name)))
 	for k := range p.Env {
-		if _, remote := remoteLayerOf(r.Sources, k); remote {
-			p.Env[k] = strings.ReplaceAll(expanded[k], "$", "$$")
+		if crypto.CheckReadable(p.Env[k]) != nil {
+			return Profile{}, fmt.Errorf("sealing profile %q: unreadable ciphertext for %s", name, k)
+		}
+		src, _ := envname.Get(r.Sources, k)
+		if source, remote := RemoteName(src.Layer); remote {
+			if p.Restrictions == nil {
+				p.Restrictions = map[string]model.Restriction{}
+			}
+			p.Restrictions[k] = model.ApprovedRestriction(source, k)
 		}
 	}
 	if err := checkProfileEnvNames(name, p); err != nil {

@@ -166,6 +166,21 @@ key comes from a parent that stores it encrypted. The editor stays open and
 prints the same refusal `enver import` gives; a key the profile already held
 is saved as usual.
 
+### Editing a sealed snapshot offline
+
+Use `enver edit --file sealed.yaml build` to change a build profile, or
+`enver add --file sealed.yaml ci-build` to make a new profile that extends it.
+The original config and pulled content are not needed. Supply the key
+separately if you need to open or save encrypted values.
+
+An edit to an existing restricted declaration keeps its restriction. A new
+value you define explicitly in the child profile is local to that child.
+Changing a secret mark is not the same as changing a restriction. To remove
+a restriction from a declaration in a snapshot you trust, use `enver edit
+--editor --file sealed.yaml` and delete the key's name from that profile's
+`restricted` list without changing its `env` entry. See
+[Editing and trust](./remotes.md#editing-and-trust).
+
 ### Editing the file in `$EDITOR`
 
 `enver edit --editor` opens the file itself in `$EDITOR`, the way

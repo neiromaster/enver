@@ -84,7 +84,7 @@ func sealRoundTrip(t *testing.T, source string, storeFiles map[string]string) (S
 	if err != nil {
 		t.Fatalf("sealed file must load: %v\n%s", err, out)
 	}
-	file, err := LoadFile(sealed)
+	file, err := LoadExplicitFile(sealed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ remotes:
 profiles:
   team/base:
     env:
-      ~TEAM_TOKEN: enc:v4:AAAA
+      ~TEAM_TOKEN: enc:v4:argon2id:3:65536:1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
       # the region the team runs in
       TEAM_REGION: eu-west-1
       # first line
@@ -304,7 +304,7 @@ func TestSealIsDeterministicAndPlain(t *testing.T) {
 		t.Fatal(err)
 	}
 	second, err := Seal(before, header)
-	if err != nil || !strings.Contains(string(first), "# sealed from team.yaml\n# llm: https://example.invalid/llm.yaml (commit abc123)\n# llm: https://a.example/x y\nprofiles:\n") {
+	if err != nil || !strings.Contains(string(first), "# sealed from team.yaml\n# llm: https://example.invalid/llm.yaml (commit abc123)\n# llm: https://a.example/x y\nsealed: 1\nprofiles:\n") {
 		t.Fatalf("header or document order wrong:\n%s", first)
 	}
 	if !strings.Contains(string(first), "# llm: https://a.example/x y\n") {
@@ -324,14 +324,48 @@ func TestSealIsDeterministicAndPlain(t *testing.T) {
 		}
 	}
 	kind, unknown, err := InspectFile(first)
-	if err != nil || kind != FileLocal || len(unknown) != 0 {
-		t.Fatalf("InspectFile(sealed) = %v, %v, %v; want an ordinary local config", kind, unknown, err)
+	if err != nil || kind != FileSealed || len(unknown) != 0 {
+		t.Fatalf("InspectFile(sealed) = %v, %v, %v; want a standalone snapshot", kind, unknown, err)
 	}
 }
 
-// A sealed file stands alone as the user's own layer, so a remote value is
-// expanded by the remote rules at seal time and stored with every $ escaped:
-// loading the file reads back exactly what the remote value resolved to.
+func TestSealInheritedRemoteExpansion(t *testing.T) {
+	const source = `remotes:
+  team:
+    url: file:./remote.yaml
+    no_prefix: true
+`
+	const remote = `profiles:
+  base:
+    env: {Z: one, H: $Z}
+  child:
+    extends: base
+    env: {Z: two}
+`
+	before, after, _ := sealRoundTrip(t, source, map[string]string{"team": remote})
+	expand := func(view StackView, name string) string {
+		t.Helper()
+		r, err := view.Resolve([]string{name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		env, err := ExpandResolved(r, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return env["H"]
+	}
+	for name, want := range map[string]string{"base": "one", "child": "two"} {
+		if expand(before, name) != want {
+			t.Fatalf("%s: unexpected source expansion of H", name)
+		}
+		if expand(after, name) != want {
+			t.Errorf("%s: seal changed the expansion of H", name)
+		}
+	}
+}
+
+// A standalone snapshot keeps the restricted expression until composition.
 func TestSealExpandsRemoteValuesByTheRemoteRules(t *testing.T) {
 	t.Setenv("HOME", "/home/me")
 	v := remoteView(
@@ -355,8 +389,9 @@ func TestSealExpandsRemoteValuesByTheRemoteRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(out), "A: a1") {
-		t.Errorf("sealed file does not carry the expanded value a1:\n%s", out)
+	// Keep expressions editable; only composition can supply the winning b.
+	if !strings.Contains(string(out), "A: a$b") || !strings.Contains(string(out), "L: $$x") || !strings.Contains(string(out), "llm: [A, H, L]") {
+		t.Errorf("sealed file does not carry the restricted expressions:\n%s", out)
 	}
 	got, err := ExpandResolved(r, map[string]string{"HOME": "/home/me"})
 	if err != nil {
@@ -421,5 +456,131 @@ func TestSealProfileFields(t *testing.T) {
 	want := []Requirement{{Name: "EXTRA", Profile: "child"}, {Name: "NEEDED", Secret: true, Profile: "base"}}
 	if !slices.Equal(got.Requires, want) {
 		t.Error("sealed requirements lost their names, marks or declaring profiles")
+	}
+}
+
+func TestSealCompositionRoundTrip(t *testing.T) {
+	before, after, _ := sealRoundTrip(t, `remotes: {team: {url: 'file:./team.yml', no_prefix: true}}
+profiles:
+  base: {env: {Z: one}, unset: [OLD]}
+  child: {extends: base, env: {Z: two, OLD: back}}
+  other: {env: {Z: three}}
+  combo: {extends: [child, other]}
+`, map[string]string{"team": `profiles: {base: {env: {Z: zero, H: $Z, OLD: gone}}}`})
+	for _, v := range []StackView{before, after} {
+		for names, want := range map[string]string{"base": "one", "child": "two", "combo": "three", "base other": "three", "child other": "three", "other child": "two", "other": "three"} {
+			r, err := v.Resolve(strings.Fields(names))
+			if err != nil {
+				t.Fatal(err)
+			}
+			e, err := ExpandResolved(r, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if names == "base" && envname.Has(e, "OLD") || names == "child" && e["OLD"] != "back" {
+				t.Errorf("wrong fence for %s", names)
+			}
+			if e["Z"] != want || names != "other" && e["H"] != want || names == "other" && envname.Has(e, "H") {
+				t.Errorf("composition changed for %s", names)
+			}
+		}
+	}
+}
+
+const restrictedSample = `sealed: 1
+profiles:
+  p: {env: {H: $Z, Z: one}, restricted: {team/sub: [H]}}
+  other: {env: {~Z: two}}
+  local: {extends: p, env: {H: $Z}}
+`
+
+func TestSealedLoadBoundaries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(restrictedSample), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFile(path); err == nil {
+		t.Error("ordinary load accepted snapshot")
+	}
+	if _, err := LoadStack(path, false, ""); err == nil {
+		t.Error("global accepted snapshot")
+	}
+	if _, err := LoadStack("", false, path); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestSealedWinnerPolicy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(restrictedSample), 0600); err != nil {
+		t.Fatal(err)
+	}
+	v, err := LoadStack("", false, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"p", "local"} {
+		r, err := v.Resolve([]string{name, "other"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = ExpandResolved(r, nil)
+		if name == "p" && (err == nil || !strings.Contains(err.Error(), "remote:team/sub")) || name == "local" && err != nil {
+			t.Errorf("wrong policy for %s", name)
+		}
+	}
+}
+
+func TestSealedCacheIsolation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshot.yaml")
+	if err := os.WriteFile(path, []byte(restrictedSample), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rs := store.FileRemotes(path)
+	cache := []byte("profiles: {p: {env: {H: stale}}}")
+	if err := WriteRemoteContent(rs, "team", cache); err != nil {
+		t.Fatal(err)
+	}
+	v, err := LoadStack("", false, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Warnings) != 0 || len(v.Stack) != 1 {
+		t.Error("snapshot consulted unrelated cache")
+	}
+	if _, err = Seal(v, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(rs.ContentPath("team")); err != nil || !slices.Equal(b, cache) {
+		t.Error("cache changed")
+	}
+}
+
+func TestSealedExpressionOrigins(t *testing.T) {
+	_, view, _ := sealRoundTrip(t, `remotes: {team: {url: 'file:./r.yaml', no_prefix: true}}
+profiles:
+  p: {env: {MID: $PROCESS, b: '1'}}
+  override: {env: {b: '2'}}
+  secret: {env: {~b: private}}
+`, map[string]string{"team": `profiles: {p: {env: {H: '${b:-fallback}', A: 'a$b', L: '$$x', SELF: '$SELF', M: '$MID', DIRECT: '$PROCESS'}}}`})
+	for _, name := range []string{"override", "secret"} {
+		r, err := view.Resolve([]string{"p", name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, err := ExpandResolved(r, map[string]string{"PROCESS": "ok", "SELF": "bad"})
+		if name == "secret" {
+			if err == nil {
+				t.Error("secret condition allowed")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for k, want := range map[string]string{"H": "2", "A": "a2", "L": "$x", "SELF": "", "DIRECT": "", "M": "ok"} {
+			if got, ok := e[k]; !ok || got != want {
+				t.Errorf("wrong expansion for %s", k)
+			}
+		}
 	}
 }

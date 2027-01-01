@@ -18,18 +18,66 @@ import (
 // empty mapping document when the file is missing or empty. It is the shared
 // entry point for every node-tree access.
 func loadOrInitRoot(path string) (*yaml.Node, error) {
+	root, _, err := readRoot(path)
+	return root, err
+}
+
+func readRoot(path string) (*yaml.Node, Config, error) {
 	data, err := os.ReadFile(path)
-	switch {
-	case os.IsNotExist(err):
-		return yamldoc.New().Root(), nil
-	case err != nil:
-		return nil, err
+	if os.IsNotExist(err) {
+		return yamldoc.New().Root(), Config{}, nil
+	}
+	if err != nil {
+		return nil, Config{}, err
 	}
 	doc, err := yamldoc.Parse(path, data)
 	if err != nil {
+		return nil, Config{}, err
+	}
+	if !model.HasSnapshotFields(doc.Root()) {
+		return doc.Root(), Config{}, nil
+	}
+	snapshot, err := model.DecodeFile(data, path)
+	if err != nil {
+		return nil, Config{}, err
+	}
+	return doc.Root(), FromModel(snapshot), nil
+}
+
+func profileRoot(path, name string, p *Profile, merge bool) (*yaml.Node, error) {
+	root, snapshot, err := readRoot(path)
+	if err != nil {
 		return nil, err
 	}
-	return doc.Root(), nil
+	prior := snapshot.Profiles[name].Restrictions
+	if merge {
+		for k, r := range p.Restrictions {
+			if old, ok := envname.Get(prior, k); !ok || old != r {
+				return nil, fmt.Errorf("cannot merge restriction for %s", k)
+			}
+		}
+	}
+	for k, r := range prior {
+		if !envname.Has(p.Env, k) {
+			continue
+		}
+		if current, ok := envname.Get(p.Restrictions, k); ok && current != r {
+			return nil, fmt.Errorf("cannot replace restriction for %s", k)
+		}
+		if merge {
+			if DangerousKey(k) {
+				if _, exact := p.Env[k]; !exact {
+					return nil, fmt.Errorf("cannot rename restricted key %s", k)
+				}
+			}
+			continue
+		}
+		if p.Restrictions == nil {
+			p.Restrictions = map[string]model.Restriction{}
+		}
+		envname.Set(p.Restrictions, k, r)
+	}
+	return root, nil
 }
 
 // saveRoot renders root and writes it to path through the common writer.
@@ -37,6 +85,11 @@ func saveRoot(path string, root *yaml.Node) error {
 	out, err := yaml.Marshal(root)
 	if err != nil {
 		return err
+	}
+	if model.HasSnapshotFields(root) {
+		if _, err := model.DecodeFile(out, path); err != nil {
+			return err
+		}
 	}
 	return writeConfigFile(path, out, store.Config)
 }
@@ -53,12 +106,11 @@ func WriteProfile(path, name string, p Profile, setDefault, clearDefault bool) e
 	if err := checkProfileEnvNames(name, p); err != nil {
 		return err
 	}
-	root, err := loadOrInitRoot(path)
+	root, err := profileRoot(path, name, &p, false)
 	if err != nil {
 		return err
 	}
 	body := root.Content[0]
-
 	prof := yamldoc.EnsureMapping(yamldoc.EnsureMapping(body, "profiles"), name)
 	marks := newMarkResolver(root, name, p.Marked)
 	writeProfileRelations(prof, p)
@@ -74,7 +126,9 @@ func WriteProfile(path, name string, p Profile, setDefault, clearDefault bool) e
 			keyMarks[k] = marks.writeMark(k, env)
 		}
 	}
-	writeProfileEnv(prof, p, keyMarks)
+	if err := writeProfileEnv(prof, p, keyMarks); err != nil {
+		return err
+	}
 
 	if setDefault {
 		yamldoc.SetScalar(body, "default", name)
@@ -92,7 +146,7 @@ func saveProfileRoot(path string, root *yaml.Node) error {
 	if err != nil {
 		return err
 	}
-	return WriteDocument(path, out)
+	return writeCandidate(path, out)
 }
 
 // CreateProfile writes a new declaration without merging inherited fields or changing the default.
@@ -108,11 +162,13 @@ func CreateProfile(path, name string, p Profile) error {
 	if yamldoc.HasProfile(profiles, name) {
 		return fmt.Errorf("profile %q already exists", name)
 	}
-	appendProfile(profiles, name, p)
+	if err := appendProfile(profiles, name, p); err != nil {
+		return err
+	}
 	return saveProfileRoot(path, root)
 }
 
-func appendProfile(profiles *yaml.Node, name string, p Profile) {
+func appendProfile(profiles *yaml.Node, name string, p Profile) error {
 	prof := &yaml.Node{Kind: yaml.MappingNode}
 	if p.Description != "" {
 		yamldoc.SetScalar(prof, "description", p.Description)
@@ -127,10 +183,13 @@ func appendProfile(profiles *yaml.Node, name string, p Profile) {
 	for k := range p.Env {
 		keyMarks[k], _ = envname.Get(p.Marked, k)
 	}
-	writeProfileEnv(prof, p, keyMarks)
+	if err := writeProfileEnv(prof, p, keyMarks); err != nil {
+		return err
+	}
 	profiles.Content = append(profiles.Content,
 		&yaml.Node{Kind: yaml.ScalarNode, Value: name, Tag: "!!str"}, prof,
 	)
+	return nil
 }
 
 func writeProfileRelations(prof *yaml.Node, p Profile) {
@@ -138,7 +197,7 @@ func writeProfileRelations(prof *yaml.Node, p Profile) {
 	writeUnsetNode(prof, p.Unset)
 }
 
-func writeProfileEnv(prof *yaml.Node, p Profile, keyMarks map[string]bool) {
+func writeProfileEnv(prof *yaml.Node, p Profile, keyMarks map[string]bool) error {
 	switch {
 	case len(p.Env) == 0:
 		yamldoc.RemoveKey(prof, "env")
@@ -159,6 +218,27 @@ func writeProfileEnv(prof *yaml.Node, p Profile, keyMarks map[string]bool) {
 			env.Content = append(env.Content, keyNode, valNode)
 		}
 	}
+	yamldoc.RemoveKey(prof, "restricted")
+	groups := map[string][]string{}
+	for _, k := range slices.Sorted(maps.Keys(p.Env)) {
+		r, ok := envname.Get(p.Restrictions, k)
+		if !ok {
+			continue
+		}
+		if r.Source == "" || DangerousKey(k) && (r.ApprovedKey != k || r.ApprovedSource != r.Source) {
+			return fmt.Errorf("invalid restriction for %s", k)
+		}
+		groups[r.Source] = append(groups[r.Source], k)
+	}
+	for _, source := range slices.Sorted(maps.Keys(groups)) {
+		m := yamldoc.EnsureMapping(prof, "restricted")
+		list := &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
+		for _, k := range groups[source] {
+			list.Content = append(list.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k})
+		}
+		m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: source}, list)
+	}
+	return nil
 }
 
 // WriteDocument writes an edited config document to path: data must pass the
@@ -166,7 +246,22 @@ func writeProfileEnv(prof *yaml.Node, p Profile, keyMarks map[string]bool) {
 // writer, so a local file is written only while trusted and its new bytes
 // are recorded as trusted once they land.
 func WriteDocument(path string, data []byte) error {
-	if _, err := model.Decode(data, path); err != nil {
+	before, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	// The raw editor can repair broken ordinary YAML, but it cannot silently downgrade an unsupported snapshot.
+	var root yaml.Node
+	if yaml.Unmarshal(before, &root) == nil && model.HasSnapshotFields(&root) {
+		if _, err = model.DecodeFile(before, path); err != nil {
+			return err
+		}
+	}
+	return writeCandidate(path, data)
+}
+
+func writeCandidate(path string, data []byte) error {
+	if _, err := model.DecodeFile(data, path); err != nil {
 		return err
 	}
 	return writeConfigFile(path, data, store.Config)
@@ -192,6 +287,9 @@ func WriteRemotes(path string, remotes map[string]RemoteRecord) error {
 		return err
 	}
 	body := root.Content[0]
+	if yamldoc.FindIndex(body, "sealed") >= 0 {
+		return fmt.Errorf("sealed snapshots cannot contain remotes")
+	}
 	if len(remotes) == 0 {
 		yamldoc.RemoveKey(body, "remotes")
 	} else {

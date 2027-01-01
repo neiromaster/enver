@@ -139,8 +139,9 @@ func TestSealExpandsRemoteValues(t *testing.T) {
 	if r := s.run("seal", "--file", "team.yaml", "-o", "sealed.yaml"); r.ExitCode != 0 {
 		t.Fatalf("seal: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
-	if sealed := s.readFile(filepath.Join(s.project, "sealed.yaml")); !strings.Contains(sealed, "A: a1") {
-		t.Fatalf("sealed file must carry the expanded value:\n%s", sealed)
+	// Only the final composition determines the value of b.
+	if sealed := s.readFile(filepath.Join(s.project, "sealed.yaml")); !strings.Contains(sealed, "A: a$b") || !strings.Contains(sealed, "L: $$x") || !strings.Contains(sealed, "llm: [A, L]") {
+		t.Fatalf("sealed file must carry the restricted expressions:\n%s", sealed)
 	}
 	for key, want := range map[string]string{"A": "a1", "L": "$x"} {
 		r := s.run(append([]string{"x", "--file", "sealed.yaml", "llm/p", "--"}, childPrinter(key)...)...)

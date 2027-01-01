@@ -444,7 +444,7 @@ func (en *cli) loadTargetFor(ws *workspace.Workspace, name string) (*workspace.W
 func userProfiles(ws *workspace.Workspace) (config.Config, error) {
 	switch {
 	case ws.File != "":
-		return config.LoadFile(ws.File)
+		return config.LoadExplicitFile(ws.File)
 	case ws.Global:
 		return config.LoadFile(ws.GlobalPath())
 	case ws.Local:
@@ -552,7 +552,7 @@ func patchRemoteFor(ws *workspace.Workspace, view config.StackView, targetCfg co
 // profile visible through extends but absent here is not a write target.
 func loadTarget(ws *workspace.Workspace) (path string, cfg config.Config, err error) {
 	path = ws.WriteTarget()
-	cfg, err = config.LoadFile(path)
+	cfg, err = config.LoadTarget(path, ws.File != "")
 	return path, cfg, err
 }
 

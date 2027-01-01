@@ -736,22 +736,16 @@ that belongs in `.gitignore`, and the sidecar beside each record carries
 resolves nothing from its remotes: the records are declared, their content is
 absent, and a profile that extends a projected name (`llm/base`) fails like any
 missing profile, naming the `enver pull` that supplies it. `enver seal` writes
-the file and the content pulled for it as one self-contained config that every
-read command takes with `--file`, offline, with no store beside it:
+the file and the content pulled for it as one self-contained config. Read or
+edit it offline with `--file`, without the source file or its store:
 
     enver seal --file team.yaml -o sealed.yaml
     enver seal --file team.yaml -o sealed.yaml --force   overwrite
 
-The refresh cycle is two local commands, then a commit:
+The refresh cycle is to update the store, re-seal, and commit:
 
-    enver remote update --file team.yaml --force          refresh the store
-    enver seal --file team.yaml -o sealed.yaml --force   re-seal over the old copy
-
-The sealed file is your own layer once it stands alone, so a value a remote
-supplied is resolved by the remote rules ([Trust](#trust)) while sealing and
-stored with every `$` doubled: it reads back as exactly what it resolved to
-(remote `a$b` with your `b: "1"` is sealed as `a1`, and `$$x` stays the literal
-`$x`). A profile the rules refuse refuses the seal.
+    enver remote update --file team.yaml --force
+    enver seal --file team.yaml -o sealed.yaml --force
 
 `pull` is a separate step and stays one: `seal` reads the store offline and
 refuses when a declared record has no pulled content. `--force` on `remote update`
@@ -787,59 +781,103 @@ run leaves the target as it was:
   `  hint: enver pull --file team.yaml` — every record named, a nested child
   included, has no stored content, and sealing would freeze a view missing its
   profiles. Pull, then seal.
+- `--out must differ from the input cache` — the output cannot replace a
+  pulled content file or its state file, even through a filesystem alias.
 - `sealed.yaml exists`, then `  hint: pass --force to overwrite it, which
   discards hand edits` — the target is there and may hold edits of yours.
 
 On success it prints `✓ sealed <N> profiles from team.yaml to sealed.yaml`.
 
-The sealed file is an ordinary config. It opens with a comment block naming
-its origin — `# sealed from team.yaml`, then one line per record with its
-source and, when the pull recorded one, the commit its content was fetched at —
-followed by `default:` when the source sets one and `profiles:` with every
-profile of the view: the local ones and the projected ones (`llm/base`) alike,
-each with its `description`, the `extends` it resolves through, the `unset`
-fences the view attributes to it, and its own `env` entries with fenced keys
-left out. Sealing preserves `requires`, including `~` secret marks. The sealed
-profiles still inherit requirements through `extends`, so `enver x` checks
-the same requirements when it runs against the sealed file. No `remotes:`,
-no `publish:`, and nothing else from the source's top level. Read,
-edit and validate it with `--file` like any config. Re-sealing writes it again
-from the source; `--force` is what allows that over an existing file, and it
-discards the edits in it, so move into the source whatever must survive a
-re-seal.
+### What the snapshot contains
 
-Values are copied as they stand, and no key is needed to seal: ciphertext
-stays ciphertext, a `~` mark stays a mark. Two consequences follow from the
-file holding one layer:
+The header records the source file, each remote source, and its commit when
+available. Sealing combines copies of the **same profile name**, but keeps
+`extends`, descriptions, `unset` fences, `requires`, secret marks, and the
+default. It drops remote registrations and the `publish:` mark.
 
-- **Provenance collapses.** `show --file sealed.yaml` annotates every value
-  `# from <profile> (file)`; the `remote:llm` layer is gone, so the per-record
-  provenance the source showed is not something a sealed file can tell. The
-  header comment is what remains: which record, which source, which commit.
-- **Foreign ciphertext becomes a hard error.** In the source, a value a
-  remote encrypted for its author degrades per key — `undecryptable` in `show
-  --format json`, exit 0, and a refusal naming the keys from `x`, `export` and
-  `dotenv` ([Encrypted values in remote content](#encrypted-values-in-remote-content)).
-  The sealed file knows no remote, so the same value is ciphertext in your own
-  layer that your key cannot read: every command that decrypts fails, naming
-  the key. Patch such keys with plaintext in the source first, then re-seal.
+For example, remote `team` supplies `BUILD_CMD`, `JOBS`, and `CC` in
+`team/base`. A local patch of `team/base` supplies a replacement `CC`, and
+the local `build` profile extends `team/base`. The snapshot contains:
 
-Before committing the sealed file, gate it: `enver validate --strict --file
-sealed.yaml`. It is the same gate as for the source ([validate](#validate)),
-and a sealed file is judged as a local config. `--strict` fails on a `~`-marked
-value stored in plaintext and on a value that embeds URL credentials, both as
-`plaintext-secret` warnings. Either in the sealed file is a value that arrived
-from a remote: a marked key the author publishes in plaintext carries through
-sealing as it stands, since only its author can encrypt it in place. Fix it in
-the source, not in the sealed file: patch the key on the projected profile
-(`enver edit --file team.yaml llm/base` opens a remote-only name on the
-remote's keys and writes the patch copy into team.yaml), encrypt the patch
-(`enver encrypt --file team.yaml llm/base`), and re-seal.
+```yaml
+sealed: 1
+profiles:
+  team/base:
+    env:
+      BUILD_CMD: "$CC -O2"
+      CC: cc
+      JOBS: "4"
+    restricted:
+      team: [BUILD_CMD, JOBS]
+  build:
+    extends: [team/base]
+    env:
+      CC: /opt/compiler/bin/cc
+```
 
-`validate` never decrypts, so the gate cannot vouch for ciphertext: one read
-command, `enver show --file sealed.yaml team/prod`, proves that every value
-decrypts under your key.
+`env` values remain scalars. Each profile's `restricted` map groups only
+its own surviving remote declarations by full record path (for example,
+`team/sub`). The local patch's `CC` is not listed, and `build` does not repeat
+its inherited keys. `BUILD_CMD` uses the winning `CC` after composition, so
+`build` gets `/opt/compiler/bin/cc -O2`. Expressions such as `a$b` and escapes
+such as `$$x` stay in the file; `$$x` still produces the literal `$x` when read.
+This also applies when combining multiple parents or passing multiple profile
+names to `show` or `x`.
 
-A `publish: true` source seals to an ordinary file: the mark is dropped along
-with the `remotes:`, so `enver validate --file sealed.yaml` judges the result
-as a local config, and every read command takes it as one.
+When no surviving declaration is restricted, `seal` writes an ordinary
+config without `sealed: 1`. A versioned snapshot is accepted as an explicit
+`--file` target or as a named file to `validate`, not as a global or project
+layer, pulled content, or a publishable config. It cannot register or pull
+remotes and ignores any store beside it.
+
+### Editing and trust
+
+On the offline machine, use `enver edit --file sealed.yaml build` to change
+build variables, the compiler path, or secrets. Use `enver add --file
+sealed.yaml ci-build` to make a local profile that extends `build`. Neither
+command needs the original config, the store, or another `seal`. A key for
+ciphertext must be supplied separately.
+
+Editing an existing restricted declaration keeps its restriction. When you
+select an inherited restricted variable in `enver edit`, choose **Yes** at
+`Start blank for a local override?` to enter a fresh value without the
+restriction. The default **No** starts from the inherited value and keeps its
+restriction, even if you edit the expression. Neither choice changes the
+parent's declaration. To make an existing restricted declaration local, use
+`enver edit --editor --file sealed.yaml` and remove just its name from the
+appropriate `restricted` list. Leave `env` as it is. This changes trust for
+that declaration only; other names in the list stay restricted.
+Only do this in a snapshot you trust. The file is editable, not signed, and
+the metadata is not proof of origin.
+
+Restricted expressions still follow the remote [trust rules](#trust) after
+profile composition. They cannot read process environment variables or
+secrets, even through another expression. Sealing refuses a dangerous remote
+key without the source record's `allow_keys` approval. The snapshot retains
+that approval for the original key spelling and source only. An approved
+restricted `PATH` can be passed to the child but does not choose the executable
+for `enver x`. `seal --force` does not bypass policy checks.
+
+`show --file sealed.yaml` reports the snapshot as the `file` layer. The header
+records where the snapshot came from; `restricted` identifies the remote
+source of each listed declaration. No key is needed to seal, and ciphertext
+stays ciphertext. Unlike a live remote, where foreign ciphertext can appear
+as an `undecryptable` note in `show`, the sealed file gives a hard error naming
+the variable when a read command cannot decrypt it. To fix this before
+re-sealing, replace the remote value in the source with a local patch you can
+decrypt.
+
+Before committing the sealed file, run `enver validate --strict --file
+sealed.yaml` (see [validate](#validate)). Strict validation rejects plaintext
+secret warnings, including `~`-marked plaintext and embedded URL credentials.
+`validate` never decrypts. Run `enver show --file sealed.yaml team/prod` with
+the intended key to check ciphertext for that profile.
+
+### Re-sealing an older snapshot
+
+Older snapshots stored expanded remote values and cannot recover the original
+expressions or restrictions. Use a version of enver that supports `sealed: 1`
+to pull the original source's remotes and seal again. Update offline consumers
+before deploying the new snapshot: older binaries may not enforce its
+restrictions. Save any offline edits you need before using `--force`, or seal
+to a new output file and reapply them after review.

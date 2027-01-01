@@ -2,11 +2,14 @@
 // for enver's human-facing commands. All prompts are interactive (TTY) only.
 package ui
 
+import "github.com/neiromaster/enver/internal/model"
+
 // EnvEntry is one environment variable as collected or edited interactively.
 type EnvEntry struct {
-	Key     string
-	Value   string
-	Comment string
+	Restriction model.Restriction
+	Key         string
+	Value       string
+	Comment     string
 	// Secret reports that the entry carries the secret mark. Key stays the
 	// runtime name: the mark is file syntax, never part of the name.
 	Secret bool

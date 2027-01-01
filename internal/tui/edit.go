@@ -17,6 +17,7 @@ import (
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/model/change"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/neiromaster/enver/internal/workspace"
@@ -182,7 +183,7 @@ func cardEntry(e ui.EnvEntry, crypter *valueCrypter) (ui.EnvEntry, error) {
 func (s editState) entries() []ui.EnvEntry {
 	out := make([]ui.EnvEntry, 0, s.draft.Env.Len())
 	for key, v := range s.draft.Env.All() {
-		out = append(out, ui.EnvEntry{Key: key, Value: v.Value, Comment: v.Comment, Secret: v.Marked, Encrypted: v.Sealed})
+		out = append(out, ui.EnvEntry{Restriction: v.Restriction, Key: key, Value: v.Value, Comment: v.Comment, Secret: v.Marked, Encrypted: v.Sealed})
 	}
 	return out
 }
@@ -228,7 +229,7 @@ func (s *editState) find(key string) (ui.EnvEntry, bool) {
 // comment field took the comment away, and the set operation cannot say so.
 func (s *editState) upsert(e ui.EnvEntry) {
 	e.Key = strings.TrimSpace(e.Key)
-	ops := []change.Change{change.SetVar{
+	ops := []change.Change{change.SetVar{Restriction: e.Restriction,
 		Key:     e.Key,
 		Value:   e.Value,
 		Comment: e.Comment,
@@ -325,7 +326,7 @@ func sameDraft(a, b change.Draft) bool {
 	}
 	for key, v := range a.Env.All() {
 		old, ok := b.Env.Get(key)
-		if !ok || old != v {
+		if !ok || old != v || v.Restriction.Source != "" && !slices.Contains(b.Env.Keys(), key) {
 			return false
 		}
 	}
@@ -405,6 +406,7 @@ func overrideSeed(inherited []ui.EnvEntry, comments map[string]string, key strin
 	for _, e := range inherited {
 		if e.Key == key {
 			if !IsDegradedValue(e.Value) {
+				seed.Restriction = e.Restriction
 				seed.Value = e.Value
 				seed.Secret = e.Secret
 				seed.Encrypted = e.Encrypted
@@ -416,6 +418,25 @@ func overrideSeed(inherited []ui.EnvEntry, comments map[string]string, key strin
 		seed.Comment = c
 	}
 	return seed
+}
+
+func (s *editState) editInherited(seed ui.EnvEntry, confirm func(string, bool) (bool, error), card func(ui.EnvEntry) (ui.EnvEntry, error)) {
+	if seed.Restriction.Source != "" {
+		fresh, err := confirm("Start blank for a local override? No keeps the restricted template.", false)
+		if err != nil {
+			return
+		}
+		if fresh {
+			seed.Value = ""
+			seed.Restriction = model.Restriction{}
+		}
+	}
+	edited, err := card(seed)
+	edited.Restriction = seed.Restriction
+	if err != nil || strings.TrimSpace(edited.Key) == "" {
+		return
+	}
+	s.upsert(edited)
 }
 
 // degradedInherited reports whether the inherited row for key carries a note in
@@ -1164,6 +1185,7 @@ func Edit(sess Session) (Result, error) {
 			if edited.Key = strings.TrimSpace(edited.Key); edited.Key == "" {
 				continue // blank name cancels the edit of this var
 			}
+			edited.Restriction = card.Restriction
 			if edited.Key != key {
 				s.deleteKey(key)
 			}
@@ -1175,14 +1197,8 @@ func Edit(sess Session) (Result, error) {
 				fmt.Println("  " + cannotDecryptNote)
 				continue
 			}
-			edited, err := ui.EnvCard(overrideSeed(inherited, resolvedComments(st, s), key))
-			if err != nil {
-				continue
-			}
-			if edited.Key = strings.TrimSpace(edited.Key); edited.Key == "" {
-				continue
-			}
-			s.upsert(edited)
+			seed := overrideSeed(inherited, resolvedComments(st, s), key)
+			s.editInherited(seed, ui.Confirm, ui.EnvCard)
 		}
 	}
 }
@@ -1214,7 +1230,16 @@ func inheritedEntries(resolved map[string]string, marked map[string]bool, own ma
 // marks from the ancestors and own keys are dropped from that set, so the marks
 // carried here answer only a consumer reading own-key marks.
 func workingCopy(s editState) config.Profile {
-	return config.Profile{Extends: s.extends(), Unset: s.unset(), Env: s.envMap(), Comments: s.commentsMap(), Marked: s.markMap()}
+	var restrictions map[string]model.Restriction
+	for key, v := range s.draft.Env.All() {
+		if v.Restriction.Source != "" {
+			if restrictions == nil {
+				restrictions = map[string]model.Restriction{}
+			}
+			restrictions[key] = v.Restriction
+		}
+	}
+	return config.Profile{Restrictions: restrictions, Extends: s.extends(), Unset: s.unset(), Env: s.envMap(), Comments: s.commentsMap(), Marked: s.markMap()}
 }
 
 // inheritedForState resolves the profile as it would exist if the working copy
@@ -1263,7 +1288,12 @@ func inheritedFromChain(st stage, s editState, honorFences bool) []ui.EnvEntry {
 	if err != nil {
 		return nil
 	}
-	return inheritedEntries(r.Env, r.Marked, s.envMap())
+	entries := inheritedEntries(r.Env, r.Marked, s.envMap())
+	for i, e := range entries {
+		src, _ := envname.Get(r.Sources, e.Key)
+		entries[i].Restriction = src.Restriction
+	}
+	return entries
 }
 
 // unionInherited appends the chain rows whose keys the base rows do not carry,

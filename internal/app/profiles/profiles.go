@@ -158,7 +158,7 @@ func locate(ws *workspace.Workspace, name string, opts Options) (*placed, error)
 		return nil, err
 	}
 	path := target.WriteTarget()
-	before, isDefault, existed, err := config.ReadProfile(path, name)
+	before, isDefault, existed, err := config.ReadTargetProfile(path, name, target.File != "")
 	if err != nil {
 		return nil, err
 	}
@@ -319,6 +319,15 @@ func written(d change.Draft, opts Options) ([]string, config.Profile, error) {
 		Comments: map[string]string{},
 	}
 	for key, v := range d.Env.All() {
+		if r := v.Restriction; r.Source != "" {
+			if config.DangerousKey(key) && (r.ApprovedKey != key || r.ApprovedSource != r.Source) {
+				return nil, config.Profile{}, fmt.Errorf("restricted key %s lacks approval", key)
+			}
+			if p.Restrictions == nil {
+				p.Restrictions = map[string]model.Restriction{}
+			}
+			p.Restrictions[key] = r
+		}
 		if v.Marked {
 			envname.Set(p.Marked, key, true)
 		}

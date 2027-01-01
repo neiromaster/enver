@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/neiromaster/enver/internal/crypto"
+	"github.com/neiromaster/enver/internal/envname"
 	"github.com/neiromaster/enver/internal/model"
 )
 
@@ -388,5 +390,38 @@ func TestParentsAndOwn(t *testing.T) {
 	}
 	if s.Own("missing").Len() != 0 || s.Parents("missing") != nil {
 		t.Fatal("a missing profile has no parents and no variables")
+	}
+}
+
+func TestFlattenKeepsApprovedCiphertextSpelling(t *testing.T) {
+	key := make([]byte, crypto.KeySize)
+	cipher, err := crypto.EncryptValue("fixture", "PATH", key, make([]byte, crypto.SaltSize), crypto.CurrentParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lower := "PATH"
+	if envname.Equal("Path", "PATH") {
+		lower = "Path"
+	}
+	s := layers(t, "", "profiles:\n  dev:\n    env:\n      # inherited note\n      "+lower+": old\n", "")
+	upper, err := model.DecodeFile([]byte("sealed: 1\nprofiles:\n  dev:\n    env: {PATH: '"+cipher+"'}\n    restricted: {team: [PATH]}\n"), "upper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = append(s, Layer{Kind: File, Doc: upper})
+	flat := s.Flatten("dev")
+	if flat.Env.Len() != 1 {
+		t.Fatal("expected one winning declaration")
+	}
+	for name, e := range flat.Env.All() {
+		if name != "PATH" || e.Restriction.ApprovedKey != name || e.Restriction.ApprovedSource != "team" {
+			t.Error("comment inheritance rebound approval")
+		}
+		if e.Comment != "inherited note" {
+			t.Error("lost lower comment")
+		}
+		if _, err := crypto.DecryptValue(e.Value, name, key); err != nil {
+			t.Error("ciphertext no longer opens under flattened name")
+		}
 	}
 }

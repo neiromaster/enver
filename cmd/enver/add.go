@@ -165,7 +165,7 @@ func (en *cli) doAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	before := markedPlaintextBefore(opened.Path, name)
+	before := markedPlaintextBefore(opened.Path, name, ws.File != "")
 	res, err := tui.Add(tui.AddSession{
 		WS:          ws,
 		View:        view,
