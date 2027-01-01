@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/store"
@@ -75,52 +76,80 @@ func trustLocal(path string, data []byte, ask TrustAsk) (ok bool, notice string,
 	return true, "", apperr.Hint{}, t.Allow(path, data)
 }
 
-// isLocalFile reports whether path is the local file of the working
-// directory.
-func isLocalFile(path string) bool {
-	a, errA := store.TrustKey(path)
-	b, errB := store.TrustKey(store.LocalPath())
-	return errA == nil && errB == nil && a == b
-}
-
 // CheckWritable refuses a write to path when it is the local file and
 // exists untrusted: enver never signs off content it did not review. Every
 // write of a config file goes through this rule; a command that edits a copy
 // of the file checks it before opening the copy, so the refusal comes before
 // the work.
 func CheckWritable(path string) error {
-	if !isLocalFile(path) {
-		return nil
-	}
-	current, err := os.ReadFile(path)
-	switch {
-	case err == nil:
-		state, err := store.DefaultTrust().Check(path, current)
-		if err != nil {
-			return err
-		}
-		if state != store.Trusted {
-			return &UntrustedError{Path: path}
-		}
-	case !errors.Is(err, os.ErrNotExist):
+	target, err := canonicalTarget(path)
+	if err != nil {
 		return err
 	}
-	return nil
+	_, err = checkWritableTarget(target)
+	return err
+}
+
+// checkWritableTarget reports whether a successful write must renew local trust.
+func checkWritableTarget(target string) (bool, error) {
+	local, err := canonicalTarget(store.LocalPath())
+	if err != nil || local != target {
+		return false, err
+	}
+	current, err := os.ReadFile(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	state, err := store.DefaultTrust().Check(target, current)
+	if err != nil {
+		return false, err
+	}
+	if state != store.Trusted {
+		return false, &UntrustedError{Path: target}
+	}
+	return true, nil
 }
 
 // writeConfigFile writes a config file through the common writer. A write to
 // the local file is refused while the file exists and is not trusted, and
 // records the new bytes as trusted once it lands.
 func writeConfigFile(path string, data []byte, kind store.Kind) error {
-	local := isLocalFile(path)
-	if err := CheckWritable(path); err != nil {
+	return writeConfigFileAt(path, data, kind, Version{})
+}
+
+func writeConfigFileAt(path string, data []byte, kind store.Kind, expected Version) error {
+	target, err := canonicalTarget(path)
+	if err != nil {
 		return err
 	}
-	if err := store.Write(path, data, kind); err != nil {
+	if expected.target != "" && expected.target != target {
+		return versionConflict(path)
+	}
+	dir := filepath.Dir(target)
+	if err = store.EnsureDir(dir); err != nil {
 		return err
 	}
-	if local {
-		return store.DefaultTrust().Allow(path, data)
-	}
-	return nil
+	return store.WithDirLock(dir, func() error {
+		if expected.target != "" {
+			if _, _, err := expected.read(path); err != nil {
+				return err
+			}
+		}
+		local, err := checkWritableTarget(target)
+		if err != nil {
+			return err
+		}
+		if err := store.Write(target, data, kind); err != nil {
+			return err
+		}
+		if local {
+			if err := store.DefaultTrust().Allow(target, data); err != nil {
+				return fmt.Errorf("saved %s, but could not update trust: %w", path, err)
+			}
+		}
+		return nil
+	})
 }

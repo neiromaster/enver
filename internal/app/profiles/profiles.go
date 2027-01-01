@@ -28,6 +28,7 @@ type Sealer interface {
 
 // Options are the caller's decisions about a write.
 type Options struct {
+	Version config.Version
 	// Seal seals the marked values that are plaintext before they are
 	// written.
 	Seal bool
@@ -80,7 +81,7 @@ func Apply(ws *workspace.Workspace, name string, opts Options, changes ...change
 	if !p.result.Changed {
 		return p.result, nil
 	}
-	if err := config.WriteProfile(p.result.Path, name, p.profile, false, false); err != nil {
+	if err := config.WriteProfileAt(p.result.Path, name, p.profile, false, false, p.version); err != nil {
 		return Result{}, err
 	}
 	return p.result, nil
@@ -104,14 +105,14 @@ func Save(ws *workspace.Workspace, name string, opts Options, d change.Draft) (R
 	if err := newKeys(l.ctx, &d, l.before); err != nil {
 		return Result{}, err
 	}
-	p, err := finish(d, l.before, l.path, l.layer, l.existed, nil, opts)
+	p, err := finish(d, l, nil, opts)
 	if err != nil {
 		return Result{}, err
 	}
 	if !p.result.Changed {
 		return p.result, nil
 	}
-	if err := config.WriteProfile(p.result.Path, name, p.profile, false, false); err != nil {
+	if err := config.WriteProfileAt(p.result.Path, name, p.profile, false, false, p.version); err != nil {
 		return Result{}, err
 	}
 	return p.result, nil
@@ -120,6 +121,7 @@ func Save(ws *workspace.Workspace, name string, opts Options, d change.Draft) (R
 // prepared is a plan with what the write needs: the profile as it will be
 // written.
 type prepared struct {
+	version config.Version
 	result  Result
 	profile config.Profile
 }
@@ -137,12 +139,13 @@ func plan(ws *workspace.Workspace, name string, opts Options, changes []change.C
 	if err := newKeys(l.ctx, &d, l.before); err != nil {
 		return nil, err
 	}
-	return finish(d, l.before, l.path, l.layer, l.existed, notes, opts)
+	return finish(d, l, notes, opts)
 }
 
 // placed is a profile placed for a plan or a save: the file it goes to, what
 // the file holds of it now, and the rule the plan and the save judge by.
 type placed struct {
+	version   config.Version
 	path      string
 	layer     string
 	before    config.Profile
@@ -158,7 +161,7 @@ func locate(ws *workspace.Workspace, name string, opts Options) (*placed, error)
 		return nil, err
 	}
 	path := target.WriteTarget()
-	before, isDefault, existed, err := config.ReadTargetProfile(path, name, target.File != "")
+	cfg, version, err := config.ReadTargetAt(path, target.File != "", opts.Version)
 	if err != nil {
 		return nil, err
 	}
@@ -166,12 +169,14 @@ func locate(ws *workspace.Workspace, name string, opts Options) (*placed, error)
 	if err != nil {
 		return nil, err
 	}
+	before, existed := cfg.Profiles[name]
 	return &placed{
+		version:   version,
 		path:      path,
 		layer:     target.TargetLayer(),
 		before:    before,
 		existed:   existed,
-		isDefault: isDefault,
+		isDefault: cfg.Default == name,
 		ctx:       contextOf(view, config.KindOf(target.TargetLayer()), name),
 	}, nil
 }
@@ -182,16 +187,18 @@ func locate(ws *workspace.Workspace, name string, opts Options) (*placed, error)
 // A value sealed on the way is a change of the file as much as another value
 // is: the file holds it in plaintext, and would go on holding it so if the
 // count looked at the copy alone.
-func finish(d change.Draft, before config.Profile, path, layer string, existed bool, notes []change.Note, opts Options) (*prepared, error) {
+func finish(d change.Draft, l *placed, notes []change.Note, opts Options) (*prepared, error) {
+	before, existed := l.before, l.existed
 	sealed, profile, err := written(d, opts)
 	if err != nil {
 		return nil, err
 	}
 	changed := !existed || len(sealed) > 0 || !sameProfile(d, before)
 	return &prepared{
+		version: l.version,
 		result: Result{
-			Path:     path,
-			Layer:    layer,
+			Path:     l.path,
+			Layer:    l.layer,
 			Created:  !existed,
 			Changed:  changed,
 			Set:      setKeys(d, before),

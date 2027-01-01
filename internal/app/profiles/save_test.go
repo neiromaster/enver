@@ -1,9 +1,11 @@
 package profiles
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/envmap"
 	"github.com/neiromaster/enver/internal/model/change"
+	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/workspace"
 )
 
@@ -412,7 +415,7 @@ func TestSaveRestrictedDraft(t *testing.T) {
 	if _, err = o.Draft.Apply(&o.Context, set("H", "x$Z")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = Save(ws, "p", Options{}, o.Draft); err != nil {
+	if _, err = Save(ws, "p", Options{Version: o.Version}, o.Draft); err != nil {
 		t.Fatal(err)
 	}
 	v, err := config.LoadStack("", false, path)
@@ -425,5 +428,211 @@ func TestSaveRestrictedDraft(t *testing.T) {
 	}
 	if _, err = config.ExpandResolved(r, nil); err == nil {
 		t.Fatal("saved expression lost restriction")
+	}
+}
+
+func TestSaveRejectsStaleDraft(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, f.global, "profiles: {dev: {env: {A: old}}}\n")
+	ws := f.scoped(true)
+	first, err := Open(ws, "dev", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Open(ws, "dev", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Draft.Env.Set("B", change.Var{Value: "added"})
+	second.Draft.Env.Set("A", change.Var{Value: "edited"})
+	saved := make(chan error, 1)
+	go func() {
+		_, e := Save(ws, "dev", Options{Version: first.Version}, first.Draft)
+		saved <- e
+	}()
+	if err = <-saved; err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := os.ReadFile(f.global)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.read(t, f.global, "dev").Env["B"] != "added" {
+		t.Fatal("first write missing")
+	}
+	_, err = Save(ws, "dev", Options{Version: second.Version}, second.Draft)
+	got, readErr := os.ReadFile(f.global)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if err == nil || !bytes.Equal(got, fresh) {
+		t.Fatal("stale write was not refused")
+	}
+}
+
+func TestSaveRejectsPresenceChange(t *testing.T) {
+	for _, absent := range []bool{false, true} {
+		f := newFixture(t)
+		ws := f.scoped(true)
+		if absent {
+			if err := os.Remove(f.global); err != nil {
+				t.Fatal(err)
+			}
+		}
+		o, err := Open(ws, "fresh", Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		o.Draft.Env = vars("A", "edited")
+		if absent {
+			f.write(t, f.global, "")
+		} else if err := os.Remove(f.global); err != nil {
+			t.Fatal(err)
+		}
+		_, err = Save(ws, "fresh", Options{Version: o.Version}, o.Draft)
+		got, readErr := os.ReadFile(f.global)
+		if err == nil || len(got) != 0 || (absent && readErr != nil) || (!absent && !os.IsNotExist(readErr)) {
+			t.Errorf("stale add after presence change (initially absent: %t)", absent)
+		}
+	}
+}
+
+func TestSaveRejectsTrustedReplacement(t *testing.T) {
+	f := newFixture(t)
+	ws := f.scoped(false)
+	if err := config.WriteDocument(f.local(), []byte("profiles: {dev: {env: {A: old}}}")); err != nil {
+		t.Fatal(err)
+	}
+	o, err := Open(ws, "dev", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Draft.Env = vars("A", "edited")
+	fresh := []byte("profiles: {dev: {env: {A: new}}}")
+	if err = config.WriteDocument(f.local(), fresh); err != nil {
+		t.Fatal(err)
+	}
+	trust := store.DefaultTrust().Path
+	before, err := os.ReadFile(trust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Save(ws, "dev", Options{Version: o.Version}, o.Draft)
+	got, e := os.ReadFile(f.local())
+	after, e2 := os.ReadFile(trust)
+	if err == nil || e != nil || e2 != nil || !bytes.Equal(got, fresh) || !bytes.Equal(before, after) {
+		t.Fatal("stale save changed trusted replacement or trust")
+	}
+}
+
+func TestSaveReportsTrustFailureAfterWrite(t *testing.T) {
+	f := newFixture(t)
+	if err := os.MkdirAll(store.DefaultTrust().Path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("profiles: {dev: {env: {A: new}}}")
+	err := config.WriteDocument(f.local(), data)
+	got, e := os.ReadFile(f.local())
+	if err == nil || !strings.Contains(err.Error(), "saved") || !strings.Contains(err.Error(), "trust") || e != nil || !bytes.Equal(data, got) {
+		t.Fatal("missing partial success report after trust failure")
+	}
+}
+
+func TestSaveChecksVersionAtReplacement(t *testing.T) {
+	f := newFixture(t)
+	o, err := Open(f.scoped(true), "dev", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := []byte("profiles: {dev: {env: {B: added}}}")
+	if err = config.WriteDocument(f.global, fresh); err != nil {
+		t.Fatal(err)
+	}
+	err = config.WriteProfileAt(f.global, "dev", config.Profile{Env: map[string]string{"A": "edited"}}, false, false, o.Version)
+	got, readErr := os.ReadFile(f.global)
+	if err == nil || !strings.Contains(err.Error(), "changed") || readErr != nil || !bytes.Equal(got, fresh) {
+		t.Fatal("write boundary missed the newer document")
+	}
+}
+
+func TestSaveConcurrentFirstWrite(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nested", "config.yaml")
+	alias := path
+	if runtime.GOOS != "windows" {
+		alias = filepath.Join(dir, "alias.yaml")
+		if err := os.Symlink(filepath.Join("nested", "config.yaml"), alias); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, target := range []string{alias, path} {
+		_, version, err := config.ReadDocument(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			<-start
+			results <- config.WriteDocumentAt(target, []byte("profiles: {p: {env: {A: new}}}"), version)
+		}()
+	}
+	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
+		t.Fatal("opening created the directory")
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first == nil {
+		first, second = second, first
+	}
+	if first == nil || !strings.Contains(first.Error(), "changed") || second != nil {
+		t.Fatal("expected one successful creation and one conflict")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+	if alias != path {
+		if _, err := os.Readlink(alias); err != nil {
+			t.Fatal("write replaced the link")
+		}
+	}
+}
+
+func TestSaveRejectsDifferentTargetWithSameBytes(t *testing.T) {
+	f := newFixture(t)
+	o, err := Open(f.scoped(true), "dev", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Draft.Env = vars("A", "edited")
+	other := filepath.Join(f.dir, "other.yaml")
+	f.write(t, other, globalConfig)
+	ws := workspace.Describe(workspace.Flags{File: other})
+	_, err = Save(ws, "dev", Options{Version: o.Version}, o.Draft)
+	if err == nil || f.file(t, other) != globalConfig {
+		t.Fatal("working copy was applied to a different file")
+	}
+}
+
+func TestSaveChecksVersionBeforeParsingTree(t *testing.T) {
+	for _, op := range []string{"write", "delete"} {
+		t.Run(op, func(t *testing.T) {
+			f := newFixture(t)
+			o, err := Open(f.scoped(true), "dev", Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A parse error would show that unchecked bytes reached the tree builder.
+			const transient = "profiles: ["
+			f.write(t, f.global, transient)
+			if op == "write" {
+				err = config.WriteProfileAt(f.global, "dev", config.Profile{}, false, false, o.Version)
+			} else {
+				err = config.DeleteProfileAt(f.global, "dev", o.Version)
+			}
+			if err == nil || !strings.Contains(err.Error(), "changed since it was opened") || f.file(t, f.global) != transient {
+				t.Fatal("expected conflict before parsing the changed tree")
+			}
+		})
 	}
 }

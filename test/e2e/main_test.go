@@ -275,6 +275,7 @@ const fakeEditorSep = "\n@@@\n"
 // run takes the next step of the plan — steps joined by fakeEditorSep:
 //
 //	write\n<content>  replace the file it was handed with <content>
+//	concurrent\n<content>  replace the sandbox target as well as the copy
 //	noop              leave the file as it is and exit 0
 //	fail              leave the file as it is and exit 3
 //
@@ -316,6 +317,12 @@ func fakeEditor() int {
 	}
 	action, content, _ := strings.Cut(step, "\n")
 	switch action {
+	case "concurrent":
+		target := os.Getenv("ENVER_E2E_EDITOR_TARGET")
+		if err := os.WriteFile(target, []byte(editAfter), 0o600); err != nil { //nolint:gosec // the test supplies its sandbox target
+			return 1
+		}
+		fallthrough
 	case "write":
 		if err := os.WriteFile(file, []byte(content), 0o600); err != nil { //nolint:gosec // the editor is handed the file it edits
 			fmt.Fprintln(os.Stderr, "fake editor:", err)

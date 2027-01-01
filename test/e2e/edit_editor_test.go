@@ -401,3 +401,16 @@ func TestEditEditorCreatesAMissingConfig(t *testing.T) {
 		t.Fatalf("the editor saw %q, want an empty copy", runs)
 	}
 }
+
+func TestEditEditorRejectsConcurrentWrite(t *testing.T) {
+	s := newSandbox(t)
+	s.writeGlobal(editBefore)
+	path := s.configPath()
+	s.setEnv("ENVER_E2E_EDITOR_TARGET", path)
+	planEditor(t, s, "concurrent\nprofiles: {p: {env: {A: edited}}}\n")
+	r := s.run("--file", path, "edit", "p", "--editor")
+	show := s.run("--file", path, "show", "p", "--format", "json")
+	if r.ExitCode == 0 || !strings.Contains(r.Stderr, "changed") || s.readFile(path) != editAfter || show.ExitCode != 0 || !strings.Contains(show.Stdout, `"B"`) {
+		t.Fatalf("concurrent write not protected (edit %d, show %d)", r.ExitCode, show.ExitCode)
+	}
+}

@@ -166,6 +166,16 @@ key comes from a parent that stores it encrypted. The editor stays open and
 prints the same refusal `enver import` gives; a key the profile already held
 is saved as usual.
 
+### If the config changes while you're editing
+
+When `enver add` or `enver edit` (including `--editor`) tries to save,
+enver checks whether the target file has changed, been removed, or been
+created since it was opened. If so, enver refuses to save rather than
+replacing the current file. If you're in the interactive edit menu, cancel
+before running the command again. Reopen the current version and reapply your
+changes. The file is not locked while you edit; avoid saving directly to it
+from another editor at the same time.
+
 ### Editing a sealed snapshot offline
 
 Use `enver edit --file sealed.yaml build` to change a build profile, or

@@ -223,7 +223,7 @@ func (en *cli) doEditEditor(cmd *cobra.Command, args []string) error {
 	if err := config.CheckWritable(path); err != nil {
 		return err
 	}
-	orig, err := readTargetFile(path)
+	orig, version, err := config.ReadDocument(path)
 	if err != nil {
 		return err
 	}
@@ -255,7 +255,7 @@ func (en *cli) doEditEditor(cmd *cobra.Command, args []string) error {
 		}
 		refusal := checkEdited(path, name, edited, ws.File != "")
 		if refusal == nil {
-			if err := config.WriteDocument(path, edited); err != nil {
+			if err := config.WriteDocumentAt(path, edited, version); err != nil {
 				return err
 			}
 			_, _ = fmt.Fprintf(out, "✓ saved %s\n", displayPath(path))
@@ -323,19 +323,6 @@ func askEditAgain(in *bufio.Reader, out io.Writer) (bool, error) {
 		return true, nil
 	}
 	return false, nil
-}
-
-// readTargetFile reads the bytes the editor starts from: a file that does
-// not exist yet starts empty, as a load reads it.
-func readTargetFile(path string) ([]byte, error) {
-	data, err := os.ReadFile(path)
-	if err == nil {
-		return data, nil
-	}
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	return nil, apperr.Wrap(err, apperr.Config, fmt.Sprintf("read %s", path))
 }
 
 // editorFailed tells an editor that could not start — a mistake in the

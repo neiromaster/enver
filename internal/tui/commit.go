@@ -38,7 +38,7 @@ func applyExtendsPick(st stage, name string, s *editState, picked []string) erro
 // the refusal.
 func commitEdit(ws *workspace.Workspace, st stage, s editState, wasDefault bool, crypter *valueCrypter) error {
 	if s.deleteProfile {
-		return config.DeleteProfile(ws.WriteTarget(), s.name)
+		return config.DeleteProfileAt(ws.WriteTarget(), s.name, s.version)
 	}
 	if err := commitValidate(st, s); err != nil {
 		return err
@@ -47,7 +47,7 @@ func commitEdit(ws *workspace.Workspace, st stage, s editState, wasDefault bool,
 	if crypter != nil {
 		sealer = crypter
 	}
-	if _, err := profiles.Save(ws, s.name, profiles.Options{Sealer: sealer}, s.draft); err != nil {
+	if _, err := profiles.Save(ws, s.name, profiles.Options{Sealer: sealer, Version: s.version}, s.draft); err != nil {
 		return err
 	}
 	return saveDefault(ws, s.name, s.isDefault, wasDefault)

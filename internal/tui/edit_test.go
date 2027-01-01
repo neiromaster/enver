@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/app/profiles"
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
@@ -2300,5 +2301,31 @@ func TestRestrictedInheritedCard(t *testing.T) {
 				t.Error("copied template lost restriction")
 			}
 		})
+	}
+}
+
+func TestCommitEditRejectsStaleSession(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	ws := testWS(path)
+	if err := config.WriteDocument(path, []byte("profiles: {p: {env: {A: old}}}")); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := profiles.Open(ws, "p", profiles.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := stateOf(opened)
+	s.upsert(ui.EnvEntry{Key: "A", Value: "edited"})
+	fresh := []byte("profiles: {p: {env: {A: old, B: new}}}")
+	if err = config.WriteDocument(path, fresh); err != nil {
+		t.Fatal(err)
+	}
+	for _, remove := range []bool{false, true} {
+		s.deleteProfile = remove
+		err = commitEdit(ws, stageOf(config.Config{}), s, false, nil)
+		got, readErr := os.ReadFile(path)
+		if err == nil || !strings.Contains(err.Error(), "changed") || readErr != nil || !bytes.Equal(got, fresh) {
+			t.Fatalf("stale session was not rejected (delete: %t)", remove)
+		}
 	}
 }

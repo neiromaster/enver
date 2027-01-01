@@ -1,6 +1,7 @@
 package profiles
 
 import (
+	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/model/change"
 	"github.com/neiromaster/enver/internal/workspace"
 )
@@ -8,6 +9,7 @@ import (
 // Opened is a profile opened for a screen: the working copy as the file holds
 // it, and what the screen needs to change it by the rules.
 type Opened struct {
+	Version config.Version
 	// Draft is the working copy. A profile the file does not hold opens empty.
 	Draft change.Draft
 	// Context judges the operations the screen applies to the working copy:
@@ -42,6 +44,7 @@ func Open(ws *workspace.Workspace, name string, opts Options) (Opened, error) {
 	d := draftOf(name, l.before)
 	chainErr := l.ctx.unwalked(&d)
 	return Opened{
+		Version:       l.version,
 		Draft:         d,
 		Context:       l.ctx.Context,
 		Created:       !l.existed,
