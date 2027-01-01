@@ -259,6 +259,18 @@ func DeriveKey(passphrase string, salt []byte, p Argon2Params) ([]byte, error) {
 // SaltFromValue extracts the salt and KDF parameters from an encrypted value.
 // Errors for other values.
 func SaltFromValue(v string) ([]byte, Argon2Params, error) {
+	return parseValueSalt(v, saltSize)
+}
+
+// HasCiphertextFrame checks the v4 header and space for the salt, standard
+// GCM nonce and tag, without authenticating the payload.
+func HasCiphertextFrame(v string) bool {
+	const nonceSize, tagSize = 12, 16
+	_, _, err := parseValueSalt(v, saltSize+nonceSize+tagSize)
+	return err == nil
+}
+
+func parseValueSalt(v string, minSize int) ([]byte, Argon2Params, error) {
 	if !IsEncrypted(v) {
 		return nil, Argon2Params{}, errors.New("value is not encrypted")
 	}
@@ -270,7 +282,7 @@ func SaltFromValue(v string) ([]byte, Argon2Params, error) {
 	if err != nil {
 		return nil, Argon2Params{}, fmt.Errorf("invalid ciphertext: %w", err)
 	}
-	if len(raw) < saltSize {
+	if len(raw) < minSize {
 		return nil, Argon2Params{}, errors.New("ciphertext too short")
 	}
 	return raw[:saltSize], p, nil

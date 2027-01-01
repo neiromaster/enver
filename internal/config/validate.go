@@ -177,6 +177,9 @@ func ValidateOwn(cfg Config) []Issue {
 			if prefix := crypto.ForeignEncPrefix(p.Env[k]); prefix != "" {
 				refusal := crypto.ForeignEncError(prefix)
 				issue := Issue{Profile: n, Kind: KindUnreadableValue, Severity: SeverityError, Target: k, Detail: refusal.Error()}
+				if cfg.Sealed {
+					issue.Detail = "unsupported encrypted value"
+				}
 				// The finding carries the step the way the refusal does,
 				// apart from the fact. The report prints a sentence after the
 				// fact on the same line and a command on a line of its own.
@@ -185,6 +188,12 @@ func ValidateOwn(cfg Config) []Issue {
 				continue
 			}
 			if crypto.IsEncrypted(p.Env[k]) {
+				if cfg.Sealed && !crypto.HasCiphertextFrame(p.Env[k]) {
+					issues = append(issues, Issue{
+						Profile: n, Kind: KindUnreadableValue, Severity: SeverityError,
+						Target: k, Detail: "malformed encrypted value",
+					})
+				}
 				continue
 			}
 			marked := p.Marked[k]
@@ -339,7 +348,10 @@ func (c Config) remoteProjected(name string) bool {
 // Each profile is judged as it resolves: its copies taken together.
 func (v StackView) Validate() []Issue {
 	var issues, own []Issue
-	flat := Config{Profiles: map[string]Profile{}}
+	flat := Config{
+		Profiles: map[string]Profile{},
+		Sealed:   len(v.Stack) == 1 && v.Stack[0].Doc.Sealed,
+	}
 	for _, n := range v.ProfileNames() {
 		name := model.ProfileName(n)
 		parents := v.Stack.Parents(name)

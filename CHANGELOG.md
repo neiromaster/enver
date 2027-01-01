@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Fixed:** `enver validate <file>` and `enver validate --file <file>` check
+  `sealed: 1` files as standalone snapshots and identify them separately on
+  success. Malformed ciphertext fails with exit code 3 even without `--strict`;
+  the check needs no key and does not authenticate or decrypt ciphertext.
+  Only an explicit `--file` snapshot can supply salt or ciphertext samples
+  during a config scan; snapshots at global or project paths cannot.
+
 - **Fixed:** Cancelling interactive `enver edit` no longer reports a save or a
   remote patch. `enver add` and interactive `enver edit` report when nothing
   changed instead of claiming a write. In `edit`, an explicit **Encrypt now**

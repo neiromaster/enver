@@ -123,12 +123,30 @@ func (ws *Workspace) WriteTarget() string {
 // command names.
 func (ws *Workspace) CryptScan() (app.CryptScan, error) {
 	var salts crypto.SaltScan
-	paths := []string{ws.GlobalPath(), ws.LocalPath()}
+	var explicit os.FileInfo
 	if ws.File != "" {
-		paths = append(paths, ws.File)
+		explicit, _ = os.Stat(ws.File)
 	}
-	for _, p := range paths {
-		if err := config.ScanTargetCrypt(p, &salts, ws.File != ""); err != nil {
+	// Keep the first sample in global/local/file order even when --file
+	// names a layer through an alias.
+	scanned := false
+	for _, path := range []string{ws.GlobalPath(), ws.LocalPath(), ws.File} {
+		if path == "" {
+			continue
+		}
+		isFile := path == ws.File
+		if !isFile && explicit != nil {
+			info, err := os.Stat(path)
+			isFile = err == nil && os.SameFile(info, explicit)
+		}
+		if isFile {
+			if scanned {
+				continue
+			}
+			scanned = true
+			path = ws.File
+		}
+		if err := config.ScanTargetCrypt(path, &salts, isFile); err != nil {
 			return app.CryptScan{}, err
 		}
 	}

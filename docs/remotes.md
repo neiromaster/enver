@@ -704,6 +704,13 @@ the rules its own content declares:
   own namespace or the records it declares, no in-file cycles, usable record
   declarations, encrypted values this build can read — plus the health checks
   above.
+- A file with `sealed: 1` is checked as a standalone snapshot, not as a
+  local or publishable config. `enver validate --file <file>` uses the same
+  standalone rules for a versioned snapshot. Neither form merges in global,
+  project, or cached remote config. Validation checks ciphertext structure
+  without a key; it does not authenticate or decrypt ciphertext or verify a
+  key. Malformed ciphertext is a config error (exit 3) even without
+  `--strict`, and the diagnostic does not print the value.
 - A file with an enver section (`profiles`, `remotes`, `default`) and no mark
   is checked as a local config, where a profile may be named `llm/ollama`.
 - A file with neither is skipped and reported as such; it never fails the
@@ -713,10 +720,11 @@ the rules its own content declares:
   fails.
 
 Every finding is one line on stdout prefixed with the path as given
-(`<file>: error: …`), a clean file gets `✓ valid for publication` or
-`✓ valid as a local config`, and the summary (`enver: N of M files failed`)
-is the command's error. Notes never fail. `--strict` makes warnings fail, in
-this mode and the merged one — a `~`-marked key left in plaintext is a
+(`<file>: error: …`). A clean file gets `✓ valid for publication`,
+`✓ valid as a local config`, or a separate success line identifying it as a
+sealed snapshot. The summary (`enver: N of M files failed`) is the command's
+error. Notes never fail. `--strict` makes warnings fail in both file and
+merged modes — a `~`-marked key left in plaintext is a
 warning, so `--strict` is what stops a commit on a forgotten `enver encrypt`.
 Whether a declared source is reachable is not validate's job; the full
 rehearsal is `enver remote add --file <file> <source> --as test`, which fetches the tree and gates
@@ -828,7 +836,10 @@ When no surviving declaration is restricted, `seal` writes an ordinary
 config without `sealed: 1`. A versioned snapshot is accepted as an explicit
 `--file` target or as a named file to `validate`, not as a global or project
 layer, pulled content, or a publishable config. It cannot register or pull
-remotes and ignores any store beside it.
+remotes and ignores any store beside it. When enver scans config files for a
+salt or ciphertext sample, only the file named by `--file` can be read as a
+snapshot. The global and project paths are still scanned as ordinary config
+layers; snapshots at those paths do not supply a salt or sample.
 
 ### Editing and trust
 
@@ -870,8 +881,9 @@ decrypt.
 Before committing the sealed file, run `enver validate --strict --file
 sealed.yaml` (see [validate](#validate)). Strict validation rejects plaintext
 secret warnings, including `~`-marked plaintext and embedded URL credentials.
-`validate` never decrypts. Run `enver show --file sealed.yaml team/prod` with
-the intended key to check ciphertext for that profile.
+A clean structural check does not tell you whether the intended key can
+open the ciphertext. To check that for a profile, run `enver show --file
+sealed.yaml team/prod` with that key.
 
 ### Re-sealing an older snapshot
 

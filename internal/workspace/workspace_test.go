@@ -58,6 +58,67 @@ func TestNewAppliesChdirAndFile(t *testing.T) {
 	}
 }
 
+func TestCryptScanSnapshotScope(t *testing.T) {
+	const ciphertext = "enc:v4:argon2id:3:65536:1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	const ordinary = "profiles:\n  build:\n    env:\n      TOKEN: " + ciphertext + "\n"
+	const snapshot = "sealed: 1\n" + ordinary
+	for _, tc := range []struct {
+		name, path, body, file string
+		refuse                 bool
+	}{
+		{"implicit-global", "global.yaml", snapshot, "other.yaml", true},
+		{"implicit-local", store.LocalFilename, snapshot, "other.yaml", true},
+		{"ordinary-global", "global.yaml", ordinary, "other.yaml", false},
+		{"ordinary-local", store.LocalFilename, ordinary, "other.yaml", false},
+		{"explicit", "snapshot.yaml", snapshot, "snapshot.yaml", false},
+		{"explicit-global", "global.yaml", snapshot, "global.yaml", false},
+		{"explicit-local", store.LocalFilename, snapshot, store.LocalFilename, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+			ws := Describe(Flags{ConfigPath: filepath.Join(dir, "global.yaml"), File: tc.file})
+			if err := os.WriteFile(tc.path, []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			scan, err := ws.CryptScan()
+			if tc.refuse {
+				if err == nil || !strings.Contains(err.Error(), "snapshot metadata requires --file") || scan.Salt != nil || scan.Sample.Value != "" {
+					t.Error("implicit snapshot must be rejected before selecting a salt or sample")
+				}
+				return
+			}
+			if err != nil || len(scan.Salt) == 0 || scan.Sample.Name != "TOKEN" || scan.Sample.Value != ciphertext {
+				t.Error("expected salt and sample from selected config")
+			}
+		})
+	}
+}
+
+func TestCryptScanSampleOrder(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	global := filepath.Join(dir, "global.yaml")
+	for path, name := range map[string]string{global: "G", store.LocalPath(): "L"} {
+		body := "profiles:\n  build:\n    env:\n      " + name + ": enc:v4:argon2id:3:65536:1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n"
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Link(global, "alias.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"global.yaml", "alias.yaml"} {
+		t.Run(file, func(t *testing.T) {
+			ws := Describe(Flags{ConfigPath: global, File: file})
+			scan, err := ws.CryptScan()
+			if err != nil || scan.Sample.Name != "G" {
+				t.Error("an explicit alias must not move the global sample behind local")
+			}
+		})
+	}
+}
+
 func TestContext(t *testing.T) {
 	if FromContext(context.Background()) != nil || FromContext(nil) != nil { //nolint:staticcheck // nil context is the case under test
 		t.Fatal("an empty context carries no workspace")
