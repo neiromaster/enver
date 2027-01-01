@@ -37,6 +37,10 @@ func applyExtendsPick(st stage, name string, s *editState, picked []string) erro
 // cannot be: no key at all, or a key without a salt. The session stays open on
 // the refusal.
 func commitEdit(ws *workspace.Workspace, st stage, s editState, wasDefault bool, crypter *valueCrypter) error {
+	return commitEditWith(ws, st, s, wasDefault, crypter, nil)
+}
+
+func commitEditWith(ws *workspace.Workspace, st stage, s editState, wasDefault bool, crypter *valueCrypter, replace config.Replace) error {
 	if s.deleteProfile {
 		return config.DeleteProfileAt(ws.WriteTarget(), s.name, s.version)
 	}
@@ -47,37 +51,19 @@ func commitEdit(ws *workspace.Workspace, st stage, s editState, wasDefault bool,
 	if crypter != nil {
 		sealer = crypter
 	}
-	if _, err := profiles.Save(ws, s.name, profiles.Options{Sealer: sealer, Version: s.version}, s.draft); err != nil {
-		return err
-	}
-	return saveDefault(ws, s.name, s.isDefault, wasDefault)
+	opts := profiles.Options{Sealer: sealer, Version: s.version, Replace: replace, Default: defaultChange(s.isDefault, wasDefault)}
+	_, err := profiles.Save(ws, s.name, opts, s.draft)
+	return err
 }
 
-// saveDefault folds the default toggle into the file after the save: the
-// profile is in the file by now, so setting it, clearing what named it before,
-// and leaving it alone when the toggle did not move are three answers of the
-// document.
-func saveDefault(ws *workspace.Workspace, name string, isDefault, wasDefault bool) error {
+func defaultChange(isDefault, wasDefault bool) profiles.DefaultChange {
 	if isDefault == wasDefault {
-		return nil
-	}
-	path := ws.WriteTarget()
-	doc, err := config.LoadTarget(path, ws.File != "")
-	if err != nil {
-		return err
+		return profiles.KeepDefault
 	}
 	if isDefault {
-		edits, err := change.SetDefault(doc.Model(), model.ProfileName(name))
-		if err != nil || edits.Empty() {
-			return err
-		}
-		return config.SetDefault(path, name)
+		return profiles.SetDefault
 	}
-	edits, err := change.ClearDefault(doc.Model())
-	if err != nil || edits.Empty() {
-		return err
-	}
-	return config.ClearDefault(path)
+	return profiles.ClearDefault
 }
 
 // commitValidate checks that the working copy can be committed: it holds

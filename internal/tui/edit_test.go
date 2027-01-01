@@ -2329,3 +2329,134 @@ func TestCommitEditRejectsStaleSession(t *testing.T) {
 		}
 	}
 }
+
+func TestCommitEditProfileAndDefaultAtomic(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail bool
+	}{{"refusal", true}, {"success", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			before := []byte("default: q\nprofiles:\n  p: {env: {A: one}}\n  q: {env: {B: other}}\n")
+			if err := config.WriteDocument(path, before); err != nil {
+				t.Fatal(err)
+			}
+			ws := testWS(path)
+			opened, err := profiles.Open(ws, "p", profiles.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := stateOf(opened)
+			s.upsert(ui.EnvEntry{Key: "A", Value: "two"})
+			s.isDefault = true
+			calls := 0
+			refused := errors.New("replacement refused")
+			replace := func(target string, data []byte, kind store.Kind) error {
+				calls++
+				if tc.fail && bytes.Contains(data, []byte("default: p")) {
+					return refused
+				}
+				return store.Write(target, data, kind)
+			}
+			err = commitEditWith(ws, stageOf(config.Config{}), s, false, nil, replace)
+			after, readErr := os.ReadFile(path)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if tc.fail {
+				if !errors.Is(err, refused) || calls != 1 || !bytes.Equal(after, before) {
+					t.Errorf("failed save: replacements=%d, original preserved=%t, refusal returned=%t", calls, bytes.Equal(after, before), errors.Is(err, refused))
+				}
+				return
+			}
+			if err != nil || calls != 1 {
+				t.Errorf("successful save: replacements=%d, error=%t", calls, err != nil)
+			}
+			cfg, err := config.LoadTarget(path, false)
+			if err != nil || cfg.Default != "p" || cfg.Profiles["p"].Env["A"] != "two" {
+				t.Fatal("reload did not see both changes")
+			}
+		})
+	}
+}
+
+func TestCommitEditDefaultOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	const body = "profiles:\n  p:\n    env:\n      Z: 'last' # keep\n      A: first\n"
+	if err := config.WriteDocument(path, []byte("default: p\n"+body)); err != nil {
+		t.Fatal(err)
+	}
+	ws := testWS(path)
+	for _, want := range []bool{false, false, true, true} {
+		opened, err := profiles.Open(ws, "p", profiles.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := stateOf(opened)
+		s.isDefault = want
+		calls := 0
+		err = commitEditWith(ws, stageOf(config.Config{}), s, opened.Default, nil, func(target string, data []byte, kind store.Kind) error {
+			calls++
+			return store.Write(target, data, kind)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opened.Default == want {
+			if calls != 0 || !before.ModTime().Equal(after.ModTime()) {
+				t.Fatal("unchanged save touched the file")
+			}
+		} else if calls != 1 {
+			t.Fatalf("default-only replacements=%d", calls)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || !bytes.Contains(data, []byte("Z: 'last' # keep")) || bytes.Contains(data, []byte("default:")) != want || (want && !bytes.Contains(data, []byte("default: p"))) {
+			t.Fatal("default toggle rewrote profile or left wrong default")
+		}
+	}
+}
+
+func TestCommitEditRefusesUnsafeDefaultToggle(t *testing.T) {
+	for _, tc := range []struct {
+		name, header, value string
+		wasDefault          bool
+	}{
+		{"inherited", "<<: {default: p}", "one", true},
+		{"masked", "<<: {default: q}\ndefault: p", "one", true},
+		{"shared value", "default: &d q", "*d", false},
+		{"shadowed value on clear", "<<: {default: &d ''}\ndefault: &d p", "*d", true},
+		{"shadowed key on clear", "<<: {default: &d ''}\n&d default: p", "*d", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			before := []byte(tc.header + "\nprofiles: {p: {env: {A: " + tc.value + "}}, q: {env: {B: other}}}\n")
+			if err := config.WriteDocument(path, before); err != nil {
+				t.Fatal(err)
+			}
+			ws := testWS(path)
+			opened, err := profiles.Open(ws, "p", profiles.Options{})
+			if err != nil || opened.Default != tc.wasDefault {
+				t.Fatal("unexpected initial default")
+			}
+			s := stateOf(opened)
+			s.isDefault = !opened.Default
+			calls := 0
+			err = commitEditWith(ws, stageOf(config.Config{}), s, opened.Default, nil, func(target string, data []byte, kind store.Kind) error {
+				calls++
+				return store.Write(target, data, kind)
+			})
+			after, readErr := os.ReadFile(path)
+			if err == nil || calls != 0 || readErr != nil || !bytes.Equal(after, before) {
+				t.Fatalf("unsafe toggle: refused=%t, replacements=%d, original preserved=%t", err != nil, calls, bytes.Equal(after, before))
+			}
+		})
+	}
+}

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Fixed:** `enver add` and interactive `enver edit` save profile and default
+  changes in a single config write, so a failed write leaves neither change
+  applied.
+
 - **Fixed:** `enver add` and `enver edit` (including `--editor`) refuse to
   overwrite a config file changed since it was opened. Reopen the current
   version before reapplying your edits.
