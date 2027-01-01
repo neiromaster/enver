@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/neiromaster/enver/internal/envname"
 	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/yamldoc"
 	"gopkg.in/yaml.v3"
@@ -31,17 +30,7 @@ func Seal(view StackView, header []string) ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
-			keyMarks := make(map[string]bool, len(p.Env))
-			for k := range p.Env {
-				keyMarks[k], _ = envname.Get(p.Marked, k)
-			}
-			prof := &yaml.Node{Kind: yaml.MappingNode}
-			writeProfileRelations(prof, p)
-			writeProfileEnv(prof, p, keyMarks)
-			profiles.Content = append(profiles.Content,
-				&yaml.Node{Kind: yaml.ScalarNode, Value: name, Tag: "!!str"},
-				prof,
-			)
+			appendProfile(profiles, name, p)
 		}
 	}
 	out, err := yaml.Marshal(root)

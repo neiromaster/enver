@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Fixed:** `enver seal` preserves profile descriptions and requirements,
+  including `~` secret marks. `enver duplicate` copies the source profile's
+  own description and requirements while keeping its `extends` references;
+  the default profile does not change.
+
 - **Breaking:** `enver key move --to file` no longer creates the missing
   target of a dangling key-file symlink, even with `--force`. Before retrying,
   check where the link points and use a safe key-file path instead, or remove

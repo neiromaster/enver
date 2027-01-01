@@ -13,8 +13,10 @@ import (
 
 func (en *cli) newDuplicateCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:               "duplicate <src> [new]",
-		Short:             "Copy a profile (with its extends, env, and comments)",
+		Use:   "duplicate <src> [new]",
+		Short: "Copy a profile's own settings and inheritance",
+		Long: `Copy a profile's description, extends, requires, unset, env and env comments.
+Inherited settings stay in the parents. The default profile does not change.`,
 		Args:              cobra.MaximumNArgs(2),
 		SilenceUsage:      true,
 		SilenceErrors:     true,
@@ -78,7 +80,7 @@ func (en *cli) newDuplicateCmd() *cobra.Command {
 			if !ok {
 				return notFoundInTarget(ws, src, path, "duplicate")
 			}
-			if err := config.UpsertProfile(path, newName, prof, false, true); err != nil {
+			if err := config.CreateProfile(path, newName, prof); err != nil {
 				return err
 			}
 			fmt.Printf("\n✓ duplicated %q → %q in %s\n", src, newName, displayPath(path))
