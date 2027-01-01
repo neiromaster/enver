@@ -38,11 +38,8 @@ type AddSession struct {
 	DefaultName string
 }
 
-// AddResult reports what the collector did: Written is false when the user
-// backed out before the save, and SetDefault whether the profile became the
-// default.
 type AddResult struct {
-	Written    bool
+	Outcome    Outcome
 	SetDefault bool
 }
 
@@ -114,10 +111,9 @@ func Add(sess AddSession) (AddResult, error) {
 	if err != nil {
 		return AddResult{}, nil
 	}
-	if _, err := profiles.Save(ws, name, profiles.Options{Version: opened.Version, Default: defaultChange(setDefault, false)}, draft); err != nil {
-		return AddResult{}, err
-	}
-	return AddResult{Written: true, SetDefault: setDefault}, nil
+	opts := profiles.Options{Version: opened.Version, Default: defaultChange(setDefault, false)}
+	outcome, err := saveOutcome(profiles.Save(ws, name, opts, draft))
+	return AddResult{Outcome: outcome, SetDefault: outcome == Saved && setDefault}, err
 }
 
 // confirmAddDefault asks whether the collected profile becomes the default,

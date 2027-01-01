@@ -438,7 +438,7 @@ func TestCommitEditRoundTripsCommentsAndDefault(t *testing.T) {
 	s.upsert(ui.EnvEntry{Key: "A", Value: "1-new", Comment: "a-hint"})
 	s.deleteKey("B")
 	s.upsert(ui.EnvEntry{Key: "C", Value: "3", Comment: "c-hint"})
-	if err := commitEdit(testWS(path), stageOf(cfg), s, true, nil); err != nil {
+	if _, err := commitEdit(testWS(path), stageOf(cfg), s, true, nil); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 	p, isDef, _, err := config.ReadProfile(path, "p")
@@ -1004,7 +1004,7 @@ func TestCommitEditRoundTripsUnset(t *testing.T) {
 	cfg := config.Config{Profiles: map[string]config.Profile{"p": prof}}
 	s := plainState(t, "p", prof, prof.Comments, isDefault)
 	s.upsert(ui.EnvEntry{Key: "A", Value: "1-new"})
-	if err := commitEdit(testWS(path), stageOf(cfg), s, false, nil); err != nil {
+	if _, err := commitEdit(testWS(path), stageOf(cfg), s, false, nil); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 	gotProf, _, _, err := config.ReadProfile(path, "p")
@@ -1093,7 +1093,7 @@ func TestEditStateMarksSurviveCommit(t *testing.T) {
 	if s.entries()[1].Secret {
 		t.Fatalf("unmarked key read as marked: %+v", s.entries())
 	}
-	if err := commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil); err != nil {
+	if _, err := commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 	raw, err := os.ReadFile(path)
@@ -1146,7 +1146,7 @@ func TestEditOverrideInheritsMark(t *testing.T) {
 	}
 
 	s.upsert(seed)
-	if err := commitEdit(testWS(path), stageOf(cfg), s, false, nil); err != nil {
+	if _, err := commitEdit(testWS(path), stageOf(cfg), s, false, nil); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 	got, _, _, err := config.ReadProfile(path, "work")
@@ -1241,7 +1241,7 @@ func TestEditOverrideResealsInheritedCiphertext(t *testing.T) {
 	if crypter == nil {
 		t.Fatal("a typed value over an inherited sealed row must get a key to seal it")
 	}
-	if err := commitEdit(ws, st, s, false, crypter); err != nil {
+	if _, err := commitEdit(ws, st, s, false, crypter); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 
@@ -1295,7 +1295,7 @@ func TestEditAddKeepsInheritedMark(t *testing.T) {
 	s := plainState(t, "work", prof, prof.Comments, isDefault)
 
 	s.addEntry(ui.EnvEntry{Key: "GH_TOKEN", Value: "typed"}, listedInheritedForState(stageOf(cfg), s))
-	if err := commitEdit(testWS(path), stageOf(cfg), s, false, nil); err != nil {
+	if _, err := commitEdit(testWS(path), stageOf(cfg), s, false, nil); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 	raw, err := os.ReadFile(path)
@@ -1341,7 +1341,7 @@ func TestEditAddKeepsOwnMark(t *testing.T) {
 	}
 
 	s.addEntry(ui.EnvEntry{Key: "K", Value: "typed"}, nil)
-	if err := commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil); err != nil {
+	if _, err := commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 	raw, err := os.ReadFile(path)
@@ -1388,7 +1388,7 @@ func TestEditDeleteMatchesMarkedKey(t *testing.T) {
 	}
 
 	s.deleteKey("GH_TOKEN")
-	if err := commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil); err != nil {
+	if _, err := commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 	raw, err := os.ReadFile(path)
@@ -1433,7 +1433,7 @@ func TestEditFoldsKeyCaseOnWindows(t *testing.T) {
 		if len(s.entries()) != 1 {
 			t.Fatalf("working copy holds %d entries, want one: %+v", len(s.entries()), s.entries())
 		}
-		if err := commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil); err != nil {
+		if _, err := commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil); err != nil {
 			t.Fatalf("commitEdit: %v", err)
 		}
 		got, _, _, err := config.ReadProfile(path, "p")
@@ -1634,7 +1634,7 @@ func TestSecretsEncryptRunsAfterCommit(t *testing.T) {
 	}
 	s := plainState(t, "p", prof, prof.Comments, isDefault)
 	applySecretsPick(&s, []string{"TOKEN", actionEncryptNow}, nil, nil)
-	if err := commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil); err != nil {
+	if _, err := commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 	raw, err := os.ReadFile(path)
@@ -1928,7 +1928,7 @@ func TestEditSaveReencrypts(t *testing.T) {
 	}
 	cur.Value = "new-value"
 	s.upsert(cur)
-	if err := commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, c); err != nil {
+	if _, err := commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, c); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 
@@ -1983,7 +1983,7 @@ func TestEditSaveWithoutKeyKeepsCiphertext(t *testing.T) {
 	other, _ := s.find("OTHER")
 	other.Value = "2"
 	s.upsert(other)
-	if err := commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil); err != nil {
+	if _, err := commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 
@@ -2027,7 +2027,7 @@ func TestEditCannotReencryptWithEnvKey(t *testing.T) {
 	cur.Value = "new-value"
 	s.upsert(cur)
 
-	err = commitEdit(ws, stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, c)
+	_, err = commitEdit(ws, stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, c)
 	if err == nil || !strings.Contains(err.Error(), "cannot encrypt") {
 		t.Fatalf("commit error = %v, want a loud saltless-key refusal", err)
 	}
@@ -2152,7 +2152,7 @@ func TestEditAddKeepsEncryptedFlag(t *testing.T) {
 	if !ok || !entry.Encrypted || entry.Value != "typed" {
 		t.Fatalf("re-added entry = %+v, want the typed value still Encrypted", entry)
 	}
-	if err := commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, testCrypter()); err != nil {
+	if _, err := commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, testCrypter()); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 	got, _, _, err := config.ReadProfile(path, "p")
@@ -2194,7 +2194,7 @@ func TestEditRenameKeepsEncryptedFlag(t *testing.T) {
 	if !renamed.Encrypted {
 		t.Fatalf("renamed entry = %+v, want the encryption state carried", renamed)
 	}
-	if err := commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, testCrypter()); err != nil {
+	if _, err := commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, testCrypter()); err != nil {
 		t.Fatalf("commitEdit: %v", err)
 	}
 	got, _, _, err := config.ReadProfile(path, "p")
@@ -2229,7 +2229,7 @@ func TestEditRefusesPlaintextOverSecretWithoutKey(t *testing.T) {
 	s := plainState(t, "p", prof, prof.Comments, isDefault)
 	s.addEntry(ui.EnvEntry{Key: "TOKEN", Value: "typed"}, nil)
 
-	err = commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil)
+	_, err = commitEdit(testWS(path), stageOf(config.Config{Profiles: map[string]config.Profile{"p": prof}}), s, false, nil)
 	// The refusal states the fact alone and carries the next step apart, the
 	// one of a missing key: sealing needs the same key reading does.
 	if got, want := err.Error(), "refusing to write TOKEN in plaintext: no key is available"; got != want {
@@ -2304,6 +2304,112 @@ func TestRestrictedInheritedCard(t *testing.T) {
 	}
 }
 
+func TestEditCommitOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want Outcome
+	}{
+		{"unchanged", Unchanged},
+		{"dirty menu only", Unchanged},
+		{"value", Saved},
+		{"default", Saved},
+		{"delete", Removed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			before := []byte("profiles: {p: {env: {A: one}}}\n")
+			if err := config.WriteDocument(path, before); err != nil {
+				t.Fatal(err)
+			}
+			ws := testWS(path)
+			opened, err := profiles.Open(ws, "p", profiles.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := stateOf(opened)
+			switch tc.name {
+			case "dirty menu only":
+				s.origIsDefault = true // The menu's dirty flag is not a write receipt.
+			case "value":
+				s.upsert(ui.EnvEntry{Key: "A", Value: "two"})
+			case "default":
+				s.isDefault = true
+			case "delete":
+				s.deleteProfile = true
+			}
+			got, err := commitEdit(ws, stageOf(config.Config{}), s, opened.Default, nil)
+			if err != nil || got != tc.want {
+				t.Fatalf("outcome = %v, want %v, err = %v", got, tc.want, err)
+			}
+			cfg, err := config.LoadTarget(path, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prof, exists := cfg.Profiles["p"]
+			switch tc.name {
+			case "unchanged", "dirty menu only":
+				after, err := os.ReadFile(path)
+				if err != nil || !bytes.Equal(before, after) {
+					t.Fatal("unchanged commit rewrote the file")
+				}
+			case "value":
+				if prof.Env["A"] != "two" {
+					t.Fatal("edit not saved")
+				}
+			case "default":
+				if cfg.Default != "p" {
+					t.Fatal("default not saved")
+				}
+			case "delete":
+				if exists {
+					t.Fatal("profile not removed")
+				}
+			}
+		})
+	}
+}
+
+func TestCommitEditRefusesMergedDeletion(t *testing.T) {
+	for name, doc := range map[string]string{
+		"root":              "<<: {profiles: {p: {env: {A: one}}}}\n",
+		"profiles":          "profiles: {<<: {p: {env: {A: one}}}}\n",
+		"shadowed profile":  "default: p\nprofiles: {<<: {p: {env: {A: one}}}, p: {env: {B: two}}}\n",
+		"inherited default": "<<: {default: p}\nprofiles: {p: {env: {A: one}}}\n",
+		"shadowed default":  "<<: {default: q}\ndefault: p\nprofiles: {p: {env: {A: one}}, q: {env: {B: two}}}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			ws := workspace.Describe(workspace.Flags{})
+			path := ws.WriteTarget()
+			if err := config.WriteDocument(path, []byte(doc)); err != nil {
+				t.Fatal(err)
+			}
+			trust := store.DefaultTrust().Path
+			before, err := os.ReadFile(trust)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opened, err := profiles.Open(ws, "p", profiles.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := stateOf(opened)
+			s.deleteProfile = true
+			got, err := commitEdit(ws, stageOf(config.Config{}), s, opened.Default, nil)
+			if err == nil || got != Cancelled {
+				t.Errorf("expected refusal, got outcome %v", got)
+			}
+			if after, err := os.ReadFile(path); err != nil || string(after) != doc {
+				t.Error("refused deletion changed config")
+			}
+			if after, err := os.ReadFile(trust); err != nil || !bytes.Equal(before, after) {
+				t.Error("refused deletion changed trust")
+			}
+		})
+	}
+}
+
 func TestCommitEditRejectsStaleSession(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	ws := testWS(path)
@@ -2322,7 +2428,7 @@ func TestCommitEditRejectsStaleSession(t *testing.T) {
 	}
 	for _, remove := range []bool{false, true} {
 		s.deleteProfile = remove
-		err = commitEdit(ws, stageOf(config.Config{}), s, false, nil)
+		_, err = commitEdit(ws, stageOf(config.Config{}), s, false, nil)
 		got, readErr := os.ReadFile(path)
 		if err == nil || !strings.Contains(err.Error(), "changed") || readErr != nil || !bytes.Equal(got, fresh) {
 			t.Fatalf("stale session was not rejected (delete: %t)", remove)
@@ -2358,7 +2464,7 @@ func TestCommitEditProfileAndDefaultAtomic(t *testing.T) {
 				}
 				return store.Write(target, data, kind)
 			}
-			err = commitEditWith(ws, stageOf(config.Config{}), s, false, nil, replace)
+			_, err = commitEditWith(ws, stageOf(config.Config{}), s, false, nil, replace)
 			after, readErr := os.ReadFile(path)
 			if readErr != nil {
 				t.Fatal(readErr)
@@ -2399,7 +2505,7 @@ func TestCommitEditDefaultOnly(t *testing.T) {
 		s := stateOf(opened)
 		s.isDefault = want
 		calls := 0
-		err = commitEditWith(ws, stageOf(config.Config{}), s, opened.Default, nil, func(target string, data []byte, kind store.Kind) error {
+		_, err = commitEditWith(ws, stageOf(config.Config{}), s, opened.Default, nil, func(target string, data []byte, kind store.Kind) error {
 			calls++
 			return store.Write(target, data, kind)
 		})
@@ -2449,7 +2555,7 @@ func TestCommitEditRefusesUnsafeDefaultToggle(t *testing.T) {
 			s := stateOf(opened)
 			s.isDefault = !opened.Default
 			calls := 0
-			err = commitEditWith(ws, stageOf(config.Config{}), s, opened.Default, nil, func(target string, data []byte, kind store.Kind) error {
+			_, err = commitEditWith(ws, stageOf(config.Config{}), s, opened.Default, nil, func(target string, data []byte, kind store.Kind) error {
 				calls++
 				return store.Write(target, data, kind)
 			})

@@ -178,7 +178,10 @@ func (en *cli) doAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if !res.Written {
+	if res.Outcome == tui.Unchanged {
+		fmt.Printf("\nno changes to profile %q\n", name)
+	}
+	if res.Outcome != tui.Saved {
 		return nil
 	}
 	fmt.Print(addSummary(name, cfgPath, reportRemote, res.SetDefault))

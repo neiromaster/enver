@@ -119,21 +119,29 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if res.Removed {
+	switch res.Outcome {
+	case tui.Unchanged:
+		fmt.Printf("\nno changes to profile %q\n", name)
+	case tui.Saved:
+		fmt.Printf("\n✓ updated profile %q in %s\n", name, displayPath(opened.Path))
+		if patchRemote != "" {
+			fmt.Printf("→ patches remote %q: its content stays the base, these keys override it\n", patchRemote)
+		}
+	case tui.Removed:
 		fmt.Printf("\n✓ removed profile %q from %s\n", name, displayPath(opened.Path))
 		return nil
-	}
-	fmt.Printf("\n✓ updated profile %q in %s\n", name, displayPath(opened.Path))
-	if patchRemote != "" {
-		fmt.Printf("→ patches remote %q: its content stays the base, these keys override it\n", patchRemote)
-	}
-	if res.EncryptNow {
-		if err := tui.EncryptMarked(ws, opened.Path, name); err != nil {
-			return fmt.Errorf("profile %q saved, but encrypting its secret candidates failed: %w", name, err)
-		}
+	default:
 		return nil
 	}
-	if err := en.offerEncryptSaved(cmd, ws, opened.Path, name, before); err != nil {
+	if res.EncryptNow {
+		err = tui.EncryptMarked(ws, opened.Path, name)
+	} else if res.Outcome == tui.Saved {
+		err = en.offerEncryptSaved(cmd, ws, opened.Path, name, before)
+	}
+	if err != nil {
+		if res.Outcome == tui.Unchanged {
+			return fmt.Errorf("encrypting secret candidates for profile %q failed: %w", name, err)
+		}
 		return fmt.Errorf("profile %q saved, but encrypting its secret candidates failed: %w", name, err)
 	}
 	return nil

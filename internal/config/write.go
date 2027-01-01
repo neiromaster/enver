@@ -418,18 +418,44 @@ func DeleteProfile(path, name string) error {
 }
 
 func DeleteProfileAt(path, name string, expected Version) error {
-	root, _, err := readRoot(path, expected)
+	data, version, err := expected.read(path)
 	if err != nil {
 		return err
 	}
-	body := root.Content[0]
-	pm := yamldoc.ProfilesMapping(body)
-	if pm == nil {
+	before, err := model.DecodeFile(data, path)
+	if err != nil {
+		return err
+	}
+	key := model.ProfileName(name)
+	if _, ok := before.Profiles[key]; !ok {
+		if expected.target != "" {
+			return fmt.Errorf("cannot remove profile %q: not present in the target file", name)
+		}
 		return nil
 	}
-	yamldoc.RemoveKey(pm, name)
-	if dv := yamldoc.FindIndex(body, "default"); dv >= 0 && body.Content[dv].Value == name {
-		yamldoc.RemoveKey(body, "default")
+	doc, err := yamldoc.Parse(path, data)
+	if err != nil {
+		return err
 	}
-	return saveRootAt(path, root, expected)
+	body := doc.Root().Content[0]
+	if pm := yamldoc.ProfilesMapping(body); pm != nil {
+		yamldoc.RemoveKey(pm, name)
+	}
+	wantDefault := before.Default
+	if wantDefault == key {
+		yamldoc.RemoveKey(body, "default")
+		wantDefault = ""
+	}
+	out, err := yaml.Marshal(doc.Root())
+	if err != nil {
+		return err
+	}
+	after, err := model.DecodeFile(out, path)
+	if err != nil {
+		return err
+	}
+	if _, remains := after.Profiles[key]; remains || after.Default != wantDefault {
+		return fmt.Errorf("cannot remove profile %q: check for an inherited YAML profile or default", name)
+	}
+	return writeConfigFileAt(path, out, store.Config, version)
 }

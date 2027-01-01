@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Fixed:** Cancelling interactive `enver edit` no longer reports a save or a
+  remote patch. `enver add` and interactive `enver edit` report when nothing
+  changed instead of claiming a write. In `edit`, an explicit **Encrypt now**
+  request still runs after **Done** even if there were no profile edits.
+
+- **Fixed:** `enver remove` and interactive `enver edit` refuse to delete a
+  profile if a YAML merge would keep it or restore an inherited default in
+  the target file. They leave the file unchanged and report an error rather
+  than claiming removal.
+
 - **Fixed:** `enver add` and interactive `enver edit` save profile and default
   changes in a single config write, so a failed write leaves neither change
   applied.
