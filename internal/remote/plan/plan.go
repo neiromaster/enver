@@ -157,6 +157,7 @@ type GateFunc func(content []byte, opts GateOpts) (warnings []string, err error)
 type Options struct {
 	ResolveGitHubRef source.RefResolver
 	AutoTag          bool
+	UnresolvedHead   bool
 
 	// Stored is the saved side; nil reads as nothing saved.
 	Stored Stored
@@ -311,6 +312,9 @@ func (b *builder) classify(path string, rec model.Record, url, ref string, isRoo
 	if source.IsGitHub(rec.URL) {
 		info.kind = source.GitHubKind(ref, st.RefKind)
 		pinned = info.kind == source.RefCommit || info.kind == source.RefTag
+		if pinned && !source.IsCommit(st.Commit) {
+			return info
+		}
 	}
 	if !exact || isRoot && !pinned || st.SHA256 == "" {
 		return info
@@ -375,10 +379,20 @@ func (b *builder) record(path, name string, rec model.Record, prefix string, cha
 			}
 			fetchURL, hint := u, ""
 			fetchRef := ref
+			if !github && source.IsHTTPS(rec.URL) && (ref == "HEAD" || source.IsCommit(ref)) {
+				// A literal HTTPS ref is only a label, even on GitHub's raw host.
+				fetchRef = ""
+			}
+			if github && isRoot && b.opts.UnresolvedHead && info.kind == source.RefHead {
+				if b.rootState.URL != "" {
+					return remoteErr(fmt.Errorf("remote %q: cannot replace a saved snapshot without resolving GitHub HEAD", path))
+				}
+				fetchRef = ""
+			}
 			if github && info.kind == source.RefCommit {
 				hint = ref
 			}
-			if github && info.kind != source.RefHead && info.kind != source.RefCommit && (!isRoot || !b.opts.AutoTag) {
+			if github && info.kind != source.RefHead && info.kind != source.RefCommit {
 				if b.opts.ResolveGitHubRef == nil {
 					return remoteErr(fmt.Errorf("remote %q: missing GitHub ref resolver", path))
 				}

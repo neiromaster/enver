@@ -69,7 +69,7 @@ func TestApplyWritesContentSidecarsAndSweeps(t *testing.T) {
 
 	p := plan.Plan{Root: "a", Steps: []plan.Step{
 		fetchStep("a", "https://example.com/a.yaml", "v1", "profiles:\n  one:\n    env:\n      K: v\n", "c0ffee"),
-		fetchStep("a/b", "github:someone/b", "v2", "profiles:\n  two:\n    env:\n      J: w\n", "beef"),
+		fetchStep("a/b", "github:someone/b", "v2", "profiles:\n  two:\n    env:\n      J: w\n", "beef000000000000000000000000000000000000"),
 		{Path: "a/c", Kind: plan.Sweep},
 	}}
 	if err := Apply(p, Options{Store: rs}); err != nil {
@@ -83,11 +83,36 @@ func TestApplyWritesContentSidecarsAndSweeps(t *testing.T) {
 		t.Fatalf("content of a/b = %q, want the step's bytes", got)
 	}
 	requireRemoteState(t, rs, "a", "https://example.com/a.yaml", "v1", "c0ffee")
-	requireRemoteState(t, rs, "a/b", "https://raw.githubusercontent.com/someone/b/v2/enver.yaml", "v2", "beef")
+	requireRemoteState(t, rs, "a/b", "https://raw.githubusercontent.com/someone/b/v2/enver.yaml", "v2", "beef000000000000000000000000000000000000")
 
 	requireGone(t, rs.ContentPath("a/c"))
 	requireGone(t, rs.StatePath("a/c"))
 	requireGone(t, filepath.Join(rs.Root(), "a", "c"))
+}
+
+func TestApplyUnchangedNamedRevision(t *testing.T) {
+	rs := store.Remotes{Dir: t.TempDir()}
+	const sha = "1111111111111111111111111111111111111111"
+	step := fetchStep("a", "github:team/repo", "stable", "profiles: {}\n", sha)
+	step.RefKind = "branch"
+	p := plan.Plan{Root: "a", Steps: []plan.Step{step}}
+	if err := Apply(p, Options{Store: rs}); err != nil {
+		t.Fatal(err)
+	}
+	st, ok := config.ReadRemoteState(rs, "a")
+	if !ok || !st.RevisionVerified || st.Commit != sha {
+		t.Fatal("missing fetched revision")
+	}
+	st.RevisionVerified = false
+	if err := config.WriteRemoteState(rs, "a", st); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(p, Options{Store: rs}); err != nil {
+		t.Fatal(err)
+	}
+	if refreshed, ok := config.ReadRemoteState(rs, "a"); !ok || !refreshed.RevisionVerified || refreshed.Commit != sha {
+		t.Fatal("identical fetch failed to record revision evidence")
+	}
 }
 
 // A plan applied a second time touches no file at all: the content, the

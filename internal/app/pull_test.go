@@ -153,7 +153,7 @@ func TestPullRegistersAndFetches(t *testing.T) {
 		var gotURL, gotRef string
 		opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
 			gotURL, gotRef = url, ref
-			return []byte(goodRemoteContent), "9f2c1ab", nil
+			return []byte(goodRemoteContent), pinSHA, nil
 		})
 
 		summary, err := Pull("github:someone/llm-profiles@v2", "llm", opts)
@@ -189,13 +189,13 @@ func TestPullRegistersAndFetches(t *testing.T) {
 		if !ok {
 			t.Fatal("sidecar not written")
 		}
-		if st.URL != "https://raw.githubusercontent.com/someone/llm-profiles/v2/enver.yaml" || st.RefKind != source.RefTag || st.Ref != "v2" || st.Commit != "9f2c1ab" {
+		if st.URL != "https://raw.githubusercontent.com/someone/llm-profiles/v2/enver.yaml" || st.RefKind != source.RefTag || st.Ref != "v2" || st.Commit != pinSHA || !st.RevisionVerified {
 			t.Fatalf("state = %+v, want the resolved source, ref and commit", st)
 		}
 		if st.PulledAt.IsZero() {
 			t.Fatal("state has no pulled-at time")
 		}
-		for _, want := range []string{`✓ llm ←`, "github:someone/llm-profiles @ v2", "(commit 9f2c1ab)", "llm/ollama", "llm/qwen"} {
+		for _, want := range []string{`✓ llm ←`, "github:someone/llm-profiles @ v2", "(commit " + pinSHA + ")", "llm/ollama", "llm/qwen"} {
 			if !strings.Contains(summary, want) {
 				t.Errorf("summary misses %q:\n%s", want, summary)
 			}
@@ -2490,8 +2490,8 @@ func TestPullRefusesPrivateAddress(t *testing.T) {
 const pinSHA = "0123456789abcdef0123456789abcdef01234567"
 
 // A github source registered without a ref is pinned to its highest semver
-// tag: the record stores the tag, the fetch asks for that tag's raw URL, and
-// the commit lookup is never made.
+// tag: the record stores the tag, the download uses its commit, not a
+// potentially ambiguous short name or the default branch.
 func TestPullDefaultsGitHubToLatestTag(t *testing.T) {
 	f := newPullFixture(t)
 	var fetchedURL, fetchedRef string
@@ -2518,8 +2518,8 @@ func TestPullDefaultsGitHubToLatestTag(t *testing.T) {
 	if !ok || rec.URL != "github:team/presets" || rec.Ref != "v1.10.0" {
 		t.Fatalf("record = %+v (found %v), want github:team/presets at ref v1.10.0", rec, ok)
 	}
-	if wantURL := "https://raw.githubusercontent.com/team/presets/v1.10.0/enver.yaml"; fetchedURL != wantURL || fetchedRef != "v1.10.0" {
-		t.Fatalf("fetched (%q, %q), want (%q, \"v1.10.0\")", fetchedURL, fetchedRef, wantURL)
+	if wantURL := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; fetchedURL != wantURL || fetchedRef != pinSHA {
+		t.Fatalf("fetched (%q, %q), want (%q, %q)", fetchedURL, fetchedRef, wantURL, pinSHA)
 	}
 	if !strings.Contains(summary, "github:team/presets @ v1.10.0") {
 		t.Errorf("summary does not name the pinned source:\n%s", summary)
@@ -2605,8 +2605,9 @@ func TestPullWarnsWhenGitHubCannotBePinned(t *testing.T) {
 	if rec.URL != "github:team/presets" || rec.Ref != "" {
 		t.Fatalf("record = %+v, want the source with no ref", rec)
 	}
-	if wantURL := "https://raw.githubusercontent.com/team/presets/HEAD/enver.yaml"; fetchedURL != wantURL || fetchedRef != "HEAD" {
-		t.Fatalf("fetched (%q, %q), want (%q, \"HEAD\")", fetchedURL, fetchedRef, wantURL)
+	// The default lookup already failed. Download the literal URL without another lookup.
+	if wantURL := "https://raw.githubusercontent.com/team/presets/HEAD/enver.yaml"; fetchedURL != wantURL || fetchedRef != "" {
+		t.Fatalf("fetched (%q, %q), want (%q, empty ref)", fetchedURL, fetchedRef, wantURL)
 	}
 	want := "warning: could not pin to a tag or a commit: the record has no ref and follows the default branch"
 	if !strings.Contains(summary, want) {
@@ -2935,6 +2936,54 @@ func TestPullTagReplacesBranch(t *testing.T) {
 				}
 				if snapshot()[0] != body {
 					t.Error("force did not publish tag")
+				}
+			}
+		})
+	}
+}
+
+func TestPullLegacyAutomaticTag(t *testing.T) {
+	for _, action := range []string{"update", "add"} {
+		t.Run(action, func(t *testing.T) {
+			f := newPullFixture(t)
+			f.write(t, f.globalPath, "remotes:\n  presets:\n    url: github:team/presets\n    ref: v1.0.0\n")
+			rs := store.DefaultRemotes()
+			old := []byte("# branch\n" + goodRemoteContent)
+			if err := config.WriteRemoteContent(rs, "presets", old); err != nil {
+				t.Fatal(err)
+			}
+			if err := config.WriteRemoteState(rs, "presets", config.RemoteState{URL: "https://raw.githubusercontent.com/team/presets/v1.0.0/enver.yaml", Ref: "v1.0.0", RefKind: source.RefTag, SHA256: config.RemoteChecksum(old)}); err != nil {
+				t.Fatal(err)
+			}
+			resolves, gets := 0, 0
+			for range 2 {
+				opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
+					gets++
+					if ref != pinSHA || url != "https://raw.githubusercontent.com/team/presets/"+pinSHA+"/enver.yaml" {
+						t.Fatal("wrong download revision")
+					}
+					return []byte(goodRemoteContent), pinSHA, nil
+				})
+				opts.Tags = func(string, string) ([]string, bool) { return []string{"v1.0.0"}, true }
+				opts.ResolveGitHubRef = func(_, _, ref string) (source.RefKind, string, error) {
+					resolves++
+					if ref != "refs/tags/v1.0.0" {
+						t.Fatal("did not qualify legacy tag")
+					}
+					return source.RefTag, pinSHA, nil
+				}
+				var err error
+				if action == "update" {
+					_, err = PullUpdate("presets", opts)
+				} else {
+					_, err = Pull("github:team/presets", "presets", opts)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				st, ok := f.state(t, "presets")
+				if !ok || st.Commit != pinSHA || st.SHA256 != config.RemoteChecksum([]byte(goodRemoteContent)) || gets != 1 || resolves != 1 {
+					t.Fatal("legacy automatic tag was not refreshed exactly once")
 				}
 			}
 		})

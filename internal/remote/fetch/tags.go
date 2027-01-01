@@ -27,7 +27,7 @@ func (f Fetcher) Tags(owner, repo string) (names []string, ok bool) {
 	if err != nil {
 		return nil, false
 	}
-	client := f.client(commitTimeout, origin)
+	client := f.client(commitTimeout, origin, true)
 	base := f.APIOrigin + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/tags"
 	for page := 1; page <= tagsMaxPages; page++ {
 		apiURL := fmt.Sprintf("%s?per_page=%d&page=%d", base, tagsPerPage, page)

@@ -581,11 +581,13 @@ func TestPinToSidecarCommit(t *testing.T) {
 	}
 	pulledAt := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	if err := config.WriteRemoteState(store.DefaultRemotes(), "presets", config.RemoteState{
-		URL:      "https://raw.githubusercontent.com/team/presets/HEAD/enver.yaml",
-		Ref:      "HEAD",
-		Commit:   sha,
-		SHA256:   config.RemoteChecksum([]byte(goodRemoteContent)),
-		PulledAt: pulledAt,
+		URL:              "https://raw.githubusercontent.com/team/presets/HEAD/enver.yaml",
+		Ref:              "HEAD",
+		RefKind:          source.RefHead,
+		RevisionVerified: true,
+		Commit:           sha,
+		SHA256:           config.RemoteChecksum([]byte(goodRemoteContent)),
+		PulledAt:         pulledAt,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -625,10 +627,11 @@ func TestPinToRef(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldState := config.RemoteState{
-		URL:      "https://raw.githubusercontent.com/team/presets/v1.2.0/enver.yaml",
-		Ref:      "v1.2.0",
-		Commit:   "c0",
-		PulledAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
+		URL:              "https://raw.githubusercontent.com/team/presets/v1.2.0/enver.yaml",
+		Ref:              "v1.2.0",
+		Commit:           "c000000000000000000000000000000000000000",
+		RevisionVerified: true,
+		PulledAt:         time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
 	}
 	if err := config.WriteRemoteState(store.DefaultRemotes(), "presets", oldState); err != nil {
 		t.Fatal(err)
@@ -678,7 +681,7 @@ func TestPinShortTagIntent(t *testing.T) {
 				if err := config.WriteRemoteContent(rs, "presets", []byte(goodRemoteContent)); err != nil {
 					t.Fatal(err)
 				}
-				st := config.RemoteState{URL: "https://raw.githubusercontent.com/team/presets/v1.3.0/enver.yaml", Ref: tag, RefKind: source.RefBranch, Commit: pinSHA, SHA256: config.RemoteChecksum([]byte(goodRemoteContent))}
+				st := config.RemoteState{URL: "https://raw.githubusercontent.com/team/presets/v1.3.0/enver.yaml", Ref: tag, RefKind: source.RefBranch, Commit: pinSHA, RevisionVerified: true, SHA256: config.RemoteChecksum([]byte(goodRemoteContent))}
 				if err := config.WriteRemoteState(rs, "presets", st); err != nil {
 					t.Fatal(err)
 				}

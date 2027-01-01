@@ -35,7 +35,7 @@ func TestRemoteStatuses(t *testing.T) {
 		}
 	}
 	for name, st := range map[string]config.RemoteState{
-		"pinned":   {URL: "https://raw.githubusercontent.com/someone/llm/v2/enver.yaml", Ref: "v2", RefKind: "tag", Commit: "aaa111", PulledAt: pulledAt},
+		"pinned":   {URL: "https://raw.githubusercontent.com/someone/llm/v2/enver.yaml", Ref: "v2", RefKind: "tag", Commit: pinSHA, RevisionVerified: true, PulledAt: pulledAt},
 		"floating": {URL: "https://example.com/float.yaml", Commit: "bbb222", PulledAt: pulledAt},
 		"moved":    {URL: "https://example.com/old.yaml", Commit: "ccc333", PulledAt: pulledAt},
 	} {
@@ -87,7 +87,7 @@ func TestRemoteStatuses(t *testing.T) {
 	if !pinned.Pinned || pinned.Ref != "v2" || pinned.Source != "github:someone/llm at ref v2" {
 		t.Errorf("pinned = %+v, want the spelling restated with its ref", pinned)
 	}
-	if !pinned.Pulled || pinned.Commit != "aaa111" {
+	if !pinned.Pulled || pinned.Commit != pinSHA {
 		t.Errorf("pinned provenance = %+v, want the sidecar's commit", pinned)
 	}
 }

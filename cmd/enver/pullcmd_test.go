@@ -168,7 +168,7 @@ func TestRemoteAddRegistersRemote(t *testing.T) {
 	var fetchedURL, fetchedRef string
 	en.withPullFlags(t, func(url, ref string) ([]byte, string, error) {
 		fetchedURL, fetchedRef = url, ref
-		return []byte(pullContent), "9f2c1ab", nil
+		return []byte(pullContent), pinSHA, nil
 	})
 	en.remoteAs = "llm"
 
@@ -184,7 +184,7 @@ func TestRemoteAddRegistersRemote(t *testing.T) {
 		t.Fatalf("fetched ref %q, want resolved commit", fetchedRef)
 	}
 	for _, want := range []string{
-		`✓ llm ← github:someone/llm-profiles @ v2 (commit 9f2c1ab)`,
+		"✓ llm ← github:someone/llm-profiles @ v2 (commit " + pinSHA + ")",
 		"profiles: llm/ollama, llm/qwen",
 		"next: enver x ",
 		" llm/ollama -- <command>",
@@ -206,7 +206,7 @@ func TestRemoteAddRegistersRemote(t *testing.T) {
 	if _, err := os.Stat(store.DefaultRemotes().ContentPath("llm")); err != nil {
 		t.Fatalf("content not stored: %v", err)
 	}
-	if st, ok := config.ReadRemoteState(store.DefaultRemotes(), "llm"); !ok || st.Commit != "9f2c1ab" {
+	if st, ok := config.ReadRemoteState(store.DefaultRemotes(), "llm"); !ok || st.Commit != pinSHA || !st.RevisionVerified {
 		t.Fatalf("sidecar = %+v ok=%v, want the fetched commit recorded", st, ok)
 	}
 }
@@ -298,8 +298,17 @@ func TestRemoteAddPinsGitHubSourceByDefault(t *testing.T) {
 	var fetchedURL, fetchedRef string
 	en.withPullFlags(t, func(url, ref string) ([]byte, string, error) {
 		fetchedURL, fetchedRef = url, ref
-		return []byte(pullContent), "", nil
+		return []byte(pullContent), pinSHA, nil
 	})
+	// Resolve the selected tag in its own namespace, then download by SHA.
+	lookups := 0
+	en.pullResolveRef = func(owner, repo, ref string) (source.RefKind, string, error) {
+		lookups++
+		if owner != "team" || repo != "presets" || ref != "refs/tags/v1.10.0" {
+			t.Error("expected an exact lookup of team/presets tag v1.10.0")
+		}
+		return source.RefTag, pinSHA, nil
+	}
 	en.pullTags = func(owner, repo string) ([]string, bool) {
 		if owner != "team" || repo != "presets" {
 			t.Errorf("Tags(%q, %q), want (\"team\", \"presets\")", owner, repo)
@@ -310,8 +319,8 @@ func TestRemoteAddPinsGitHubSourceByDefault(t *testing.T) {
 	if _, err := en.runSub(t, en.remoteAddCmd, "github:team/presets"); err != nil {
 		t.Fatalf("remote add: %v", err)
 	}
-	if want := "https://raw.githubusercontent.com/team/presets/v1.10.0/enver.yaml"; fetchedURL != want || fetchedRef != "v1.10.0" {
-		t.Fatalf("fetched (%q, %q), want (%q, \"v1.10.0\")", fetchedURL, fetchedRef, want)
+	if want := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; lookups != 1 || fetchedURL != want || fetchedRef != pinSHA {
+		t.Fatal("expected one exact tag lookup and a download at the resolved SHA")
 	}
 	if rec, ok := pullRemotes(t, f.globalPath)["presets"]; !ok || rec.URL != "github:team/presets" || rec.Ref != "v1.10.0" {
 		t.Fatalf("record = %+v (found %v), want github:team/presets at ref v1.10.0", rec, ok)
@@ -324,7 +333,7 @@ func TestRemoteAddPinsGitHubSourceByDefault(t *testing.T) {
 	if _, err := en.runPull(t, "presets"); err != nil {
 		t.Fatalf("re-pull: %v", err)
 	}
-	if st, ok := config.ReadRemoteState(store.DefaultRemotes(), "presets"); !ok || st.Ref != "v1.10.0" {
+	if st, ok := config.ReadRemoteState(store.DefaultRemotes(), "presets"); !ok || st.Ref != "v1.10.0" || st.RefKind != source.RefTag || st.Commit != pinSHA || !st.RevisionVerified {
 		t.Fatalf("sidecar = %+v ok=%v, want ref v1.10.0", st, ok)
 	}
 	after, err := os.ReadFile(f.globalPath)
@@ -332,7 +341,7 @@ func TestRemoteAddPinsGitHubSourceByDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	if string(after) != string(before) {
-		t.Fatalf("the re-pull rewrote the record:\nbefore:\n%s\nafter:\n%s", before, after)
+		t.Fatal("the re-pull rewrote the record")
 	}
 }
 
@@ -637,11 +646,14 @@ func TestRemoteListShowsFreshnessWithoutNetwork(t *testing.T) {
 	en.pullListNow = func() time.Time { return pulledAt.Add(3 * time.Hour) }
 
 	writePullFile(t, f.globalPath, "remotes:\n  team:\n    url: https://example.com/team.yaml\n  llm:\n    url: github:someone/llm-profiles\n")
+	// Only a full commit verified against the download is shown in the listing.
 	if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{
-		URL:      "https://raw.githubusercontent.com/someone/llm-profiles/HEAD/enver.yaml",
-		Ref:      "HEAD",
-		Commit:   "9f2c1ab",
-		PulledAt: pulledAt,
+		URL:              "https://raw.githubusercontent.com/someone/llm-profiles/HEAD/enver.yaml",
+		Ref:              "HEAD",
+		Commit:           pinSHA,
+		RefKind:          source.RefHead,
+		RevisionVerified: true,
+		PulledAt:         pulledAt,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -659,7 +671,7 @@ func TestRemoteListShowsFreshnessWithoutNetwork(t *testing.T) {
 		"# remotes: 2",
 		"llm  github:someone/llm-profiles",
 		"unpinned",
-		"last pulled commit 9f2c1ab",
+		"last pulled commit " + pinSHA,
 		"pulled 2026-11-15 09:00 UTC (3h ago)",
 		"team  https://example.com/team.yaml",
 		"never pulled",
@@ -729,11 +741,15 @@ func TestRemoteListRefresh(t *testing.T) {
 	en.setNonInteractive(t)
 	f := en.newPullCmdFixture(t)
 	writePullFile(t, f.globalPath, "remotes:\n  presets:\n    url: github:team/presets\n    ref: v1.2.0\n  llm:\n    url: github:someone/llm-profiles\n  fresh:\n    url: github:team/fresh\n    ref: v1.11.0\n")
+	const llmSHA = "9f2c1ab000000000000000000000000000000001"
+	const freshSHA = "c200000000000000000000000000000000000002"
+	const tipSHA = "abc1230000000000000000000000000000000000"
 	for name, st := range map[string]config.RemoteState{
-		"presets": {URL: "https://raw.githubusercontent.com/team/presets/v1.2.0/enver.yaml", Ref: "v1.2.0", Commit: "c1"},
-		"llm":     {URL: "https://raw.githubusercontent.com/someone/llm-profiles/HEAD/enver.yaml", Ref: "HEAD", Commit: "9f2c1ab"},
-		"fresh":   {URL: "https://raw.githubusercontent.com/team/fresh/v1.11.0/enver.yaml", Ref: "v1.11.0", Commit: "c2"},
+		"presets": {URL: "https://raw.githubusercontent.com/team/presets/v1.2.0/enver.yaml", Ref: "v1.2.0", Commit: pinSHA, RefKind: source.RefTag},
+		"llm":     {URL: "https://raw.githubusercontent.com/someone/llm-profiles/HEAD/enver.yaml", Ref: "HEAD", Commit: llmSHA, RefKind: source.RefHead},
+		"fresh":   {URL: "https://raw.githubusercontent.com/team/fresh/v1.11.0/enver.yaml", Ref: "v1.11.0", Commit: freshSHA, RefKind: source.RefTag},
 	} {
+		st.RevisionVerified = true
 		if err := config.WriteRemoteState(store.DefaultRemotes(), name, st); err != nil {
 			t.Fatal(err)
 		}
@@ -750,7 +766,7 @@ func TestRemoteListRefresh(t *testing.T) {
 	}
 	en.pullHeadCommit = func(owner, repo string) string {
 		if repo == "llm-profiles" {
-			return "abc123"
+			return tipSHA
 		}
 		return ""
 	}
@@ -769,9 +785,9 @@ func TestRemoteListRefresh(t *testing.T) {
 		t.Fatalf("remote list --refresh: %v", err)
 	}
 	for _, want := range []string{
-		"presets  github:team/presets at ref v1.2.0  # tag v1.2.0 · update available (v1.3.0) · commit c1",
-		"llm  github:someone/llm-profiles  # unpinned · update available (abc123) · last pulled commit 9f2c1ab",
-		"fresh  github:team/fresh at ref v1.11.0  # tag v1.11.0 · commit c2",
+		"presets  github:team/presets at ref v1.2.0  # tag v1.2.0 · update available (v1.3.0) · commit " + pinSHA,
+		"llm  github:someone/llm-profiles  # unpinned · update available (" + tipSHA + ") · last pulled commit " + llmSHA,
+		"fresh  github:team/fresh at ref v1.11.0  # tag v1.11.0 · commit " + freshSHA,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("refreshed listing misses %q:\n%s", want, out)
@@ -1196,11 +1212,14 @@ func TestRemotePinToSidecarCommit(t *testing.T) {
 	}
 	pulledAt := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	if err := config.WriteRemoteState(store.DefaultRemotes(), "presets", config.RemoteState{
-		URL:      "https://raw.githubusercontent.com/team/presets/HEAD/enver.yaml",
-		Ref:      "HEAD",
-		Commit:   sha,
-		SHA256:   config.RemoteChecksum([]byte(pullContent)),
-		PulledAt: pulledAt,
+		URL: "https://raw.githubusercontent.com/team/presets/HEAD/enver.yaml",
+		Ref: "HEAD",
+		// A checksum alone cannot prove which HEAD revision supplied the bytes.
+		Commit:           sha,
+		RevisionVerified: true,
+		RefKind:          source.RefHead,
+		SHA256:           config.RemoteChecksum([]byte(pullContent)),
+		PulledAt:         pulledAt,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1217,7 +1236,7 @@ func TestRemotePinToSidecarCommit(t *testing.T) {
 		t.Fatalf("record = %+v, want ref %s", rec, sha)
 	}
 	st, ok := config.ReadRemoteState(store.DefaultRemotes(), "presets")
-	if !ok || st.Commit != sha || st.Ref != sha || st.URL != "https://raw.githubusercontent.com/team/presets/"+sha+"/enver.yaml" || !st.PulledAt.Equal(pulledAt) {
+	if !ok || !st.RevisionVerified || st.Commit != sha || st.Ref != sha || st.URL != "https://raw.githubusercontent.com/team/presets/"+sha+"/enver.yaml" || !st.PulledAt.Equal(pulledAt) {
 		t.Fatalf("state = %+v ok=%v, want the pinned source with the old commit and time", st, ok)
 	}
 
@@ -1237,10 +1256,13 @@ func TestRemotePinToRefAndErrors(t *testing.T) {
 	f := en.newPullCmdFixture(t)
 	writePullFile(t, f.globalPath, "remotes:\n  presets:\n    url: github:team/presets\n    ref: v1.2.0\n  llm:\n    url: https://example.com/llm.yaml\n")
 	oldState := config.RemoteState{
-		URL:      "https://raw.githubusercontent.com/team/presets/v1.2.0/enver.yaml",
-		Ref:      "v1.2.0",
-		Commit:   "c0",
-		PulledAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
+		URL:              "https://raw.githubusercontent.com/team/presets/v1.2.0/enver.yaml",
+		Ref:              "v1.2.0",
+		Commit:           "c000000000000000000000000000000000000000",
+		RevisionVerified: true,
+		RefKind:          source.RefTag,
+		SHA256:           config.RemoteChecksum([]byte(pullContent)),
+		PulledAt:         time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
 	}
 	if err := config.WriteRemoteContent(store.DefaultRemotes(), "presets", []byte(pullContent)); err != nil {
 		t.Fatal(err)
@@ -1269,12 +1291,12 @@ func TestRemotePinToRefAndErrors(t *testing.T) {
 		if want := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; url != want || ref != pinSHA {
 			t.Errorf("fetched (%q, %q), want (%q, %q)", url, ref, want, pinSHA)
 		}
-		return []byte(pullContent), "c1", nil
+		return []byte(pullContent), pinSHA, nil
 	}
 	if _, err := en.runSub(t, en.remoteUpdateCmd, "presets"); err != nil {
 		t.Fatalf("remote update after pin: %v", err)
 	}
-	if st, _ := config.ReadRemoteState(store.DefaultRemotes(), "presets"); st.Ref != "v1.3.0" {
+	if st, _ := config.ReadRemoteState(store.DefaultRemotes(), "presets"); st.Ref != "v1.3.0" || st.Commit != pinSHA || !st.RevisionVerified {
 		t.Fatalf("state = %+v, want the update recorded at v1.3.0", st)
 	}
 

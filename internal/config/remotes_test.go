@@ -178,10 +178,11 @@ func TestRemoteStateRoundtrip(t *testing.T) {
 	}
 
 	st := RemoteState{
-		URL:      "https://raw.githubusercontent.com/me/llm/v2/enver.yaml",
-		Ref:      "v2",
-		Commit:   "9f2c1ab",
-		PulledAt: time.Date(2026, 11, 15, 10, 30, 0, 0, time.UTC),
+		URL:              "https://raw.githubusercontent.com/me/llm/v2/enver.yaml",
+		Ref:              "v2",
+		Commit:           "9f2c1ab000000000000000000000000000000000",
+		RevisionVerified: true,
+		PulledAt:         time.Date(2026, 11, 15, 10, 30, 0, 0, time.UTC),
 	}
 	if err := WriteRemoteState(rs, "llm", st); err != nil {
 		t.Fatal(err)
@@ -1643,5 +1644,32 @@ func TestRemoteSourceLabelGitHubSlashes(t *testing.T) {
 		if _, safe := RemoteSourceLabel(raw, bad); safe {
 			t.Fatal("accepted unsafe or mismatched ref")
 		}
+	}
+}
+
+func TestRemoteStateRevisionEvidence(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rs := store.DefaultRemotes()
+	const sha = "1111111111111111111111111111111111111111"
+	for _, tc := range []struct{ name, url, ref, want string }{
+		{"old pin", "https://raw.githubusercontent.com/u/r/" + sha + "/enver.yaml", sha, ""},
+		{"old named ref", "https://raw.githubusercontent.com/u/r/stable/enver.yaml", "stable", ""},
+		{"old HEAD", "https://raw.githubusercontent.com/u/r/HEAD/enver.yaml", "HEAD", ""},
+		{"gist", "https://gist.githubusercontent.com/u/id/raw/" + sha + "/enver.yaml", sha, sha},
+		{"literal", "https://example.com/enver.yaml", "HEAD", sha},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := RemoteState{URL: tc.url, Ref: tc.ref, Commit: sha}
+			for range 2 {
+				if err := WriteRemoteState(rs, "presets", st); err != nil {
+					t.Fatal(err)
+				}
+				var ok bool
+				st, ok = ReadRemoteState(rs, "presets")
+				if !ok || st.Commit != tc.want || st.RevisionVerified {
+					t.Fatal("metadata write changed revision trust")
+				}
+			}
+		})
 	}
 }

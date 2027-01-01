@@ -50,7 +50,7 @@ func trustRepo(t *testing.T, s *sandbox, repo, tag, body string) {
 	t.Helper()
 	gh := startFakeGitHub(t, s)
 	gh.setTags(repo, tag)
-	gh.rawBody("raw.githubusercontent.com", "/"+repo+"/"+tag+"/enver.yaml", body)
+	gh.tagBody(repo, tag, body)
 }
 
 // TestRemoteAddPinsGitHubToLatestTag drives the registration story over a fake
@@ -62,11 +62,14 @@ func TestRemoteAddPinsGitHubToLatestTag(t *testing.T) {
 	s := newSandbox(t)
 	gh := startFakeGitHub(t, s)
 	gh.setTags("team/presets", "v1.2.0", "v1.10.0")
-	gh.rawBody("raw.githubusercontent.com", "/team/presets/v1.10.0/enver.yaml", githubContent)
+	gh.tagBody("team/presets", "v1.10.0", githubContent)
 
 	r := s.run("remote", "add", "github:team/presets", "--allow-private")
 	if r.ExitCode != 0 {
 		t.Fatalf("remote add: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
+	}
+	if gh.countMatching("/git/ref/tags/v1.10.0") != 1 || gh.countMatching("/git/ref/heads/") != 0 || gh.countMatching("/team/presets/"+refOne+"/enver.yaml") != 1 {
+		t.Fatal("automatic tag did not use the exact tag commit")
 	}
 	cfg := s.readFile(s.configPath())
 	if !strings.Contains(cfg, "url: github:team/presets") || !strings.Contains(cfg, "ref: v1.10.0") {
@@ -114,7 +117,7 @@ func TestRemoteAddHEADStaysUnpinned(t *testing.T) {
 	s := newSandbox(t)
 	gh := startFakeGitHub(t, s)
 	gh.setHead("team/presets", "1111111111111111111111111111111111111111")
-	gh.rawBody("raw.githubusercontent.com", "/team/presets/HEAD/enver.yaml", githubContent)
+	gh.rawBody("raw.githubusercontent.com", "/team/presets/"+refOne+"/enver.yaml", githubContent)
 
 	r := s.run("remote", "add", "github:team/presets@HEAD", "--allow-private")
 	if r.ExitCode != 0 {
@@ -200,7 +203,7 @@ func TestRemoteAddNewHostAsksForYes(t *testing.T) {
 		s := newSandbox(t)
 		gh := startFakeGitHub(t, s)
 		gh.setTags("team/presets", "v1.10.0")
-		gh.rawBody("raw.githubusercontent.com", "/team/presets/v1.10.0/enver.yaml", newHostContent)
+		gh.tagBody("team/presets", "v1.10.0", newHostContent)
 
 		r := s.run("remote", "add", "github:team/presets", "--allow-private")
 		want := "enver: remote \"presets\" declares a new host cdn.example.net\n  hint: pass --yes to add the remote without confirming\n"
@@ -219,7 +222,7 @@ func TestRemoteAddNewHostAsksForYes(t *testing.T) {
 		s := newSandbox(t)
 		gh := startFakeGitHub(t, s)
 		gh.setTags("team/presets", "v1.10.0")
-		gh.rawBody("raw.githubusercontent.com", "/team/presets/v1.10.0/enver.yaml", newHostContent)
+		gh.tagBody("team/presets", "v1.10.0", newHostContent)
 		gh.rawBody("cdn.example.net", "/base.yaml", cdnChildContent)
 
 		r := s.run("remote", "add", "github:team/presets", "--yes", "--allow-private")
@@ -268,7 +271,7 @@ func TestRemoteAddDryRunPrintsPlanAndWritesNothing(t *testing.T) {
 	s := newSandbox(t)
 	gh := startFakeGitHub(t, s)
 	gh.setTags("team/presets", "v1.10.0")
-	gh.rawBody("raw.githubusercontent.com", "/team/presets/v1.10.0/enver.yaml", newHostContent)
+	gh.tagBody("team/presets", "v1.10.0", newHostContent)
 	gh.rawBody("cdn.example.net", "/base.yaml", cdnChildContent)
 
 	r := s.run("remote", "add", "github:team/presets", "--dry-run", "--allow-private")
@@ -305,13 +308,13 @@ func TestRemoteDiffPrintsPlanAndWritesNothing(t *testing.T) {
 	s := newSandbox(t)
 	gh := startFakeGitHub(t, s)
 	gh.setHead("team/presets", head1)
-	gh.rawBody("raw.githubusercontent.com", "/team/presets/HEAD/enver.yaml", githubContent)
+	gh.rawBody("raw.githubusercontent.com", "/team/presets/"+head1+"/enver.yaml", githubContent)
 	if r := s.run("remote", "add", "github:team/presets@HEAD", "--allow-private"); r.ExitCode != 0 {
 		t.Fatalf("remote add: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
 	updated := strings.Replace(githubContent, "qwen2.5-coder:32b", "qwen2.5-coder:14b", 1)
 	gh.setHead("team/presets", head2)
-	gh.rawBody("raw.githubusercontent.com", "/team/presets/HEAD/enver.yaml", updated)
+	gh.rawBody("raw.githubusercontent.com", "/team/presets/"+head2+"/enver.yaml", updated)
 	before := s.readFile(filepath.Join(s.remotesDir(), "presets.yaml"))
 	cfgBefore := s.readFile(s.configPath())
 
@@ -345,8 +348,8 @@ func TestPullAliasUpdatesOneThenAll(t *testing.T) {
 	gh := startFakeGitHub(t, s)
 	gh.setHead("team/one", head1)
 	gh.setHead("team/two", head1)
-	gh.rawBody("raw.githubusercontent.com", "/team/one/HEAD/enver.yaml", githubContent)
-	gh.rawBody("raw.githubusercontent.com", "/team/two/HEAD/enver.yaml", githubContent)
+	gh.rawBody("raw.githubusercontent.com", "/team/one/"+head1+"/enver.yaml", githubContent)
+	gh.rawBody("raw.githubusercontent.com", "/team/two/"+head1+"/enver.yaml", githubContent)
 	for _, repo := range []string{"team/one", "team/two"} {
 		if r := s.run("remote", "add", "github:"+repo+"@HEAD", "--allow-private"); r.ExitCode != 0 {
 			t.Fatalf("remote add %s: exit = %d, stderr: %s", repo, r.ExitCode, r.Stderr)
@@ -356,8 +359,8 @@ func TestPullAliasUpdatesOneThenAll(t *testing.T) {
 	twoUpdated := strings.Replace(githubContent, "qwen2.5-coder:32b", "qwen2.5-coder:7b", 1)
 	gh.setHead("team/one", head2)
 	gh.setHead("team/two", head2)
-	gh.rawBody("raw.githubusercontent.com", "/team/one/HEAD/enver.yaml", oneUpdated)
-	gh.rawBody("raw.githubusercontent.com", "/team/two/HEAD/enver.yaml", twoUpdated)
+	gh.rawBody("raw.githubusercontent.com", "/team/one/"+head2+"/enver.yaml", oneUpdated)
+	gh.rawBody("raw.githubusercontent.com", "/team/two/"+head2+"/enver.yaml", twoUpdated)
 
 	r := s.run("pull", "one", "--allow-private")
 	if r.ExitCode != 0 {
@@ -414,7 +417,7 @@ func TestRemotePinToCommitAndRef(t *testing.T) {
 	s := newSandbox(t)
 	gh := startFakeGitHub(t, s)
 	gh.setHead("team/presets", headSHA)
-	gh.rawBody("raw.githubusercontent.com", "/team/presets/HEAD/enver.yaml", githubContent)
+	gh.rawBody("raw.githubusercontent.com", "/team/presets/"+headSHA+"/enver.yaml", githubContent)
 	if r := s.run("remote", "add", "github:team/presets@HEAD", "--allow-private"); r.ExitCode != 0 {
 		t.Fatalf("remote add: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
@@ -514,7 +517,7 @@ func TestRemoteListRefreshComparesWithTheSource(t *testing.T) {
 	s := newSandbox(t)
 	gh := startFakeGitHub(t, s)
 	gh.setTags("team/presets", "v1.2.0")
-	gh.rawBody("raw.githubusercontent.com", "/team/presets/v1.2.0/enver.yaml", githubContent)
+	gh.tagBody("team/presets", "v1.2.0", githubContent)
 	if r := s.run("remote", "add", "github:team/presets", "--allow-private"); r.ExitCode != 0 {
 		t.Fatalf("remote add: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
@@ -570,7 +573,7 @@ func TestRemoteGitHubRefTracking(t *testing.T) {
 		gh.exact("team/tag", "tags/stable", sha)
 		gh.exact("team/child", "heads/release/next", sha)
 		gh.setHead("team/defaults", sha)
-		raw("defaults", "HEAD", body)
+		raw("defaults", sha, body)
 		raw("branch", sha, branch)
 		raw("tag", sha, body)
 		raw("fixed", refOne, body)
@@ -662,5 +665,190 @@ func TestRemoteGitHubRefTracking(t *testing.T) {
 	run("update", "branch")
 	if !strings.HasPrefix(s.readFile(filepath.Join(s.remotesDir(), "branch.yaml")), "# "+refOne) {
 		t.Fatal("qualified tag fetched branch")
+	}
+}
+
+func TestRemotePinKeepsDownloadedBytes(t *testing.T) {
+	skipNoCertTrust(t)
+	s := newSandbox(t)
+	gh := startFakeGitHub(t, s)
+	const repo = "team/presets"
+	const raw = "raw.githubusercontent.com"
+	const first = "# first\n" + githubContent
+	const second = "# second\n" + githubContent
+	gh.setHead(repo, refOne)
+	gh.rawBody(raw, "/team/presets/HEAD/enver.yaml", first)
+	gh.rawBody(raw, "/team/presets/"+refOne+"/enver.yaml", first)
+	gh.rawBody(raw, "/team/presets/"+refTwo+"/enver.yaml", second)
+	gh.mu.Lock()
+	gh.afterFirst = func() {
+		gh.head[repo] = refTwo
+		gh.raw[raw+"/team/presets/HEAD/enver.yaml"] = second
+	}
+	gh.mu.Unlock()
+	if r := s.run("remote", "add", "github:"+repo+"@HEAD", "--allow-private"); r.ExitCode != 0 {
+		t.Fatal("add failed")
+	}
+	path := filepath.Join(s.remotesDir(), "presets.yaml")
+	before := s.readFile(path)
+	if r := s.run("remote", "pin", "presets"); r.ExitCode != 0 {
+		t.Fatal("pin failed")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	n := gh.count()
+	if r := s.run("remote", "update", "presets", "--allow-private"); r.ExitCode != 0 {
+		t.Fatal("clean update failed")
+	}
+	if before != first || s.readFile(path) != before || gh.count() != n+1 || gh.countMatching("/team/presets/"+refOne+"/enver.yaml") != 2 {
+		t.Fatal("pin did not reproduce downloaded bytes by SHA")
+	}
+}
+
+func TestRemoteRevisionFailures(t *testing.T) {
+	skipNoCertTrust(t)
+	s := newSandbox(t)
+	gh := startFakeGitHub(t, s)
+	const repo = "team/presets"
+	gh.setHead(repo, refOne)
+	gh.rawBody("raw.githubusercontent.com", "/team/presets/"+refOne+"/enver.yaml", githubContent)
+	gh.rawBody("raw.githubusercontent.com", "/team/presets/HEAD/enver.yaml", githubContent)
+	if r := s.run("remote", "add", "github:"+repo+"@HEAD", "--allow-private"); r.ExitCode != 0 {
+		t.Fatal("add failed")
+	}
+	meta := filepath.Join(s.remotesDir(), "presets.meta")
+	file := filepath.Join(s.remotesDir(), "presets.yaml")
+	state, body, cfg := s.readFile(meta), s.readFile(file), s.readFile(s.configPath())
+	gh.rawBody("raw.githubusercontent.com", "/team/presets/HEAD/enver.yaml", cdnChildContent)
+	for _, sha := range []string{"invalid", refTwo} {
+		gh.setHead(repo, sha)
+		if r := s.run("remote", "update", "presets", "--allow-private"); r.ExitCode == 0 || state != s.readFile(meta) || body != s.readFile(file) || cfg != s.readFile(s.configPath()) {
+			t.Fatal("unconfirmed revision replaced a good snapshot")
+		}
+	}
+	gh.setHead(repo, "invalid")
+	if r := s.run("remote", "add", "github:"+repo, "--allow-private"); r.ExitCode == 0 || state != s.readFile(meta) || body != s.readFile(file) || cfg != s.readFile(s.configPath()) {
+		t.Fatal("automatic fallback replaced a good snapshot")
+	}
+	// Older HEAD snapshots could have been labeled after the download.
+	legacy := strings.Replace(state, "revision_verified: true\n", "", 1)
+	s.writeFile(meta, legacy)
+	if r := s.run("remote", "pin", "presets"); r.ExitCode == 0 || legacy != s.readFile(meta) || cfg != s.readFile(s.configPath()) {
+		t.Fatal("pin accepted a commit without revision evidence")
+	}
+	gh.setHead(repo, refOne)
+	if s.run("remote", "update", "presets", "--allow-private").ExitCode != 0 || s.run("remote", "pin", "presets").ExitCode != 0 {
+		t.Fatal("freshly downloaded HEAD did not restore pinning")
+	}
+}
+
+func TestRemoteAutomaticPinFallback(t *testing.T) {
+	skipNoCertTrust(t)
+	for _, sha := range []string{refOne, "invalid"} {
+		t.Run(sha, func(t *testing.T) {
+			s := newSandbox(t)
+			gh := startFakeGitHub(t, s)
+			gh.setHead("team/presets", sha)
+			ref := sha
+			if sha != refOne {
+				ref = "HEAD"
+			}
+			gh.rawBody("raw.githubusercontent.com", "/team/presets/"+ref+"/enver.yaml", githubContent)
+			if r := s.run("remote", "add", "github:team/presets", "--allow-private"); r.ExitCode != 0 || gh.countMatching("/commits/HEAD") != 1 {
+				t.Fatal("failed to default to a commit or floating HEAD")
+			}
+			state := s.readFile(filepath.Join(s.remotesDir(), "presets.meta"))
+			cfg := s.readFile(s.configPath())
+			if sha == refOne {
+				if !strings.Contains(state, sha) || !strings.Contains(cfg, sha) {
+					t.Fatal("did not record automatic commit")
+				}
+			} else if strings.Contains(state, "commit:") || strings.Contains(cfg, "ref:") || s.run("remote", "pin", "presets").ExitCode == 0 {
+				t.Fatal("fallback claimed a revision")
+			}
+		})
+	}
+}
+
+func TestRemoteLiteralGitHubURL(t *testing.T) {
+	skipNoCertTrust(t)
+	for _, ref := range []string{"HEAD", refOne} {
+		t.Run(ref, func(t *testing.T) {
+			s := newSandbox(t)
+			gh := startFakeGitHub(t, s)
+			const host = "raw.githubusercontent.com"
+			path := "/team/presets/" + ref + "/presets.yaml"
+			gh.rawBody(host, path, githubContent)
+			if r := s.run("remote", "add", "https://"+host+path+"@"+ref, "--as", "presets", "--yes", "--allow-private"); r.ExitCode != 0 || gh.count() != 1 {
+				t.Fatal("literal URL label triggered revision resolution")
+			}
+			if strings.Contains(s.readFile(filepath.Join(s.remotesDir(), "presets.meta")), "commit:") {
+				t.Fatal("literal URL label became a commit")
+			}
+		})
+	}
+}
+
+func TestRemoteLegacyNamedPin(t *testing.T) {
+	skipNoCertTrust(t)
+	for _, namespace := range []string{"heads", "tags"} {
+		t.Run(namespace, func(t *testing.T) {
+			s := newSandbox(t)
+			gh := startFakeGitHub(t, s)
+			gh.exact("team/presets", namespace+"/stable", refOne)
+			gh.rawBody("raw.githubusercontent.com", "/team/presets/"+refOne+"/enver.yaml", githubContent)
+			if s.run("remote", "add", "github:team/presets@stable", "--allow-private").ExitCode != 0 {
+				t.Fatal("add failed")
+			}
+			meta := filepath.Join(s.remotesDir(), "presets.meta")
+			legacy := strings.Replace(s.readFile(meta), "revision_verified: true\n", "", 1)
+			s.writeFile(meta, legacy)
+			before := gh.count()
+			if s.run("remote", "pin", "presets").ExitCode == 0 || s.readFile(meta) != legacy || gh.count() != before {
+				t.Fatal("implicit pin trusted old named-ref metadata")
+			}
+			if s.run("remote", "update", "presets", "--allow-private").ExitCode != 0 || gh.count() == before || !strings.Contains(s.readFile(meta), "revision_verified: true") {
+				t.Fatal("unchanged refresh failed to verify the named ref")
+			}
+			before = gh.count()
+			for range 2 {
+				if s.run("remote", "pin", "presets").ExitCode != 0 || !strings.Contains(s.readFile(s.configPath()), "ref: \""+refOne+"\"") {
+					t.Fatal("verified pin lost its revision")
+				}
+			}
+			if s.run("remote", "update", "presets", "--allow-private").ExitCode != 0 || gh.count() != before {
+				t.Fatal("verified pin was not kept offline")
+			}
+		})
+	}
+}
+
+func TestRemoteLegacySHAPin(t *testing.T) {
+	skipNoCertTrust(t)
+	s := newSandbox(t)
+	gh := startFakeGitHub(t, s)
+	const path = "/team/presets/" + refOne + "/enver.yaml"
+	const host = "raw.githubusercontent.com"
+	gh.rawBody(host, path, githubContent)
+	if s.run("remote", "add", "github:team/presets@"+refOne, "--allow-private").ExitCode != 0 {
+		t.Fatal("add failed")
+	}
+	meta := filepath.Join(s.remotesDir(), "presets.meta")
+	body := filepath.Join(s.remotesDir(), "presets.yaml")
+	legacy := strings.Replace(s.readFile(meta), "revision_verified: true\n", "", 1)
+	s.writeFile(meta, legacy)
+	const fresh = "# by SHA\n" + githubContent
+	gh.rawBody(host, path, fresh)
+	if s.run("remote", "pin", "presets").ExitCode == 0 || s.readFile(meta) != legacy {
+		t.Error("implicit pin trusted old SHA metadata")
+	}
+	for range 2 {
+		if s.run("remote", "update", "presets", "--allow-private").ExitCode != 0 || s.readFile(body) != fresh || gh.count() != 2 {
+			t.Fatal("legacy SHA was not downloaded exactly once")
+		}
+		if s.run("remote", "pin", "presets").ExitCode != 0 {
+			t.Fatal("verified pin failed")
+		}
 	}
 }

@@ -80,15 +80,8 @@ func Fetch(rawURL, ref string) ([]byte, string, error) { return DefaultFetcher()
 // GistHead is DefaultFetcher().GistHead.
 func GistHead(rawURL string) (string, string) { return DefaultFetcher().GistHead(rawURL) }
 
-// Fetch downloads the remote config at rawURL, which is fetched exactly as the
-// source resolved it: ref is never appended to it. A ref of "" resolves
-// nothing — a plain https source has no ref to resolve and a github URL already
-// carries its ref in its path. A file: source is read from disk instead: no
-// network, no commit.
-//
-// The commit is the sha an unpinned github source resolved to. It stays empty
-// whenever no resolution applies or the lookup fails: a pull must survive a
-// rate-limited API with its content intact.
+// Fetch resolves GitHub HEAD before downloading the file. An empty ref
+// requests the literal URL without claiming a commit.
 //
 // Only https is fetched; a connection to a private address fails with
 // PrivateAddressError unless AllowPrivate, a hop to another host or to plain
@@ -105,7 +98,14 @@ func (f Fetcher) Fetch(rawURL, ref string) ([]byte, string, error) {
 	if u.Scheme != "https" {
 		return nil, "", fmt.Errorf("remote source %q is not https; enver fetches remotes over https only", rawURL)
 	}
-	resp, err := f.client(fetchTimeout, u).Get(rawURL)
+	commit, err := f.downloadRevision(u, ref)
+	if err != nil {
+		return nil, "", err
+	}
+	if commit != "" {
+		rawURL = u.String()
+	}
+	resp, err := f.client(fetchTimeout, u, commit != "").Get(rawURL)
 	if err != nil {
 		var refused *PrivateAddressError
 		if errors.As(err, &refused) {
@@ -124,7 +124,7 @@ func (f Fetcher) Fetch(rawURL, ref string) ([]byte, string, error) {
 	if len(body) > maxBodyBytes {
 		return nil, "", fmt.Errorf("%w: %s", ErrTooLarge, rawURL)
 	}
-	return body, f.resolveCommit(u, ref), nil
+	return body, commit, nil
 }
 
 // readFile reads a file: source from disk, holding it to the same body cap as
@@ -161,11 +161,11 @@ func (f Fetcher) transport() http.RoundTripper {
 	return tr
 }
 
-func (f Fetcher) client(timeout time.Duration, origin *url.URL) *http.Client {
+func (f Fetcher) client(timeout time.Duration, origin *url.URL, exactEndpoint bool) *http.Client {
 	return &http.Client{
 		Timeout:       timeout,
 		Transport:     f.transport(),
-		CheckRedirect: f.redirectPolicy(origin),
+		CheckRedirect: f.redirectPolicy(origin, exactEndpoint),
 	}
 }
 
@@ -173,7 +173,7 @@ func (f Fetcher) client(timeout time.Duration, origin *url.URL) *http.Client {
 // https, so an https source never lands on a host the user did not register or
 // on a connection anyone can rewrite. A hop to a private address is refused
 // before any of that: the address is what the policy is about.
-func (f Fetcher) redirectPolicy(origin *url.URL) func(*http.Request, []*http.Request) error {
+func (f Fetcher) redirectPolicy(origin *url.URL, exactEndpoint bool) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
 		if len(via) >= maxRedirects {
 			return fmt.Errorf("%s redirects more than %d times", origin, maxRedirects)
@@ -194,35 +194,42 @@ func (f Fetcher) redirectPolicy(origin *url.URL) func(*http.Request, []*http.Req
 		if req.URL.Host != origin.Host {
 			return fmt.Errorf("%w: %s redirects to %s", ErrCrossHostRedirect, origin, req.URL)
 		}
+		if exactEndpoint && req.URL.RequestURI() != via[0].URL.RequestURI() {
+			return errors.New("GitHub revision redirect changed endpoint")
+		}
 		return nil
 	}
 }
 
-// resolveCommit returns the sha a raw github HEAD source resolved to. A tag or
-// sha ref already names what it serves, a source on another host has no
-// repository to ask, and a ref that disagrees with the URL segment is not the
-// commit of what was fetched.
-func (f Fetcher) resolveCommit(u *url.URL, ref string) string {
-	if ref != "HEAD" || u.Scheme+"://"+u.Host != f.RawOrigin {
-		return ""
+func (f Fetcher) downloadRevision(u *url.URL, ref string) (string, error) {
+	if u.Scheme+"://"+u.Host != f.RawOrigin || ref != "HEAD" && !source.IsCommit(ref) {
+		return "", nil
 	}
-	segments := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(segments) < 3 || segments[2] != ref {
-		return ""
+	parts := strings.SplitN(strings.TrimPrefix(u.EscapedPath(), "/"), "/", 4)
+	if len(parts) != 4 || parts[2] != ref {
+		return "", nil
 	}
-	return f.HeadCommit(segments[0], segments[1])
+	if ref != "HEAD" {
+		return ref, nil
+	}
+	sha := f.HeadCommit(parts[0], parts[1])
+	if sha == "" {
+		return "", errors.New("cannot resolve GitHub HEAD")
+	}
+	parts[2] = sha
+	u.RawPath = "/" + strings.Join(parts, "/")
+	u.Path, _ = url.PathUnescape(u.RawPath)
+	return sha, nil
 }
 
-// HeadCommit asks the GitHub API for the commit HEAD points at, returning ""
-// on any failure: a rate limit costs the pull its commit metadata (or the
-// default pin its commit), never its content.
+// HeadCommit returns the full commit behind HEAD, or "" on failure.
 func (f Fetcher) HeadCommit(owner, repo string) string {
 	origin, err := url.Parse(f.APIOrigin)
 	if err != nil {
 		return ""
 	}
 	apiURL := f.APIOrigin + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/commits/HEAD"
-	client := f.client(commitTimeout, origin)
+	client := f.client(commitTimeout, origin, true)
 	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
 	if err != nil {
 		return ""
@@ -239,7 +246,8 @@ func (f Fetcher) HeadCommit(owner, repo string) string {
 	var payload struct {
 		SHA string `json:"sha"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBodyBytes)).Decode(&payload); err != nil {
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
+	if err != nil || len(data) > maxBodyBytes || json.Unmarshal(data, &payload) != nil || !source.IsCommit(payload.SHA) {
 		return ""
 	}
 	return payload.SHA
@@ -261,7 +269,7 @@ func (f Fetcher) gitObject(owner, repo, path string) (gitObject, error) {
 		return gitObject{}, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := f.client(commitTimeout, origin).Do(req)
+	resp, err := f.client(commitTimeout, origin, true).Do(req)
 	if err != nil {
 		return gitObject{}, err
 	}
