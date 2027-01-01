@@ -18,14 +18,20 @@ import (
 // empty mapping document when the file is missing or empty. It is the shared
 // entry point for every node-tree access.
 func loadOrInitRoot(path string) (*yaml.Node, error) {
-	root, _, err := readRoot(path)
+	root, _, err := readRoot(path, Version{})
 	return root, err
 }
 
-func readRoot(path string) (*yaml.Node, Config, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return yamldoc.New().Root(), Config{}, nil
+func readRoot(path string, expected Version) (*yaml.Node, Config, error) {
+	var data []byte
+	var err error
+	if expected.target != "" {
+		data, _, err = expected.read(path)
+	} else {
+		data, err = os.ReadFile(path)
+		if os.IsNotExist(err) {
+			return yamldoc.New().Root(), Config{}, nil
+		}
 	}
 	if err != nil {
 		return nil, Config{}, err
@@ -45,7 +51,11 @@ func readRoot(path string) (*yaml.Node, Config, error) {
 }
 
 func profileRoot(path, name string, p *Profile, merge bool) (*yaml.Node, error) {
-	root, snapshot, err := readRoot(path)
+	return profileRootAt(path, name, p, merge, Version{})
+}
+
+func profileRootAt(path, name string, p *Profile, merge bool, expected Version) (*yaml.Node, error) {
+	root, snapshot, err := readRoot(path, expected)
 	if err != nil {
 		return nil, err
 	}
@@ -82,6 +92,10 @@ func profileRoot(path, name string, p *Profile, merge bool) (*yaml.Node, error) 
 
 // saveRoot renders root and writes it to path through the common writer.
 func saveRoot(path string, root *yaml.Node) error {
+	return saveRootAt(path, root, Version{})
+}
+
+func saveRootAt(path string, root *yaml.Node, expected Version) error {
 	out, err := yaml.Marshal(root)
 	if err != nil {
 		return err
@@ -91,7 +105,7 @@ func saveRoot(path string, root *yaml.Node) error {
 			return err
 		}
 	}
-	return writeConfigFile(path, out, store.Config)
+	return writeConfigFileAt(path, out, store.Config, expected)
 }
 
 // WriteProfile replaces a profile's own env wholesale (keys absent from p.Env are
@@ -103,10 +117,14 @@ func saveRoot(path string, root *yaml.Node) error {
 // comment is written with no comment. Creates the file (and parent dirs) if
 // absent.
 func WriteProfile(path, name string, p Profile, setDefault, clearDefault bool) error {
+	return WriteProfileAt(path, name, p, setDefault, clearDefault, Version{})
+}
+
+func WriteProfileAt(path, name string, p Profile, setDefault, clearDefault bool, expected Version) error {
 	if err := checkProfileEnvNames(name, p); err != nil {
 		return err
 	}
-	root, err := profileRoot(path, name, &p, false)
+	root, err := profileRootAt(path, name, &p, false, expected)
 	if err != nil {
 		return err
 	}
@@ -137,16 +155,20 @@ func WriteProfile(path, name string, p Profile, setDefault, clearDefault bool) e
 		yamldoc.RemoveKey(body, "default")
 	}
 
-	return saveProfileRoot(path, root)
+	return saveProfileRootAt(path, root, expected)
 }
 
 // A profile edit can also change other profiles through YAML anchors.
 func saveProfileRoot(path string, root *yaml.Node) error {
+	return saveProfileRootAt(path, root, Version{})
+}
+
+func saveProfileRootAt(path string, root *yaml.Node, expected Version) error {
 	out, err := yaml.Marshal(root)
 	if err != nil {
 		return err
 	}
-	return writeCandidate(path, out)
+	return writeCandidate(path, out, expected)
 }
 
 // CreateProfile writes a new declaration without merging inherited fields or changing the default.
@@ -246,8 +268,12 @@ func writeProfileEnv(prof *yaml.Node, p Profile, keyMarks map[string]bool) error
 // writer, so a local file is written only while trusted and its new bytes
 // are recorded as trusted once they land.
 func WriteDocument(path string, data []byte) error {
-	before, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
+	return WriteDocumentAt(path, data, Version{})
+}
+
+func WriteDocumentAt(path string, data []byte, expected Version) error {
+	before, version, err := expected.read(path)
+	if err != nil {
 		return err
 	}
 	// The raw editor can repair broken ordinary YAML, but it cannot silently downgrade an unsupported snapshot.
@@ -257,14 +283,14 @@ func WriteDocument(path string, data []byte) error {
 			return err
 		}
 	}
-	return writeCandidate(path, data)
+	return writeCandidate(path, data, version)
 }
 
-func writeCandidate(path string, data []byte) error {
+func writeCandidate(path string, data []byte, expected Version) error {
 	if _, err := model.DecodeFile(data, path); err != nil {
 		return err
 	}
-	return writeConfigFile(path, data, store.Config)
+	return writeConfigFileAt(path, data, store.Config, expected)
 }
 
 // WriteRemotes replaces the config file's remotes: section wholesale: records
@@ -354,7 +380,11 @@ func remoteEntry(name string, rec RemoteRecord) []*yaml.Node {
 // default key is cleared too — a dangling default is never valid, and a config
 // without a default is a legitimate state.
 func DeleteProfile(path, name string) error {
-	root, err := loadOrInitRoot(path)
+	return DeleteProfileAt(path, name, Version{})
+}
+
+func DeleteProfileAt(path, name string, expected Version) error {
+	root, _, err := readRoot(path, expected)
 	if err != nil {
 		return err
 	}
@@ -367,5 +397,5 @@ func DeleteProfile(path, name string) error {
 	if dv := yamldoc.FindIndex(body, "default"); dv >= 0 && body.Content[dv].Value == name {
 		yamldoc.RemoveKey(body, "default")
 	}
-	return saveRoot(path, root)
+	return saveRootAt(path, root, expected)
 }

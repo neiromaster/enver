@@ -41,9 +41,10 @@ const (
 // own flags (a pending delete, the default toggle, the encrypt request after
 // the save). Nothing is written until Done.
 type editState struct {
-	name  string
-	draft change.Draft
-	ctx   *change.Context
+	version config.Version
+	name    string
+	draft   change.Draft
+	ctx     *change.Context
 
 	isDefault     bool
 	deleteProfile bool
@@ -113,6 +114,7 @@ type Result struct {
 func stateOf(opened profiles.Opened) editState {
 	d := opened.Draft
 	return editState{
+		version:       opened.Version,
 		name:          string(d.Name),
 		draft:         d,
 		ctx:           &opened.Context,

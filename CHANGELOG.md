@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Fixed:** `enver add` and `enver edit` (including `--editor`) refuse to
+  overwrite a config file changed since it was opened. Reopen the current
+  version before reapplying your edits.
+
 - **Breaking:** `enver seal` keeps expressions and inheritance intact instead
   of freezing remote substitutions. Snapshots with remote declarations now
   use `sealed: 1` and per-profile `restricted` lists so those expressions
