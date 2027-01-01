@@ -24,7 +24,8 @@ nothing:
 - **Variables** — for each, enter a name, a value, and an optional comment;
   leave the name blank to finish. A profile needs at least one variable or an
   extends.
-- **Default** — optionally set as the default profile.
+- **Default** — optionally set as the default profile. The profile and its
+  default setting are saved together; see [When a default change is refused](#when-a-default-change-is-refused).
 
 The optional comment is stored as a YAML comment above the entry. It survives
 `enver encrypt`, so you can keep a plaintext hint (e.g. a link to the secret
@@ -116,7 +117,8 @@ filter text, and in a multi-select picker they do nothing.
   an `extends` cycle is rejected when you commit, and chain values the
   picker cannot offer (other layer, deleted) show as dimmed `(external)`
   rows you keep or drop explicitly.
-- **Toggle default** — set or clear this profile as the default.
+- **Toggle default** — set or clear this profile as the default. **Done**
+  saves the default change together with any profile edits.
 - **Secrets** — lists the profile's own variables (its marks open checked)
   plus the inherited ones it can take over. Selecting a parent's key
   materializes it as an own entry with its value, comment, and mark. A mark can
@@ -165,6 +167,16 @@ walked (a parent no layer holds, or a cycle) — nothing can say whether the
 key comes from a parent that stores it encrypted. The editor stays open and
 prints the same refusal `enver import` gives; a key the profile already held
 is saved as usual.
+
+### When a default change is refused
+
+`enver add` and interactive `enver edit` refuse to save a default change if a
+YAML merge (`<<`) would leave a default in place when you try to clear it,
+or if another entry refers to an anchor that would change or disappear.
+The save stops before replacing the config file, so the original stays
+intact. To retry, edit the YAML so `default` is a plain top-level entry:
+move it out of the merge and replace any aliases to its anchor with
+explicit values.
 
 ### If the config changes while you're editing
 

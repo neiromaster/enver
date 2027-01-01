@@ -26,9 +26,19 @@ type Sealer interface {
 	Seal(name, plain string) (string, error)
 }
 
+type DefaultChange uint8
+
+const (
+	KeepDefault DefaultChange = iota
+	SetDefault
+	ClearDefault
+)
+
 // Options are the caller's decisions about a write.
 type Options struct {
 	Version config.Version
+	Default DefaultChange
+	Replace config.Replace
 	// Seal seals the marked values that are plaintext before they are
 	// written.
 	Seal bool
@@ -78,13 +88,7 @@ func Apply(ws *workspace.Workspace, name string, opts Options, changes ...change
 	if err != nil {
 		return Result{}, err
 	}
-	if !p.result.Changed {
-		return p.result, nil
-	}
-	if err := config.WriteProfileAt(p.result.Path, name, p.profile, false, false, p.version); err != nil {
-		return Result{}, err
-	}
-	return p.result, nil
+	return p.write(name)
 }
 
 // Save writes a working copy the caller changed itself, and does with it
@@ -109,13 +113,7 @@ func Save(ws *workspace.Workspace, name string, opts Options, d change.Draft) (R
 	if err != nil {
 		return Result{}, err
 	}
-	if !p.result.Changed {
-		return p.result, nil
-	}
-	if err := config.WriteProfileAt(p.result.Path, name, p.profile, false, false, p.version); err != nil {
-		return Result{}, err
-	}
-	return p.result, nil
+	return p.write(name)
 }
 
 // prepared is a plan with what the write needs: the profile as it will be
@@ -123,7 +121,16 @@ func Save(ws *workspace.Workspace, name string, opts Options, d change.Draft) (R
 type prepared struct {
 	version config.Version
 	result  Result
-	profile config.Profile
+	update  config.ProfileUpdate
+}
+
+func (p *prepared) write(name string) (Result, error) {
+	if p.result.Changed {
+		if err := p.update.WriteAt(p.result.Path, name, p.version); err != nil {
+			return Result{}, err
+		}
+	}
+	return p.result, nil
 }
 
 func plan(ws *workspace.Workspace, name string, opts Options, changes []change.Change) (*prepared, error) {
@@ -193,14 +200,21 @@ func finish(d change.Draft, l *placed, notes []change.Note, opts Options) (*prep
 	if err != nil {
 		return nil, err
 	}
-	changed := !existed || len(sealed) > 0 || !sameProfile(d, before)
+	update := config.ProfileUpdate{
+		SetDefault:   opts.Default == SetDefault && !l.isDefault,
+		ClearDefault: opts.Default == ClearDefault && l.isDefault,
+		Replace:      opts.Replace,
+	}
+	if !existed || len(sealed) > 0 || !sameProfile(d, before) {
+		update.Profile = &profile
+	}
 	return &prepared{
 		version: l.version,
 		result: Result{
 			Path:     l.path,
 			Layer:    l.layer,
 			Created:  !existed,
-			Changed:  changed,
+			Changed:  update.Profile != nil || update.SetDefault || update.ClearDefault,
 			Set:      setKeys(d, before),
 			Removed:  removedKeys(d, before),
 			Unset:    addedNames(d.Unset, before.Unset),
@@ -208,7 +222,7 @@ func finish(d change.Draft, l *placed, notes []change.Note, opts Options) (*prep
 			Sealed:   sealed,
 			Notes:    notes,
 		},
-		profile: profile,
+		update: update,
 	}, nil
 }
 

@@ -120,7 +120,17 @@ func writeConfigFile(path string, data []byte, kind store.Kind) error {
 	return writeConfigFileAt(path, data, kind, Version{})
 }
 
+// Replace writes a validated candidate under the target lock. Nil uses store.Write.
+type Replace func(string, []byte, store.Kind) error
+
 func writeConfigFileAt(path string, data []byte, kind store.Kind, expected Version) error {
+	return writeConfigWith(path, data, kind, expected, store.Write)
+}
+
+func writeConfigWith(path string, data []byte, kind store.Kind, expected Version, replace Replace) error {
+	if replace == nil {
+		replace = store.Write
+	}
 	target, err := canonicalTarget(path)
 	if err != nil {
 		return err
@@ -142,7 +152,7 @@ func writeConfigFileAt(path string, data []byte, kind store.Kind, expected Versi
 		if err != nil {
 			return err
 		}
-		if err := store.Write(target, data, kind); err != nil {
+		if err := replace(target, data, kind); err != nil {
 			return err
 		}
 		if local {

@@ -121,13 +121,54 @@ func WriteProfile(path, name string, p Profile, setDefault, clearDefault bool) e
 }
 
 func WriteProfileAt(path, name string, p Profile, setDefault, clearDefault bool, expected Version) error {
-	if err := checkProfileEnvNames(name, p); err != nil {
-		return err
+	return (ProfileUpdate{Profile: &p, SetDefault: setDefault, ClearDefault: clearDefault}).WriteAt(path, name, expected)
+}
+
+// ProfileUpdate applies both edits to one document. A nil Profile leaves the profile nodes intact.
+type ProfileUpdate struct {
+	Profile                  *Profile
+	SetDefault, ClearDefault bool
+	Replace                  Replace
+}
+
+func (u ProfileUpdate) WriteAt(path, name string, expected Version) error {
+	var root *yaml.Node
+	var err error
+	if u.Profile == nil {
+		root, _, err = readRoot(path, expected)
+	} else {
+		p := *u.Profile
+		if err := checkProfileEnvNames(name, p); err != nil {
+			return err
+		}
+		root, err = profileRootAt(path, name, &p, false, expected)
+		if err == nil {
+			err = replaceProfile(root, name, p)
+		}
 	}
-	root, err := profileRootAt(path, name, &p, false, expected)
 	if err != nil {
 		return err
 	}
+	var wantDefault *string
+	if u.SetDefault || u.ClearDefault {
+		body := root.Content[0]
+		if i := yamldoc.FindIndex(body, "default"); i >= 0 {
+			if aliasedElsewhere(root, body.Content[i]) || (u.ClearDefault && aliasedElsewhere(root, body.Content[i-1])) {
+				return fmt.Errorf("cannot change default: another YAML entry references its anchor")
+			}
+		}
+		if u.ClearDefault {
+			yamldoc.RemoveKey(body, "default")
+			wantDefault = new(string)
+		} else {
+			yamldoc.SetScalar(body, "default", name)
+			wantDefault = &name
+		}
+	}
+	return saveProfileRootAt(path, root, expected, u.Replace, wantDefault)
+}
+
+func replaceProfile(root *yaml.Node, name string, p Profile) error {
 	body := root.Content[0]
 	prof := yamldoc.EnsureMapping(yamldoc.EnsureMapping(body, "profiles"), name)
 	marks := newMarkResolver(root, name, p.Marked)
@@ -144,31 +185,20 @@ func WriteProfileAt(path, name string, p Profile, setDefault, clearDefault bool,
 			keyMarks[k] = marks.writeMark(k, env)
 		}
 	}
-	if err := writeProfileEnv(prof, p, keyMarks); err != nil {
-		return err
-	}
-
-	if setDefault {
-		yamldoc.SetScalar(body, "default", name)
-	}
-	if clearDefault {
-		yamldoc.RemoveKey(body, "default")
-	}
-
-	return saveProfileRootAt(path, root, expected)
+	return writeProfileEnv(prof, p, keyMarks)
 }
 
 // A profile edit can also change other profiles through YAML anchors.
 func saveProfileRoot(path string, root *yaml.Node) error {
-	return saveProfileRootAt(path, root, Version{})
+	return saveProfileRootAt(path, root, Version{}, nil, nil)
 }
 
-func saveProfileRootAt(path string, root *yaml.Node, expected Version) error {
+func saveProfileRootAt(path string, root *yaml.Node, expected Version, replace Replace, wantDefault *string) error {
 	out, err := yaml.Marshal(root)
 	if err != nil {
 		return err
 	}
-	return writeCandidate(path, out, expected)
+	return writeCandidate(path, out, expected, replace, wantDefault)
 }
 
 // CreateProfile writes a new declaration without merging inherited fields or changing the default.
@@ -283,14 +313,18 @@ func WriteDocumentAt(path string, data []byte, expected Version) error {
 			return err
 		}
 	}
-	return writeCandidate(path, data, version)
+	return writeCandidate(path, data, version, nil, nil)
 }
 
-func writeCandidate(path string, data []byte, expected Version) error {
-	if _, err := model.DecodeFile(data, path); err != nil {
+func writeCandidate(path string, data []byte, expected Version, replace Replace, wantDefault *string) error {
+	doc, err := model.DecodeFile(data, path)
+	if err != nil {
 		return err
 	}
-	return writeConfigFileAt(path, data, store.Config, expected)
+	if wantDefault != nil && string(doc.Default) != *wantDefault {
+		return fmt.Errorf("cannot change default: check for an inherited YAML default")
+	}
+	return writeConfigWith(path, data, store.Config, expected, replace)
 }
 
 // WriteRemotes replaces the config file's remotes: section wholesale: records

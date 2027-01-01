@@ -114,10 +114,7 @@ func Add(sess AddSession) (AddResult, error) {
 	if err != nil {
 		return AddResult{}, nil
 	}
-	if _, err := profiles.Save(ws, name, profiles.Options{Version: opened.Version}, draft); err != nil {
-		return AddResult{}, err
-	}
-	if err := saveDefault(ws, name, setDefault, false); err != nil {
+	if _, err := profiles.Save(ws, name, profiles.Options{Version: opened.Version, Default: defaultChange(setDefault, false)}, draft); err != nil {
 		return AddResult{}, err
 	}
 	return AddResult{Written: true, SetDefault: setDefault}, nil

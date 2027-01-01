@@ -236,3 +236,15 @@ func TestAddOffersDefault(t *testing.T) {
 		t.Fatalf("the default must be written, got: %s", f)
 	}
 }
+
+func TestAddWritesProfileAndDefaultTogether(t *testing.T) {
+	s := newSandbox(t)
+	_, code := runInPTY(t, s, []string{"p\r", "K\rv\r\r", "\r", "\r"}, "add")
+	if code != 0 {
+		t.Fatalf("add exit = %d", code)
+	}
+	r := s.run("x", "--", "printenv", "K")
+	if r.ExitCode != 0 || r.Stdout != "v\n" {
+		t.Fatal("x did not read K from the new default profile")
+	}
+}
