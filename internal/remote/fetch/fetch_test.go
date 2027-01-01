@@ -7,11 +7,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/neiromaster/enver/internal/apperr"
+	"github.com/neiromaster/enver/internal/remote/source"
 )
 
 const testConfigBody = "profiles:\n  llm:\n    env:\n      HOST: localhost\n"
@@ -180,6 +183,45 @@ func TestFetchSizeCapBoundary(t *testing.T) {
 			}
 			if len(body) != tc.size {
 				t.Fatalf("Fetch body = %d bytes, want %d", len(body), tc.size)
+			}
+		})
+	}
+}
+
+func TestFetchFileSizeBoundary(t *testing.T) {
+	t.Parallel()
+	const limit = 8 << 20
+	f := DefaultFetcher()
+	dir := t.TempDir()
+	payload := bytes.Repeat([]byte("x"), limit+1)
+	for _, tc := range []struct {
+		name string
+		size int
+	}{
+		{"at the cap", limit},
+		{"one byte over the cap", limit + 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, tc.name+".yaml")
+			want := payload[:tc.size]
+			if err := os.WriteFile(path, want, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			body, commit, err := f.Fetch(source.FileSource(path), "")
+			if tc.size > limit {
+				if !errors.Is(err, ErrTooLarge) {
+					t.Fatalf("Fetch err = %v, want ErrTooLarge", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Fetch at the cap: %v", err)
+			}
+			if !bytes.Equal(body, want) {
+				t.Fatalf("Fetch returned different content (%d bytes, want the original %d bytes)", len(body), len(want))
+			}
+			if commit != "" {
+				t.Fatal("Fetch returned a commit for a file: source")
 			}
 		})
 	}

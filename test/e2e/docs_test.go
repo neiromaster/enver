@@ -93,6 +93,20 @@ func TestDocumentedKeyExportIsPrivate(t *testing.T) {
 	}
 }
 
+func TestDocsFileSourceSizeLimit(t *testing.T) {
+	doc := readFileString(t, filepath.Join(repoRoot(), "docs", "remotes.md"))
+	_, sources, _ := strings.Cut(strings.ReplaceAll(doc, "\r\n", "\n"), "\n### Sources\n")
+	sources, _, _ = strings.Cut(sources, "\n### ")
+	item := regexp.MustCompile("(?m)^- `file:<path>`[^\n]*(?:\n  [^\n]*)*").FindString(sources)
+	if item == "" {
+		t.Fatal("docs/remotes.md: Sources is missing the file: entry")
+	}
+	text := strings.Join(strings.Fields(item), " ")
+	if !regexp.MustCompile(`(?:^| )8 MiB per file`).MatchString(text) || strings.Contains(text, "16 MiB") {
+		t.Fatal("docs/remotes.md: the file: entry must state the 8 MiB per file limit, not the network tree budget")
+	}
+}
+
 func TestHomebrewVerificationNote(t *testing.T) {
 	readme := readFileString(t, filepath.Join(repoRoot(), "README.md"))
 	_, install, _ := strings.Cut(readme, "**Homebrew**")

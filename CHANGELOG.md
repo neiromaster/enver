@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Fixed:** The remote guide now states the existing 8 MiB per-file limit
+  for `file:` sources, separate from the 16 MiB network tree budget.
+
 - **Fixed:** Unsupported braced substitutions such as `${API.foo}` stay
   literal without looking up `API`, so they no longer trigger a false policy
   error in remote values. Actual access to secrets and the process environment

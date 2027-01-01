@@ -86,10 +86,9 @@ interact. The fields are:
   publishing it: for the record, hosts contacted is empty and the host policy
   is not consulted, and the tree limits (record count, total bytes, depth) do
   not count the `file:` record itself — records declared inside the file are
-  fetched over the network and checked by the usual rules. The file's own
-  bytes are still subject to the 16 MiB single-body cap, and each fetch
-  re-reads the file from disk. Its content and sidecar are stored like any
-  record's.
+  fetched over the network and checked by the usual rules. The read limit is
+  8 MiB per file, and each fetch re-reads the file from disk. Its content and
+  sidecar are stored like any record's.
 - `http://` is rejected, and so is every other network scheme: enver fetches
   network sources over https only. `file:` is the one local exception.
 
@@ -281,8 +280,9 @@ keeping its bytes does not verify its commit. If a copy cannot be kept, enver
 fetches a fresh one. A declaration tree
 that loops back to a source already being fetched is refused naming the chain
 of records, and a chain deeper than 8 records is refused loudly — both before
-anything is written. The limits count network records: a `file:` record itself
-is not counted against the record, byte or depth limits. Loading never touches
+anything is written. The tree has a separate 16 MiB budget for content from
+unique network sources, including kept copies. A `file:` record itself is not
+counted against the record, byte or depth limits. Loading never touches
 the network either: a declared child whose stored content is missing
 contributes no profiles and warns, naming the `enver pull` that fetches the
 subtree again.
