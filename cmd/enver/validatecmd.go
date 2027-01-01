@@ -42,6 +42,9 @@ non-zero on an error, and on a warning under --strict.
 With file arguments, every named file is checked offline: no store is read, no
 network is touched, no key is needed. The file's own content picks the rules.
 
+A file marked sealed: 1 is checked as a standalone snapshot. Validation checks
+ciphertext structure without decrypting values or verifying a key.
+
 A file marked publish: true is checked by the rules a consumer's pull applies —
 own profile names must be bare, extends only inside the file's own namespace or
 the records it declares, no in-file cycles, usable record declarations,
@@ -54,12 +57,13 @@ other YAML alone.
 Each finding is one line prefixed with the path as given — <file>: error: ...,
 <file>: warning: ..., <file>: note: ... A finding whose next step is one
 command gets a second line under it, starting with "  hint: ", with that
-command ready to copy. A clean file prints "<file>: ✓ valid
-for publication" or "<file>: ✓ valid as a local config", and the summary is the
-command's error: N of M files failed. Notes never fail. --strict makes warnings
-fail, in this mode and the merged one — a ~-marked key left in plaintext is a
-warning, so --strict stops a commit on a forgotten encrypt. A file named by
---file joins the same list; a file named more than once is checked once.
+command ready to copy. A clean file prints "<file>: ✓ valid for publication",
+"<file>: ✓ valid as a sealed snapshot" or "<file>: ✓ valid as a local config".
+The summary is the command's error: N of M files failed. Notes never fail.
+--strict makes warnings fail, in this mode and the merged one — a ~-marked key
+left in plaintext is a warning, so --strict stops a commit on a forgotten
+encrypt. A file named by --file joins the same list; a file named more than
+once is checked once.
 
 Whether a declared source is reachable is not validate's job: the full
 rehearsal is enver pull --file <file>, which fetches the tree and gates every
@@ -352,10 +356,14 @@ func checkFileVerdict(path string, data []byte, strict bool, session render.Sess
 	}
 	lines := slices.Concat(errs, warns, notes)
 	if len(lines) == 0 {
-		lines = []string{path + ": ✓ valid as a local config"}
-		if kind == config.FilePublish {
-			lines[0] = path + ": ✓ valid for publication"
+		label := "valid as a local config"
+		switch kind {
+		case config.FilePublish:
+			label = "valid for publication"
+		case config.FileSealed:
+			label = "valid as a sealed snapshot"
 		}
+		lines = []string{path + ": ✓ " + label}
 	}
 	return fileVerdict{
 		lines:      lines,

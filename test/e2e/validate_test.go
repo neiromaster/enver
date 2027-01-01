@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"encoding/base64"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -9,6 +10,61 @@ import (
 // Every failing run of validate in this file leaves with the configuration
 // code: what validate reports is by definition a problem in the config, and
 // the code says so to a script without it reading the report.
+
+func TestValidateSealedSnapshot(t *testing.T) {
+	frame := func(size int) string {
+		return "enc:v4:argon2id:3:65536:1:" + base64.StdEncoding.EncodeToString(make([]byte, size))
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"named", []string{"validate", "snapshot.yaml"}},
+		{"file", []string{"validate", "--file", "snapshot.yaml"}},
+		{"named-strict", []string{"validate", "--strict", "snapshot.yaml"}},
+		{"file-strict", []string{"validate", "--strict", "--file", "snapshot.yaml"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSandbox(t)
+			path := filepath.Join(s.project, "snapshot.yaml")
+			const prefix = "sealed: 1\nprofiles:\n  build:\n    env:\n      "
+			for _, invalid := range []struct{ name, entry, reason string }{
+				{"header", "TOKEN: enc:v4:AAAA", "malformed encrypted value"},
+				{"salt-only", "TOKEN: enc:v4:argon2id:3:65536:1:AAAAAAAAAAAAAAAAAAAAAA==", "malformed encrypted value"},
+				{"short-tag", "TOKEN: " + frame(43), "malformed encrypted value"},
+				{"foreign", "~TOKEN: enc:CANARY", "unsupported encrypted value"},
+				{"foreign-prefix", "~TOKEN: enc:CANARY:payload", "unsupported encrypted value"},
+				{"retired", "~TOKEN: enc:v3:CANARY", "unsupported encrypted value; this enver version no longer reads enc:v3"},
+			} {
+				t.Run(invalid.name, func(t *testing.T) {
+					s.writeFile(path, prefix+invalid.entry+"\n")
+					bad := s.run(tc.args...)
+					if bad.ExitCode != 3 || !strings.Contains(bad.Stdout, `snapshot.yaml: error: build: "TOKEN": `+invalid.reason) {
+						t.Errorf("expected snapshot ciphertext diagnostic and exit 3, got exit %d", bad.ExitCode)
+					}
+					output := bad.Stdout + bad.Stderr
+					if strings.Contains(output, "AAAA") || strings.Contains(output, "CANARY") {
+						t.Error("diagnostic exposed ciphertext")
+					}
+				})
+			}
+			s.writeFile(path, prefix+"TOKEN: "+frame(44)+"\n")
+			good := s.run(tc.args...)
+			if good.ExitCode != 0 || strings.TrimSpace(good.Stdout) != "snapshot.yaml: ✓ valid as a sealed snapshot" || good.Stderr != "" {
+				t.Errorf("expected clean sealed snapshot verdict without a key, got exit %d", good.ExitCode)
+			}
+		})
+	}
+}
+
+func TestValidateSealedHelp(t *testing.T) {
+	r := newSandbox(t).run("validate", "--help")
+	for _, want := range []string{"sealed: 1", "ciphertext structure", "without decrypting", "valid as a sealed snapshot"} {
+		if r.ExitCode != 0 || !strings.Contains(r.Stdout, want) {
+			t.Errorf("validate help missing %q", want)
+		}
+	}
+}
 
 // TestValidateNamedFiles pins the named-files mode: every file is reported in
 // argument order under the path as given, publish-marked files are judged by

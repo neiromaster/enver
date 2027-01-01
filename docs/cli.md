@@ -623,10 +623,19 @@ Use a version of enver that supports that format both to create and to read
 the snapshot. Do not use a versioned snapshot as a global or project config
 layer or publish it as a remote.
 
+Check a versioned snapshot with `enver validate sealed.yaml` or
+`enver validate --file sealed.yaml`. Either form checks it offline as a
+standalone snapshot, without merging it with other config layers. Validation
+checks ciphertext structure without a key. Malformed ciphertext is a config
+error (exit 3), with or without `--strict`, and the diagnostic does not print
+the value. A clean result identifies the file as a sealed snapshot; it does
+not authenticate or decrypt ciphertext or verify that a key can open it.
+`--strict` also makes warnings fail.
+
 No key is needed to seal. Commands that decrypt snapshot values fail if the
 key cannot open the ciphertext, including `show`. See the
-[offline workflow](./remotes.md#a-self-contained-config-for-ci) for an example,
-validation, and how to replace older snapshots.
+[offline workflow](./remotes.md#a-self-contained-config-for-ci) for an example
+and how to replace older snapshots.
 
 ## Removed forms
 
