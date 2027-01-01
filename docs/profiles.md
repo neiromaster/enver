@@ -39,7 +39,9 @@ profiles:
       ~ANTHROPIC_API_KEY: enc:v4:argon2id:...
 ```
 
-Env keys merge additively into an existing profile of the same name.
+Env keys merge additively into an existing profile of the same name. If
+nothing changes, `add` prints `no changes to profile "glm"` instead of a
+write summary.
 
 Adding to an existing profile merges: keys, comments and `unset` fences it
 already holds stay, and the picked `extends` replaces the old chain. A save
@@ -67,8 +69,8 @@ Mutating commands (`add`, `edit`, `remove`, `rename`, `duplicate`, `default`,
 | a new profile, or no profile named (`encrypt` with no argument) | the global config |
 
 `duplicate` writes the copy next to its source. `default --clear` clears the
-file that sets a default (asking, or failing, when both do). Every success
-message names the file it changed: `✓ removed profile "glm" from
+file that sets a default (asking, or failing, when both do). A write or
+removal summary names the file it changed: `✓ removed profile "glm" from
 ~/.config/enver/config.yaml`. A command creates the file it writes if it is
 absent. When authoring locally, the `extends` picker lists
 the merged view — local and global profiles plus the projected profiles of every
@@ -89,10 +91,9 @@ candidates), so completion keeps working at every step of a composed run line.
 `enver edit` opens a profile in an interactive menu where the profile's own
 variables are listed and editable, while variables inherited through `extends`
 are shown read-only (marked `(inherited)`) — change those in the profile they
-come from. Nothing is written until you select **Done**, so you can experiment
-freely; a session that changes nothing leaves the file untouched. Press
-**ESC** at any time to cancel the current prompt and return to
-the menu. While the cursor is on a variable row, single keys act on that row:
+come from. Nothing is written until you select **Done**. Press **Esc** in a
+prompt to return to the menu. While the cursor is on a variable row, single
+keys act on that row:
 `e` (or Enter) opens its card, `d` deletes the variable, `~` toggles the
 secret mark, and `u` toggles the
 [unset fence](./glossary.md#fence-unset). An inherited row has no `d`; `~`
@@ -124,19 +125,17 @@ filter text, and in a multi-select picker they do nothing.
   materializes it as an own entry with its value, comment, and mark. A mark can
   be toggled here or with `~` on the row; typing the key without `~` into the
   card keeps the mark, since a plain name carries no information. Marks are
-  staged like every other edit — they
-  land on **Done**, and Cancel discards them — and marked rows show their `~`.
-  An own encrypted value is masked in its row (and decrypted first when a key
-  resolves), while an inherited row carries no decryption state, so it may show
-  the stored ciphertext. One row, **Encrypt now**, schedules the encrypt step to
-  run once the commit has written the file; with no key at all a terminal is
-  asked whether to create one on the spot, and the encrypt step then
-  continues — declining, or a run without a terminal, notes the plaintext and
-  leaves the marks in place. Independently of the menu, the save that first
-  marks a stored plaintext value asks one question — seal it now, creating a
-  key first when none exists — and answering yes encrypts the marked values in
-  the same run; see
-  [`secrets.md`](./secrets.md#marking-arbitrary-values).
+  staged like every other edit and saved with **Done**. Marked rows show
+  their `~`. An own encrypted value is masked in its row (and decrypted first
+  when a key resolves), while an inherited row carries no decryption state,
+  so it may show the stored ciphertext. Select **Encrypt now** to request a
+  separate encryption step after **Done**, even if the editor reports no
+  changes. It does not run on cancellation or after removing the profile.
+  With no key, enver asks on a terminal whether to create one; declining, or
+  running without a terminal, leaves the values in plaintext and keeps their
+  marks. If you did not select **Encrypt now**, a save that first marks a
+  stored plaintext value offers to encrypt it, creating a key first if needed.
+  See [`secrets.md`](./secrets.md#marking-arbitrary-values).
 - **Delete variable** — remove one or more of the profile's own variables.
   Keys whose [fence](./glossary.md#fence-unset) would outlive them carry a
   `· unset` mark on their row, and deleting one says so before you leave the
@@ -157,11 +156,22 @@ filter text, and in a multi-select picker they do nothing.
   resume the toggles rather than discarding them. A fence outlives the
   variable it names — delete both separately if that is what you mean.
 - **Delete profile** — remove the whole profile. It is refused while other
-  profiles extend it; if the profile is the default, the default is cleared
-  along with it (see `remove` below).
+  profiles extend it, or if a YAML merge would keep the profile or restore an
+  inherited default in the target file. If the profile is the default, a
+  successful removal clears it (see `remove` below).
 
-Cancelling exits without writing. A profile must keep at least one variable,
-an `extends`, or an `unset`, so **Done** is rejected on an empty profile.
+At the main menu, **Esc** exits if there are no unsaved edits. Otherwise,
+answer yes to **Discard unsaved changes and exit?** to leave, or no to keep
+editing. Cancelling writes nothing, creates no local patch, and prints no
+save or patch summary.
+
+**Done** reports `no changes to profile "glm"` if there is nothing to save.
+If it saves changes, even if the only change is to the default, it reports
+which profile and file it updated. If it removes the profile, it reports the
+removal instead. Removing a local patch leaves the remote profile visible.
+
+A profile must keep at least one variable, an `extends`, or an `unset`, so
+**Done** is rejected on an empty profile.
 **Done** also refuses a new key in a profile whose `extends` chain cannot be
 walked (a parent no layer holds, or a cycle) — nothing can say whether the
 key comes from a parent that stores it encrypted. The editor stays open and
@@ -245,10 +255,10 @@ that carry them, are in [`remotes.md`](./remotes.md).
 - **Patch with `add` or `edit`.** On a name only remote content provides, both
   open on the remote's keys: they are shown as inherited rows, the entries you
   make override them per key, and the save writes only your entries into the
-  write target — the patch the feature exists for. The closing summary says
-  which remote it patches. Once the copy exists the next `edit` opens on the
-  same rows, and the copy's entries that override a remote key stay marked as
-  overrides.
+  write target — the patch the feature exists for. A save that writes the
+  patch names the remote in its summary. Once the copy exists the next `edit`
+  opens on the same rows, and the copy's entries that override a remote key
+  stay marked as overrides.
 - **Remote content is never a write target.** The other mutators (`remove`,
   `rename`, `duplicate`, `default`, `encrypt`, `decrypt`) refuse a remote-only
   name and point at the patch copy; deleting remote content is
@@ -317,8 +327,10 @@ checks.
 
 - **`enver remove [profile]`** — delete a profile. Refused while other
   profiles extend it (the error names the dependents); repoint or remove those
-  first. If the profile is the default, the default is cleared with it. Pass
-  `--yes` / `-y` to skip the confirmation prompt.
+  first. If the profile is the default, a successful removal clears it. If a
+  YAML merge would keep the profile or restore an inherited default in the
+  target file, `remove` leaves the file unchanged and reports an error, not a
+  removal. Pass `--yes` / `-y` to skip the confirmation prompt.
 - **`enver rename [old] [new]`** — rename a profile and rewrite every
   reference in the same file: any `extends: old` in other profiles and the
   top-level `default` if it matches. Refused if the new name already exists.

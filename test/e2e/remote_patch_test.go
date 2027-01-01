@@ -481,10 +481,135 @@ func TestEditPatchBootstrapOpensOnRemoteBase(t *testing.T) {
 	}
 }
 
+func requireRemoteOnly(t *testing.T, s *sandbox) {
+	t.Helper()
+	r := s.run("show", "llm/ollama")
+	if r.ExitCode != 0 || !strings.Contains(r.Stdout, "MODEL=glm") || !strings.Contains(r.Stdout, "# from llm/ollama (remote:llm)") || strings.Contains(r.Stdout, "(local)") || strings.Contains(s.readLocal(), "llm/ollama:") {
+		t.Fatal("expected the remote profile without a local patch")
+	}
+}
+
+func TestEditCancelledRemotePatch(t *testing.T) {
+	for _, action := range []string{"Esc", "Discard", "empty Done then Esc"} {
+		t.Run(action, func(t *testing.T) {
+			s := patchSandbox(t)
+			before := s.readLocal()
+			e := startEdit(t, s, "llm/ollama")
+			e.wait("Edit profile: llm/ollama")
+			switch action {
+			case "Discard":
+				e.keys("\r")
+				e.wait("blank name finishes")
+				e.replaceValue("other")
+				e.wait("unsaved changes")
+			case "empty Done then Esc":
+				e.keys("G")
+				e.keys("\r")
+				e.wait("a profile needs at least one env var")
+			}
+			e.keys("\x1b")
+			if action == "Discard" {
+				e.wait("Discard unsaved changes and exit?")
+				e.keys("y")
+				e.keys("\r")
+			}
+			screen := e.finish()
+			if strings.Contains(screen, "updated profile") || strings.Contains(screen, "patches remote") || strings.Contains(screen, "no changes") || s.readLocal() != before {
+				t.Fatal("cancel reported a result or wrote a save")
+			}
+			requireRemoteOnly(t, s)
+		})
+	}
+}
+
+func TestEditRemoveRemotePatch(t *testing.T) {
+	s := patchSandbox(t)
+	s.writeLocal(s.readLocal() + "profiles:\n  llm/ollama:\n    env:\n      MODEL: other\n")
+	e := startEdit(t, s, "llm/ollama")
+	e.wait("Edit profile: llm/ollama")
+	e.keys("G")
+	e.keys("k") // Delete profile, just above Done
+	e.keys("\r")
+	e.wait(`Delete profile "llm/ollama"?`)
+	e.keys("y")
+	e.keys("\r")
+	e.wait("unsaved changes")
+	e.keys("G")
+	e.keys("\r")
+	screen := e.finish()
+	if !strings.Contains(screen, `removed profile "llm/ollama"`) || strings.Contains(screen, "updated profile") || strings.Contains(screen, "patches remote") {
+		t.Fatal("deleting the patch must report only removal")
+	}
+	requireRemoteOnly(t, s)
+}
+
+func TestAddUnchanged(t *testing.T) {
+	s := newSandbox(t)
+	s.writeLocal("profiles: {p: {env: {A: one}}}\n")
+	before := s.readLocal()
+	a := startAdd(t, s, "p")
+	a.wait("Extends")
+	a.keys("\r")
+	a.wait("blank name finishes")
+	a.keys("\r")
+	a.wait(`Set "p" as the default profile?`)
+	a.keys("n")
+	a.keys("\r")
+	screen := a.finish()
+	if !strings.Contains(screen, "no changes") || strings.Contains(screen, "wrote profile") || strings.Contains(screen, "Use it:") || before != s.readLocal() {
+		t.Fatal("unchanged add must not report a write")
+	}
+}
+
+func TestEditUnchangedEncryptNow(t *testing.T) {
+	for _, action := range []string{"cancel", "decline", "failure"} {
+		t.Run(action, func(t *testing.T) {
+			s := newSandbox(t)
+			s.writeLocal("profiles: {p: {env: {~A: one}}}\n")
+			before := s.readLocal()
+			e := startEdit(t, s, "p")
+			e.wait("Edit profile: p")
+			for range 4 {
+				e.keys("j")
+			}
+			e.keys("\r")
+			e.wait("Encrypt now")
+			e.keys("\x1b[B")
+			e.keys(" ")
+			e.keys("\r")
+			if action == "cancel" {
+				e.keys("\x1b")
+			} else {
+				if action == "failure" {
+					if err := os.MkdirAll(s.keyPath(), 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				e.keys("G")
+				e.keys("\r")
+				if action == "decline" {
+					e.wait("No encryption key found. Create one now?")
+					e.keys("n")
+					e.keys("\r")
+				}
+			}
+			if err := e.exit(); (err != nil) != (action == "failure") || e.ctx.Err() != nil {
+				t.Fatalf("unexpected session exit: %v", err)
+			}
+			screen := e.screen.String()
+			if action == "failure" && !strings.Contains(screen, "encrypting secret candidates") {
+				t.Fatal("expected an explicit encryption error")
+			}
+			if strings.Contains(screen, "updated profile") || strings.Contains(screen, `profile "p" saved`) || before != s.readLocal() {
+				t.Fatal("Encrypt now with no edits must not claim a profile save")
+			}
+		})
+	}
+}
+
 // TestEditPatchCopyKeepsRemoteBase pins the steady state: once the copy
 // exists, edit still opens on the remote's keys as inherited rows, marks the
-// copy's entry as an override, and reports the patched remote — the bootstrap
-// frame minus the bootstrap wording.
+// copy's entry as an override. Only a write gets a closing patch report.
 func TestEditPatchCopyKeepsRemoteBase(t *testing.T) {
 	s := patchSandbox(t)
 	s.writeLocal("remotes:\n  llm:\n    url: " + patchRemoteURL + "\nprofiles:\n  llm/ollama:\n    env:\n      MODEL: llama3\n")
@@ -505,10 +630,9 @@ func TestEditPatchCopyKeepsRemoteBase(t *testing.T) {
 
 	e.keys("G") // jump to the last row (Done)
 	e.keys("\r")
-	e.wait("patches remote")
 	screen := e.finish()
-	if !strings.Contains(screen, `patches remote "llm"`) {
-		t.Fatalf("the closing report must name the patched remote:\n%s", screen)
+	if !strings.Contains(screen, "no changes") || strings.Contains(screen, "patches remote") || strings.Contains(screen, "updated profile") {
+		t.Fatal("unchanged Done must not report a patch write")
 	}
 	if cfg := s.readLocal(); !strings.Contains(cfg, "MODEL: llama3") || strings.Contains(cfg, "TEMP") {
 		t.Fatalf("the no-op edit must leave the copy alone:\n%s", cfg)
@@ -540,14 +664,14 @@ func TestEditBootstrapThenEditKeepsTheBase(t *testing.T) {
 	}
 	e.keys("G")
 	e.keys("\r")
-	e.wait("patches remote")
+	e.wait("no changes")
 	e.finish()
 }
 
 // TestEditPatchCopyWithUnresolvableBase pins the one base a session cannot
 // show: the remote's chain is broken, so the notice still prints, the note
 // follows it, no base row is listed, Delete profile stays offered, and Done
-// still reports the remote the copy patches.
+// still reports the remote the copy patches after a real edit.
 func TestEditPatchCopyWithUnresolvableBase(t *testing.T) {
 	s := patchSandbox(t)
 	// The broken chain must stay inside the remote's own namespace, so the load
@@ -568,6 +692,10 @@ func TestEditPatchCopyWithUnresolvableBase(t *testing.T) {
 		t.Fatalf("an unresolvable base must list no inherited rows:\n%s", frame)
 	}
 
+	e.keys("\r")
+	e.wait("blank name finishes")
+	e.replaceValue("other")
+	e.wait("unsaved changes")
 	e.keys("G")
 	e.keys("\r")
 	e.wait("patches remote")
@@ -596,10 +724,20 @@ func TestEditGlobalCopyOfLocalRecordStaysPlain(t *testing.T) {
 		t.Fatalf("the copy's own row must be listed:\n%s", frame)
 	}
 
+	const updatedModel = "new-model"
+	e.keys("\r")
+	e.wait("blank name finishes")
+	e.replaceValue(updatedModel)
+	e.wait("unsaved changes")
 	e.keys("G")
 	e.keys("\r")
-	e.wait("updated profile")
 	screen := e.finish()
+	if !strings.Contains(screen, `updated profile "llm/ollama"`) {
+		t.Fatal("the save must report the updated profile")
+	}
+	if !strings.Contains(s.readFile(s.configPath()), "MODEL: "+updatedModel+"\n") {
+		t.Fatal("the edited value was not saved to the global config")
+	}
 	if strings.Contains(screen, "patches remote") {
 		t.Fatalf("a plain edit must not report a patched remote:\n%s", screen)
 	}

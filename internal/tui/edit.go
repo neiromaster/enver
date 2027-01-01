@@ -102,10 +102,9 @@ type Session struct {
 	Removable func() error
 }
 
-// Result reports what the session did: whether it removed the profile, and
-// whether its Secrets menu asked for the encrypt step after the save.
+// EncryptNow is an explicit request after Done, even when nothing changed.
 type Result struct {
-	Removed    bool
+	Outcome    Outcome
 	EncryptNow bool
 }
 
@@ -1083,11 +1082,12 @@ func Edit(sess Session) (Result, error) {
 					refuse(cerr)
 					continue
 				}
-				if err := commitEdit(ws, st, s, wasDefault, commitCrypter); err != nil {
+				outcome, err := commitEdit(ws, st, s, wasDefault, commitCrypter)
+				if err != nil {
 					refuse(err)
 					continue
 				}
-				return Result{Removed: s.deleteProfile, EncryptNow: s.encryptNow}, nil
+				return Result{Outcome: outcome, EncryptNow: s.encryptNow}, nil
 			case actionAdd:
 				entry, err := ui.EnvCard(ui.EnvEntry{})
 				if err != nil {
