@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **Breaking:** GitHub downloads now use a full commit SHA. `HEAD`, branches,
+  and tags are resolved before download; a full SHA needs no API lookup for
+  that ref. A failed lookup or SHA download leaves the saved snapshot alone.
+  Only `remote add` without a ref can fall back to the moving `HEAD` URL, and
+  only when no tag or commit was selected and no saved snapshot would be
+  replaced. That fallback warns and records no commit. Retry when the API
+  is reachable, or use a known full SHA. Older GitHub `HEAD`, branch, tag and
+  full-SHA copies without `revision_verified: true` cannot supply a commit
+  for `remote pin` without a ref, even if the sidecar lists one. Run
+  `enver remote update <name>` and review the refreshed content before
+  retrying. Update records revision verification even when the bytes and
+  commit are unchanged. GitHub tags and full-SHA refs without revision
+  verification are refetched, including nested copies and those originally
+  added by SHA. Older automatic tags without a recorded commit are resolved
+  as exact tags on update or re-add. Otherwise usable copies still load
+  offline, and an unchanged nested branch or `HEAD` can still be kept without
+  verifying its revision.
+
 - **Breaking:** Named GitHub refs are resolved as branches or tags instead of
   being used as written. Add, update (including `pull`), and explicit `remote
   pin` fail if a required lookup fails; they do not fall back to `HEAD`.

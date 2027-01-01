@@ -540,8 +540,14 @@ An empty registry prints `# no remotes registered; register one with enver remot
 `remote list` reads the merged view and refuses `-g`/`--local`.
 
 `remote pin <name>` pins the record offline to the commit in its sidecar if
-its stored copy is verified. That copy can be kept on the next update. A
-record with no downloaded commit is refused with exit code 3 and
+its stored copy passes its checksum check and is not pending. That copy can
+be kept on the next update. Older GitHub `HEAD`, branch, tag and full-SHA
+copies without `revision_verified: true` cannot supply a commit for pinning,
+even if the sidecar lists one. For those copies or a registration that fell
+back to the moving `HEAD` URL, run `enver remote update <name>` to fetch by
+SHA and review the refreshed content before retrying. An unchanged fetch can
+still record revision verification. A record
+with no downloaded commit is refused with exit code 3 and
 `hint: enver remote pin presets <ref>`. With an explicit ref, the command
 sets the declared ref without changing the stored copy or its provenance.
 For an unqualified GitHub tag, it may save the tag selection separately in
@@ -557,9 +563,14 @@ still declares the name.
 
 `remote update` updates the named records, or all of them, and prints a
 per-record summary. Top-level GitHub branches and `HEAD` are fetched on each
-update. Verified tags and commit pins can be kept, as can unchanged, verified
-children even if their upstream branch has moved. `pull` is the same command
-under another name: same flags, same output. Its former modes are gone: `enver pull --list` exits 2 with
+update. GitHub tags and full-SHA refs without revision verification are
+refetched, including nested copies. Older automatic tags without a recorded
+commit are fetched by exact tag on update or re-add. An unchanged nested
+branch or `HEAD` can still be kept if its source and checksum match and no
+write is pending, even without revision verification. Older copies remain
+usable offline if they pass the usual cache checks.
+`pull` is the same command under another name: same flags, same output.
+Its former modes are gone: `enver pull --list` exits 2 with
 `enver: pull is an alias of remote update; list records with enver remote list`
 and `enver pull --rm presets` exits 2 with
 `enver: pull is an alias of remote update; remove a record with enver remote rm`;
@@ -571,10 +582,16 @@ command, not the record. It is accepted by `remote add`, `remote update`
 (and `pull`), `remote diff`, `remote list --refresh` and `remote pin`; it is not
 available on `remote rm`. See [`remotes.md`](./remotes.md#private-addresses).
 
-Registering a `github:` source without `@ref` pins the record to the
-repository's latest semver tag, or to the commit behind HEAD when the repository
-has no tag, and the command says so when it fell back to the commit or could not
-pin the record at all. Use `@HEAD` to track the default branch,
+For `github:` sources, enver resolves `HEAD`, branch, and tag refs to a full
+commit SHA before downloading. A full SHA needs no API lookup for that ref.
+A failed lookup or SHA download does not replace a saved snapshot.
+Registering without `@ref` selects the latest semver tag, or tries the commit
+behind `HEAD` if there is no eligible tag or the tag list is unavailable.
+If neither yields a ref, only an add that is not replacing a saved snapshot
+can download from the moving `HEAD` URL; it warns and records no commit.
+See [GitHub sources](./remotes.md#sources) for details.
+
+Use `@HEAD` to track the default branch,
 `@refs/heads/release/next` to track a named branch, `@refs/tags/v2` to select a
 tag, or `@<full-commit-sha>` to select a fixed revision. The same ref forms
 work in YAML `ref`, including nested declarations. An unqualified GitHub

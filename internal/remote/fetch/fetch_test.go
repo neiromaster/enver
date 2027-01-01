@@ -190,7 +190,7 @@ func TestFetchResolvesCommit(t *testing.T) {
 	f := DefaultFetcher()
 	const sha = "0123456789abcdef0123456789abcdef01234567"
 	mux := http.NewServeMux()
-	mux.HandleFunc("/u/r/HEAD/enver.yaml", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/u/r/"+sha+"/enver.yaml", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprint(w, testConfigBody)
 	})
 	mux.HandleFunc("/repos/u/r/commits/HEAD", func(w http.ResponseWriter, r *http.Request) {
@@ -223,14 +223,9 @@ func TestFetchCommitLookupFailure(t *testing.T) {
 	srv := newTLSServer(t, &f, mux)
 	pointGitHubAt(t, &f, srv.URL)
 	body, commit, err := f.Fetch(srv.URL+"/u/r/HEAD/enver.yaml", "HEAD")
-	if err != nil {
-		t.Fatalf("Fetch err = %v, want the fetch to survive a failed lookup", err)
-	}
-	if string(body) != testConfigBody {
-		t.Fatalf("Fetch body = %q, want %q", body, testConfigBody)
-	}
-	if commit != "" {
-		t.Fatalf("Fetch commit = %q, want empty for a failed lookup", commit)
+	// Explicit HEAD must not silently replace a verified snapshot with floating bytes.
+	if err == nil || body != nil || commit != "" {
+		t.Fatal("failed HEAD lookup did not stop the fetch")
 	}
 }
 
@@ -253,14 +248,9 @@ func TestFetchCommitLookupRefusesDowngrade(t *testing.T) {
 	srv := newTLSServer(t, &f, mux)
 	pointGitHubAt(t, &f, srv.URL)
 	body, commit, err := f.Fetch(srv.URL+"/u/r/HEAD/enver.yaml", "HEAD")
-	if err != nil {
-		t.Fatalf("Fetch err = %v, want the fetch to survive a refused lookup redirect", err)
-	}
-	if string(body) != testConfigBody {
-		t.Fatalf("Fetch body = %q, want %q", body, testConfigBody)
-	}
-	if commit != "" {
-		t.Fatalf("Fetch commit = %q, want empty: the lookup may not downgrade to plain http", commit)
+	// Explicit HEAD must not silently replace a verified snapshot with floating bytes.
+	if err == nil || body != nil || commit != "" {
+		t.Fatal("failed HEAD lookup did not stop the fetch")
 	}
 }
 
@@ -476,6 +466,131 @@ func TestResolveGitHubRef(t *testing.T) {
 			}
 			if tc.name == "annotated" && seen["/repos/team/repo/git/tags/"+tagSHA] != 1 {
 				t.Fatal("annotated tag not peeled")
+			}
+		})
+	}
+}
+
+func TestFetchBindsBodyToRevision(t *testing.T) {
+	const a = "1111111111111111111111111111111111111111"
+	const b = "2222222222222222222222222222222222222222"
+	bySHA := map[string][]byte{a: []byte("first"), b: []byte("second")}
+	for _, tc := range []struct {
+		name, ref, reply string
+		rawStatus        int
+		wantErr          bool
+	}{
+		{"moving", "HEAD", `{"sha":"` + a + `"}`, 200, false},
+		{"fixed", a, "", 200, false},
+		{"missing revision", "HEAD", `{"sha":"` + a + `"}`, 404, true},
+		{"invalid sha", "HEAD", `{"sha":"bad"}`, 200, true},
+		{"broken response", "HEAD", `{"sha":"` + a + `"}x`, 200, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := DefaultFetcher()
+			var calls []string
+			f.Transport = refTransport(func(r *http.Request) (*http.Response, error) {
+				tip := a
+				if len(calls) > 0 {
+					tip = b
+				}
+				calls = append(calls, r.URL.String())
+				status, body := 200, tc.reply
+				switch r.URL.String() {
+				case f.APIOrigin + "/repos/u/r/commits/HEAD":
+					body = strings.Replace(body, a, tip, 1)
+				case f.RawOrigin + "/u/r/HEAD/sub/enver.yaml":
+					body = string(bySHA[tip])
+				case f.RawOrigin + "/u/r/" + a + "/sub/enver.yaml":
+					body = string(bySHA[a])
+					status = tc.rawStatus
+				default:
+					t.Fatal("unexpected request")
+				}
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			body, commit, err := f.Fetch(f.RawOrigin+"/u/r/"+tc.ref+"/sub/enver.yaml", tc.ref)
+			if tc.wantErr {
+				if err == nil || commit != "" || body != nil {
+					t.Fatal("failed revision lookup or download returned a result")
+				}
+				return
+			}
+			if err != nil || commit != a || !bytes.Equal(body, bySHA[commit]) {
+				t.Fatal("revision and body differ")
+			}
+			want := f.RawOrigin + "/u/r/" + a + "/sub/enver.yaml"
+			if tc.ref == "HEAD" {
+				want = f.APIOrigin + "/repos/u/r/commits/HEAD " + want
+			}
+			if strings.Join(calls, " ") != want {
+				t.Fatal("wrong request sequence")
+			}
+		})
+	}
+}
+
+func TestFetchRevisionRedirect(t *testing.T) {
+	t.Parallel()
+	const sha = "1111111111111111111111111111111111111111"
+	f := DefaultFetcher()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/u/r/"+sha+"/enver.yaml", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/u/r/HEAD/enver.yaml", http.StatusFound)
+	})
+	mux.HandleFunc("/u/r/HEAD/enver.yaml", func(w http.ResponseWriter, r *http.Request) { _, _ = fmt.Fprint(w, testConfigBody) })
+	srv := newTLSServer(t, &f, mux)
+	pointGitHubAt(t, &f, srv.URL)
+	if body, commit, err := f.Fetch(srv.URL+"/u/r/"+sha+"/enver.yaml", sha); err == nil || body != nil || commit != "" {
+		t.Fatal("redirected bytes claimed original revision")
+	}
+}
+
+func TestRevisionEndpointRedirect(t *testing.T) {
+	const sha = "1111111111111111111111111111111111111111"
+	for _, tc := range []struct{ name, location string }{
+		{"head", "/repos/u/r/commits/other"},
+		{"tag", "/repos/u/other/git/ref/tags/v1"},
+		{"list", "/repos/u/other/tags"},
+		{"raw", "/u/r/HEAD/enver.yaml"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := DefaultFetcher()
+			calls := 0
+			f.Transport = refTransport(func(*http.Request) (*http.Response, error) {
+				calls++
+				if calls == 1 {
+					return &http.Response{StatusCode: 302, Header: http.Header{"Location": {tc.location}}, Body: http.NoBody}, nil
+				}
+				body := `{"sha":"` + sha + `"}`
+				if tc.name == "tag" {
+					body = `{"ref":"refs/tags/v1","object":{"type":"commit","sha":"` + sha + `"}}`
+				}
+				if tc.name == "list" {
+					body = `[{"name":"v1"}]`
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			switch tc.name {
+			case "head":
+				if f.HeadCommit("u", "r") != "" {
+					t.Error("accepted redirected HEAD")
+				}
+			case "tag":
+				if _, _, err := f.ResolveGitHubRef("u", "r", "refs/tags/v1"); err == nil {
+					t.Error("accepted redirected tag")
+				}
+			case "list":
+				if _, ok := f.Tags("u", "r"); ok {
+					t.Error("accepted redirected list")
+				}
+			case "raw":
+				if b, c, err := f.Fetch(f.RawOrigin+"/u/r/"+sha+"/enver.yaml", sha); err == nil || b != nil || c != "" {
+					t.Error("accepted redirected bytes")
+				}
+			}
+			if calls != 1 {
+				t.Error("followed redirect to a different endpoint")
 			}
 		})
 	}

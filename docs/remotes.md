@@ -55,13 +55,15 @@ interact. The fields are:
   numerically, a release above its own prerelease, prerelease identifiers
   compared field by field (numeric ones ranked below alphanumeric, a shorter
   prerelease below its prefix), other shapes ignored, and the lexicographically
-  greater spelling of a tied version kept. A repository with no such tag pins
-  the record to the commit HEAD points at. When the tag list cannot be fetched
-  (network failure, rate limit) the fetch still pins to that commit and warns;
-  when neither a tag nor that commit resolves, the record is stored without a
-  ref, follows the default branch, and the fetch says so. Default pinning
-  happens only at registration (`enver remote add`); an update never rewrites a
-  record's ref.
+  greater spelling of a tied version kept. If the list has no eligible tag,
+  enver tries the commit behind `HEAD`. If the list cannot be fetched (for
+  example, because of a rate limit), enver also tries `HEAD` and warns if it
+  pins to that commit instead. If that lookup fails too, `remote add` without
+  a ref can download from the moving `HEAD` URL only when it is not replacing
+  a saved snapshot. It warns, leaves the record unpinned and records no
+  commit. Once a tag is selected or a SHA is known, a subsequent lookup or
+  download failure is an error, not a reason to fall back. Default pinning
+  happens only at registration; an update never rewrites a record's ref.
 - `gist:owner/id[/file][@revision]` — one file in a GitHub Gist; `file` defaults
   to `enver.yaml`. A gist has no branches, tags or HEAD, so `revision` must be
   the full 40-character revision sha. A secret gist works the same way: the raw
@@ -106,6 +108,16 @@ lookup fails, the operation fails before writing that record; it does not fall
 back to `HEAD`. A qualified name checks only the selected type. Once enver
 records that type for a source, it does not switch a missing branch to a tag
 with the same name, or vice versa.
+
+When fetching a `github:` source, enver resolves `HEAD`, a branch, or a tag
+(including an automatically selected tag) to a full commit SHA before
+requesting the file at that SHA. If the branch moves between those requests,
+it does not change which revision enver downloads. A full SHA in the
+source or declaration goes straight to the download without a GitHub API
+lookup for that ref. Apart from the initial registration fallback above,
+a failed lookup or download stops the operation without replacing the
+saved snapshot. This does not change how `gist:` or plain HTTPS sources
+are fetched, even if an HTTPS URL points to GitHub's raw file host.
 
 Use these forms after `@` in a `github:` source, as a YAML `ref` (including
 for nested records), or as the argument to `remote pin <name>`. Ref names take
@@ -259,11 +271,14 @@ An update syncs the subtree to the parent's current declaration. Newly
 declared children are fetched; a child whose declaration changed URL or ref is
 fetched fresh under the same name; children the declaration dropped have their
 stored files deleted — they are reproducible cache, and each deletion is
-listed in the update output. An unchanged child is kept (`keep` in the plan)
-when its copy is verified, even if its upstream branch moved. A fixed
-GitHub tag or commit at the top level can also be kept. In both cases the
-sidecar must match the declared source, the file must match the saved checksum,
-and no write may be pending. Otherwise enver fetches a fresh copy. A declaration tree
+listed in the update output. An unchanged child can be kept (`keep` in the
+plan) even if its upstream branch moved. A fixed GitHub tag or commit can also
+be kept at the top level. To keep a copy, the sidecar must match the declared
+source, the file must match the saved checksum, and no write may be pending.
+GitHub tags and full-SHA refs also require a verified revision, at any depth.
+An unchanged nested branch or `HEAD` can be kept without revision verification;
+keeping its bytes does not verify its commit. If a copy cannot be kept, enver
+fetches a fresh one. A declaration tree
 that loops back to a source already being fetched is refused naming the chain
 of records, and a chain deeper than 8 records is refused loudly — both before
 anything is written. The limits count network records: a `file:` record itself
@@ -285,10 +300,11 @@ subtree again.
 - **Provenance** lives in a machine-local [sidecar](./glossary.md#sidecar),
   `remotes/<name>.meta`: the fetched URL, resolved ref, GitHub ref type when
   known, recorded commit, pull time, and `sha256` checksum of the stored bytes.
-  The checksum checks that the local file matches its sidecar; it is not a
-  signature and does not authenticate the publisher or prove which commit
-  served those bytes. The sidecar keeps machine-local state out of a checked-in
-  `.enver.yaml`.
+  For a new `github:` fetch, a recorded commit means enver requested the file
+  at that SHA, not at a moving ref. The checksum checks that the local file
+  matches its sidecar; it is not a signature and does not authenticate the
+  publisher or independently prove which commit served those bytes. The
+  sidecar keeps machine-local state out of a checked-in `.enver.yaml`.
 - **A fetch is the validation gate.** Before replacing anything a fetch checks the
   fetched file: it must parse, carry valid env names and unsets, have no
   profile that sets and unsets the same key, hold no in-file `extends` cycle, and contain only `enc:v4` encrypted values whose
@@ -320,11 +336,30 @@ until the copy has been updated and verified against its new checksum.
 
 Run `enver remote update <name>` for the affected top-level record (add
 `--file <path>` if you use a separate config file), or omit the name to update
-all records. The first applied update refetches unverified copies, including
-nested ones, rather than calculating checksums from the old files. A tracked
-branch may have moved since the previous fetch, so review what changed before
-using the refreshed profiles. `--dry-run`, `remote diff` and `remote list` do
-not migrate stored copies.
+all records. The first applied update refetches copies without a checksum,
+including nested ones, rather than calculating checksums from the old files.
+A tracked branch may have moved since the previous fetch, so review what
+changed before using the refreshed profiles. `--dry-run`, `remote diff` and
+`remote list` do not migrate stored copies.
+
+Older GitHub `HEAD`, branch, tag and full-SHA copies cannot supply a commit
+for `enver remote pin <name>` without a ref unless their sidecar has
+`revision_verified: true`. A saved commit and a matching checksum do not
+show that enver downloaded the file by SHA.
+
+Run `enver remote update <name>` to refresh the affected top-level record.
+For `HEAD` or a branch, enver resolves the current tip and downloads by SHA.
+For a tag or full-SHA record without revision verification, it downloads by
+SHA before it can keep that copy on later updates. This includes copies
+originally added by SHA and automatically selected tags that never recorded
+a commit. An older automatic tag is resolved as `refs/tags/<name>` on update
+or when re-adding the same tag. A successful fetch records revision
+verification even if the bytes and commit are unchanged. Review the
+refreshed content before pinning without a ref.
+
+An otherwise usable copy can still load offline. Unchanged nested branches
+and `HEAD` records can still be kept during a parent update if they meet the
+usual checksum and source checks. Keeping them does not verify their revision.
 
 ## The remote command group
 
@@ -438,21 +473,25 @@ fails or the name is ambiguous, the row shows no comparison result rather than
 falling back to the default branch. `remote list` reads the merged view and
 refuses `-g`/`--local`.
 
-An unpinned record — `@HEAD`, an unpinned gist, or an https source with no ref
-— shows the commit its content was actually fetched at, since nothing else
-about it is fixed. An unpinned gist resolves the revision it serves through
-the gist API before the fetch, so its recorded commit names the stored bytes;
-with the API down or rate-limited the fetch still succeeds and the commit is
-left empty.
+A GitHub record can show the commit used for its last verified fetch.
+Older GitHub copies without revision verification and unpinned fallbacks
+have no usable commit to show. An unpinned gist resolves the revision it
+serves through the gist API before the fetch, so its recorded commit names
+what was downloaded. If the API is down or rate-limited, the fetch still
+succeeds and leaves the commit empty. Plain HTTPS sources do not get commit
+tracking.
 
 ### Pinning
 
 `remote pin <name>` without a ref pins the record to the downloaded commit
 in its sidecar. It requires a stored copy that matches its checksum and is not
-pending. If the copy is unverified, run `enver remote update <name>` before
-retrying. A successful pin rewrites the sidecar to the pinned source and
-prints `✓ pinned remote "presets" to <sha>`. The next update can keep that
-copy; it still checks nested records separately.
+pending. Older GitHub `HEAD`, branch, tag and full-SHA copies without revision
+verification cannot supply a commit for this command, even if the sidecar
+contains one. The initial unpinned fallback also has no usable commit. Run
+`enver remote update <name>` and review the refreshed content before retrying.
+A successful pin rewrites the sidecar to the pinned source and prints
+`✓ pinned remote "presets" to <sha>`. The next update can keep that copy; it
+still checks nested records separately.
 
 With an explicit ref, the command sets the record's ref without downloading
 content or changing the stored copy's provenance. When the ref is an
@@ -488,7 +527,8 @@ lose every inherited key.
 
 `remote update` plans an update for the named records, or every registered
 record when no name is given. It fetches top-level GitHub branches and `HEAD`
-on each update, but can keep verified tags, commit pins and unchanged children.
+on each update, but can keep revision-verified tags and commit pins. It checks
+unchanged children separately; see [Nested remotes](#nested-remotes).
 When an applied update fetches an older record with an unknown named ref, it
 saves the resolved type in the sidecar without rewriting the declaration.
 The command prints a per-record summary (`✓ remote "<name>" ← <source>`,

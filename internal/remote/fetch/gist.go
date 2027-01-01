@@ -81,7 +81,7 @@ func (f Fetcher) lookupGistRevision(id string) string {
 		return ""
 	}
 	apiURL := f.APIOrigin + "/gists/" + url.PathEscape(id)
-	client := f.client(commitTimeout, origin)
+	client := f.client(commitTimeout, origin, false)
 	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
 	if err != nil {
 		return ""

@@ -29,6 +29,7 @@ import (
 type PullOptions struct {
 	ResolveGitHubRef source.RefResolver
 	autoTag          bool
+	unresolvedHead   bool
 	rootMetadata     *config.RemoteMetadata
 	// TargetIsGlobal selects the layer a registration writes: the global config
 	// by default, the project's .enver.yaml under --local.
@@ -129,6 +130,7 @@ func Pull(rawSource, name string, opts PullOptions) (string, error) {
 	if ref == "" {
 		ref, notes = defaultRef(body, opts)
 		opts.autoTag = source.IsGitHub(body) && source.IsVersionTag(ref)
+		opts.unresolvedHead = source.IsGitHub(body) && ref == ""
 	}
 	rec := config.RemoteRecord{URL: body, Ref: ref, NoPrefix: opts.NoPrefix}
 	// A re-pull of the same source keeps the keys the user granted it; a
@@ -242,9 +244,9 @@ func pinGitHub(body string, opts PullOptions) (ref string, notes []string) {
 	}
 	commit := head(owner, repo)
 	switch {
-	case commit != "" && !listed:
+	case source.IsCommit(commit) && !listed:
 		return commit, []string{"could not pin to a tag: the tag list could not be fetched; pinned to commit " + commit}
-	case commit != "":
+	case source.IsCommit(commit):
 		return commit, nil
 	default:
 		return "", []string{"could not pin to a tag or a commit: the record has no ref and follows the default branch"}
@@ -819,6 +821,7 @@ func buildPlan(name string, rec config.RemoteRecord, opts PullOptions) (plan.Pla
 	planOpts := plan.Options{
 		ResolveGitHubRef: opts.refResolver(),
 		AutoTag:          opts.autoTag,
+		UnresolvedHead:   opts.unresolvedHead,
 		Stored:           storedRemotes{rs: opts.View.Store, root: opts.rootMetadata},
 		Existing:         namesOutsideSubtree(opts.View, name),
 		Fetch:            fetchFn,

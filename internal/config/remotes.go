@@ -84,12 +84,13 @@ func ValidRecordPath(path string) bool {
 // the pull ran. It lives in a machine-local sidecar next to the content, so a
 // checked-in config never carries machine-local state.
 type RemoteState struct {
-	RefKind  source.RefKind `yaml:"ref_kind,omitempty"`
-	SHA256   string         `yaml:"sha256,omitempty"`
-	URL      string         `yaml:"url"`
-	Ref      string         `yaml:"ref,omitempty"`
-	Commit   string         `yaml:"commit,omitempty"`
-	PulledAt time.Time      `yaml:"pulled-at"`
+	RevisionVerified bool           `yaml:"revision_verified,omitempty"`
+	RefKind          source.RefKind `yaml:"ref_kind,omitempty"`
+	SHA256           string         `yaml:"sha256,omitempty"`
+	URL              string         `yaml:"url"`
+	Ref              string         `yaml:"ref,omitempty"`
+	Commit           string         `yaml:"commit,omitempty"`
+	PulledAt         time.Time      `yaml:"pulled-at"`
 }
 
 func RemoteChecksum(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
@@ -208,6 +209,13 @@ func decodeRemoteMetadata(name string, data []byte) (RemoteMetadata, error) {
 	var meta RemoteMetadata
 	if err := yaml.Unmarshal(data, &meta); err != nil {
 		return RemoteMetadata{}, fmt.Errorf("remote %q: invalid metadata", name)
+	}
+	// A legacy commit alone cannot establish that the bytes were fetched
+	// by SHA. Require the same evidence before and after an implicit pin.
+	if source.IsGitHubRaw(meta.URL) {
+		if !meta.RevisionVerified || !source.IsCommit(meta.Commit) || source.IsCommit(meta.Ref) && meta.Ref != meta.Commit {
+			meta.Commit = ""
+		}
 	}
 	return meta, nil
 }

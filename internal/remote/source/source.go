@@ -321,6 +321,8 @@ var commitRE = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 
 func IsCommit(ref string) bool { return commitRE.MatchString(ref) }
 
+func IsGitHubRaw(url string) bool { return strings.HasPrefix(url, githubRawURL+"/") }
+
 // GitHubKind only trusts a saved type for the matching declaration.
 func GitHubKind(ref string, saved RefKind) RefKind {
 	switch {

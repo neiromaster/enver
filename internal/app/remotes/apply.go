@@ -200,7 +200,8 @@ func writeState(rs store.Remotes, step plan.Step) error {
 	if err := config.WriteRemoteState(rs, step.Path, config.RemoteState{
 		SHA256: next.SHA256, URL: next.URL, Ref: next.Ref, Commit: next.Commit, RefKind: next.RefKind,
 
-		PulledAt: time.Now().UTC(),
+		RevisionVerified: source.IsGitHub(step.Record.URL) && source.IsCommit(next.Commit),
+		PulledAt:         time.Now().UTC(),
 	}); err != nil {
 		return err
 	}
