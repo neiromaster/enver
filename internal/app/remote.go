@@ -253,7 +253,7 @@ func unmetRequirements(p plan.Plan, opts PullOptions) ([]need, error) {
 	for _, d := range docs {
 		remotes = append(remotes, resolve.Layer{Kind: resolve.Remote, Record: d.path, Doc: d.projected})
 	}
-	stack := slices.Concat(remotes, users)
+	stack := slices.Concat(config.OrderRemoteLayers(remotes), users)
 	var out []need
 	seen := map[need]bool{}
 	for _, d := range docs {

@@ -8,6 +8,58 @@ import (
 	"testing"
 )
 
+func TestRemoteAddShowsRequirementInLoadOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		present bool
+		value   string
+	}{{"absent", false, ""}, {"empty", true, ""}, {"present", true, "supplied"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSandbox(t)
+			s.dropEnv("K", "k")
+			if tc.present {
+				s.setEnv("K", tc.value)
+			}
+			z := filepath.Join(s.project, "z.yaml")
+			a := filepath.Join(s.project, "a.yaml")
+			s.writeFile(z, "profiles: {p: {unset: [K]}}\n")
+			s.writeFile(a, "profiles: {p: {env: {K: supplied}, requires: [K]}}\n")
+			if r := s.run("remote", "add", "file:"+z, "--as", "z", "--no-prefix"); r.ExitCode != 0 {
+				t.Fatalf("add z: exit %d", r.ExitCode)
+			}
+			args := []string{"remote", "add", "file:" + a, "--as", "a", "--no-prefix"}
+			before := s.readFile(s.configPath())
+			if dry := s.run(append(args, "--dry-run")...); dry.ExitCode != 0 || s.readFile(s.configPath()) != before {
+				t.Fatalf("dry run failed or changed config: exit %d", dry.ExitCode)
+			}
+			if _, err := os.Stat(filepath.Join(s.remotesDir(), "a.yaml")); !os.IsNotExist(err) {
+				t.Fatal("dry run stored a")
+			}
+			add := s.run(args...)
+			if add.ExitCode != 0 {
+				t.Fatalf("add a: exit %d", add.ExitCode)
+			}
+			child := []string{"sh", "-c", "printf started"}
+			if runtime.GOOS == "windows" {
+				child = []string{"cmd", "/c", "echo started"}
+			}
+			run := s.run(append([]string{"x", "p", "--"}, child...)...)
+			if tc.present {
+				if strings.Contains(add.Stdout, "needs from you:") || run.ExitCode != 0 || strings.TrimSpace(run.Stdout) != "started" {
+					t.Fatal("process variable should satisfy K in preview and x")
+				}
+				return
+			}
+			if run.Stdout != "" || !strings.Contains(run.Stderr, `profile "p" requires K`) {
+				t.Fatal("x should refuse missing K before starting the child")
+			}
+			if !strings.Contains(add.Stdout, "needs from you: K (p)") || run.ExitCode != 3 {
+				t.Fatal("preview disagrees with x")
+			}
+		})
+	}
+}
+
 // githubContent is the config the fake repository publishes for the remote
 // command tests: a provider profile and a model extending it.
 const githubContent = `profiles:

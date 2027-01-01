@@ -11,9 +11,58 @@ import (
 
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/remote/plan"
 	"github.com/neiromaster/enver/internal/remote/source"
+	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/store"
 )
+
+func TestUnmetRequirementsUsesCanonicalRemoteOrder(t *testing.T) {
+	t.Setenv("K", "")
+	if err := os.Unsetenv("K"); err != nil {
+		t.Fatal(err)
+	}
+	const unset = "profiles: {p: {unset: [K]}}"
+	const set = "profiles: {p: {env: {K: supplied}, requires: [K]}}"
+	layer := func(kind resolve.LayerKind, record, body string) resolve.Layer {
+		doc, err := model.DecodeRemote([]byte(body), record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resolve.Layer{Kind: kind, Record: record, Doc: doc}
+	}
+	p := plan.Plan{Root: "a", Steps: []plan.Step{{Path: "a", Kind: plan.Fetch, Record: model.Record{NoPrefix: true}, Content: []byte(set)}}}
+	for _, tc := range []struct {
+		name    string
+		stack   resolve.Stack
+		missing bool
+	}{
+		{"later root", resolve.Stack{layer(resolve.Remote, "z", unset)}, true},
+		{"child above parent", resolve.Stack{layer(resolve.Remote, "z", set), layer(resolve.Remote, "z/b", unset)}, true},
+		{"subtree before sibling root", resolve.Stack{
+			layer(resolve.Remote, "z", unset),
+			layer(resolve.Remote, "z/b", set),
+			layer(resolve.Remote, "z-other", unset),
+		}, true},
+		{"local above global", resolve.Stack{layer(resolve.Remote, "z", unset), layer(resolve.Global, "", unset), layer(resolve.Local, "", set)}, false},
+		{"user above plan", resolve.Stack{layer(resolve.Global, "", unset)}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := unmetRequirements(p, PullOptions{View: config.StackView{Stack: tc.stack}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.missing {
+				if len(got) != 1 || got[0] != (need{name: "K", profile: "p"}) {
+					t.Fatal("expected K (p) as the only unmet requirement")
+				}
+			} else if len(got) != 0 {
+				t.Fatal("unexpected unmet requirement")
+			}
+		})
+	}
+}
 
 // screenContent declares a tree that exercises every line of the trust
 // screen: a dangerous key, two unmet requirements and a child record on a new
