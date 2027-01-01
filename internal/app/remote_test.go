@@ -1,7 +1,10 @@
 package app
 
 import (
+	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -620,6 +623,113 @@ func TestPinToSidecarCommit(t *testing.T) {
 	}
 }
 
+func TestPinChecksLayerAndOriginalSource(t *testing.T) {
+	const a = "remotes:\n  presets:\n    url: github:team/presets\n"
+	const b = "remotes:\n  presets:\n    url: github:other/presets\n"
+	for _, tc := range []string{"repointed", "shadowed global", "different ref", "legacy", "missing", "pending", "corrupt", "changed declaration", "explicit", "matching"} {
+		t.Run(tc, func(t *testing.T) {
+			f := newPullFixture(t)
+			f.write(t, f.globalPath, a)
+			st := config.RemoteState{URL: "https://raw.githubusercontent.com/team/presets/HEAD/enver.yaml", Ref: "HEAD", Commit: pinSHA, RevisionVerified: true, SHA256: config.RemoteChecksum([]byte(goodRemoteContent))}
+			switch tc {
+			case "repointed", "explicit":
+				f.write(t, f.globalPath, b)
+			case "shadowed global":
+				f.write(t, f.localPath, b)
+				st.URL = "https://raw.githubusercontent.com/other/presets/HEAD/enver.yaml"
+			case "different ref":
+				st.Ref = "main"
+			case "legacy":
+				st.SHA256 = ""
+			}
+			opts := f.options(t, true, nil)
+			opts.LayerPinned = true
+			if tc == "changed declaration" {
+				f.write(t, f.globalPath, b)
+			}
+			rs := opts.View.Store
+			if err := config.WriteRemoteState(rs, "presets", st); err != nil {
+				t.Fatal(err)
+			}
+			if tc != "missing" {
+				body := goodRemoteContent
+				if tc == "corrupt" {
+					body += "# changed\n"
+				}
+				if err := config.WriteRemoteContent(rs, "presets", []byte(body)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc == "pending" {
+				if err := config.BeginRemoteWrite(rs, "presets"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc == "matching" {
+				for range 2 {
+					if _, err := Pin("presets", "", f.options(t, true, nil)); err != nil || f.remotes(t, f.globalPath)["presets"].Ref != pinSHA {
+						t.Fatal("normalized default HEAD should pin repeatedly")
+					}
+				}
+				return
+			}
+			state := func() []byte {
+				data, err := os.ReadFile(rs.StatePath("presets"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return data
+			}
+			beforeState := state()
+			cache := rs.ContentPath("presets")
+			before, present := readOrMissing(t, cache)
+			global, _ := readOrMissing(t, f.globalPath)
+			local, exists := readOrMissing(t, f.localPath)
+			if tc == "explicit" {
+				const sha = "2222222222222222222222222222222222222222"
+				if _, err := Pin("presets", sha, opts); err != nil || !bytes.Equal(state(), beforeState) || f.remotes(t, f.globalPath)["presets"].Ref != sha {
+					t.Fatal("explicit pin must change only the declaration")
+				}
+			} else {
+				_, err := Pin("presets", "", opts)
+				afterState := state()
+				if err == nil || !bytes.Equal(afterState, beforeState) {
+					t.Fatal("invalid pin changed state")
+				}
+				if got, ok := readOrMissing(t, f.globalPath); !ok || got != global {
+					t.Fatal("invalid pin changed global config")
+				}
+			}
+			if got, ok := readOrMissing(t, f.localPath); ok != exists || got != local {
+				t.Fatal("pin changed local config")
+			}
+			if got, ok := readOrMissing(t, cache); ok != present || got != before || config.RemotePending(rs, "presets") != (tc == "pending") {
+				t.Fatal("pin changed cached content or publication marker")
+			}
+		})
+	}
+}
+
+func TestPinRechecksAfterTagLookup(t *testing.T) {
+	f := newPullFixture(t)
+	f.write(t, f.globalPath, "remotes:\n  presets:\n    url: github:team/presets\n")
+	opts := f.options(t, true, nil)
+	const changed = "remotes:\n  presets:\n    url: github:other/presets\n"
+	opts.ResolveGitHubRef = func(string, string, string) (source.RefKind, string, error) {
+		f.write(t, f.globalPath, changed)
+		return source.RefTag, pinSHA, nil
+	}
+	if _, err := Pin("presets", "v1", opts); err == nil {
+		t.Fatal("tag pin overwrote a changed declaration")
+	}
+	if got, _ := readOrMissing(t, f.globalPath); got != changed {
+		t.Fatal("changed declaration not preserved")
+	}
+	if _, err := os.Stat(f.remotesDir); !os.IsNotExist(err) {
+		t.Fatal("tag pin touched the store before checking the declaration")
+	}
+}
+
 func TestPinToRef(t *testing.T) {
 	f := newPullFixture(t)
 	f.write(t, f.globalPath, "remotes:\n  presets:\n    url: github:team/presets\n    ref: v1.2.0\n")
@@ -899,5 +1009,166 @@ func TestRemoteStatusesCarriesRecordURL(t *testing.T) {
 	}
 	if _, _, ok := source.GitHubRepo(rows[0].URL); !ok {
 		t.Fatalf("URL %q cannot seed a refresh lookup", rows[0].URL)
+	}
+}
+
+func seedPinDownload(t *testing.T, raw, ref string) {
+	t.Helper()
+	url, resolved, err := source.ResolveRecord(raw, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs := store.DefaultRemotes()
+	data := []byte(goodRemoteContent)
+	if err := config.WriteRemoteContent(rs, "presets", data); err != nil {
+		t.Fatal(err)
+	}
+	st := config.RemoteState{URL: url, Ref: resolved, Commit: pinSHA, SHA256: config.RemoteChecksum(data)}
+	if source.IsGitHub(raw) {
+		st.RefKind, st.RevisionVerified = source.RefHead, true
+	}
+	if err := config.WriteRemoteState(rs, "presets", st); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPinCommitSource(t *testing.T) {
+	const gist = "gist:someone/abc123/preset.yaml"
+	for _, tc := range []struct {
+		name, raw, ref  string
+		literal, accept bool
+	}{
+		{"literal github", "github:team/presets", "HEAD", true, false},
+		{"literal gist", gist, "", true, false},
+		{"different gist revision", gist, strings.Repeat("a", 40), false, false},
+		{"gist head", gist, "", false, true},
+		{"gist revision", gist, pinSHA, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPullFixture(t)
+			seedPinDownload(t, tc.raw, tc.ref)
+			rs := store.DefaultRemotes()
+			st, ok := config.ReadRemoteState(rs, "presets")
+			if !ok {
+				t.Fatal("missing state")
+			}
+			raw := tc.raw
+			if tc.literal {
+				raw = st.URL
+			}
+			body := "remotes:\n  presets:\n    url: " + raw + "\n    ref: \"" + tc.ref + "\"\n"
+			f.write(t, f.globalPath, body)
+			before, _ := readOrMissing(t, rs.StatePath("presets"))
+			_, err := Pin("presets", "", f.options(t, true, nil))
+			if tc.accept {
+				if err != nil || f.remotes(t, f.globalPath)["presets"].Ref != pinSHA {
+					t.Fatal("valid gist pin failed")
+				}
+				return
+			}
+			after, _ := readOrMissing(t, rs.StatePath("presets"))
+			cfg, _ := readOrMissing(t, f.globalPath)
+			if err == nil || before != after || cfg != body {
+				t.Fatal("incompatible source or revision accepted or changed files")
+			}
+		})
+	}
+}
+
+const pinDeclaration = "remotes:\n  presets:\n    url: github:team/presets\n"
+
+func TestPinKeepsOtherLayerTag(t *testing.T) {
+	f := newPullFixture(t)
+	f.write(t, f.globalPath, pinDeclaration)
+	f.write(t, f.localPath, strings.Replace(pinDeclaration, "team/", "other/", 1))
+	seedPinDownload(t, "github:team/presets", "")
+	if _, err := Pin("presets", "stable", f.options(t, false, nil)); err != nil {
+		t.Fatal(err)
+	}
+	opts := f.options(t, true, nil)
+	opts.LayerPinned = true
+	if _, err := Pin("presets", "", opts); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := config.ReadRemoteMetadata(store.DefaultRemotes(), "presets")
+	if err != nil || !meta.TagSelected("https://raw.githubusercontent.com/other/presets/stable/enver.yaml", "stable") || meta.Ref != pinSHA || meta.RefKind != source.RefCommit {
+		t.Fatal("global pin lost local tag intent or global provenance")
+	}
+}
+
+func TestPinConfigInCache(t *testing.T) {
+	for _, name := range []string{"sibling", "alias"} {
+		t.Run(name, func(t *testing.T) {
+			f := newPullFixture(t)
+			seedPinDownload(t, "github:team/presets", "")
+			cfg := filepath.Join(f.remotesDir, "custom.yaml")
+			f.write(t, cfg, pinDeclaration)
+			if name == "alias" {
+				if err := os.Symlink(cfg, f.globalPath); err != nil {
+					t.Skip(err)
+				}
+			} else {
+				f.globalPath = cfg
+			}
+			for _, ref := range []string{"", "stable"} {
+				if _, err := Pin("presets", ref, f.options(t, true, nil)); err != nil {
+					t.Fatal(err)
+				}
+				if ref == "" {
+					ref = pinSHA
+				}
+				if f.remotes(t, cfg)["presets"].Ref != ref {
+					t.Fatal("config target not updated")
+				}
+			}
+		})
+	}
+}
+
+func TestPinRetargetDuringLookup(t *testing.T) {
+	f := newPullFixture(t)
+	a, b := f.globalPath+".a", f.globalPath+".b"
+	const other = pinDeclaration + "profiles:\n  other:\n    env: {}\n"
+	f.write(t, a, pinDeclaration)
+	f.write(t, b, other)
+	if err := os.Symlink(a, f.globalPath); err != nil {
+		t.Skip(err)
+	}
+	opts := f.options(t, true, nil)
+	called := false
+	opts.ResolveGitHubRef = func(string, string, string) (source.RefKind, string, error) {
+		called = true
+		if err := os.Remove(f.globalPath); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(b, f.globalPath); err != nil {
+			t.Fatal(err)
+		}
+		return source.RefTag, pinSHA, nil
+	}
+	_, err := Pin("presets", "stable", opts)
+	first, _ := readOrMissing(t, a)
+	second, _ := readOrMissing(t, b)
+	if !called || err == nil || first != pinDeclaration || second != other {
+		t.Fatal("pin did not reject a retargeted config")
+	}
+	if _, err := os.Stat(f.remotesDir); !os.IsNotExist(err) {
+		t.Fatal("retargeted pin touched cache")
+	}
+}
+
+func TestPinRejectsConfigAliasingContent(t *testing.T) {
+	f := newPullFixture(t)
+	rs := store.DefaultRemotes()
+	f.globalPath = rs.ContentPath("presets")
+	f.write(t, f.globalPath, pinDeclaration)
+	st := config.RemoteState{URL: "https://raw.githubusercontent.com/team/presets/HEAD/enver.yaml", Ref: "HEAD", Commit: pinSHA, RevisionVerified: true, SHA256: config.RemoteChecksum([]byte(pinDeclaration))}
+	if err := config.WriteRemoteState(rs, "presets", st); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Pin("presets", "", f.options(t, true, nil))
+	got, _ := readOrMissing(t, f.globalPath)
+	if err == nil || got != pinDeclaration {
+		t.Fatal("config write overwrote cached content")
 	}
 }

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Fixed:** `enver remote pin <name>` refuses to use a cached commit unless
+  the cached content is verified and its saved source URL and ref match the
+  selected declaration. A mismatch leaves the config, cache, and sidecar
+  unchanged. Refresh the selected source with `enver remote update <name>`;
+  use `enver remote update --no-local presets` for a global `presets` record
+  shadowed by a local one. Pinning with an explicit ref leaves downloaded
+  content and its provenance unchanged.
+
 - **Breaking:** GitHub downloads now use a full commit SHA. `HEAD`, branches,
   and tags are resolved before download; a full SHA needs no API lookup for
   that ref. A failed lookup or SHA download leaves the saved snapshot alone.

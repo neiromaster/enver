@@ -51,8 +51,9 @@ type PullOptions struct {
 	// Other and OtherPath are the layer it leaves alone. A registration writes
 	// the record to Target, while the takeover check judges the effective record
 	// in View, which is whichever layer wins.
-	Target, Other         config.Config
-	TargetPath, OtherPath string
+	Target, Other               config.Config
+	TargetPath, OtherPath       string
+	TargetVersion, OtherVersion config.Version
 	// LayerPinned marks an explicit -g/--local choice, so a removal targets that
 	// layer instead of the closest declaration.
 	LayerPinned bool
@@ -451,8 +452,8 @@ func PullRemove(name string, opts PullOptions) (string, error) {
 // closest declaration wins — the local one when it exists, since it is the
 // layer that controls the source right now.
 func layerFor(name string, opts PullOptions) (from, into remoteLayerState, err error) {
-	target := remoteLayerState{path: opts.TargetPath, cfg: opts.Target, global: opts.TargetIsGlobal, label: opts.TargetLabel}
-	other := remoteLayerState{path: opts.OtherPath, cfg: opts.Other, global: !opts.TargetIsGlobal}
+	target := remoteLayerState{path: opts.TargetPath, version: opts.TargetVersion, cfg: opts.Target, global: opts.TargetIsGlobal, label: opts.TargetLabel}
+	other := remoteLayerState{path: opts.OtherPath, version: opts.OtherVersion, cfg: opts.Other, global: !opts.TargetIsGlobal}
 	closest, farthest := target, other
 	if target.global && !other.global {
 		closest, farthest = other, target
@@ -497,10 +498,11 @@ func notRegistered(name string) error {
 // remoteLayerState is one config file a pull can read or write, named the way
 // the summary and errors refer to it.
 type remoteLayerState struct {
-	path   string
-	cfg    config.Config
-	global bool
-	label  string
+	version config.Version
+	path    string
+	cfg     config.Config
+	global  bool
+	label   string
 }
 
 // layerName is the name a layer carries in a summary or error: the label a

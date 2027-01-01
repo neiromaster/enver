@@ -483,25 +483,34 @@ tracking.
 
 ### Pinning
 
-`remote pin <name>` without a ref pins the record to the downloaded commit
-in its sidecar. It requires a stored copy that matches its checksum and is not
-pending. Older GitHub `HEAD`, branch, tag and full-SHA copies without revision
-verification cannot supply a commit for this command, even if the sidecar
-contains one. The initial unpinned fallback also has no usable commit. Run
-`enver remote update <name>` and review the refreshed content before retrying.
-A successful pin rewrites the sidecar to the pinned source and prints
+`remote pin <name>` without a ref works offline. It pins the selected
+record to its downloaded commit only if the stored download matches that
+layer's normalized source URL and ref, has a usable commit, and passes its
+checksum check with no write pending. A matching name alone is not enough.
+If the URL or ref has changed, or the stored copy came from a different
+source declared under the same name in another layer, pin refuses without
+changing the config, cached content, or sidecar. Older GitHub `HEAD`, branch,
+tag and full-SHA copies without revision verification cannot supply a commit,
+even if the sidecar lists one. The initial unpinned fallback also has no
+usable commit.
+
+Refresh the selected source with `enver remote update <name>` and review
+what it downloaded before retrying. If a local `presets` declaration shadows
+the global one, run `enver remote update --no-local presets` to refresh the
+global source, then `enver remote pin --global presets` to pin it. A successful
+pin updates the sidecar to match the pinned source and prints
 `✓ pinned remote "presets" to <sha>`. The next update can keep that copy; it
 still checks nested records separately.
 
-With an explicit ref, the command sets the record's ref without downloading
-content or changing the stored copy's provenance. When the ref is an
-unqualified GitHub tag, enver may write the selection to the sidecar separately
-from the provenance. A named GitHub ref, even when qualified,
+`remote pin <name> <ref>` sets the selected record's ref without downloading
+content or changing the stored copy's provenance. For an unqualified GitHub
+tag, enver may record the tag selection in the sidecar, separately from the
+record of what was downloaded. A named GitHub ref, even when qualified,
 requires a GitHub API lookup; `--allow-private` permits the lookup to connect
 to private addresses. `HEAD` and a full commit SHA need no lookup. A branch
 selection is saved as `refs/heads/<name>` and reported as tracking, not as a
 fixed pin. Select `refs/tags/<name>` for a tag or a full commit SHA for a fixed
-revision. Run `enver remote update <name>` to fetch the newly selected ref.
+revision. Update the selected source to fetch the newly selected ref.
 A pin without a ref and without a downloaded commit is refused with exit
 code 3:
 

@@ -96,11 +96,11 @@ func (en *cli) pullOptions(ws *workspace.Workspace, includeHidden bool) (app.Pul
 		TargetPath:       target,
 		OtherPath:        other,
 	}
-	if opts.Target, err = config.LoadFile(opts.TargetPath); err != nil {
+	if opts.Target, opts.TargetVersion, err = config.ReadTargetAt(opts.TargetPath, false, config.Version{}); err != nil {
 		return app.PullOptions{}, err
 	}
 	if opts.OtherPath != "" && (!ws.NoLocal || includeHidden) {
-		if opts.Other, err = config.LoadFile(opts.OtherPath); err != nil {
+		if opts.Other, opts.OtherVersion, err = config.ReadTargetAt(opts.OtherPath, false, config.Version{}); err != nil {
 			return app.PullOptions{}, err
 		}
 	}

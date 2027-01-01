@@ -143,23 +143,27 @@ func writeConfigWith(path string, data []byte, kind store.Kind, expected Version
 		return err
 	}
 	return store.WithDirLock(dir, func() error {
-		if expected.target != "" {
-			if _, _, err := expected.read(path); err != nil {
-				return err
-			}
-		}
-		local, err := checkWritableTarget(target)
-		if err != nil {
-			return err
-		}
-		if err := replace(target, data, kind); err != nil {
-			return err
-		}
-		if local {
-			if err := store.DefaultTrust().Allow(target, data); err != nil {
-				return fmt.Errorf("saved %s, but could not update trust: %w", path, err)
-			}
-		}
-		return nil
+		return writeConfigLocked(path, target, data, kind, expected, replace)
 	})
+}
+
+func writeConfigLocked(path, target string, data []byte, kind store.Kind, expected Version, replace Replace) error {
+	if expected.target != "" {
+		if _, _, err := expected.read(path); err != nil {
+			return err
+		}
+	}
+	local, err := checkWritableTarget(target)
+	if err != nil {
+		return err
+	}
+	if err := replace(target, data, kind); err != nil {
+		return err
+	}
+	if local {
+		if err := store.DefaultTrust().Allow(target, data); err != nil {
+			return fmt.Errorf("saved %s, but could not update trust: %w", path, err)
+		}
+	}
+	return nil
 }
