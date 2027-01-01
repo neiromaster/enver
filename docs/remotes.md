@@ -797,9 +797,12 @@ its origin — `# sealed from team.yaml`, then one line per record with its
 source and, when the pull recorded one, the commit its content was fetched at —
 followed by `default:` when the source sets one and `profiles:` with every
 profile of the view: the local ones and the projected ones (`llm/base`) alike,
-each with the `extends` it resolves through, the `unset` fences the view
-attributes to it, and its own `env` entries with fenced keys left out. No
-`remotes:`, no `publish:`, and nothing else from the source's top level. Read,
+each with its `description`, the `extends` it resolves through, the `unset`
+fences the view attributes to it, and its own `env` entries with fenced keys
+left out. Sealing preserves `requires`, including `~` secret marks. The sealed
+profiles still inherit requirements through `extends`, so `enver x` checks
+the same requirements when it runs against the sealed file. No `remotes:`,
+no `publish:`, and nothing else from the source's top level. Read,
 edit and validate it with `--file` like any config. Re-sealing writes it again
 from the source; `--force` is what allows that over an existing file, and it
 discards the edits in it, so move into the source whatever must survive a

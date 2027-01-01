@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"slices"
@@ -92,6 +93,44 @@ func saveProfileRoot(path string, root *yaml.Node) error {
 		return err
 	}
 	return WriteDocument(path, out)
+}
+
+// CreateProfile writes a new declaration without merging inherited fields or changing the default.
+func CreateProfile(path, name string, p Profile) error {
+	if err := checkProfileEnvNames(name, p); err != nil {
+		return err
+	}
+	root, err := loadOrInitRoot(path)
+	if err != nil {
+		return err
+	}
+	profiles := yamldoc.EnsureMapping(root.Content[0], "profiles")
+	if yamldoc.HasProfile(profiles, name) {
+		return fmt.Errorf("profile %q already exists", name)
+	}
+	appendProfile(profiles, name, p)
+	return saveProfileRoot(path, root)
+}
+
+func appendProfile(profiles *yaml.Node, name string, p Profile) {
+	prof := &yaml.Node{Kind: yaml.MappingNode}
+	if p.Description != "" {
+		yamldoc.SetScalar(prof, "description", p.Description)
+	}
+	writeProfileRelations(prof, p)
+	requires := make([]string, len(p.Requires))
+	for i, req := range p.Requires {
+		requires[i] = envname.JoinMarked(req.Name, req.Secret)
+	}
+	yamldoc.SetNameList(prof, "requires", requires)
+	keyMarks := make(map[string]bool, len(p.Env))
+	for k := range p.Env {
+		keyMarks[k], _ = envname.Get(p.Marked, k)
+	}
+	writeProfileEnv(prof, p, keyMarks)
+	profiles.Content = append(profiles.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Value: name, Tag: "!!str"}, prof,
+	)
 }
 
 func writeProfileRelations(prof *yaml.Node, p Profile) {

@@ -287,8 +287,11 @@ checks.
   top-level `default` if it matches. Refused if the new name already exists.
   (References in the *other* layer are not rewritten; `validate` surfaces any
   extends that go dangling, and reports a default naming no profile.)
-- **`enver duplicate <src> [new]`** — make a structural copy of a profile
-  (extends, env, and comments). The copy is not made the default.
+- **`enver duplicate <src> [new]`** — copy the source profile's own
+  `description`, `extends`, `requires`, `unset`, and `env` entries, including
+  secret marks and environment variable comments. The copy extends the same
+  parents; their variables and requirements are inherited, not copied into
+  the new declaration. The default profile does not change.
 - **`enver default [profile]`** — with no argument, print the current default;
   with a name, set it in the file that holds the profile; `--clear` removes the
   default from the file that sets one. The

@@ -98,8 +98,7 @@ func chainMarks(root *yaml.Node, name string) map[string]bool {
 // forceExtends governs how extends is written. When false, extends is set only
 // when p.Extends is non-empty, so an existing extends is never cleared (import
 // preserve contract). When true, extends is set to exactly p.Extends: empty
-// removes the key, clearing it (mirrors WriteProfile), so callers like add and
-// duplicate honor an explicit (none) choice.
+// removes the key, clearing it (mirrors WriteProfile), so add honors an explicit (none) choice.
 //
 // A key p sets leaves the profile's own unset list: one copy may not both set
 // and unset a key, so the value written now outranks the unset it replaces.
@@ -123,7 +122,7 @@ func UpsertProfile(path, name string, p Profile, setDefault, forceExtends bool) 
 		writeExtendsNode(prof, p.Extends)
 	}
 	// unset is additive like extends: written when non-empty, never cleared by
-	// an upsert, so duplicate keeps a hand-authored unset list.
+	// an upsert.
 	if len(p.Unset) > 0 {
 		writeUnsetNode(prof, p.Unset)
 	}

@@ -21,7 +21,7 @@ enver add [name]                          Interactively add a profile
 enver edit [profile] [--editor]           Edit a profile in the menu, or open its file in $EDITOR
 enver remove [profile] [-y]               Delete a profile
 enver rename [old] [new]                  Rename a profile (rewrites extends/default refs)
-enver duplicate <src> [new]               Copy a profile (extends, env, comments)
+enver duplicate <src> [new]               Copy a profile's own settings and inheritance
 enver default [profile] [--clear]         Set, show, or clear the default profile
 enver validate [files...] [--strict]      Check config health, or named files by their own rules
 enver doctor                              Check the install, config files, key, remotes and completions
@@ -52,6 +52,11 @@ enver completion install [--shell <shell>] [--print-path]  Install the completio
 
 Aliases: `run` = `x`, `ls` = `list`, `rm` = `remove`, `mv` = `rename`,
 `cp` = `duplicate`.
+
+`duplicate` copies the source's `description`, `extends`, `requires`, `unset`,
+and `env`, including secret marks and environment variable comments. It leaves
+the default unchanged and inherits from the same parents. See
+[Managing profiles](./profiles.md#remove--rename--duplicate--default).
 
 Go install, npm and `install.sh` users run `enver completion install` once:
 it writes the script for the shell in `$SHELL` where that shell loads it

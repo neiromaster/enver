@@ -185,10 +185,7 @@ func TestDuplicateNonInteractiveWorks(t *testing.T) {
 	}
 }
 
-// TestDuplicateNonInteractiveCopiesExtends pins that duplicating a profile which
-// extends another preserves the copy's extends — the forceExtends=true set-path
-// in UpsertProfile that TestDuplicateNonInteractiveWorks (extends-free source)
-// and TestUpsertForceExtendsClearsExisting (clear half) leave uncovered.
+// The copy must inherit from the same parents as the source.
 func TestDuplicateNonInteractiveCopiesExtends(t *testing.T) {
 	en := newCLI()
 	en.setNonInteractive(t)

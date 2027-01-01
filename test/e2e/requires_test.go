@@ -3,8 +3,11 @@ package e2e
 import (
 	"encoding/json"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // requiresFixture writes a global profile presets/glm asking for two variables:
@@ -189,5 +192,115 @@ func TestRemoteAddShowsNeedsFromYou(t *testing.T) {
 	}
 	if strings.Contains(r.Stdout, "?") {
 		t.Fatalf("remote add asked for a value:\n%s", r.Stdout)
+	}
+}
+
+func TestDuplicatePreservesEnvMarkAndComment(t *testing.T) {
+	s := newSandbox(t)
+	path := filepath.Join(s.project, "source.yaml")
+	s.writeFile(path, `profiles:
+  source:
+    env:
+      # Keep private
+      ~OWN: placeholder
+`)
+	if s.run("duplicate", "--file", "source.yaml", "source", "copy").ExitCode != 0 {
+		t.Fatal("duplicate failed")
+	}
+	var doc struct {
+		Profiles map[string]struct{ Env yaml.Node }
+	}
+	if err := yaml.Unmarshal([]byte(s.readFile(path)), &doc); err != nil {
+		t.Fatal("invalid serialized profile")
+	}
+	env := doc.Profiles["copy"].Env
+	if env.Kind != yaml.MappingNode || len(env.Content) != 2 {
+		t.Fatal("expected one own env entry in the copy")
+	}
+	key := env.Content[0]
+	if key.Value != "~OWN" {
+		t.Error("copy lost the marked env key")
+	}
+	if key.HeadComment != "# Keep private" {
+		t.Error("copy lost the env key comment")
+	}
+}
+
+func TestSerializedRequiresX(t *testing.T) {
+	const source = `default: child
+profiles:
+  base:
+    requires: ~NEEDED
+    env: {K: ran}
+  child:
+    description: Child settings
+    extends: base
+    requires: ~EXTRA
+    unset: OLD
+`
+	for _, op := range []string{"seal", "duplicate"} {
+		t.Run(op, func(t *testing.T) {
+			s := newSandbox(t)
+			s.dropEnv("NEEDED", "EXTRA", "needed", "extra", "K")
+			file, profile := "source.yaml", "copy"
+			s.writeFile(filepath.Join(s.project, file), source)
+			args := []string{"duplicate", "--file", file, "child", profile}
+			if op == "seal" {
+				args = []string{"seal", "--file", file, "-o", "sealed.yaml"}
+				file, profile = "sealed.yaml", "child"
+			}
+			if s.run(args...).ExitCode != 0 {
+				t.Fatal("serialization failed")
+			}
+			path := filepath.Join(s.project, file)
+			data := s.readFile(path)
+			var doc struct {
+				Default  string
+				Profiles map[string]struct {
+					Description, Extends, Requires, Unset string
+					Env                                   map[string]string
+				}
+			}
+			if err := yaml.Unmarshal([]byte(data), &doc); err != nil {
+				t.Fatal("invalid serialized profile")
+			}
+			p := doc.Profiles[profile]
+			if doc.Default != "child" || p.Extends != "base" || p.Unset != "OLD" || len(p.Env) != 0 {
+				t.Error("expected original default, parent link and unset without inherited env")
+			}
+			if p.Description != "Child settings" || p.Requires != "~EXTRA" {
+				t.Error("expected own description and marked EXTRA only")
+			}
+			x := append([]string{"x", "--file", file, profile, "--"}, childPrinter("K")...)
+			if r := s.run(x...); r.ExitCode != 3 || r.Stdout != "" || !strings.Contains(r.Stderr, "NEEDED") || !strings.Contains(r.Stderr, "EXTRA") {
+				t.Error("both requirements must block the child")
+			}
+			needed := "NEEDED"
+			if runtime.GOOS == "windows" {
+				needed = "needed"
+			}
+			s.setEnv(needed, "provided")
+			if r := s.run(x...); r.ExitCode != 3 || r.Stdout != "" || !strings.Contains(r.Stderr, "EXTRA") || strings.Contains(r.Stderr, "NEEDED") {
+				t.Error("EXTRA alone must still block the child")
+			}
+			s.setEnv("EXTRA", "provided")
+			if r := s.run(x...); r.ExitCode != 0 || strings.TrimSpace(r.Stdout) != "ran" || r.Stderr != "" {
+				t.Error("supplied requirements must allow a quiet run")
+			}
+			s.dropEnv(needed)
+			base := doc.Profiles["base"]
+			if base.Env == nil {
+				t.Fatal("missing base env")
+			}
+			base.Env["NEEDED"] = "provided"
+			updated, err := yaml.Marshal(doc)
+			if err != nil {
+				t.Fatal("could not supply unmarked requirement")
+			}
+			s.writeFile(path, string(updated))
+			if r := s.run(x...); r.ExitCode != 0 || strings.TrimSpace(r.Stdout) != "ran" || !strings.Contains(r.Stderr, "requires NEEDED as a secret") {
+				t.Error("unmarked NEEDED must warn without blocking the child")
+			}
+		})
 	}
 }

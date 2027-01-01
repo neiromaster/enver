@@ -13,6 +13,7 @@ func (en *cli) newSealCmd() *cobra.Command {
 		Short: "Write a self-contained config for CI to read offline",
 		Long: `Write one config file and the content pulled for it as a single
 self-contained config, so CI reads it offline with no store beside it.
+Profiles keep their descriptions, extends and requires, including secret marks.
 
   enver seal --file team.yaml -o sealed.yaml
   enver seal --file team.yaml -o sealed.yaml --force   overwrite

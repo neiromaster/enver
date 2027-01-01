@@ -397,3 +397,29 @@ func TestSealRefusesRemotePolicyViolations(t *testing.T) {
 		})
 	}
 }
+
+func TestSealProfileFields(t *testing.T) {
+	_, after, file := sealRoundTrip(t, `profiles:
+  base:
+    description: Shared settings
+    requires: [~NEEDED]
+  child:
+    extends: base
+    requires: EXTRA
+`, nil)
+	if after.Description("base") != "Shared settings" || after.Description("child") != "" {
+		t.Error("sealed descriptions must stay with their declaring profiles")
+	}
+	child := file.Profiles["child"]
+	if !slices.Equal(child.Extends, []string{"base"}) || len(child.Requires) != 1 || child.Requires[0].Name != "EXTRA" {
+		t.Error("child must extend base and declare only EXTRA")
+	}
+	got, err := after.Resolve([]string{"child"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Requirement{{Name: "EXTRA", Profile: "child"}, {Name: "NEEDED", Secret: true, Profile: "base"}}
+	if !slices.Equal(got.Requires, want) {
+		t.Error("sealed requirements lost their names, marks or declaring profiles")
+	}
+}

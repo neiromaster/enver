@@ -31,11 +31,9 @@ type Profile struct {
 	Comments map[string]string `yaml:"-"` // env key → comment; filled at decode
 	// Marked holds the env keys written with a secret mark, by runtime name;
 	// nil when the decoded profile carries none. Filled at decode.
-	Marked map[string]bool `yaml:"-"`
-	// Requires holds the variables the profile expects its consumer to
-	// supply; files are rewritten through the node tree, so this field only
-	// carries the decoded model into the checks.
-	Requires Requirements `yaml:"requires"`
+	Marked      map[string]bool `yaml:"-"`
+	Description string          `yaml:"description,omitempty"`
+	Requires    Requirements    `yaml:"requires"`
 }
 
 // UnmarshalYAML decodes a profile and, in the same pass, rebuilds its env from
