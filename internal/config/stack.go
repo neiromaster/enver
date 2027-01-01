@@ -134,6 +134,21 @@ func LoadStackWith(o LoadOptions) (StackView, error) {
 	return view, nil
 }
 
+func compareRemoteRoots(a, b string) int {
+	left, _, _ := strings.Cut(a, "/")
+	right, _, _ := strings.Cut(b, "/")
+	return strings.Compare(left, right)
+}
+
+// OrderRemoteLayers sorts remote layers in place by root, preserving each
+// subtree's parent-first traversal regardless of punctuation in record names.
+func OrderRemoteLayers(layers resolve.Stack) resolve.Stack {
+	slices.SortStableFunc(layers, func(a, b resolve.Layer) int {
+		return compareRemoteRoots(a.Record, b.Record)
+	})
+	return layers
+}
+
 // composeRemotes returns the stored content of every record that has some,
 // composed: each top-level record contributes its whole subtree via
 // ComposeTree, records in sorted order, so a later record wins a profile an
@@ -169,7 +184,7 @@ func (v *StackView) composeRemotes(records map[string]RemoteRecord) (resolve.Sta
 		}
 		return data, nil
 	}
-	for _, name := range slices.Sorted(maps.Keys(records)) {
+	for _, name := range slices.SortedFunc(maps.Keys(records), compareRemoteRoots) {
 		sub, subWarnings, err := composeTree(name, recordPrefix(name, records[name].NoPrefix), records[name], read, owner, nil)
 		if err != nil {
 			return nil, nil, err

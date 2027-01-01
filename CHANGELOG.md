@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Fixed:** The `enver remote add` screen calculates `needs from you` in the
+  same layer order as `enver x`, with remotes sorted by top-level record name
+  and user config layers taking precedence. A new remote no longer hides a
+  missing requirement just because it was added last.
+
 - **Fixed:** `enver remote pin <name>` refuses to use a cached commit unless
   the cached content is verified and its saved source URL and ref match the
   selected declaration. A mismatch leaves the config, cache, and sidecar

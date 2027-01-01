@@ -406,6 +406,10 @@ layer holds.
   next: enver x presets/glm -- <command>
 ```
 
+To compute `needs from you`, `remote add` uses the same layer order as `enver x`:
+top-level remotes are sorted by record name, each remote keeps its subtree in
+parent-first order, and user config layers take precedence over remotes.
+
 Lines with nothing to show are omitted. The screen is always printed: it is
 information, not a question. `remote add` asks only for a new host (a host no
 saved record knows) or a key that can change what runs; one question covers
