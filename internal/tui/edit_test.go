@@ -2246,3 +2246,59 @@ func TestEditRefusesPlaintextOverSecretWithoutKey(t *testing.T) {
 		t.Fatalf("the secret was overwritten: %q", got.Env["TOKEN"])
 	}
 }
+
+func TestRestrictedSeedCopy(t *testing.T) {
+	s := plainState(t, "p", config.Profile{Env: map[string]string{"A": "ok"}}, nil, false)
+	r := model.Restriction{Source: "team"}
+	seed := overrideSeed([]ui.EnvEntry{{Key: "H", Value: "$Z", Restriction: r}}, nil, "H")
+	seed.Key = "J"
+	s.upsert(seed)
+	if workingCopy(s).Restrictions["J"] != r {
+		t.Error("renamed seed lost restriction")
+	}
+}
+
+func TestRestrictedInheritedCard(t *testing.T) {
+	r := model.Restriction{Source: "team"}
+	for _, mode := range []string{"fresh", "template", "partial"} {
+		t.Run(mode, func(t *testing.T) {
+			s := plainState(t, "p", config.Profile{Env: map[string]string{"A": "ok"}}, nil, false)
+			seed := overrideSeed([]ui.EnvEntry{{Key: "H", Value: "$Z", Secret: true, Encrypted: true, Restriction: r}}, nil, "H")
+			fresh := mode == "fresh"
+			s.editInherited(seed, func(_ string, defaultYes bool) (bool, error) {
+				if defaultYes {
+					t.Error("local override must be explicit")
+				}
+				return fresh, nil
+			}, func(card ui.EnvEntry) (ui.EnvEntry, error) {
+				if fresh && card.Value != "" {
+					t.Error("fresh override must start empty")
+				}
+				if !fresh && card.Value != seed.Value {
+					t.Error("missing template")
+				}
+				if !card.Secret || !card.Encrypted {
+					t.Error("lost secret flags")
+				}
+				if fresh {
+					card.Value = "$LOCAL"
+				} else if mode == "partial" {
+					card.Value += "-suffix"
+				}
+				card.Restriction = model.Restriction{}
+				return card, nil
+			})
+			got, ok := s.find("H")
+			if !ok || !got.Secret || !got.Encrypted {
+				t.Fatal("missing protected override")
+			}
+			if fresh {
+				if got.Restriction.Source != "" || got.Value != "$LOCAL" {
+					t.Error("new override not local")
+				}
+			} else if got.Restriction != r {
+				t.Error("copied template lost restriction")
+			}
+		})
+	}
+}

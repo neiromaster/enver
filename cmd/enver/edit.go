@@ -103,7 +103,7 @@ func (en *cli) doEdit(cmd *cobra.Command, args []string) error {
 	if bootstrap && patchRemote == "" {
 		return notFoundInTarget(ws, name, opened.Path, "edit")
 	}
-	before := markedPlaintextBefore(opened.Path, name)
+	before := markedPlaintextBefore(opened.Path, name, ws.File != "")
 	res, err := tui.Edit(tui.Session{
 		WS:      ws,
 		View:    view,
@@ -253,7 +253,7 @@ func (en *cli) doEditEditor(cmd *cobra.Command, args []string) error {
 			_, _ = fmt.Fprintf(out, "no changes were made to %s\n", displayPath(path))
 			return nil
 		}
-		refusal := checkEdited(path, name, edited)
+		refusal := checkEdited(path, name, edited, ws.File != "")
 		if refusal == nil {
 			if err := config.WriteDocument(path, edited); err != nil {
 				return err
@@ -279,8 +279,12 @@ func (en *cli) doEditEditor(cmd *cobra.Command, args []string) error {
 // the file: the decode a load gives a user file and, when the command named
 // a profile, that the profile is still defined. Removing a profile by hand
 // is an editing error: enver remove and enver rename say what they do.
-func checkEdited(path, name string, data []byte) error {
-	doc, err := model.Decode(data, path)
+func checkEdited(path, name string, data []byte, explicit bool) error {
+	decode := model.Decode
+	if explicit {
+		decode = model.DecodeFile
+	}
+	doc, err := decode(data, path)
 	if err != nil {
 		return err
 	}

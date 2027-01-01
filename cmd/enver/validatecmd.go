@@ -15,6 +15,7 @@ import (
 	"github.com/neiromaster/enver/internal/app"
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/remote/gate"
 	"github.com/neiromaster/enver/internal/render"
 	"github.com/neiromaster/enver/internal/store"
@@ -183,7 +184,7 @@ func userFiles(ws *workspace.Workspace) []struct{ path, label string } {
 func setAndUnsetIssues(ws *workspace.Workspace) []config.Issue {
 	var issues []config.Issue
 	for _, f := range userFiles(ws) {
-		cfg, err := config.LoadFile(f.path)
+		cfg, err := config.LoadTarget(f.path, ws.File != "")
 		if err != nil {
 			continue
 		}
@@ -201,7 +202,7 @@ func setAndUnsetIssues(ws *workspace.Workspace) []config.Issue {
 func fileAccessIssues(ws *workspace.Workspace) ([]config.Issue, error) {
 	var issues []config.Issue
 	for _, f := range userFiles(ws) {
-		cfg, err := config.LoadFile(f.path)
+		cfg, err := config.LoadTarget(f.path, ws.File != "")
 		if err != nil {
 			return nil, err
 		}
@@ -289,7 +290,13 @@ func checkFileVerdict(path string, data []byte, strict bool, session render.Sess
 	for _, key := range unknownKeys {
 		emit(config.SeverityError, fmt.Sprintf("unknown top-level key %q", key), apperr.Hint{})
 	}
-	doc, findings, err := gate.Check(data, mode, "")
+	var doc model.Document
+	var findings []gate.Finding
+	if kind == config.FileSealed {
+		doc, err = model.DecodeFile(data, path)
+	} else {
+		doc, findings, err = gate.Check(data, mode, "")
+	}
 	cfg := config.FromModel(doc)
 	if err != nil {
 		emit(config.SeverityError, checkErrLine(err), apperr.Hint{})
@@ -311,13 +318,19 @@ func checkFileVerdict(path string, data []byte, strict bool, session render.Sess
 			}
 			emit(f.Severity, fact, step)
 		}
-		for _, is := range config.ValidateOwn(cfg) {
-			// A value this build cannot read was refused above, in the words
-			// the pull uses for the same file.
-			if is.Kind == config.KindUnreadableValue {
-				continue
+		if cfg.Sealed {
+			for _, is := range config.Validate(cfg) {
+				emit(is.Severity, is.String(), is.Step)
 			}
-			emit(config.SeverityWarning, is.String(), is.Step)
+		} else {
+			for _, is := range config.ValidateOwn(cfg) {
+				// A value this build cannot read was refused above, in the words
+				// the pull uses for the same file.
+				if is.Kind == config.KindUnreadableValue {
+					continue
+				}
+				emit(config.SeverityWarning, is.String(), is.Step)
+			}
 		}
 		for _, is := range config.ValidateFileAccess(path, "", cfg) {
 			emit(is.Severity, is.String(), is.Step)

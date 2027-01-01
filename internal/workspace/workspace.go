@@ -128,7 +128,7 @@ func (ws *Workspace) CryptScan() (app.CryptScan, error) {
 		paths = append(paths, ws.File)
 	}
 	for _, p := range paths {
-		if err := config.ScanCrypt(p, &salts); err != nil {
+		if err := config.ScanTargetCrypt(p, &salts, ws.File != ""); err != nil {
 			return app.CryptScan{}, err
 		}
 	}

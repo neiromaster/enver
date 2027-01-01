@@ -96,7 +96,7 @@ func (c *editCrypter) resolve() (*valueCrypter, error) {
 // era comes from the file itself: pairing CurrentParams with an existing salt
 // would derive a different key and strand every value under it.
 func crypterFor(ws *workspace.Workspace, path string) (*valueCrypter, error) {
-	fileSalt, eraParams, sample, err := config.FirstSaltAndSample(path)
+	fileSalt, eraParams, sample, err := config.TargetSaltAndSample(path, ws.File != "")
 	if err != nil {
 		return nil, err
 	}

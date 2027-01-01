@@ -73,7 +73,7 @@ Inherited settings stay in the parents. The default profile does not change.`,
 			if err != nil {
 				return err
 			}
-			prof, _, ok, err := config.ReadProfile(path, src)
+			prof, _, ok, err := config.ReadTargetProfile(path, src, ws.File != "")
 			if err != nil {
 				return err
 			}

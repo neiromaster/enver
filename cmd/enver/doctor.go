@@ -129,7 +129,7 @@ func (en *cli) doctorConfigRow(ws *workspace.Workspace, view config.StackView, l
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return doctorRow{marker: doctorOK, label: "config", text: shown + " · not created yet"}
 	}
-	n, _ := fileCount(path)
+	n, _ := fileCount(path, ws.File != "")
 	prefix := shown + fileModePart(path) + " · " + profilesText(n)
 	issues, err := doctorIssues(ws, view)
 	if err != nil {
@@ -173,7 +173,7 @@ func hintOr(err error, fallback *apperr.Command) *apperr.Hint {
 func doctorIssues(ws *workspace.Workspace, view config.StackView) ([]config.Issue, error) {
 	issues := view.Validate()
 	if ws.File != "" {
-		cfg, err := config.LoadFile(ws.File)
+		cfg, err := config.LoadExplicitFile(ws.File)
 		if err != nil {
 			return nil, err
 		}
@@ -246,7 +246,7 @@ func (en *cli) doctorLocalRow(ws *workspace.Workspace) doctorRow {
 			hint:   &apperr.Hint{Run: &apperr.Command{Verb: "allow"}},
 		}
 	}
-	n, _ := fileCount(path)
+	n, _ := fileCount(path, ws.File != "")
 	text := shown + fileModePart(path) + " · " + profilesText(n) + " · trusted"
 	if overrides := localOverrides(ws); len(overrides) > 0 {
 		text += " · overrides global: " + strings.Join(overrides, ", ")

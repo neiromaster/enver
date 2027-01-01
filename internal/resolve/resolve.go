@@ -198,15 +198,16 @@ func (s Stack) Own(name model.ProfileName) envmap.Map[model.EnvEntry] {
 // give them.
 func (s Stack) Flatten(name model.ProfileName) model.Profile {
 	var out model.Profile
-	var decided envmap.Map[struct{}]
+	var decided envmap.Map[string]
 	for _, l := range s.Copies(name) {
 		p := l.Doc.Profiles[name]
 		if out.Description == "" {
 			out.Description = p.Description
 		}
 		for k, e := range p.Env.All() {
-			if !decided.Has(k) {
-				decided.Set(k, struct{}{})
+			winner, seen := decided.Get(k)
+			if !seen {
+				decided.Set(k, k)
 				out.Env.Set(k, e)
 				continue
 			}
@@ -214,12 +215,12 @@ func (s Stack) Flatten(name model.ProfileName) model.Profile {
 			// value it replaces, as resolution folds it.
 			if top, ok := out.Env.Get(k); ok && top.Comment == "" && e.Comment != "" {
 				top.Comment = e.Comment
-				out.Env.Set(k, top)
+				out.Env.Set(winner, top)
 			}
 		}
 		for _, u := range p.Unset {
 			if !decided.Has(u) {
-				decided.Set(u, struct{}{})
+				decided.Set(u, u)
 				out.Unset = append(out.Unset, u)
 			}
 		}

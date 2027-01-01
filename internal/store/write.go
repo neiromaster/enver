@@ -63,7 +63,7 @@ func EnsureDir(dir string) error { return os.MkdirAll(dir, newDirMode) }
 func Write(path string, data []byte, kind Kind) error {
 	if kind != remote && kind != Shim {
 		var err error
-		if path, err = resolveLink(path); err != nil {
+		if path, err = ResolveLink(path, nil); err != nil {
 			return err
 		}
 	}
@@ -165,10 +165,16 @@ func OthersCanRead(path string) (os.FileMode, bool) {
 	return mode, mode&0o044 != 0
 }
 
-// resolveLink follows a chain of symlinks at path to the file they name,
+// ResolveLink follows a chain of symlinks at path to the file they name,
 // which may not exist yet. A path that is not a link is returned unchanged.
-func resolveLink(path string) (string, error) {
+// If non-nil, check may reject any hop, including the final destination.
+func ResolveLink(path string, check func(string) error) (string, error) {
 	for range 40 {
+		if check != nil {
+			if err := check(path); err != nil {
+				return "", err
+			}
+		}
 		fi, err := os.Lstat(path)
 		if err != nil || fi.Mode()&os.ModeSymlink == 0 {
 			return path, nil

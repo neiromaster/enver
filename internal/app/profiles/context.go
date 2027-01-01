@@ -63,10 +63,11 @@ func contextOf(view config.StackView, target resolve.LayerKind, name string) *ed
 				in := &change.Inherited{}
 				for key, value := range r.Env {
 					in.Vars.Set(key, change.Var{
-						Value:   value,
-						Marked:  r.Marked[key],
-						Comment: r.Comments[key],
-						Sealed:  crypto.IsEncrypted(value),
+						Restriction: r.Sources[key].Restriction,
+						Value:       value,
+						Marked:      r.Marked[key],
+						Comment:     r.Comments[key],
+						Sealed:      crypto.IsEncrypted(value),
 					})
 				}
 				return in, nil

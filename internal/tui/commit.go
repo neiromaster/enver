@@ -50,18 +50,19 @@ func commitEdit(ws *workspace.Workspace, st stage, s editState, wasDefault bool,
 	if _, err := profiles.Save(ws, s.name, profiles.Options{Sealer: sealer}, s.draft); err != nil {
 		return err
 	}
-	return saveDefault(ws.WriteTarget(), s.name, s.isDefault, wasDefault)
+	return saveDefault(ws, s.name, s.isDefault, wasDefault)
 }
 
 // saveDefault folds the default toggle into the file after the save: the
 // profile is in the file by now, so setting it, clearing what named it before,
 // and leaving it alone when the toggle did not move are three answers of the
 // document.
-func saveDefault(path, name string, isDefault, wasDefault bool) error {
+func saveDefault(ws *workspace.Workspace, name string, isDefault, wasDefault bool) error {
 	if isDefault == wasDefault {
 		return nil
 	}
-	doc, err := config.LoadFile(path)
+	path := ws.WriteTarget()
+	doc, err := config.LoadTarget(path, ws.File != "")
 	if err != nil {
 		return err
 	}

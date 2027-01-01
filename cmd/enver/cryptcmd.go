@@ -146,10 +146,10 @@ func (en *cli) newDecryptCmd() *cobra.Command {
 func requireKey(ws *workspace.Workspace, profile string) ([]byte, []byte, error) {
 	path := ws.WriteTarget()
 	key, salt, err := app.ResolveKeyOrPrompt(ws.Opts, func() ([]byte, crypto.Argon2Params, crypto.Sample, error) {
-		return config.FirstSaltAndSample(path)
+		return config.TargetSaltAndSample(path, ws.File != "")
 	})
 	if errors.Is(err, app.ErrNoKey) {
-		return nil, nil, app.WithEncryptedKeys(err, encryptedKeys(path, profile))
+		return nil, nil, app.WithEncryptedKeys(err, encryptedKeys(path, profile, ws.File != ""))
 	}
 	return key, salt, err
 }
@@ -158,8 +158,8 @@ func requireKey(ws *workspace.Workspace, profile string) ([]byte, []byte, error)
 // every profile when it is empty — the same set EncryptFile and DecryptFile
 // touch. Nil when the target cannot be read: a config problem must not replace
 // the key error.
-func encryptedKeys(path, profile string) []string {
-	cfg, err := config.LoadFile(path)
+func encryptedKeys(path, profile string, explicit bool) []string {
+	cfg, err := config.LoadTarget(path, explicit)
 	if err != nil {
 		return nil
 	}

@@ -31,7 +31,7 @@ func (en *cli) newDefaultCmd() *cobra.Command {
 					return err
 				}
 				path := ws.WriteTarget()
-				targetCfg, err := config.LoadFile(path)
+				targetCfg, err := config.LoadTarget(path, ws.File != "")
 				if err != nil {
 					return err
 				}

@@ -25,11 +25,13 @@ func draftOf(name string, p config.Profile) change.Draft {
 		value := p.Env[key]
 		marked, _ := envname.Get(p.Marked, key)
 		comment, _ := envname.Get(p.Comments, key)
+		r, _ := envname.Get(p.Restrictions, key)
 		d.Env.Set(key, change.Var{
-			Value:   value,
-			Marked:  marked,
-			Comment: comment,
-			Sealed:  crypto.IsEncrypted(value),
+			Restriction: r,
+			Value:       value,
+			Marked:      marked,
+			Comment:     comment,
+			Sealed:      crypto.IsEncrypted(value),
 		})
 	}
 	return d
@@ -57,7 +59,9 @@ func sameProfile(d change.Draft, before config.Profile) bool {
 			return false
 		}
 		marked, _ := envname.Get(before.Marked, key)
-		if v.Marked != marked {
+		r, _ := envname.Get(before.Restrictions, key)
+		_, exact := before.Env[key]
+		if v.Marked != marked || v.Restriction != r || v.Restriction.Source != "" && !exact {
 			return false
 		}
 		comment, _ := envname.Get(before.Comments, key)

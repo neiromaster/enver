@@ -11,6 +11,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/envname"
+	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/resolve"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/neiromaster/enver/internal/yamldoc"
@@ -25,10 +26,11 @@ var ErrExtendsCycle = resolve.ErrCycle
 
 // Profile is one named environment profile.
 type Profile struct {
-	Extends  Extends           `yaml:"extends"`
-	Unset    Unsets            `yaml:"unset"` // env keys enver must not set in the resolved env
-	Env      map[string]string `yaml:"env"`
-	Comments map[string]string `yaml:"-"` // env key → comment; filled at decode
+	Restrictions map[string]model.Restriction `yaml:"-"`
+	Extends      Extends                      `yaml:"extends"`
+	Unset        Unsets                       `yaml:"unset"` // env keys enver must not set in the resolved env
+	Env          map[string]string            `yaml:"env"`
+	Comments     map[string]string            `yaml:"-"` // env key → comment; filled at decode
 	// Marked holds the env keys written with a secret mark, by runtime name;
 	// nil when the decoded profile carries none. Filled at decode.
 	Marked      map[string]bool `yaml:"-"`
@@ -166,6 +168,7 @@ func IsRemoteLayer(layer string) bool {
 // Config is one decoded config file in the shape the writers and the file
 // checks take. Resolution reads the layer stack instead; see StackView.
 type Config struct {
+	Sealed   bool                    `yaml:"-"`
 	Default  string                  `yaml:"default"`
 	Profiles map[string]Profile      `yaml:"profiles"`
 	Remotes  map[string]RemoteRecord `yaml:"remotes"` // record name → source
@@ -193,6 +196,10 @@ func load(path string) (Config, error) {
 // errors — a file path for user files, a role for content a caller already
 // identifies in its own wrap.
 func parseConfig(label string, data []byte) (Config, error) {
+	var root yaml.Node
+	if yaml.Unmarshal(data, &root) == nil && model.HasSnapshotFields(&root) {
+		return Config{}, apperr.New(apperr.Config, "snapshot metadata requires --file")
+	}
 	var c Config
 	if err := yaml.Unmarshal(data, &c); err != nil {
 		return c, apperr.Wrap(err, apperr.Config, fmt.Sprintf("parse %s: %v", label, err))
@@ -206,6 +213,29 @@ func parseConfig(label string, data []byte) (Config, error) {
 // LoadFile parses one YAML config file; a missing file yields an empty Config.
 func LoadFile(path string) (Config, error) {
 	return load(path)
+}
+
+// LoadExplicitFile is reserved for standalone --file targets.
+func LoadExplicitFile(path string) (Config, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return Config{}, nil
+	}
+	if err != nil {
+		return Config{}, err
+	}
+	doc, err := model.DecodeFile(data, path)
+	if err != nil {
+		return Config{}, err
+	}
+	return FromModel(doc), nil
+}
+
+func LoadTarget(path string, explicit bool) (Config, error) {
+	if explicit {
+		return LoadExplicitFile(path)
+	}
+	return LoadFile(path)
 }
 
 // CheckEnvNames rejects invalid names — hand-authored in YAML — for env keys
@@ -266,8 +296,9 @@ func findLocal() []string {
 // overridden by a closer parent or child reports the override, matching value
 // provenance.
 type Source struct {
-	Profile string `json:"profile"`
-	Layer   string `json:"layer"`
+	Restriction model.Restriction `json:"-"`
+	Profile     string            `json:"profile"`
+	Layer       string            `json:"layer"`
 }
 
 // Requirement is one variable a resolved composition requires, with the

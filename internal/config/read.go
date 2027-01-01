@@ -4,7 +4,11 @@ package config
 // and whether the file names it default. ok is false (no error) if file or
 // profile is absent. An empty file is an empty config, matching the struct path.
 func ReadProfile(path, name string) (p Profile, isDefault bool, ok bool, err error) {
-	cfg, err := load(path)
+	return ReadTargetProfile(path, name, false)
+}
+
+func ReadTargetProfile(path, name string, explicit bool) (p Profile, isDefault bool, ok bool, err error) {
+	cfg, err := LoadTarget(path, explicit)
 	if err != nil {
 		return Profile{}, false, false, err
 	}

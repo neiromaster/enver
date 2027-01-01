@@ -1,14 +1,18 @@
 package profiles
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/neiromaster/enver/internal/apperr"
+	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/envmap"
 	"github.com/neiromaster/enver/internal/model/change"
+	"github.com/neiromaster/enver/internal/workspace"
 )
 
 // Save takes a working copy a screen changed and writes it. Plan and Apply
@@ -392,5 +396,34 @@ func TestSaveLeavesTheFileAloneWhenAClearedCommentWasNotThere(t *testing.T) {
 	}
 	if got := f.modTime(t, f.global); !got.Equal(old) {
 		t.Fatalf("the file was rewritten: modtime %v, want %v", got, old)
+	}
+}
+
+func TestSaveRestrictedDraft(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshot.yaml")
+	if err := os.WriteFile(path, []byte("sealed: 1\nprofiles: {p: {env: {H: $Z}, restricted: {team: [H]}}, other: {env: {~Z: dummy}}}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ws := workspace.Describe(workspace.Flags{File: path})
+	o, err := Open(ws, "p", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = o.Draft.Apply(&o.Context, set("H", "x$Z")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Save(ws, "p", Options{}, o.Draft); err != nil {
+		t.Fatal(err)
+	}
+	v, err := config.LoadStack("", false, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := v.Resolve([]string{"p", "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = config.ExpandResolved(r, nil); err == nil {
+		t.Fatal("saved expression lost restriction")
 	}
 }

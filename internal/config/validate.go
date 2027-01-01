@@ -411,7 +411,11 @@ func (v StackView) requiresIssues(name string) []Issue {
 
 // Validate audits one decoded file as a view of its own; see StackView.Validate.
 func Validate(cfg Config) []Issue {
-	return StackView{Stack: resolve.Stack{{Kind: resolve.Global, Doc: cfg.Model()}}, Store: cfg.Store}.Validate()
+	kind := resolve.Global
+	if cfg.Sealed {
+		kind = resolve.File
+	}
+	return StackView{Stack: resolve.Stack{{Kind: kind, Doc: cfg.Model()}}, Store: cfg.Store}.Validate()
 }
 
 // SetAndUnset reports every profile of one decoded file that sets and unsets

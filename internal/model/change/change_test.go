@@ -633,3 +633,24 @@ func TestSetVarWithNoExplicitSealedKeepsTheInheritedOne(t *testing.T) {
 }
 
 func boolPtr(b bool) *bool { return &b }
+
+func TestRestrictionSurvivesDraftChanges(t *testing.T) {
+	r := model.Restriction{Source: "team"}
+	in := &Inherited{}
+	in.Vars.Set("H", Var{Value: "$Z", Restriction: r})
+	ctx := &Context{Inherited: func(*Draft) (*Inherited, error) { return in, nil }}
+	d := devDraft()
+	if _, err := d.Apply(ctx, Mark{Key: "H", Marked: true}, SetVar{Key: "H", Value: "$Z!"}); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := d.Env.Get("H"); v.Restriction != r {
+		t.Error("mark and edit lost inherited policy")
+	}
+	fresh := devDraft()
+	if _, err := fresh.Apply(ctx, SetVar{Key: "H", Value: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := fresh.Env.Get("H"); v.Restriction.Source != "" {
+		t.Error("independent override inherited restriction")
+	}
+}

@@ -17,13 +17,18 @@ type ProfileName string
 // RecordName names a remote record.
 type RecordName string
 
+// Restriction belongs to the winning declaration. The original approval pair
+// stays fixed during edits so renaming cannot grant access to a dangerous key.
+type Restriction struct{ Source, ApprovedSource, ApprovedKey string }
+
 // EnvEntry is one variable a profile sets: its value as written (still
 // encrypted, not yet interpolated), whether the key carried the secret mark,
 // and the comment above it.
 type EnvEntry struct {
-	Value   string
-	Marked  bool
-	Comment string
+	Restriction Restriction
+	Value       string
+	Marked      bool
+	Comment     string
 }
 
 // Requirement is a variable a profile needs the user to supply; Secret is set
@@ -55,6 +60,7 @@ type Record struct {
 
 // Document is one decoded config file.
 type Document struct {
+	Sealed   bool
 	Default  ProfileName
 	Profiles map[ProfileName]Profile
 	Remotes  map[RecordName]Record

@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -63,6 +64,39 @@ func showJSON(t *testing.T, s *sandbox, file, profile string) string {
 	delete(doc, "sources")
 	out, _ := json.Marshal(doc)
 	return string(out)
+}
+
+func TestSealInheritedExpansionCLI(t *testing.T) {
+	s := newSandbox(t)
+	s.writeFile(filepath.Join(s.project, "remote.yaml"), `profiles:
+  base:
+    env: {Z: one, H: $Z}
+  child:
+    extends: base
+    env: {Z: two}
+`)
+	if r := s.run("remote", "add", "file:./remote.yaml", "--as", "team", "--no-prefix", "--file", "team.yaml", "--yes"); r.ExitCode != 0 {
+		t.Fatalf("remote add: exit %d, stderr: %s", r.ExitCode, r.Stderr)
+	}
+	before := showJSON(t, s, "team.yaml", "child")
+	if r := s.run("seal", "--file", "team.yaml", "-o", "sealed.yaml"); r.ExitCode != 0 {
+		t.Fatalf("seal: exit %d, stderr: %s", r.ExitCode, r.Stderr)
+	}
+	after := showJSON(t, s, "sealed.yaml", "child")
+	for phase, data := range map[string]string{"before": before, "after": after} {
+		var doc struct {
+			Env map[string]string `json:"env"`
+		}
+		if err := json.Unmarshal([]byte(data), &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.Env["H"] != "two" {
+			t.Fatalf("%s sealing: child must expand H using its own Z", phase)
+		}
+	}
+	if after != before {
+		t.Fatal("seal changed the child profile shown as JSON")
+	}
 }
 
 func TestSealMatchesSourceCommands(t *testing.T) {
@@ -161,5 +195,176 @@ func TestSealDropsPublishMark(t *testing.T) {
 	}
 	if r := s.run("validate", "--strict", "--file", "sealed.yaml"); r.ExitCode != 0 {
 		t.Fatalf("validate --strict on the sealed file: exit %d, stderr: %s", r.ExitCode, r.Stderr)
+	}
+}
+
+func TestSealedIngress(t *testing.T) {
+	s := newSandbox(t)
+	s.writeFile(filepath.Join(s.project, "snapshot.yaml"), "sealed: 1\nprofiles: {p: {env: {H: $Z}, restricted: {team: [H]}}}\n")
+	for _, args := range [][]string{{"validate", "snapshot.yaml"}, {"validate", "--file", "snapshot.yaml"}} {
+		if r := s.run(args...); r.ExitCode != 0 {
+			t.Errorf("%s failed: %d", args, r.ExitCode)
+		}
+	}
+	if r := s.run("remote", "add", "file:./snapshot.yaml", "--as", "team", "--file", "input.yaml", "--yes"); r.ExitCode == 0 {
+		t.Error("snapshot accepted as remote")
+	}
+	path := filepath.Join(s.project, "snapshot.yaml")
+	before := s.readFile(path)
+	s.writeFile(filepath.Join(s.project, "r.yaml"), "profiles: {p: {env: {A: ok}}}")
+	for _, args := range [][]string{{"publish", "--set"}, {"pull"}, {"remote", "add", "file:./r.yaml", "--as", "team", "--yes"}} {
+		if r := s.run(append(args, "--file", "snapshot.yaml")...); r.ExitCode == 0 || s.readFile(path) != before {
+			t.Errorf("%s accepted snapshot target", args)
+		}
+	}
+	s.writeFile(filepath.Join(s.project, "input.yaml"), "remotes: {team: {url: 'file:./r.yaml'}}")
+	s.writeFile(filepath.Join(s.project, ".enver", "input.yaml", "team.yaml"), before)
+	if r := s.run("show", "--file", "input.yaml", "team/p"); r.ExitCode == 0 || !strings.Contains(r.Stderr, "sealed") {
+		t.Error("accepted snapshot from cache")
+	}
+}
+func TestSealedRuntimePolicy(t *testing.T) {
+	s := newSandbox(t)
+	s.writeFile(filepath.Join(s.project, "snapshot.yaml"), `sealed: 1
+profiles:
+  p: {env: {H: $Z}, restricted: {team: [H]}}
+  other: {env: {~Z: dummy}}
+  indirect: {env: {Z: $S, ~S: dummy}}
+`)
+	for _, name := range []string{"other", "indirect"} {
+		r := s.run(append([]string{"x", "--file", "snapshot.yaml", "p", name, "--"}, childPrinter("H")...)...)
+		if r.ExitCode != 3 || r.Stdout != "" || !strings.Contains(r.Stderr, "remote:team") {
+			t.Errorf("%s failed to block secret reference: exit %d", name, r.ExitCode)
+		}
+	}
+}
+
+func TestSealedOfflineEdits(t *testing.T) {
+	s := newSandbox(t)
+	s.writeFile(filepath.Join(s.project, "team.yaml"), "remotes: {team: {url: 'file:./r.yaml', no_prefix: true}}\nprofiles: {other: {env: {~Z: dummy}}}")
+	s.writeFile(filepath.Join(s.project, ".enver", "team.yaml", "team.yaml"), "profiles: {p: {env: {H: $Z, Z: one}}}")
+	if r := s.run("seal", "--file", "team.yaml", "-o", "sealed.yaml"); r.ExitCode != 0 {
+		t.Fatal("seal failed")
+	}
+	offline := newSandbox(t)
+	offline.writeFile(filepath.Join(offline.project, "snapshot.yaml"), s.readFile(filepath.Join(s.project, "sealed.yaml")))
+	offline.writeFile(filepath.Join(offline.project, ".env"), "Z=two\nH=$Z\n")
+	for _, args := range [][]string{{"duplicate", "p", "copy"}, {"rename", "copy", "q"}, {"default", "q"}, {"default", "--clear"}, {"import", ".env", "q"}, {"import", ".env", "q", "--replace", "--force"}} {
+		if r := offline.run(append(args, "--file", "snapshot.yaml")...); r.ExitCode != 0 {
+			t.Fatalf("%s: exit %d", args, r.ExitCode)
+		}
+	}
+	r := offline.run(append([]string{"x", "--file", "snapshot.yaml", "q", "other", "--"}, childPrinter("H")...)...)
+	if r.ExitCode != 3 || !strings.Contains(r.Stderr, "remote:team") {
+		t.Fatal("copy lost policy")
+	}
+	if r := offline.run("remove", "--file", "snapshot.yaml", "q", "-y"); r.ExitCode != 0 {
+		t.Fatal("remove failed")
+	}
+	if _, err := os.Stat(filepath.Join(offline.project, ".enver", "snapshot.yaml")); !os.IsNotExist(err) {
+		t.Error("offline edits created a remote cache")
+	}
+}
+
+func TestSealedRemoveRestriction(t *testing.T) {
+	s := newSandbox(t)
+	s.setEnv("PROCESS_VALUE", "visible")
+	s.setEnv("ENVER_PRIVATE", "bad")
+	file := filepath.Join(s.project, "snapshot.yaml")
+	const body = "sealed: 1\nprofiles: {p: {env: {A: 'a$PROCESS_VALUE', B: 'b$PROCESS_VALUE', INTERNAL: 'x$ENVER_PRIVATE'}, restricted: {team: [A, B]}}}\n"
+	for _, lift := range []bool{false, true} {
+		data := body
+		want := "a"
+		if lift {
+			data = strings.Replace(data, "[A, B]", "[B]", 1)
+			want = "avisible"
+			planEditor(t, s, "write\n"+data)
+			if r := s.run("edit", "--editor", "--file", "snapshot.yaml", "p"); r.ExitCode != 0 || s.readFile(file) != data {
+				t.Fatal("editor failed to remove one restriction")
+			}
+		} else {
+			s.writeFile(file, data)
+		}
+		for k, w := range map[string]string{"A": want, "B": "b", "INTERNAL": "x"} {
+			r := s.run(append([]string{"x", "--file", "snapshot.yaml", "p", "--"}, childPrinter(k)...)...)
+			if r.ExitCode != 0 || strings.TrimSpace(r.Stdout) != w {
+				t.Errorf("wrong process lookup for %s", k)
+			}
+		}
+	}
+}
+func TestSealedPathLookup(t *testing.T) {
+	s := newSandbox(t)
+	dir := toolDir(t)
+	s.writeFile(filepath.Join(s.project, "team.yaml"), "remotes: {team: {url: 'file:./r.yaml', allow_keys: [PATH]}}\n")
+	s.writeFile(filepath.Join(s.project, ".enver", "team.yaml", "team.yaml"), "profiles: {p: {env: {PATH: '"+dir+"'}}}")
+	if r := s.run("seal", "--file", "team.yaml", "-o", "sealed.yaml"); r.ExitCode != 0 {
+		t.Fatal("seal failed")
+	}
+	r := s.run(append([]string{"x", "--file", "sealed.yaml", "team/p", "--"}, childPrinter("PATH")...)...)
+	if r.ExitCode != 0 || strings.TrimSpace(r.Stdout) != dir {
+		t.Fatal("child lost PATH")
+	}
+	if r := s.run("x", "--file", "sealed.yaml", "team/p", "--", "enver-tool", "--help"); r.ExitCode != 127 {
+		t.Fatal("restricted PATH selected program")
+	}
+}
+func TestSealedEncryptedExpression(t *testing.T) {
+	s := newSandbox(t)
+	requireKeygen(t, s)
+	s.writeFile(filepath.Join(s.project, "snapshot.yaml"), "sealed: 1\nprofiles:\n  p:\n    env: {H: $Z}\n    restricted: {team: [H]}\n  other: {env: {~Z: dummy}}\n")
+	if r := s.run("encrypt", "--file", "snapshot.yaml", "p", "--all"); r.ExitCode != 0 {
+		t.Fatalf("encrypt failed: exit %d", r.ExitCode)
+	}
+	for _, stage := range []string{"encrypted", "decrypted"} {
+		if stage == "decrypted" {
+			if r := s.run("decrypt", "--file", "snapshot.yaml", "p"); r.ExitCode != 0 {
+				t.Fatal("decrypt failed")
+			}
+		}
+		r := s.run(append([]string{"x", "--file", "snapshot.yaml", "p", "other", "--"}, childPrinter("H")...)...)
+		if r.ExitCode != 3 || r.Stdout != "" || !strings.Contains(r.Stderr, "remote:team") {
+			t.Errorf("%s expression policy: exit %d", stage, r.ExitCode)
+		}
+	}
+}
+
+func TestSealedImportUnmarkedCiphertext(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		s := newSandbox(t)
+		requireKeygen(t, s)
+		s.writeFile(filepath.Join(s.project, "snapshot.yaml"), "sealed: 1\nprofiles:\n  p: {env: {H: $Z}, restricted: {team: [H]}}\n  other: {env: {Z: dummy}}\n")
+		if r := s.run("encrypt", "--file", "snapshot.yaml", "other", "--all"); r.ExitCode != 0 {
+			t.Fatal("encrypt failed")
+		}
+		s.writeFile(filepath.Join(s.project, "input.env"), "Z=changed\n")
+		args := []string{"import", "input.env", "other", "--file", "snapshot.yaml"}
+		if replace {
+			args = append(args, "--replace", "--force")
+		}
+		path := filepath.Join(s.project, "snapshot.yaml")
+		before := s.readFile(path)
+		if r := s.run(args...); r.ExitCode == 0 || !strings.Contains(r.Stderr, "decrypt it first") || s.readFile(path) != before {
+			t.Errorf("replace=%v: import must refuse before replacing ciphertext", replace)
+		}
+	}
+}
+func TestSealCompositionCLI(t *testing.T) {
+	s := newSandbox(t)
+	s.writeFile(filepath.Join(s.project, "team.yaml"), "remotes: {team: {url: 'file:./r.yaml', no_prefix: true}}\nprofiles: {base: {env: {Z: one}}, child: {extends: base, env: {Z: two}}, other: {env: {Z: three}}, combo: {extends: [child, other]}}")
+	s.writeFile(filepath.Join(s.project, ".enver", "team.yaml", "team.yaml"), "profiles: {base: {env: {Z: zero, H: $Z}}}")
+	if r := s.run("seal", "--file", "team.yaml", "-o", "sealed.yaml"); r.ExitCode != 0 {
+		t.Fatal("seal failed")
+	}
+	for _, file := range []string{"team.yaml", "sealed.yaml"} {
+		for names, want := range map[string]string{"base": "one", "child": "two", "combo": "three", "base other": "three", "child other": "three", "other child": "two"} {
+			args := append([]string{"x", "--file", file}, strings.Fields(names)...)
+			for _, key := range []string{"H", "Z"} {
+				r := s.run(append(append(args, "--"), childPrinter(key)...)...)
+				if r.ExitCode != 0 || strings.TrimSpace(r.Stdout) != want {
+					t.Errorf("%s: wrong %s for %s", file, key, names)
+				}
+			}
+		}
 	}
 }

@@ -34,16 +34,11 @@ func Seal(opts Options, out string, force bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	absOut, err := filepath.Abs(out)
+	out, err = store.ResolveLink(out, func(path string) error {
+		return checkSealOutput(view, opts.FilePath, path)
+	})
 	if err != nil {
 		return "", err
-	}
-	absFile, err := filepath.Abs(opts.FilePath)
-	if err != nil {
-		return "", err
-	}
-	if absOut == absFile || sameFile(out, opts.FilePath) {
-		return "", fmt.Errorf("--out must differ from --file: the sealed file drops the remotes and cannot replace %s", opts.FilePath)
 	}
 	if unpulled := view.UnpulledRecords(); len(unpulled) > 0 {
 		quoted := make([]string, len(unpulled))
@@ -72,6 +67,36 @@ func Seal(opts Options, out string, force bool) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("✓ sealed %d profiles from %s to %s\n", len(view.ProfileNames()), opts.FilePath, out), nil
+}
+
+func checkSealOutput(view config.StackView, source, out string) error {
+	absOut, err := filepath.Abs(out)
+	if err != nil {
+		return err
+	}
+	absFile, err := filepath.Abs(source)
+	if err != nil {
+		return err
+	}
+	if absOut == absFile || sameFile(out, source) {
+		return fmt.Errorf("--out must differ from --file: the sealed file drops the remotes and cannot replace %s", source)
+	}
+	for _, layer := range view.Stack {
+		if layer.Record == "" {
+			continue
+		}
+		for _, input := range []string{view.Store.ContentPath(layer.Record), view.Store.StatePath(layer.Record)} {
+			abs, err := filepath.Abs(input)
+			if err != nil {
+				return err
+			}
+			sameEntry := strings.EqualFold(filepath.Base(absOut), filepath.Base(abs)) && sameFile(filepath.Dir(absOut), filepath.Dir(abs))
+			if abs == absOut || sameFile(out, input) || sameEntry {
+				return fmt.Errorf("--out must differ from the input cache")
+			}
+		}
+	}
+	return nil
 }
 
 // sameFile reports whether out and file are one file under two names — a case

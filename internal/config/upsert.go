@@ -106,7 +106,7 @@ func UpsertProfile(path, name string, p Profile, setDefault, forceExtends bool) 
 	if err := checkProfileEnvNames(name, p); err != nil {
 		return err
 	}
-	root, err := loadOrInitRoot(path)
+	root, err := profileRoot(path, name, &p, true)
 	if err != nil {
 		return err
 	}

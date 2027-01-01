@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Breaking:** `enver seal` keeps expressions and inheritance intact instead
+  of freezing remote substitutions. Snapshots with remote declarations now
+  use `sealed: 1` and per-profile `restricted` lists so those expressions
+  cannot read process variables or secrets. Use an updated enver on both the
+  online and offline machines. Pull the original config's remotes and re-seal;
+  older snapshots cannot recover the original expressions or restrictions.
+  Save offline edits before replacing a snapshot with `--force`. Use `--file`
+  to read and edit the new snapshot offline, and remove a name from
+  `restricted` only if you intend to trust that declaration as local.
+
 - **Fixed:** `enver seal` preserves profile descriptions and requirements,
   including `~` secret marks. `enver duplicate` copies the source profile's
   own description and requirements while keeping its `extends` references;

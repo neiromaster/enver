@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/neiromaster/enver/internal/config"
+	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/dotenv"
 	"github.com/neiromaster/enver/internal/envname"
 	"github.com/neiromaster/enver/internal/model"
@@ -82,7 +83,7 @@ func ImportEnv(r io.Reader, target, name, extendsFlag string, opts ImportOptions
 		}
 	}
 
-	existing, err := config.LoadFile(target)
+	existing, err := config.LoadTarget(target, opts.Target == resolve.File)
 	if err != nil {
 		return "", err
 	}
@@ -122,6 +123,13 @@ func ImportEnv(r io.Reader, target, name, extendsFlag string, opts ImportOptions
 		ClearsFences: opts.Replace,
 		Keys:         keys,
 	})
+	if existing.Sealed {
+		for k := range imported {
+			if old, ok := envname.Get(existingProf.Env, k); ok && crypto.IsEncrypted(old) {
+				return "", fmt.Errorf("cannot import over encrypted key %s in a sealed snapshot; decrypt it first", k)
+			}
+		}
+	}
 	written := config.Profile{Extends: extendsToWrite, Unset: nil, Env: imported, Comments: comments, Marked: marked}
 
 	var lifted []string
