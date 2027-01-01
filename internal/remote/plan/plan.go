@@ -99,6 +99,7 @@ type Plan struct {
 // State is the sidecar a saved record carries: the resolved source it was
 // pulled from and the commit that source resolved to.
 type State struct {
+	SHA256 string
 	URL    string
 	Ref    string
 	Commit string
@@ -110,8 +111,8 @@ type State struct {
 type Stored interface {
 	// State returns the sidecar saved for path.
 	State(path string) (State, bool)
-	// Content returns the bytes saved for path.
-	Content(path string) ([]byte, bool)
+	// Content returns the saved bytes only if they match the sidecar checksum.
+	Content(path, checksum string) ([]byte, bool)
 	// Spelling reports whether the saved files for path sit spelled exactly as
 	// path spells them and, when they sit under another spelling, that old
 	// record path.
@@ -124,11 +125,11 @@ type Stored interface {
 
 type noStored struct{}
 
-func (noStored) State(string) (State, bool)     { return State{}, false }
-func (noStored) Content(string) ([]byte, bool)  { return nil, false }
-func (noStored) Spelling(string) (bool, string) { return false, "" }
-func (noStored) Paths(string) []string          { return nil }
-func (noStored) Hosts() []string                { return nil }
+func (noStored) State(string) (State, bool)            { return State{}, false }
+func (noStored) Content(string, string) ([]byte, bool) { return nil, false }
+func (noStored) Spelling(string) (bool, string)        { return false, "" }
+func (noStored) Paths(string) []string                 { return nil }
+func (noStored) Hosts() []string                       { return nil }
 
 // HostPolicy decides whether the plan may contact host. A refusal reads as
 // the sentence after the record's name: the plan reports it as
@@ -288,7 +289,10 @@ func (b *builder) classify(path string, rec model.Record, url, ref string, isRoo
 	if isRoot && !pinned {
 		return keepInfo{}
 	}
-	content, ok := b.stored.Content(path)
+	if st.SHA256 == "" {
+		return keepInfo{}
+	}
+	content, ok := b.stored.Content(path, st.SHA256)
 	if !ok {
 		return keepInfo{}
 	}

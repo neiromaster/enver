@@ -363,3 +363,23 @@ func TestRenderNoticeWithHintWithoutANextStep(t *testing.T) {
 		t.Fatalf("renderNoticeWithHint = %q, want %q", got, want)
 	}
 }
+
+func TestLegacyRemoteWarningOncePerCommand(t *testing.T) {
+	en := newCLI()
+	f := en.divergentConfig(t)
+	if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{URL: "https://example.com/new.yaml"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []*cli{en, newCLI()} {
+		buf := command.captureLoadWarnings(t)
+		for range 2 {
+			view, err := app.LoadStack(app.Options{ConfigPath: f.globalPath, NoLocal: true, Warn: command.renderLoadWarnings})
+			if err != nil || view.Layer("llm/base") == "" {
+				t.Fatal("legacy profile unavailable")
+			}
+		}
+		if strings.Count(buf.String(), "checksum") != 1 || !strings.Contains(buf.String(), "enver remote update") {
+			t.Fatal("expected one actionable legacy cache warning")
+		}
+	}
+}

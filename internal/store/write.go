@@ -191,6 +191,23 @@ func ResolveLink(path string, check func(string) error) (string, error) {
 	return "", errors.New("too many levels of symbolic links: " + path)
 }
 
+// WithLock serializes cache publication across processes. A deletion in a
+// store that doesn't exist is already complete.
+func (r Remotes) WithLock(create bool, write func() error) error {
+	root := r.Root()
+	if err := refuseStoreLinks(root, root); err != nil {
+		return err
+	}
+	if create {
+		if err := EnsureDir(root); err != nil {
+			return err
+		}
+	} else if _, err := os.Stat(root); os.IsNotExist(err) {
+		return nil
+	}
+	return WithDirLock(root, write)
+}
+
 // Write stores fetched content or a state sidecar at path inside r. The store
 // can sit in a cloned repository, so its symlinks are not the user's: a link
 // at path is replaced rather than followed, and a link among the store's

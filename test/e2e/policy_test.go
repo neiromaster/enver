@@ -135,7 +135,7 @@ func TestRemoteDangerousKeys(t *testing.T) {
 func TestSealExpandsRemoteValues(t *testing.T) {
 	s := newSandbox(t)
 	s.writeFile(filepath.Join(s.project, "team.yaml"), "remotes:\n  llm:\n    url: "+policyURL+"\nprofiles:\n  llm/p:\n    env:\n      b: \"1\"\n")
-	s.writeFile(filepath.Join(s.project, ".enver", "team.yaml", "llm.yaml"), "profiles:\n  p:\n    env:\n      A: a$b\n      L: $$x\n")
+	s.seedCache(filepath.Join(s.project, ".enver", "team.yaml"), "llm", policyURL, "profiles:\n  p:\n    env:\n      A: a$b\n      L: $$x\n")
 	if r := s.run("seal", "--file", "team.yaml", "-o", "sealed.yaml"); r.ExitCode != 0 {
 		t.Fatalf("seal: exit %d, stderr: %s", r.ExitCode, r.Stderr)
 	}

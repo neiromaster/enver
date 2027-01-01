@@ -1,8 +1,11 @@
 package config
 
 import (
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -81,10 +84,82 @@ func ValidRecordPath(path string) bool {
 // the pull ran. It lives in a machine-local sidecar next to the content, so a
 // checked-in config never carries machine-local state.
 type RemoteState struct {
+	SHA256   string    `yaml:"sha256,omitempty"`
 	URL      string    `yaml:"url"`
 	Ref      string    `yaml:"ref,omitempty"`
 	Commit   string    `yaml:"commit,omitempty"`
 	PulledAt time.Time `yaml:"pulled-at"`
+}
+
+func RemoteChecksum(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
+
+var (
+	ErrRemoteChecksum = errors.New("stored content does not match its checksum")
+	ErrRemotePending  = errors.New("incomplete cache update")
+)
+
+func CheckRemoteContent(st RemoteState, data []byte) error {
+	if st.SHA256 == "" {
+		return errors.New("stored content has no checksum")
+	}
+	if st.SHA256 != RemoteChecksum(data) {
+		return ErrRemoteChecksum
+	}
+	return nil
+}
+
+// A separate marker survives an interrupted first migration, when the old
+// sidecar still has no checksum to distinguish old bytes from new ones.
+func BeginRemoteWrite(rs store.Remotes, name string) error {
+	if !ValidRecordPath(name) {
+		return fmt.Errorf("remote %q: not a valid record path", name)
+	}
+	return rs.Write(rs.StatePath(name)+".pending", nil)
+}
+
+func FinishRemoteWrite(rs store.Remotes, name string) error {
+	return removeRemoteFile(name, rs.StatePath(name)+".pending", "pending marker")
+}
+
+func RemotePending(rs store.Remotes, name string) bool {
+	_, err := os.Lstat(rs.StatePath(name) + ".pending")
+	return !os.IsNotExist(err)
+}
+
+var errRemoteDiverged = errors.New("stored content has no matching pull state")
+
+// ReadRemoteContent only admits a legacy copy for its original declaration.
+func ReadRemoteContent(rs store.Remotes, path string, rec RemoteRecord) (data []byte, legacy bool, err error) {
+	data, st, err := readRemoteCopy(rs, path, rec)
+	return data, err == nil && st.SHA256 == "", err
+}
+
+func readRemoteCopy(rs store.Remotes, path string, rec RemoteRecord) ([]byte, RemoteState, error) {
+	if !ValidRecordPath(path) {
+		return nil, RemoteState{}, fmt.Errorf("remote %q: not a valid record path", path)
+	}
+	data, err := os.ReadFile(rs.ContentPath(path))
+	if err != nil {
+		return nil, RemoteState{}, err
+	}
+	if RemotePending(rs, path) {
+		return nil, RemoteState{}, ErrRemotePending
+	}
+	st, ok := ReadRemoteState(rs, path)
+	if !ok {
+		return nil, RemoteState{}, errRemoteDiverged
+	}
+	if st.SHA256 == "" {
+		url, ref, err := source.ResolveRecord(rec.URL, rec.Ref)
+		if err != nil || st.URL != url || st.Ref != ref {
+			return nil, RemoteState{}, errRemoteDiverged
+		}
+		return data, st, nil
+	}
+	if err := CheckRemoteContent(st, data); err != nil {
+		return nil, RemoteState{}, err
+	}
+	return data, st, nil
 }
 
 // ReadRemoteState reads the fetch provenance recorded for name. ok is false when
@@ -163,7 +238,10 @@ func RemoveRemoteContent(rs store.Remotes, name string) error {
 // RemoveRemoteState deletes name's state sidecar, with the same absent-is-done
 // contract as RemoveRemoteContent.
 func RemoveRemoteState(rs store.Remotes, name string) error {
-	return removeRemoteFile(name, rs.StatePath(name), "state")
+	if err := removeRemoteFile(name, rs.StatePath(name), "state"); err != nil {
+		return err
+	}
+	return FinishRemoteWrite(rs, name)
 }
 
 // removeRemoteFile deletes one of name's remote files, treating an already
@@ -204,13 +282,13 @@ const MaxRemoteDepth = 16
 // parent, siblings in sorted order.
 func walkRecords(rs store.Remotes, records map[string]RemoteRecord, visit func(path string, present bool)) {
 	visited := make(map[string]bool, len(records))
-	var walk func(path string)
-	walk = func(path string) {
+	var walk func(path string, rec RemoteRecord)
+	walk = func(path string, rec RemoteRecord) {
 		if visited[path] {
 			return
 		}
 		visited[path] = true
-		data, err := os.ReadFile(rs.ContentPath(path))
+		data, _, err := ReadRemoteContent(rs, path, rec)
 		if err != nil {
 			visit(path, false)
 			return
@@ -222,39 +300,34 @@ func walkRecords(rs store.Remotes, records map[string]RemoteRecord, visit func(p
 		}
 		visit(path, true)
 		for _, name := range slices.Sorted(maps.Keys(content.Remotes)) {
-			walk(path + "/" + name)
+			walk(path+"/"+name, content.Remotes[name])
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(records)) {
-		walk(name)
+		walk(name, records[name])
 	}
 }
 
 // reachableRecords collects the record paths the config's declarations reach:
 // every declared top-level record plus every child each reachable record's
 // stored content declares, recursively. Whatever a path's stored content looks
-// like, reaching it is what lets the orphan scan leave it alone.
+// like, reaching it is what lets the orphan scan leave it alone. A false
+// value means the declarations below it are unknown, not absent.
 func reachableRecords(rs store.Remotes, records map[string]RemoteRecord) map[string]bool {
 	reachable := make(map[string]bool, len(records))
-	walkRecords(rs, records, func(path string, _ bool) {
-		reachable[path] = true
+	walkRecords(rs, records, func(path string, present bool) {
+		reachable[path] = present
 	})
 	return reachable
 }
 
-// UnpulledRecords returns the record paths the view declares whose stored
-// content is missing or does not parse, in walk order: top-level records
-// sorted, each present record's declared children sorted, recursively. Empty
-// (nil) when every declared record has content that reads and parses.
-func (v StackView) UnpulledRecords() []string {
-	var unpulled []string
-	walkRecords(v.Store, v.Records(), func(path string, present bool) {
-		if !present {
-			unpulled = append(unpulled, path)
-		}
-	})
-	return unpulled
-}
+// UnpulledRecords reports records skipped when this view was composed,
+// including missing children in declaration walk order. A later repair is
+// visible only to a new load.
+func (v StackView) UnpulledRecords() []string { return slices.Clone(v.unpulled) }
+
+// RemoteStates returns the sidecars checked against the bytes in the view.
+func (v StackView) RemoteStates() map[string]RemoteState { return maps.Clone(v.remoteStates) }
 
 // orphanWarnings reports stored entries no declared record reaches: the files
 // outlived their records, so their profiles can never load and no pull would
@@ -298,6 +371,9 @@ func orphanWarnings(rs store.Remotes, records map[string]RemoteRecord) []Warning
 		}
 		name := filepath.ToSlash(rel)
 		if info.IsDir() {
+			if present, declared := reachable[name]; declared && !present {
+				return filepath.SkipDir
+			}
 			if reachable[name] || orphans[name] != nil {
 				return nil
 			}
@@ -308,7 +384,7 @@ func orphanWarnings(rs store.Remotes, records map[string]RemoteRecord) []Warning
 		if !ok {
 			recordPath, ok = strings.CutSuffix(name, ".meta")
 		}
-		if !ok || reachable[recordPath] {
+		if _, declared := reachable[recordPath]; !ok || declared {
 			return nil
 		}
 		report(recordPath, fmt.Sprintf("remote %q: stored content has no record declaring it, so its profiles are not loaded", recordPath), path)
@@ -467,9 +543,9 @@ func stripControlsKeepLines(s string) string { return project.StripControlsKeepL
 // config's remotes: section for a top-level record and the parent's stored
 // content for a nested one, and the check recurses through stored
 // declarations, so a child its parent re-pointed is named by its own path.
-// Resolution stays offline and keeps serving what is on disk — the warning is
-// how a mismatch stops being silent. A record that pins no ref also reports
-// the commit its content came from: with no fixed ref, that sha is the only
+// A checksummed copy can still be read after its declaration changes.
+// A record that pins no ref also reports the commit its content came from:
+// with no fixed ref, that sha is the only
 // thing the stale content can be held to. A record with no content yet has
 // nothing to disagree with and contributes nothing.
 func remoteWarnings(rs store.Remotes, records map[string]RemoteRecord) []Warning {
@@ -499,7 +575,7 @@ func divergenceWarnings(rs store.Remotes, path string, rec RemoteRecord, pullTar
 		}}
 	}
 	out := stateDivergenceWarning(rs, path, rec, pullTarget)
-	data, err := os.ReadFile(rs.ContentPath(path))
+	data, _, err := ReadRemoteContent(rs, path, rec)
 	if err != nil {
 		return out
 	}
@@ -520,23 +596,34 @@ func divergenceWarnings(rs store.Remotes, path string, rec RemoteRecord, pullTar
 func stateDivergenceWarning(rs store.Remotes, path string, rec RemoteRecord, pullTarget string) []Warning {
 	url, ref, err := source.ResolveRecord(rec.URL, rec.Ref)
 	if err != nil {
+		label := "[redacted]"
+		// Unsupported shorthand can be identified without quoting a parser
+		// error, which may contain a private URL or ref.
+		if u, ok := plainSourceURL(rec.URL); ok && u.Scheme != "https" && u.Opaque != "" && !strings.ContainsAny(u.Opaque, ":@") {
+			label = rec.URL
+		}
 		return []Warning{{
-			Text: fmt.Sprintf("remote %q: the record's source is unusable (%v), so the stored content cannot be verified", path, err),
+			Text: fmt.Sprintf("remote %q: the record's source is unusable (%s), so the stored content cannot be verified", path, label),
 			Hint: apperr.Hint{Text: fmt.Sprintf("fix the record, then run enver pull %s", pullTarget)},
 		}}
+	}
+	declared, _ := RemoteSourceLabel(url, ref)
+	if _, ok := plainSourceURL(rec.URL); !ok {
+		declared = "[redacted]"
 	}
 	st, ok := ReadRemoteState(rs, path)
 	if !ok {
 		return []Warning{{
-			Text: fmt.Sprintf("remote %q: content has no pull state to compare, and the record points at %s", path, sourceLabel(url, ref)),
+			Text: fmt.Sprintf("remote %q: content has no pull state to compare, and the record points at %s", path, declared),
 			Hint: apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{pullTarget}}},
 		}}
 	}
 	if url == st.URL && ref == st.Ref {
 		return nil
 	}
-	warning := fmt.Sprintf("remote %q: content was fetched from %s, but the record now points at %s", path, sourceLabel(st.URL, st.Ref), sourceLabel(url, ref))
-	if source.Unpinned(ref) && st.Commit != "" {
+	stored, safe := RemoteSourceLabel(st.URL, st.Ref)
+	warning := fmt.Sprintf("remote %q: content was fetched from %s, but the record now points at %s", path, stored, declared)
+	if safe && source.Unpinned(ref) && st.Commit != "" {
 		warning += fmt.Sprintf("; the record pins no ref, so that source can serve different content at any time and the stored content is commit %s", st.Commit)
 	}
 	return []Warning{{
@@ -545,13 +632,37 @@ func stateDivergenceWarning(rs store.Remotes, path string, rec RemoteRecord, pul
 	}}
 }
 
-// sourceLabel names a resolved source in a warning: the URL alone when the
-// source carries no separate ref, and the URL with its ref otherwise. A github
-// ref is a segment of its URL already, so the label repeats it rather than guess
-// which segment is the ref.
-func sourceLabel(url, ref string) string {
-	if ref == "" {
-		return url
+// RemoteSourceLabel formats only a resolved, credential-free source. A
+// sidecar is not validated as a declaration; never echo a parse error or
+// guess which parts of a query or fragment are safe to publish.
+func RemoteSourceLabel(raw, ref string) (string, bool) {
+	u, ok := plainSourceURL(raw)
+	if !ok {
+		return "[redacted]", false
 	}
-	return fmt.Sprintf("%s at ref %s", url, ref)
+	switch u.Scheme {
+	case "https":
+		if u.Hostname() == "" || u.String() != raw {
+			return "[redacted]", false
+		}
+	case "file":
+		if u.Host != "" {
+			return "[redacted]", false
+		}
+	default:
+		return "[redacted]", false
+	}
+	resolved, pin, err := source.ResolveRecord(raw, ref)
+	if err != nil || resolved != raw || pin != ref {
+		return "[redacted]", false
+	}
+	if ref == "" {
+		return raw, true
+	}
+	return fmt.Sprintf("%s at ref %s", raw, ref), true
+}
+
+func plainSourceURL(raw string) (*url.URL, bool) {
+	u, err := url.Parse(raw)
+	return u, err == nil && u.User == nil && !IsSensitive(raw) && !strings.ContainsAny(raw, "?#")
 }

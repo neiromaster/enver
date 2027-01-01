@@ -3,6 +3,7 @@ package plan_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net"
@@ -79,9 +80,9 @@ func (m *memStored) State(path string) (plan.State, bool) {
 	return e.state, ok && e.state.URL != ""
 }
 
-func (m *memStored) Content(path string) ([]byte, bool) {
+func (m *memStored) Content(path, checksum string) ([]byte, bool) {
 	e, ok := m.entries[path]
-	return e.content, ok && e.hasContent
+	return e.content, ok && e.hasContent && checksum == fmt.Sprintf("%x", sha256.Sum256(e.content))
 }
 
 func (m *memStored) Spelling(path string) (bool, string) {
@@ -131,7 +132,7 @@ func applyPlan(t *testing.T, st *memStored, p plan.Plan) {
 			}
 			st.entries[s.Path] = memEntry{
 				content:    append([]byte(nil), s.Content...),
-				state:      plan.State{URL: u, Ref: ref, Commit: s.Commit},
+				state:      plan.State{URL: u, Ref: ref, Commit: s.Commit, SHA256: fmt.Sprintf("%x", sha256.Sum256(s.Content))},
 				hasContent: true,
 			}
 		case plan.Keep:
@@ -908,7 +909,7 @@ func TestPlanChargeReplacesKeptSize(t *testing.T) {
 	n.add(otherURL, "", leafDoc, "other-commit")
 	st := newMemStored()
 	st.entries["a"] = memEntry{content: []byte(rootDoc), state: plan.State{URL: rootURL}, hasContent: true}
-	st.entries["a/a"] = memEntry{content: []byte(storedContent), state: plan.State{URL: sharedURL}, hasContent: true}
+	st.entries["a/a"] = memEntry{content: []byte(storedContent), state: plan.State{URL: sharedURL, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(storedContent)))}, hasContent: true}
 
 	opts := options(n, st)
 	opts.Limits = plan.Limits{Bytes: len(rootDoc) + len(storedContent) + 2}

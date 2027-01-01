@@ -46,6 +46,9 @@ profiles:
 	if err := WriteRemoteContent(store.FileRemotes(path), "llm", []byte("profiles: {tool: {env: {T: r}}}\n")); err != nil {
 		t.Fatal(err)
 	}
+	if err := WriteRemoteState(store.FileRemotes(path), "llm", RemoteState{URL: "https://example.com/x.yaml"}); err != nil {
+		t.Fatal(err)
+	}
 	v, err := LoadStack("", false, path)
 	if err != nil {
 		t.Fatal(err)

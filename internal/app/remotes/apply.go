@@ -7,6 +7,9 @@ import (
 	"bytes"
 	"maps"
 	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/neiromaster/enver/internal/config"
@@ -45,30 +48,18 @@ type Registration struct {
 // the later ones untouched; the content already written stands, and applying
 // the plan again completes the remaining work.
 func Apply(p plan.Plan, opts Options) error {
-	fetched := make([]plan.Step, 0, len(p.Steps))
+	var fetched []plan.Step
+	sweep := false
 	for _, step := range p.Steps {
-		if step.Kind == plan.Fetch {
+		switch step.Kind {
+		case plan.Fetch:
 			fetched = append(fetched, step)
+		case plan.Sweep:
+			sweep = true
 		}
 	}
-	for _, step := range fetched {
-		if err := writeContent(opts.Store, step); err != nil {
-			return err
-		}
-	}
-	for _, step := range fetched {
-		if err := writeState(opts.Store, step); err != nil {
-			return err
-		}
-	}
-	for _, step := range p.Steps {
-		if step.Kind != plan.Sweep {
-			continue
-		}
-		if err := config.RemoveRemoteContent(opts.Store, step.Path); err != nil {
-			return err
-		}
-		if err := config.RemoveRemoteState(opts.Store, step.Path); err != nil {
+	if len(fetched) > 0 || sweep {
+		if err := opts.Store.WithLock(len(fetched) > 0, func() error { return publish(opts.Store, fetched, p.Steps) }); err != nil {
 			return err
 		}
 	}
@@ -78,42 +69,117 @@ func Apply(p plan.Plan, opts Options) error {
 	return nil
 }
 
+func publish(rs store.Remotes, fetched, steps []plan.Step) error {
+	for _, step := range fetched {
+		if err := writeContent(rs, step); err != nil {
+			return err
+		}
+	}
+	for _, step := range fetched {
+		if err := writeState(rs, step); err != nil {
+			return err
+		}
+	}
+	for _, step := range steps {
+		if step.Kind != plan.Sweep {
+			continue
+		}
+		if err := config.RemoveRemoteContent(rs, step.Path); err != nil {
+			return err
+		}
+		if err := config.RemoveRemoteState(rs, step.Path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// A retry on a case-insensitive volume must not remove the new spelling
+// through the old name. Only directory entries preserve that distinction.
+func oldSpellingExists(rs store.Remotes, name string) (bool, error) {
+	dir := rs.Root()
+	for {
+		base, rest, nested := strings.Cut(name, "/")
+		entries, err := os.ReadDir(dir)
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !nested {
+			return slices.ContainsFunc(entries, func(entry os.DirEntry) bool {
+				switch entry.Name() {
+				case base, base + ".yaml", base + ".meta", base + ".meta.pending":
+					return true
+				}
+				return false
+			}), nil
+		}
+		if !slices.ContainsFunc(entries, func(entry os.DirEntry) bool { return entry.Name() == base && entry.IsDir() }) {
+			return false, nil
+		}
+		dir = filepath.Join(dir, base)
+		name = rest
+	}
+}
+
 // writeContent stores one fetched record's content, clearing the previous
 // spelling of a renamed record first. Content that is already on disk is not
 // written again, so a repeat apply leaves the file and its time alone.
 func writeContent(rs store.Remotes, step plan.Step) error {
 	if step.RenamedFrom != "" {
-		if err := config.RemoveRemoteContent(rs, step.RenamedFrom); err != nil {
+		exists, err := oldSpellingExists(rs, step.RenamedFrom)
+		if err != nil {
 			return err
 		}
-		if err := config.RemoveRemoteState(rs, step.RenamedFrom); err != nil {
-			return err
+		if exists {
+			if err := config.RemoveRemoteContent(rs, step.RenamedFrom); err != nil {
+				return err
+			}
+			if err := config.RemoveRemoteState(rs, step.RenamedFrom); err != nil {
+				return err
+			}
 		}
 	}
 	if current, err := os.ReadFile(rs.ContentPath(step.Path)); err == nil && bytes.Equal(current, step.Content) {
+		if st, ok := config.ReadRemoteState(rs, step.Path); !ok || st.SHA256 == "" {
+			return config.BeginRemoteWrite(rs, step.Path)
+		}
 		return nil
+	}
+	if err := config.BeginRemoteWrite(rs, step.Path); err != nil {
+		return err
 	}
 	return config.WriteRemoteContent(rs, step.Path, step.Content)
 }
 
 // writeState records one fetched record's provenance, naming the source the
 // record's declaration resolves to and the commit it resolved. A sidecar that
-// already records the same source and commit is not rewritten, so the
+// already records the same source, commit and checksum is not rewritten, so the
 // pulled-at time of a repeat apply stays as it was.
 func writeState(rs store.Remotes, step plan.Step) error {
 	url, ref, err := source.ResolveRecord(step.Record.URL, step.Record.Ref)
 	if err != nil {
 		return err
 	}
-	if st, ok := config.ReadRemoteState(rs, step.Path); ok && st.URL == url && st.Ref == ref && st.Commit == step.Commit {
+	sum := config.RemoteChecksum(step.Content)
+	if st, ok := config.ReadRemoteState(rs, step.Path); ok && st.URL == url && st.Ref == ref && st.Commit == step.Commit && st.SHA256 == sum {
+		if config.RemotePending(rs, step.Path) {
+			return config.FinishRemoteWrite(rs, step.Path)
+		}
 		return nil
 	}
-	return config.WriteRemoteState(rs, step.Path, config.RemoteState{
+	if err := config.WriteRemoteState(rs, step.Path, config.RemoteState{
+		SHA256:   sum,
 		URL:      url,
 		Ref:      ref,
 		Commit:   step.Commit,
 		PulledAt: time.Now().UTC(),
-	})
+	}); err != nil {
+		return err
+	}
+	return config.FinishRemoteWrite(rs, step.Path)
 }
 
 // register stores the record in its config layer's remotes: section, leaving

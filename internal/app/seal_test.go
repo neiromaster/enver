@@ -37,6 +37,13 @@ func (f *sealFixture) store(t *testing.T, name, body string) {
 	if err := config.WriteRemoteContent(store.FileRemotes(f.source), name, []byte(body)); err != nil {
 		t.Fatal(err)
 	}
+	cfg, err := config.LoadFile(f.source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteRemoteState(store.FileRemotes(f.source), name, config.RemoteState{URL: cfg.Remotes[name].URL, SHA256: config.RemoteChecksum([]byte(body))}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 const sealLLM = "profiles:\n  base:\n    env:\n      OTHER: keep\n"
@@ -277,6 +284,9 @@ func TestSealRejectsDanglingStateLink(t *testing.T) {
 			f := newSealFixture(t, "remotes: {team: {url: 'file:./r.yaml'}}")
 			f.store(t, "team", sealLLM)
 			state := store.FileRemotes(f.source).StatePath("team")
+			if err := os.Remove(state); err != nil {
+				t.Fatal(err)
+			}
 			target := filepath.Join(f.dir, "unrelated.yaml")
 			if err := os.Symlink(target, state); err != nil {
 				t.Skip(err)
@@ -307,6 +317,9 @@ func TestSealRejectsMissingStateAliases(t *testing.T) {
 			f := newSealFixture(t, "remotes: {team: {url: 'file:./r.yaml'}}")
 			f.store(t, "team", "profiles: {p: {env: {K: v}}}")
 			state := store.FileRemotes(f.source).StatePath("team")
+			if err := os.Remove(state); err != nil {
+				t.Fatal(err)
+			}
 			out := state
 			if kind != "dangling" {
 				alias := filepath.Join(f.dir, "alias")
@@ -328,9 +341,163 @@ func TestSealRejectsMissingStateAliases(t *testing.T) {
 			if _, err := os.Lstat(state); !os.IsNotExist(err) {
 				t.Error("sidecar must remain absent")
 			}
+			// Without state there is no source identity to verify. Even an unrelated
+			// output must wait for repair; it must not be mistaken for a cache alias.
+			if _, err := Seal(f.opts, filepath.Join(f.dir, filepath.Base(state)), false); err == nil || !strings.Contains(err.Error(), "no pulled content") {
+				t.Fatal("expected missing cache refusal")
+			}
+			f.store(t, "team", "profiles: {p: {env: {K: v}}}")
 			if _, err := Seal(f.opts, filepath.Join(f.dir, filepath.Base(state)), false); err != nil {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestSealUsesComposedCacheSnapshot(t *testing.T) {
+	const source = "remotes: {team: {url: https://example.invalid/team.yaml}}\nprofiles: {local: {env: {K: local}}}\n"
+	const parent = "remotes: {child: {url: https://example.invalid/child.yaml}}\nprofiles: {parent: {env: {P: old}}}\n"
+	const child = "profiles: {base: {env: {C: old}}}\n"
+	for _, name := range []string{"team", "team/child"} {
+		for _, target := range []string{"snapshot", "content", "state"} {
+			t.Run(name+"/"+target, func(t *testing.T) {
+				f := newSealFixture(t, source)
+				rs := store.FileRemotes(f.source)
+				f.store(t, "team", parent)
+				writeSealChild(t, rs, child, "initial")
+				if err := config.BeginRemoteWrite(rs, name); err != nil {
+					t.Fatal(err)
+				}
+				out := filepath.Join(f.dir, "sealed.yaml")
+				want := `no pulled content for "` + name + `"`
+				switch target {
+				case "content":
+					out = rs.ContentPath(name)
+					want = "input cache"
+				case "state":
+					out = rs.StatePath(name)
+					want = "input cache"
+				default:
+					if err := os.WriteFile(out, []byte("original"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before, err := os.ReadFile(out)
+				if err != nil {
+					t.Fatal(err)
+				}
+				repaired := false
+				f.opts.Warn = func([]config.Warning) {
+					if err := config.FinishRemoteWrite(rs, name); err != nil {
+						t.Fatal(err)
+					}
+					repaired = true
+				}
+				_, err = Seal(f.opts, out, true)
+				if !repaired || err == nil || !strings.Contains(err.Error(), want) {
+					t.Error("seal accepted a repair made after composition or gave the wrong refusal")
+				}
+				if after, err := os.ReadFile(out); err != nil || !slices.Equal(before, after) {
+					t.Error("force overwrote output or repaired cache")
+				}
+			})
+		}
+	}
+	t.Run("provenance", func(t *testing.T) {
+		f := newSealFixture(t, source)
+		rs := store.FileRemotes(f.source)
+		f.store(t, "team", parent)
+		if err := config.WriteRemoteState(rs, "team", config.RemoteState{URL: "https://example.invalid/original.yaml", Commit: "old-root", SHA256: config.RemoteChecksum([]byte(parent))}); err != nil {
+			t.Fatal(err)
+		}
+		writeSealChild(t, rs, child, "old-child")
+		f.opts.Warn = func([]config.Warning) {
+			replacement := strings.Replace(parent, "P: old", "P: new", 1)
+			f.store(t, "team", replacement)
+			if err := config.WriteRemoteState(rs, "team", config.RemoteState{URL: "https://example.invalid/team.yaml", Commit: "new-root", SHA256: config.RemoteChecksum([]byte(replacement))}); err != nil {
+				t.Fatal(err)
+			}
+			writeSealChild(t, rs, strings.Replace(child, "C: old", "C: new", 1), "new-child")
+		}
+		out := filepath.Join(f.dir, "sealed.yaml")
+		if _, err := Seal(f.opts, out, false); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range []string{"# team: https://example.invalid/original.yaml (commit old-root)\n", "# team/child: https://example.invalid/child.yaml (commit old-child)\n", "P: old", "C: old"} {
+			if !strings.Contains(string(data), line) {
+				t.Error("header and profiles must describe the originally loaded copies")
+			}
+		}
+		if strings.Contains(string(data), "new-") {
+			t.Error("seal used later provenance")
+		}
+	})
+}
+
+func writeSealChild(t *testing.T, rs store.Remotes, body, commit string) {
+	t.Helper()
+	if err := config.WriteRemoteContent(rs, "team/child", []byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteRemoteState(rs, "team/child", config.RemoteState{URL: "https://example.invalid/child.yaml", SHA256: config.RemoteChecksum([]byte(body)), Commit: commit}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSealRedactsUnsafeSources(t *testing.T) {
+	const sentinel = "private-marker"
+	const clean = "https://example.invalid/team.yaml"
+	for kind, raw := range map[string]string{
+		"userinfo":       "https://" + sentinel + "@example.invalid/a.yaml",
+		"password":       "https://user:" + sentinel + "@example.invalid/a.yaml",
+		"query":          clean + "?signature=" + sentinel,
+		"fragment":       clean + "#" + sentinel,
+		"invalid-escape": "https://example.invalid/%zz/" + sentinel,
+		"missing-host":   "https:///" + sentinel,
+		"opaque":         "https:" + sentinel,
+		"invalid-scheme": "custom://example.invalid/" + sentinel,
+		"file-userinfo":  "file://" + sentinel + "@example.invalid/a.yaml",
+	} {
+		for _, location := range []string{"divergent-root", "matching-root", "nested"} {
+			t.Run(kind+"/"+location, func(t *testing.T) {
+				declared := clean
+				if location == "matching-root" {
+					declared = raw
+				}
+				f := newSealFixture(t, "remotes: {team: {url: '"+declared+"'}}\n")
+				rs := store.FileRemotes(f.source)
+				name := "team"
+				if location == "nested" {
+					name = "team/child"
+					f.store(t, "team", "remotes: {child: {url: '"+raw+"'}}\n")
+				}
+				if err := config.WriteRemoteContent(rs, name, []byte(sealLLM)); err != nil {
+					t.Fatal("cache fixture failed")
+				}
+				if err := config.WriteRemoteState(rs, name, config.RemoteState{URL: raw, SHA256: config.RemoteChecksum([]byte(sealLLM))}); err != nil {
+					t.Fatal("state fixture failed")
+				}
+				f.opts.Warn = func(warnings []config.Warning) {
+					for _, warning := range warnings {
+						if strings.Contains(warning.Text+warning.Hint.Text, sentinel) {
+							t.Error("seal advisory leaked a source")
+						}
+					}
+				}
+				out := filepath.Join(f.dir, "sealed.yaml")
+				summary, err := Seal(f.opts, out, false)
+				if err != nil || strings.Contains(summary, sentinel) {
+					t.Fatal("expected successful seal with a redacted source")
+				}
+				data, err := os.ReadFile(out)
+				if err != nil || strings.Contains(string(data), sentinel) || !strings.Contains(string(data), "# "+name+": [redacted]\n") {
+					t.Fatal("unsafe provenance in snapshot")
+				}
+			})
+		}
 	}
 }

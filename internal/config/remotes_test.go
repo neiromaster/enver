@@ -456,7 +456,7 @@ func TestDivergenceWarning(t *testing.T) {
 			name:    "content fetched for the source the record still points at",
 			record:  "remotes:\n  llm:\n    url: github:me/llm@v2\n",
 			content: true,
-			state:   &RemoteState{URL: "https://raw.githubusercontent.com/me/llm/v2/enver.yaml", Ref: "v2"},
+			state:   &RemoteState{URL: "https://raw.githubusercontent.com/me/llm/v2/enver.yaml", Ref: "v2", SHA256: RemoteChecksum([]byte("profiles:\n  base:\n    env:\n      K: pulled\n"))},
 		},
 		{
 			name:    "plain https ref label is compared even though it never enters the URL",
@@ -1328,7 +1328,7 @@ func TestNoPrefixFoldDeterminism(t *testing.T) {
 			t.Fatal(err)
 		}
 		// A matching sidecar keeps the fixture to one warning: the collision.
-		if err := WriteRemoteState(store.DefaultRemotes(), name, RemoteState{URL: "https://example.com/" + name + ".yaml"}); err != nil {
+		if err := WriteRemoteState(store.DefaultRemotes(), name, RemoteState{URL: "https://example.com/" + name + ".yaml", SHA256: RemoteChecksum([]byte(body))}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1551,4 +1551,62 @@ func TestDivergenceRecursesIntoChildren(t *testing.T) {
 		}
 		wantStep(t, cfg.Warnings[0].Hint, apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{"ollama"}}})
 	})
+}
+
+func TestRemoteUninspectableParentDoesNotOrphanChild(t *testing.T) {
+	for _, damage := range []string{"missing state", "pending", "mismatch"} {
+		t.Run(damage, func(t *testing.T) {
+			load := useRemoteFixture(t, remoteRecordsYAML("root"), "", map[string]string{"root": "remotes:\n  child:\n    url: " + remoteContentSource("root/child") + "\n", "root/child": "profiles:\n  p:\n    env:\n      K: ok\n"})
+			rs := store.DefaultRemotes()
+			if load(false).Layer("root/child/p") == "" {
+				t.Fatal("missing fixture child")
+			}
+			var err error
+			switch damage {
+			case "missing state":
+				err = os.Remove(rs.StatePath("root"))
+			case "pending":
+				err = BeginRemoteWrite(rs, "root")
+			case "mismatch":
+				err = WriteRemoteContent(rs, "root", []byte("profiles: {}\n"))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := load(false)
+			if cfg.Layer("root/child/p") != "" {
+				t.Error("read through unverifiable parent")
+			}
+			if len(cfg.Warnings) != 1 || cfg.Warnings[0].Hint.Run == nil || cfg.Warnings[0].Hint.Run.Verb != "pull" {
+				t.Error("expected only parent repair advice, not orphan removal")
+			}
+		})
+	}
+}
+
+func TestDivergenceRedactsUnsafeSources(t *testing.T) {
+	const clean = "https://example.invalid/team.yaml"
+	const marker = "private-marker"
+	for kind, raw := range map[string]string{
+		"userinfo":  "https://" + marker + "@example.invalid/a.yaml",
+		"query":     clean + "?signature=" + marker,
+		"fragment":  clean + "#" + marker,
+		"malformed": "https://example.invalid/%zz/" + marker,
+	} {
+		t.Run(kind, func(t *testing.T) {
+			rs := store.Remotes{Dir: t.TempDir()}
+			for _, tc := range []struct{ declared, stored string }{{clean, raw}, {raw, clean}, {raw, ""}} {
+				if err := WriteRemoteState(rs, "team", RemoteState{URL: tc.stored}); err != nil {
+					t.Fatal("cache fixture failed")
+				}
+				warnings := stateDivergenceWarning(rs, "team", RemoteRecord{URL: tc.declared}, "team")
+				if len(warnings) != 1 || !strings.Contains(warnings[0].Text, "[redacted]") || strings.Contains(warnings[0].Text+warnings[0].Hint.Text, marker) {
+					t.Fatal("unsafe source not redacted in advisory")
+				}
+				if tc.declared == clean && !strings.Contains(warnings[0].Text, clean) {
+					t.Fatal("clean declaration lost")
+				}
+			}
+		})
+	}
 }

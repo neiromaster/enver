@@ -2,7 +2,9 @@ package e2e
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -79,8 +81,7 @@ func (s *sandbox) remotesDir() string {
 // sidecar recording where it came from, and the record declaring it.
 func (s *sandbox) seedPulledRemote(name, url, body string) {
 	s.t.Helper()
-	s.writeFile(filepath.Join(s.remotesDir(), name+".yaml"), body)
-	s.writeFile(filepath.Join(s.remotesDir(), name+".meta"), "url: "+url+"\npulled-at: 2026-11-15T10:00:00Z\n")
+	s.seedCache(s.remotesDir(), name, url, body)
 	s.writeGlobal("remotes:\n  " + name + ":\n    url: " + url + "\n")
 }
 
@@ -424,5 +425,56 @@ func TestE2EPullFileSource(t *testing.T) {
 	}
 	if got := hits.Load(); got != 0 {
 		t.Fatalf("the pull made %d network requests, want none", got)
+	}
+}
+
+func TestRemoteOfflineRejectsMixedCache(t *testing.T) {
+	s := newSandbox(t)
+	s.writeFile(filepath.Join(s.project, "source.yaml"), remoteBody)
+	if r := s.run("remote", "add", "file:./source.yaml", "--as", "test"); r.ExitCode != 0 {
+		t.Fatal("file registration failed")
+	}
+	cached := filepath.Join(s.remotesDir(), "test.yaml")
+	changed := strings.Replace(remoteBody, "v0.5", "v0.6", 1)
+	s.writeFile(cached, changed)
+	r := s.run("show", "test/ollama")
+	if r.ExitCode == 0 || strings.Contains(r.Stdout, "v0.6") || !strings.Contains(r.Stderr, "checksum") {
+		t.Fatal("show did not reject valid YAML with the wrong checksum")
+	}
+	if s.readFile(cached) != changed {
+		t.Fatal("show modified cache")
+	}
+	if r := s.run("remote", "update", "test"); r.ExitCode != 0 {
+		t.Fatal("repair failed")
+	}
+	if r := s.run("show", "test/ollama"); r.ExitCode != 0 || !strings.Contains(r.Stdout, "v0.5") || strings.Contains(r.Stderr, "checksum") {
+		t.Fatal("repaired cache unavailable")
+	}
+}
+
+func (s *sandbox) seedCache(dir, name, url, body string) {
+	s.t.Helper()
+	s.writeFile(filepath.Join(dir, name+".yaml"), body)
+	s.writeFile(filepath.Join(dir, name+".meta"), fmt.Sprintf("url: %s\npulled-at: 2026-11-15T10:00:00Z\nsha256: %x\n", url, sha256.Sum256([]byte(body))))
+}
+
+func TestRemoteOfflineRejectsMissingState(t *testing.T) {
+	s := newSandbox(t)
+	s.writeFile(filepath.Join(s.project, "source.yaml"), remoteBody)
+	if r := s.run("remote", "add", "file:./source.yaml", "--as", "test"); r.ExitCode != 0 {
+		t.Fatal("file registration failed")
+	}
+	s.writeFile(filepath.Join(s.remotesDir(), "test.yaml"), strings.Replace(remoteBody, "v0.5", "v0.6", 1))
+	if err := os.Remove(filepath.Join(s.remotesDir(), "test.meta")); err != nil {
+		t.Fatal(err)
+	}
+	if r := s.run("show", "test/ollama"); r.ExitCode == 0 || strings.Contains(r.Stdout, "v0.6") || !strings.Contains(r.Stderr, "enver pull test") {
+		t.Fatal("show used unverified content or omitted repair command")
+	}
+	if r := s.run("remote", "update", "test"); r.ExitCode != 0 {
+		t.Fatal("repair failed")
+	}
+	if r := s.run("show", "test/ollama"); r.ExitCode != 0 || !strings.Contains(r.Stdout, "v0.5") {
+		t.Fatal("repaired cache unavailable")
 	}
 }

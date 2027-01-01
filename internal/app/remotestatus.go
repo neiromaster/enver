@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"maps"
 	"os"
 	"slices"
@@ -68,8 +69,14 @@ func RemoteStatuses(view config.StackView) []RemoteStatus {
 			return
 		}
 		seen[path] = true
-		out = append(out, remoteStatus(view.Store, path, rec, depth))
-		data, err := os.ReadFile(view.Store.ContentPath(path))
+		status := remoteStatus(view.Store, path, rec, depth)
+		data, _, err := config.ReadRemoteContent(view.Store, path, rec)
+		if errors.Is(err, config.ErrRemoteChecksum) || errors.Is(err, config.ErrRemotePending) {
+			status.Pulled = false
+			status.Commit = ""
+			status.PulledAt = time.Time{}
+		}
+		out = append(out, status)
 		if err != nil {
 			return
 		}

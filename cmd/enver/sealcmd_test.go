@@ -72,6 +72,9 @@ func TestSealCmdRun(t *testing.T) {
 	if err := config.WriteRemoteContent(store.FileRemotes("team.yaml"), "llm", []byte("profiles:\n  base:\n    env:\n      OTHER: keep\n")); err != nil {
 		t.Fatal(err)
 	}
+	if err := config.WriteRemoteState(store.FileRemotes("team.yaml"), "llm", config.RemoteState{URL: "https://example.invalid/llm.yaml"}); err != nil {
+		t.Fatal(err)
+	}
 	out, err := run("sealed.yaml", false)
 	if err != nil || !strings.HasPrefix(out, "✓ sealed 2 profiles from ") {
 		t.Fatalf("out = %q, err = %v", out, err)

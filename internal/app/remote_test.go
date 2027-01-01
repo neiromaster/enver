@@ -584,6 +584,7 @@ func TestPinToSidecarCommit(t *testing.T) {
 		URL:      "https://raw.githubusercontent.com/team/presets/HEAD/enver.yaml",
 		Ref:      "HEAD",
 		Commit:   sha,
+		SHA256:   config.RemoteChecksum([]byte(goodRemoteContent)),
 		PulledAt: pulledAt,
 	}); err != nil {
 		t.Fatal(err)

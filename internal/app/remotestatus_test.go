@@ -166,6 +166,9 @@ func TestRemoteStatusesTree(t *testing.T) {
 		if err := config.WriteRemoteContent(store.DefaultRemotes(), path, []byte(content)); err != nil {
 			t.Fatal(err)
 		}
+		if err := config.WriteRemoteState(store.DefaultRemotes(), path, config.RemoteState{URL: "https://example.com/" + filepath.Base(path) + ".yaml", SHA256: config.RemoteChecksum([]byte(content))}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	cfg, err := config.LoadStack("", true, "")
 	if err != nil {
@@ -200,6 +203,9 @@ func TestRemoteStatusesTree(t *testing.T) {
 			"loop/next/back": "profiles:\n  c:\n    env:\n      K: v\nremotes:\n  loop:\n    url: https://example.com/loop.yaml\n",
 		} {
 			if err := config.WriteRemoteContent(store.DefaultRemotes(), path, []byte(content)); err != nil {
+				t.Fatal(err)
+			}
+			if err := config.WriteRemoteState(store.DefaultRemotes(), path, config.RemoteState{URL: "https://example.com/" + filepath.Base(path) + ".yaml", SHA256: config.RemoteChecksum([]byte(content))}); err != nil {
 				t.Fatal(err)
 			}
 		}

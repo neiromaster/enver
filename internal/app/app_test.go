@@ -529,7 +529,7 @@ func remoteFixture(t *testing.T, content, userBody string) string {
 	if err := config.WriteRemoteContent(rs, "llm", []byte(content)); err != nil {
 		t.Fatalf("write remote content: %v", err)
 	}
-	if err := config.WriteRemoteState(rs, "llm", config.RemoteState{URL: "https://example.com/enver.yaml", PulledAt: time.Now()}); err != nil {
+	if err := config.WriteRemoteState(rs, "llm", config.RemoteState{URL: "https://example.com/enver.yaml", PulledAt: time.Now(), SHA256: config.RemoteChecksum([]byte(content))}); err != nil {
 		t.Fatalf("write remote state: %v", err)
 	}
 	path := filepath.Join(dir, "config.yaml")
@@ -1240,6 +1240,9 @@ func TestMatchingRemoteProfiles(t *testing.T) {
 	if err := os.WriteFile(rs.ContentPath("llm"), []byte("profiles:\n  ollama:\n    env:\n      A: \"1\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := config.WriteRemoteState(rs, "llm", config.RemoteState{URL: "https://example.com/llm.yaml"}); err != nil {
+		t.Fatal(err)
+	}
 	cfgPath := filepath.Join(dir, "config.yaml")
 	cfgContent := "profiles:\n  alpha:\n    env:\n      A: \"1\"\nremotes:\n  llm:\n    url: https://example.com/llm.yaml\n"
 	if err := os.WriteFile(cfgPath, []byte(cfgContent), 0o600); err != nil {
@@ -1270,6 +1273,9 @@ func TestMatchingRemoteProfilesForTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(rs.ContentPath("llm"), []byte("profiles:\n  ollama:\n    env:\n      A: \"1\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteRemoteState(rs, "llm", config.RemoteState{URL: "https://example.com/llm.yaml"}); err != nil {
 		t.Fatal(err)
 	}
 	cfgPath := filepath.Join(dir, "config.yaml")

@@ -79,8 +79,7 @@ func (s *sandbox) plantBootstrapFile(t *testing.T, publish bool) {
 	}
 	s.writeFile(filepath.Join(s.project, "team.yaml"), body)
 	store := filepath.Join(s.project, ".enver", "team.yaml")
-	s.writeFile(filepath.Join(store, "llm.yaml"), patchStore)
-	s.writeFile(filepath.Join(store, "llm.meta"), "url: "+patchRemoteURL+"\npulled-at: 2026-11-15T10:00:00Z\n")
+	s.seedCache(store, "llm", patchRemoteURL, patchStore)
 }
 
 // plantNestedPatchFile writes the --file fixture whose record nests another:
