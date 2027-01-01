@@ -428,6 +428,58 @@ func TestE2EPullFileSource(t *testing.T) {
 	}
 }
 
+func TestRemoteFileSizeBoundary(t *testing.T) {
+	const limit = 8 << 20
+	const comment = "# ..............................................................................\n"
+	padding := limit - len(remoteBody)
+	atLimit := remoteBody + strings.Repeat(comment, padding/len(comment)) + comment[:padding%len(comment)]
+	for _, tc := range []struct {
+		name   string
+		suffix string
+	}{
+		{"at the cap", ""},
+		{"one byte over the cap", "\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSandbox(t)
+			s.writeFile(filepath.Join(s.project, "seed.yaml"), remoteBody)
+			if r := s.run("remote", "add", "file:./seed.yaml", "--as", "existing"); r.ExitCode != 0 {
+				t.Fatal("could not seed the config and cache")
+			}
+			before := s.readFile(s.configPath())
+			cached := map[string]string{}
+			for _, name := range []string{"existing.yaml", "existing.meta"} {
+				cached[name] = s.readFile(filepath.Join(s.remotesDir(), name))
+			}
+
+			s.writeFile(filepath.Join(s.project, "boundary.yaml"), atLimit+tc.suffix)
+			r := s.run("remote", "add", "file:./boundary.yaml", "--as", "boundary", "--dry-run")
+			if tc.suffix == "" {
+				if r.ExitCode != 0 || !strings.Contains(r.Stdout, "profiles: boundary/ollama") {
+					t.Errorf("expected a plan at the cap: exit %d, stderr: %s", r.ExitCode, r.Stderr)
+				}
+			} else if r.ExitCode == 0 || !strings.Contains(r.Stderr, "remote source body exceeds the 8 MiB cap") {
+				t.Errorf("expected a file size refusal one byte over the cap: exit %d, stderr: %s", r.ExitCode, r.Stderr)
+			}
+			if s.readFile(s.configPath()) != before {
+				t.Error("dry run changed the config")
+			}
+			entries, err := os.ReadDir(s.remotesDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != len(cached) {
+				t.Errorf("dry run changed the number of cache entries: got %d, want %d", len(entries), len(cached))
+			}
+			for name, content := range cached {
+				if s.readFile(filepath.Join(s.remotesDir(), name)) != content {
+					t.Errorf("dry run changed %s", name)
+				}
+			}
+		})
+	}
+}
+
 func TestRemoteOfflineRejectsMixedCache(t *testing.T) {
 	s := newSandbox(t)
 	s.writeFile(filepath.Join(s.project, "source.yaml"), remoteBody)
