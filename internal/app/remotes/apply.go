@@ -5,6 +5,8 @@ package remotes
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -59,7 +61,7 @@ func Apply(p plan.Plan, opts Options) error {
 		}
 	}
 	if len(fetched) > 0 || sweep {
-		if err := opts.Store.WithLock(len(fetched) > 0, func() error { return publish(opts.Store, fetched, p.Steps) }); err != nil {
+		if err := opts.Store.WithLock(len(fetched) > 0, func() error { return publish(opts.Store, fetched, p) }); err != nil {
 			return err
 		}
 	}
@@ -69,7 +71,25 @@ func Apply(p plan.Plan, opts Options) error {
 	return nil
 }
 
-func publish(rs store.Remotes, fetched, steps []plan.Step) error {
+func StoredState(st config.RemoteMetadata) plan.State {
+	return plan.State{TagURL: st.TagURL, TagRef: st.TagRef, RefKind: st.RefKind, SHA256: st.SHA256, URL: st.URL, Ref: st.Ref, Commit: st.Commit}
+}
+
+func publish(rs store.Remotes, fetched []plan.Step, p plan.Plan) error {
+	if p.RootState != nil {
+		meta, err := config.ReadRemoteMetadata(rs, p.Root)
+		if _, unreadable := errors.AsType[*os.PathError](err); unreadable {
+			return err
+		}
+		current := StoredState(meta)
+		if current != *p.RootState {
+			// A retry may find the root published before a child failed.
+			expected, err := publication(p.Steps[0])
+			if err != nil || current != expected {
+				return fmt.Errorf("remote %q changed during download; retry the update", p.Root)
+			}
+		}
+	}
 	for _, step := range fetched {
 		if err := writeContent(rs, step); err != nil {
 			return err
@@ -80,7 +100,7 @@ func publish(rs store.Remotes, fetched, steps []plan.Step) error {
 			return err
 		}
 	}
-	for _, step := range steps {
+	for _, step := range p.Steps {
 		if step.Kind != plan.Sweep {
 			continue
 		}
@@ -154,27 +174,32 @@ func writeContent(rs store.Remotes, step plan.Step) error {
 	return config.WriteRemoteContent(rs, step.Path, step.Content)
 }
 
+func publication(step plan.Step) (plan.State, error) {
+	url, ref, err := source.ResolveRecord(step.Record.URL, step.Record.Ref)
+	if err != nil {
+		return plan.State{}, err
+	}
+	return plan.State{URL: url, Ref: ref, Commit: step.Commit, RefKind: step.RefKind, SHA256: config.RemoteChecksum(step.Content)}, nil
+}
+
 // writeState records one fetched record's provenance, naming the source the
 // record's declaration resolves to and the commit it resolved. A sidecar that
 // already records the same source, commit and checksum is not rewritten, so the
 // pulled-at time of a repeat apply stays as it was.
 func writeState(rs store.Remotes, step plan.Step) error {
-	url, ref, err := source.ResolveRecord(step.Record.URL, step.Record.Ref)
+	next, err := publication(step)
 	if err != nil {
 		return err
 	}
-	sum := config.RemoteChecksum(step.Content)
-	if st, ok := config.ReadRemoteState(rs, step.Path); ok && st.URL == url && st.Ref == ref && st.Commit == step.Commit && st.SHA256 == sum {
+	if st, err := config.ReadRemoteMetadata(rs, step.Path); err == nil && StoredState(st) == next {
 		if config.RemotePending(rs, step.Path) {
 			return config.FinishRemoteWrite(rs, step.Path)
 		}
 		return nil
 	}
 	if err := config.WriteRemoteState(rs, step.Path, config.RemoteState{
-		SHA256:   sum,
-		URL:      url,
-		Ref:      ref,
-		Commit:   step.Commit,
+		SHA256: next.SHA256, URL: next.URL, Ref: next.Ref, Commit: next.Commit, RefKind: next.RefKind,
+
 		PulledAt: time.Now().UTC(),
 	}); err != nil {
 		return err

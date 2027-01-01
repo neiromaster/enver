@@ -332,3 +332,32 @@ func TestApplyRefusesLinkedStoreBeforeCreation(t *testing.T) {
 	}
 	requireGone(t, filepath.Join(target, "team.yaml"))
 }
+
+func TestApplyChecksRootAfterLock(t *testing.T) {
+	rs := store.Remotes{Dir: t.TempDir()}
+	p := plan.Plan{Root: "a", RootState: &plan.State{}, Steps: []plan.Step{fetchStep("a", "github:team/repo", "stable", "profiles: {}\n", "first")}}
+	done := make(chan error, 1)
+	err := store.WithDirLock(rs.Root(), func() error {
+		started := make(chan struct{})
+		go func() { close(started); done <- Apply(p, Options{Store: rs}) }()
+		<-started
+		select {
+		case <-done:
+			t.Fatal("published without waiting for store lock")
+		case <-time.After(150 * time.Millisecond):
+		}
+		return rs.Write(rs.StatePath("a"), []byte("tag_url: https://raw.githubusercontent.com/team/repo/stable/enver.yaml\ntag_ref: stable\n"))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil {
+		t.Fatal("ignored concurrent pin")
+	}
+	requireGone(t, rs.ContentPath("a"))
+	requireGone(t, rs.StatePath("a")+".pending")
+	meta, err := config.ReadRemoteMetadata(rs, "a")
+	if err != nil || meta.TagRef != "stable" {
+		t.Fatal("lost tag selection")
+	}
+}

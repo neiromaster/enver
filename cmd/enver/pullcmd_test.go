@@ -14,6 +14,7 @@ import (
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/remote/fetch"
+	"github.com/neiromaster/enver/internal/remote/source"
 	"github.com/neiromaster/enver/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -61,6 +62,7 @@ type pullCmdFixture struct {
 
 func (en *cli) newPullCmdFixture(t *testing.T) *pullCmdFixture {
 	t.Helper()
+	en.pullResolveRef = func(string, string, string) (source.RefKind, string, error) { return source.RefTag, pinSHA, nil }
 	dir := chdirTemp(t)
 	en.saveGlobalFlags(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -174,11 +176,12 @@ func TestRemoteAddRegistersRemote(t *testing.T) {
 	if err != nil {
 		t.Fatalf("remote add: %v", err)
 	}
-	if want := "https://raw.githubusercontent.com/someone/llm-profiles/v2/enver.yaml"; fetchedURL != want {
+	// Only the fetch uses the SHA; the stored source keeps its name.
+	if want := "https://raw.githubusercontent.com/someone/llm-profiles/" + pinSHA + "/enver.yaml"; fetchedURL != want {
 		t.Fatalf("fetched %q, want %q", fetchedURL, want)
 	}
-	if fetchedRef != "v2" {
-		t.Fatalf("fetched ref %q, want v2", fetchedRef)
+	if fetchedRef != pinSHA {
+		t.Fatalf("fetched ref %q, want resolved commit", fetchedRef)
 	}
 	for _, want := range []string{
 		`✓ llm ← github:someone/llm-profiles @ v2 (commit 9f2c1ab)`,
@@ -395,7 +398,7 @@ func TestRemoteAddNewHostGuard(t *testing.T) {
 	serve := func(t *testing.T) func(string, string) ([]byte, string, error) {
 		return func(url, ref string) ([]byte, string, error) {
 			switch url {
-			case "https://raw.githubusercontent.com/team/presets/v1.2.0/enver.yaml":
+			case "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml":
 				return []byte(hostContent), "1f0c9ab", nil
 			case "https://cdn.example.net/base.yaml":
 				return []byte(childContent), "c2", nil
@@ -582,7 +585,7 @@ func TestRemoteAddDryRunWritesNothing(t *testing.T) {
 	f := en.newPullCmdFixture(t)
 	en.withPullFlags(t, func(url, _ string) ([]byte, string, error) {
 		switch url {
-		case "https://raw.githubusercontent.com/team/presets/v1.2.0/enver.yaml":
+		case "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml":
 			return []byte(hostContent + "  extra2:\n    url: https://cdn.example.net/x.yaml\n"), "1f0c9ab", nil
 		case "https://cdn.example.net/base.yaml", "https://cdn.example.net/x.yaml":
 			return []byte(childContent), "c2", nil
@@ -766,15 +769,15 @@ func TestRemoteListRefresh(t *testing.T) {
 		t.Fatalf("remote list --refresh: %v", err)
 	}
 	for _, want := range []string{
-		"presets  github:team/presets at ref v1.2.0  # v1.2.0 · update available (v1.3.0) · commit c1",
+		"presets  github:team/presets at ref v1.2.0  # tag v1.2.0 · update available (v1.3.0) · commit c1",
 		"llm  github:someone/llm-profiles  # unpinned · update available (abc123) · last pulled commit 9f2c1ab",
-		"fresh  github:team/fresh at ref v1.11.0  # v1.11.0 · commit c2",
+		"fresh  github:team/fresh at ref v1.11.0  # tag v1.11.0 · commit c2",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("refreshed listing misses %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "fresh  github:team/fresh at ref v1.11.0  # v1.11.0 · update available") {
+	if strings.Contains(out, "fresh  github:team/fresh at ref v1.11.0  # tag v1.11.0 · update available") {
 		t.Errorf("an up-to-date record must not show an update:\n%s", out)
 	}
 }
@@ -1262,8 +1265,9 @@ func TestRemotePinToRefAndErrors(t *testing.T) {
 	}
 
 	en.pullFetch = func(url, ref string) ([]byte, string, error) {
-		if want := "https://raw.githubusercontent.com/team/presets/v1.3.0/enver.yaml"; url != want || ref != "v1.3.0" {
-			t.Errorf("fetched (%q, %q), want (%q, \"v1.3.0\")", url, ref, want)
+		// The declaration keeps its ref but the fetch must use its exact commit.
+		if want := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; url != want || ref != pinSHA {
+			t.Errorf("fetched (%q, %q), want (%q, %q)", url, ref, want, pinSHA)
 		}
 		return []byte(pullContent), "c1", nil
 	}
@@ -1285,7 +1289,8 @@ func TestRemotePinToRefAndErrors(t *testing.T) {
 			t.Fatalf("code = %d, want config", apperr.CodeOf(err))
 		}
 	}
-	if _, err := en.runSub(t, en.remotePinCmd, "presets", "a/b"); err == nil || apperr.CodeOf(err) != apperr.Usage {
+	// GitHub refs may contain slashes, but not empty segments.
+	if _, err := en.runSub(t, en.remotePinCmd, "presets", "a//b"); err == nil || apperr.CodeOf(err) != apperr.Usage {
 		t.Fatalf("err = %v, want an invalid ref to be usage", err)
 	}
 	if _, err := en.runSub(t, en.remotePinCmd, "ollama/claude", "v1"); err == nil || !strings.Contains(err.Error(), "not a top-level record") {
@@ -1656,3 +1661,5 @@ func TestPullAliasRefusesRemovedModes(t *testing.T) {
 		})
 	}
 }
+
+const pinSHA = "0123456789abcdef0123456789abcdef01234567"

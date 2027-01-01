@@ -84,11 +84,12 @@ func ValidRecordPath(path string) bool {
 // the pull ran. It lives in a machine-local sidecar next to the content, so a
 // checked-in config never carries machine-local state.
 type RemoteState struct {
-	SHA256   string    `yaml:"sha256,omitempty"`
-	URL      string    `yaml:"url"`
-	Ref      string    `yaml:"ref,omitempty"`
-	Commit   string    `yaml:"commit,omitempty"`
-	PulledAt time.Time `yaml:"pulled-at"`
+	RefKind  source.RefKind `yaml:"ref_kind,omitempty"`
+	SHA256   string         `yaml:"sha256,omitempty"`
+	URL      string         `yaml:"url"`
+	Ref      string         `yaml:"ref,omitempty"`
+	Commit   string         `yaml:"commit,omitempty"`
+	PulledAt time.Time      `yaml:"pulled-at"`
 }
 
 func RemoteChecksum(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
@@ -145,13 +146,14 @@ func readRemoteCopy(rs store.Remotes, path string, rec RemoteRecord) ([]byte, Re
 	if RemotePending(rs, path) {
 		return nil, RemoteState{}, ErrRemotePending
 	}
-	st, ok := ReadRemoteState(rs, path)
-	if !ok {
+	meta, _ := ReadRemoteMetadata(rs, path)
+	st := meta.RemoteState
+	if st.URL == "" {
 		return nil, RemoteState{}, errRemoteDiverged
 	}
 	if st.SHA256 == "" {
 		url, ref, err := source.ResolveRecord(rec.URL, rec.Ref)
-		if err != nil || st.URL != url || st.Ref != ref {
+		if err != nil || st.URL != url || st.Ref != ref || meta.TagSelected(url, ref) {
 			return nil, RemoteState{}, errRemoteDiverged
 		}
 		return data, st, nil
@@ -169,21 +171,82 @@ func readRemoteCopy(rs store.Remotes, path string, rec RemoteRecord) ([]byte, Re
 // check reports as content due for a re-pull rather than as content whose source
 // is verified.
 func ReadRemoteState(rs store.Remotes, name string) (RemoteState, bool) {
-	if !ValidRecordPath(name) {
+	meta, err := ReadRemoteMetadata(rs, name)
+	if err != nil || meta.URL == "" {
 		return RemoteState{}, false
+	}
+	return meta.RemoteState, true
+}
+
+// A short tag selected by pin is not evidence that the cached bytes came from it.
+// Publishing the next download replaces the whole sidecar, consuming the intent.
+type RemoteMetadata struct {
+	RemoteState `yaml:",inline"`
+	TagURL      string `yaml:"tag_url,omitempty"`
+	TagRef      string `yaml:"tag_ref,omitempty"`
+}
+
+func (m RemoteMetadata) TagSelected(url, ref string) bool {
+	return url != "" && ref != "" && m.TagURL == url && m.TagRef == ref
+}
+
+func ReadRemoteMetadata(rs store.Remotes, name string) (RemoteMetadata, error) {
+	if !ValidRecordPath(name) {
+		return RemoteMetadata{}, fmt.Errorf("remote %q: not a valid record path", name)
 	}
 	data, err := os.ReadFile(rs.StatePath(name))
+	if os.IsNotExist(err) {
+		return RemoteMetadata{}, nil
+	}
 	if err != nil {
-		return RemoteState{}, false
+		return RemoteMetadata{}, err
 	}
-	var st RemoteState
-	if err := yaml.Unmarshal(data, &st); err != nil {
-		return RemoteState{}, false
+	return decodeRemoteMetadata(name, data)
+}
+
+func decodeRemoteMetadata(name string, data []byte) (RemoteMetadata, error) {
+	var meta RemoteMetadata
+	if err := yaml.Unmarshal(data, &meta); err != nil {
+		return RemoteMetadata{}, fmt.Errorf("remote %q: invalid metadata", name)
 	}
-	if st.URL == "" {
-		return RemoteState{}, false
+	return meta, nil
+}
+
+// PinRemoteTag saves the selected namespace before exposing a short ref in
+// the declaration. Restore the exact previous sidecar if the declaration fails.
+func PinRemoteTag(rs store.Remotes, name, url, ref string, writeRecord func() error) error {
+	if !ValidRecordName(name) {
+		return fmt.Errorf("remote %q: not a valid record name", name)
 	}
-	return st, true
+	return rs.WithLock(true, func() error {
+		path := rs.StatePath(name)
+		before, err := os.ReadFile(path)
+		absent := os.IsNotExist(err)
+		if err != nil && !absent {
+			return err
+		}
+		meta, err := decodeRemoteMetadata(name, before)
+		if err != nil {
+			return err
+		}
+		if meta.URL == url && meta.Ref == ref && meta.RefKind == source.RefTag {
+			url, ref = "", ""
+		}
+		if meta.TagURL == url && meta.TagRef == ref {
+			return writeRecord()
+		}
+		meta.TagURL, meta.TagRef = url, ref
+		if err := writeRemoteMetadata(rs, name, meta); err != nil {
+			return err
+		}
+		if err := writeRecord(); err != nil {
+			if absent {
+				return errors.Join(err, removeRemoteFile(name, path, "state"))
+			}
+			return errors.Join(err, rs.Write(path, before))
+		}
+		return nil
+	})
 }
 
 // WriteRemoteState records name's fetch provenance in its sidecar, creating the
@@ -191,6 +254,10 @@ func ReadRemoteState(rs store.Remotes, name string) (RemoteState, bool) {
 // rename, so a pull that dies mid-write leaves the old state, never a truncated
 // one.
 func WriteRemoteState(rs store.Remotes, name string, st RemoteState) error {
+	return writeRemoteMetadata(rs, name, RemoteMetadata{RemoteState: st})
+}
+
+func writeRemoteMetadata(rs store.Remotes, name string, st RemoteMetadata) error {
 	if !ValidRecordPath(name) {
 		return fmt.Errorf("remote %q: not a valid record path", name)
 	}
@@ -611,14 +678,18 @@ func stateDivergenceWarning(rs store.Remotes, path string, rec RemoteRecord, pul
 	if _, ok := plainSourceURL(rec.URL); !ok {
 		declared = "[redacted]"
 	}
-	st, ok := ReadRemoteState(rs, path)
-	if !ok {
+	meta, _ := ReadRemoteMetadata(rs, path)
+	st := meta.RemoteState
+	if st.URL == "" {
 		return []Warning{{
 			Text: fmt.Sprintf("remote %q: content has no pull state to compare, and the record points at %s", path, declared),
 			Hint: apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{pullTarget}}},
 		}}
 	}
 	if url == st.URL && ref == st.Ref {
+		if meta.TagSelected(url, ref) {
+			return []Warning{{Text: fmt.Sprintf("remote %q: stored content predates the tag pin", path), Hint: apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{pullTarget}}}}}
+		}
 		return nil
 	}
 	stored, safe := RemoteSourceLabel(st.URL, st.Ref)
@@ -652,7 +723,18 @@ func RemoteSourceLabel(raw, ref string) (string, bool) {
 	default:
 		return "[redacted]", false
 	}
-	resolved, pin, err := source.ResolveRecord(raw, ref)
+	declaration := raw
+	if strings.Contains(ref, "/") {
+		// A resolved raw URL carries the ref between the repo and the file.
+		owner, rest, _ := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/")
+		repo, rest, _ := strings.Cut(rest, "/")
+		file, ok := strings.CutPrefix(rest, ref+"/")
+		if !ok {
+			return "[redacted]", false
+		}
+		declaration = "github:" + owner + "/" + repo + "/" + file
+	}
+	resolved, pin, err := source.ResolveRecord(declaration, ref)
 	if err != nil || resolved != raw || pin != ref {
 		return "[redacted]", false
 	}

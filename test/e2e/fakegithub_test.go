@@ -45,7 +45,8 @@ type fakeGitHub struct {
 	tags     map[string][]string // "owner/repo" → tag names
 	head     map[string]string   // "owner/repo" → HEAD commit
 	gists    map[string]string   // gist id → revision
-	requests []string            // "HOST METHOD path"
+	failPath string
+	requests []string // "HOST METHOD path"
 }
 
 // startFakeGitHub starts the proxy and points the sandbox at it.
@@ -204,6 +205,9 @@ func (g *fakeGitHub) handleConn(conn net.Conn) {
 func (g *fakeGitHub) dispatch(host, path string, query map[string][]string) (int, string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if path == g.failPath {
+		return http.StatusForbidden, "{}"
+	}
 	if body, ok := g.raw[host+path]; ok {
 		return http.StatusOK, body
 	}
@@ -286,4 +290,8 @@ func (g *fakeGitHub) requestsSnapshot() []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return append([]string(nil), g.requests...)
+}
+
+func (g *fakeGitHub) exact(repo, ref, sha string) {
+	g.rawBody("api.github.com", "/repos/"+repo+"/git/ref/"+ref, `{"ref":"refs/`+ref+`","object":{"type":"commit","sha":"`+sha+`"}}`)
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/remote"
+	"github.com/neiromaster/enver/internal/remote/source"
 	"github.com/neiromaster/enver/internal/store"
 	"gopkg.in/yaml.v3"
 )
@@ -26,10 +27,11 @@ type RemoteStatus struct {
 	// the ref it resolves to when the record pins one, the record's spelling
 	// alone when it does not. URL is the record's own spelling, which a refresh
 	// looks the repository up by. Ref carries the resolved ref either way.
-	Source string
-	URL    string
-	Ref    string
-	Pinned bool
+	Source  string
+	URL     string
+	Ref     string
+	Pinned  bool
+	RefKind source.RefKind
 	// Update names what a refresh found newer at the source: a tag for a
 	// tag-pinned record, the commit the branch now points at for an unpinned
 	// one or one pinned to a commit. Empty until refreshed, and empty when the
@@ -115,16 +117,36 @@ func remoteStatus(rs store.Remotes, name string, rec config.RemoteRecord, depth 
 	if _, err := os.Stat(rs.ContentPath(name)); err == nil || !os.IsNotExist(err) {
 		status.Stored = true
 	}
-	st, ok := config.ReadRemoteState(rs, name)
+	meta, _ := config.ReadRemoteMetadata(rs, name)
+	st, ok := meta.RemoteState, meta.URL != ""
+	selected := source.IsGitHub(rec.URL) && meta.TagSelected(url, ref)
+	if err == nil && source.IsGitHub(rec.URL) {
+		var saved source.RefKind
+		if selected {
+			saved = source.RefTag
+		} else if ok && st.URL == url && st.Ref == ref {
+			saved = st.RefKind
+		}
+		status.setKind(source.GitHubKind(ref, saved))
+	}
 	if !ok {
 		return status
 	}
 	status.Pulled = true
 	status.Commit = st.Commit
 	status.PulledAt = st.PulledAt
-	if status.Stored && url != "" && (st.URL != url || st.Ref != ref) {
+	if status.Stored && url != "" && (selected || st.URL != url || st.Ref != ref) {
 		status.Stale = true
-		status.StaleFrom = sourceLabelURL(st.URL, st.Ref)
+		status.StaleFrom = sourceLabelURL(st.URL, st.RefKind.Qualified(st.Ref))
 	}
 	return status
+}
+
+func (r *RemoteStatus) setKind(k source.RefKind) {
+	r.RefKind = k
+	r.Pinned = k == source.RefTag || k == source.RefCommit
+}
+
+func (r RemoteStatus) Floating() bool {
+	return !r.Pinned && (!source.IsGitHub(r.URL) || r.RefKind == source.RefHead || r.RefKind == source.RefBranch)
 }

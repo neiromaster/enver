@@ -27,6 +27,9 @@ import (
 // PullOptions is one pull run: the layer it writes, the view it judges fetched
 // content against, and the seams tests inject.
 type PullOptions struct {
+	ResolveGitHubRef source.RefResolver
+	autoTag          bool
+	rootMetadata     *config.RemoteMetadata
 	// TargetIsGlobal selects the layer a registration writes: the global config
 	// by default, the project's .enver.yaml under --local.
 	TargetIsGlobal bool
@@ -125,6 +128,7 @@ func Pull(rawSource, name string, opts PullOptions) (string, error) {
 	var notes []string
 	if ref == "" {
 		ref, notes = defaultRef(body, opts)
+		opts.autoTag = source.IsGitHub(body) && source.IsVersionTag(ref)
 	}
 	rec := config.RemoteRecord{URL: body, Ref: ref, NoPrefix: opts.NoPrefix}
 	// A re-pull of the same source keeps the keys the user granted it; a
@@ -136,7 +140,7 @@ func Pull(rawSource, name string, opts PullOptions) (string, error) {
 	if err := checkNewRecord(name, rec, opts); err != nil {
 		return "", err
 	}
-	changes, proceed, err := confirmTakeover(name, rec, opts)
+	changes, proceed, err := confirmTakeover(name, rec, &opts)
 	if err != nil {
 		return "", err
 	}
@@ -268,7 +272,7 @@ func PullUpdate(name string, opts PullOptions) (string, error) {
 		}
 		return renderPlan(p)
 	}
-	changes, proceed, err := confirmRefetch(name, rec, opts)
+	changes, proceed, err := confirmRefetch(name, rec, &opts)
 	if err != nil {
 		return "", err
 	}
@@ -311,7 +315,7 @@ func PullAll(opts PullOptions) (string, error) {
 			b.WriteString(out)
 			continue
 		}
-		changes, proceed, err := confirmRefetch(name, rec, opts)
+		changes, proceed, err := confirmRefetch(name, rec, &opts)
 		if err != nil {
 			fmt.Fprintf(&b, "\n✗ %v\n", err)
 			errs = append(errs, err)
@@ -373,7 +377,7 @@ func PullUpdateMany(names []string, opts PullOptions) (string, error) {
 			errs = append(errs, err)
 			continue
 		}
-		changes, proceed, err := confirmRefetch(name, rec, opts)
+		changes, proceed, err := confirmRefetch(name, rec, &opts)
 		if err != nil {
 			fmt.Fprintf(&b, "\n✗ %v\n", err)
 			errs = append(errs, err)
@@ -558,12 +562,17 @@ func checkNewRecord(name string, rec config.RemoteRecord, opts PullOptions) erro
 // declined takeover costs no network and no write. A mode change is as invasive
 // as a re-point, since the patches stop meeting the profiles they were written
 // against.
-func confirmTakeover(name string, rec config.RemoteRecord, opts PullOptions) (changes []string, proceed bool, err error) {
+func confirmTakeover(name string, rec config.RemoteRecord, opts *PullOptions) (changes []string, proceed bool, err error) {
 	effective, declared := opts.View.Records()[name]
 	if !declared {
 		return nil, true, nil
 	}
-	before := storedSource(opts.View.Store, name, effective)
+	st := opts.snapshotRoot(name)
+	before := storedSource(st, effective)
+	if url, ref, err := source.ResolveRecord(rec.URL, rec.Ref); err == nil && st.URL != "" && source.IsGitHub(rec.URL) && st.TagSelected(url, ref) {
+		before.Ref = st.RefKind.Qualified(st.Ref)
+		rec.Ref = source.RefTag.Qualified(ref)
+	}
 	sourceChanged := !sameSource(before, rec)
 	if sourceChanged {
 		changes = append(changes, fmt.Sprintf("source changed from %s to %s", recordSource(before), recordSource(rec)))
@@ -579,7 +588,7 @@ func confirmTakeover(name string, rec config.RemoteRecord, opts PullOptions) (ch
 		return changes, true, nil
 	}
 	warning := takeoverWarning(name, before, rec, patches, sourceChanged)
-	proceed, err = gateTakeover(warning, opts)
+	proceed, err = gateTakeover(warning, *opts)
 	if err != nil {
 		return nil, false, err
 	}
@@ -599,23 +608,28 @@ func confirmTakeover(name string, rec config.RemoteRecord, opts PullOptions) (ch
 // confirmed (or accepted under Force) before any network call. With no sidecar
 // there is nothing to disagree with, so the fetch proceeds: unverifiable
 // provenance is the load path's advisory, not a takeover.
-func confirmRefetch(name string, rec config.RemoteRecord, opts PullOptions) (changes []string, proceed bool, err error) {
+func confirmRefetch(name string, rec config.RemoteRecord, opts *PullOptions) (changes []string, proceed bool, err error) {
 	url, ref, resolveErr := source.ResolveRecord(rec.URL, rec.Ref)
 	if resolveErr != nil {
 		return nil, true, nil // pullTree reports the unusable source
 	}
-	st, ok := config.ReadRemoteState(opts.View.Store, name)
-	if !ok || (st.URL == url && st.Ref == ref) {
+	st := opts.snapshotRoot(name)
+	selected := source.IsGitHub(rec.URL) && st.TagSelected(url, ref)
+	if st.URL == "" || (st.URL == url && st.Ref == ref && !selected) {
 		return nil, true, nil
 	}
 	stored := config.RemoteRecord{URL: st.URL, Ref: st.Ref}
+	if selected {
+		stored.Ref = st.RefKind.Qualified(st.Ref)
+		rec.Ref = source.RefTag.Qualified(ref)
+	}
 	changes = append(changes, fmt.Sprintf("stored content came from %s, but the record now points at %s", recordSource(stored), recordSource(rec)))
 	patches := patchProfiles(name, opts.Target, opts.Other)
 	if len(patches) == 0 {
 		return changes, true, nil
 	}
 	warning := takeoverWarning(name, stored, rec, patches, true)
-	proceed, err = gateTakeover(warning, opts)
+	proceed, err = gateTakeover(warning, *opts)
 	if err != nil {
 		return nil, false, err
 	}
@@ -652,9 +666,8 @@ func gateTakeover(warning string, opts PullOptions) (bool, error) {
 // trustworthy record of the content's origin — after a re-declaration the merged
 // record names the new source, so comparing against it would call a poisoned
 // record unchanged. A record with no sidecar is its own prior source.
-func storedSource(rs store.Remotes, name string, rec config.RemoteRecord) config.RemoteRecord {
-	st, ok := config.ReadRemoteState(rs, name)
-	if !ok {
+func storedSource(st config.RemoteMetadata, rec config.RemoteRecord) config.RemoteRecord {
+	if st.URL == "" {
 		return rec
 	}
 	url, ref, err := source.ResolveRecord(rec.URL, rec.Ref)
@@ -783,6 +796,15 @@ func pullTree(name string, rec config.RemoteRecord, opts PullOptions, reg *remot
 // injected seams without writing anything. An add arms the host guard so a
 // host no saved record knows stops the plan before it connects; a dry run
 // leaves it disarmed and lists the new hosts instead.
+func (o PullOptions) refResolver() source.RefResolver {
+	if o.ResolveGitHubRef != nil {
+		return o.ResolveGitHubRef
+	}
+	f := fetch.DefaultFetcher()
+	f.AllowPrivate = o.AllowPrivate
+	return f.ResolveGitHubRef
+}
+
 func buildPlan(name string, rec config.RemoteRecord, opts PullOptions) (plan.Plan, error) {
 	fetchFn := opts.Fetch
 	if fetchFn == nil {
@@ -795,10 +817,12 @@ func buildPlan(name string, rec config.RemoteRecord, opts PullOptions) (plan.Pla
 		gistHead = fetch.GistHead
 	}
 	planOpts := plan.Options{
-		Stored:   storedRemotes{rs: opts.View.Store},
-		Existing: namesOutsideSubtree(opts.View, name),
-		Fetch:    fetchFn,
-		GistHead: gistHead,
+		ResolveGitHubRef: opts.refResolver(),
+		AutoTag:          opts.autoTag,
+		Stored:           storedRemotes{rs: opts.View.Store, root: opts.rootMetadata},
+		Existing:         namesOutsideSubtree(opts.View, name),
+		Fetch:            fetchFn,
+		GistHead:         gistHead,
 		Gate: func(content []byte, g plan.GateOpts) ([]string, error) {
 			return gate.Gate(content, gate.GateOpts{
 				Record:    g.Record,
@@ -942,16 +966,29 @@ func warningPath(warning string) (string, bool) {
 	return path, true
 }
 
+// Confirmation and planning must agree on which namespace was selected.
+func (o *PullOptions) snapshotRoot(name string) config.RemoteMetadata {
+	meta, _ := config.ReadRemoteMetadata(o.View.Store, name)
+	o.rootMetadata = &meta
+	return meta
+}
+
 // storedRemotes is the remote store as the plan reads its saved side.
-type storedRemotes struct{ rs store.Remotes }
+type storedRemotes struct {
+	rs   store.Remotes
+	root *config.RemoteMetadata
+}
 
 // State returns the sidecar saved for path.
 func (s storedRemotes) State(path string) (plan.State, bool) {
-	st, ok := config.ReadRemoteState(s.rs, path)
-	if !ok {
-		return plan.State{}, false
+	var meta config.RemoteMetadata
+	if s.root != nil && !strings.Contains(path, "/") {
+		meta = *s.root
+	} else {
+		meta, _ = config.ReadRemoteMetadata(s.rs, path)
 	}
-	return plan.State{SHA256: st.SHA256, URL: st.URL, Ref: st.Ref, Commit: st.Commit}, true
+	st := remotes.StoredState(meta)
+	return st, st.URL != "" || st.TagURL != ""
 }
 
 // Content returns the content saved for path, a missing or non-regular entry

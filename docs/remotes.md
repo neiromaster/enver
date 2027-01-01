@@ -37,8 +37,8 @@ two names (one pinned, one tracking a branch) and the two namespaces never
 interact. The fields are:
 
 - `url` — the source (required); see below for the accepted forms.
-- `ref` — optional; pins the source. A github ref becomes a path segment of the
-  resolved URL, while on a plain https source it is a label (see below).
+- `ref` — optional; selects a branch, tag or commit for a GitHub source, or a
+  revision for a gist. On a plain HTTPS source it is only a label (see below).
 - `no_prefix` — optional; the pull mode the content was stored under, `true`
   when `enver remote add --no-prefix` registered it.
 - `allow_keys` — optional; the keys that can change what runs which you let
@@ -47,9 +47,9 @@ interact. The fields are:
 ### Sources
 
 - `github:owner/repo[/path][@ref]` — one file in a public GitHub repo. `path`
-  defaults to `enver.yaml` at the repo root. An explicit `ref` is used as
-  written, with no API lookup; following the default branch takes `@HEAD`
-  (raw.githubusercontent.com resolves it without an API call) or `@<branch>`.
+  defaults to `enver.yaml` at the repo root. `@HEAD` tracks the default branch,
+  `@refs/heads/release/next` tracks the named branch, `@refs/tags/v2` selects a
+  tag, and a full 40-character commit SHA selects a fixed revision.
   Registered without a ref, the record is pinned to the repository's highest
   semver tag: a tag shaped `[v]N.N.N[-pre]` with the numbers compared
   numerically, a release above its own prerelease, prerelease identifiers
@@ -98,13 +98,20 @@ for it. A derived name already held by a record is refused; pass `--as <name>`
 to register it under another name. With an explicit `--as`, re-registering a
 name is allowed.
 
-A ref takes letters, digits, `.`, `_`, `+`, `~`, `-`. One grammar covers all
-three forms — a github ref and a gist revision become path segments, and a plain
-https ref travels into sidecar state and warnings — so a ref containing a slash
-is rejected in every spelling. Pin a branch whose name has one by its commit
-instead (`github:owner/repo@1f0c9ab`). A gist ref is a revision sha, not a
-branch: an abbreviated or uppercase sha is refused at parse time, since the raw
-endpoint resolves only the full 40-character lowercase sha.
+An unqualified GitHub name such as `release/next` can be a branch or a tag.
+When enver first needs to resolve it, it asks GitHub for that exact branch and
+that exact tag, not a list of tags. If both exist, choose
+`refs/heads/<name>` or `refs/tags/<name>` explicitly. If neither exists or a
+lookup fails, the operation fails before writing that record; it does not fall
+back to `HEAD`. A qualified name checks only the selected type. Once enver
+records that type for a source, it does not switch a missing branch to a tag
+with the same name, or vice versa.
+
+Use these forms after `@` in a `github:` source, as a YAML `ref` (including
+for nested records), or as the argument to `remote pin <name>`. Ref names take
+letters, digits, `.`, `_`, `+`, `~`, and `-`; GitHub names can also contain
+slashes between nonempty segments. Neither `.` nor `..` is a valid segment.
+A gist revision must be the full 40-character lowercase SHA.
 
 ### Private addresses
 
@@ -129,12 +136,12 @@ $ enver remote update llm
 enver: remote "llm" points at a private address (10.0.0.5); pass --allow-private
 ```
 
-`--allow-private` turns the check off explicitly and wholly for that fetch. It
-is not stored in the record, and is accepted by `enver remote add`,
-`enver remote update`, `enver remote diff` and `enver remote list --refresh`;
-it is not a flag of `enver remote rm` or `enver remote pin`. The redirect rules
-are unchanged: an `http://` redirect and a redirect to a different host are
-still refused.
+`--allow-private` disables that address check for the current command. It is
+not stored in the record. It is available on `remote add`, `remote update`
+(and `pull`), `remote diff`, `remote list --refresh` and `remote pin` when it
+looks up a named GitHub ref. `remote rm` does not accept it. The redirect
+rules are unchanged: an `http://` redirect and a redirect to a different host
+are still refused.
 
 ### Prefix projection
 
@@ -252,9 +259,11 @@ An update syncs the subtree to the parent's current declaration. Newly
 declared children are fetched; a child whose declaration changed URL or ref is
 fetched fresh under the same name; children the declaration dropped have their
 stored files deleted — they are reproducible cache, and each deletion is
-listed in the update output. A child or pinned top-level record can be kept
-only if its sidecar matches the declaration, its content matches the sidecar's
-checksum, and no update is pending for that copy. A declaration tree
+listed in the update output. An unchanged child is kept (`keep` in the plan)
+when its copy is verified, even if its upstream branch moved. A fixed
+GitHub tag or commit at the top level can also be kept. In both cases the
+sidecar must match the declared source, the file must match the saved checksum,
+and no write may be pending. Otherwise enver fetches a fresh copy. A declaration tree
 that loops back to a source already being fetched is refused naming the chain
 of records, and a chain deeper than 8 records is refused loudly — both before
 anything is written. The limits count network records: a `file:` record itself
@@ -274,11 +283,12 @@ subtree again.
   `.enver/<file>/` beside the file (see
   [Working on one file](./config.md#working-on-one-file)).
 - **Provenance** lives in a machine-local [sidecar](./glossary.md#sidecar),
-  `remotes/<name>.meta`: the fetched URL, resolved ref, recorded commit,
-  pull time, and `sha256` checksum of the stored bytes. The checksum checks
-  that the local file matches its sidecar; it is not a signature and does not
-  authenticate the publisher or prove which commit served those bytes. The
-  sidecar keeps machine-local state out of a checked-in `.enver.yaml`.
+  `remotes/<name>.meta`: the fetched URL, resolved ref, GitHub ref type when
+  known, recorded commit, pull time, and `sha256` checksum of the stored bytes.
+  The checksum checks that the local file matches its sidecar; it is not a
+  signature and does not authenticate the publisher or prove which commit
+  served those bytes. The sidecar keeps machine-local state out of a checked-in
+  `.enver.yaml`.
 - **A fetch is the validation gate.** Before replacing anything a fetch checks the
   fetched file: it must parse, carry valid env names and unsets, have no
   profile that sets and unsets the same key, hold no in-file `extends` cycle, and contain only `enc:v4` encrypted values whose
@@ -324,7 +334,7 @@ enver remote list [--refresh] [--allow-private]    merged view; never fetches wi
 enver remote update [name…] [--dry-run] [--force] [--allow-private]
 enver remote diff <name> [--allow-private]         plan an update without applying it
 enver remote rm <name>                             closest declaration, or -g/--local
-enver remote pin <name> [ref]                      closest declaration, or -g/--local
+enver remote pin <name> [ref] [--allow-private]    closest declaration, or -g/--local
 enver pull [name…]                                 alias of remote update (same flags, same output)
 ```
 
@@ -384,9 +394,9 @@ enver: remote "<root>" sets keys that can change what runs: <list>
 ### Planning without writing
 
 `--dry-run` on `remote add` and `remote update` prints the plan and writes
-nothing; it asks and refuses nothing (a new host is listed, not refused).
-`remote diff <name>` prints the same plan for one registered record and writes
-nothing:
+nothing. It skips confirmation prompts, but source lookup, fetch and validation
+errors still stop the plan. `remote diff <name>` prints the same plan for one
+registered record and writes nothing:
 
 ```console
 plan for remote "presets":
@@ -407,19 +417,25 @@ Steps are `fetch`, `keep` and `sweep`; `profiles:` appears under fetch steps;
 a tree with a dim comment per record:
 
 ```text
-presets  github:team/presets  # v1.2.0 · update available (v1.3.0) · commit 1f0c9ab · pulled 2026-12-01 (2d ago)
+# remotes: 1
+presets  github:team/presets at ref v1.2.0  # tag v1.2.0 · update available (v1.3.0) · commit 1f0c9ab · pulled 2026-12-01 (2d ago)
 ```
 
-The comment carries `<ref|unpinned>`, `update available (…)` when `--refresh`
-found one, the commit (or `last pulled commit <sha>`, or `commit not recorded`),
-the pull date and its age, and `stored content came from <source>` when the
-sidecar says the bytes came from another source. A record on `HEAD` shows
-`unpinned`. An empty registry prints
+For GitHub sources the comment shows `branch <ref>`, `tag <ref>`,
+`commit <ref>` or `unpinned` (including `HEAD`). An unqualified name with no
+saved type shows `unknown <ref>`, not a pin. The comment also reports the
+recorded commit, pull date and age, and `stored content came from <source>`
+if the saved source differs. An empty registry prints
 `# no remotes registered; register one with enver remote add <source>`.
-`--refresh` compares each record with its source — a tag-pinned github record
-against the tag list, an unpinned/HEAD or commit-pinned one against the default
-branch's commit — and adds `update available (…)`; a branch pin and a
-non-github source are not checked. `remote list` reads the merged view and
+
+`--refresh` checks for `update available (…)` without writing any files. It
+compares a named branch with that branch's current tip, `HEAD` or a record
+without a ref with the default branch's tip, a commit pin with the default
+branch's tip, and a semver tag with newer versions in the repository's tag
+list. It skips non-GitHub sources and does not check non-version tags for newer
+tags. It can identify an unknown type for that listing only. If the lookup
+fails or the name is ambiguous, the row shows no comparison result rather than
+falling back to the default branch. `remote list` reads the merged view and
 refuses `-g`/`--local`.
 
 An unpinned record — `@HEAD`, an unpinned gist, or an https source with no ref
@@ -438,8 +454,15 @@ retrying. A successful pin rewrites the sidecar to the pinned source and
 prints `✓ pinned remote "presets" to <sha>`. The next update can keep that
 copy; it still checks nested records separately.
 
-With an explicit ref, the command sets the record's ref without rewriting
-its sidecar. Run `enver remote update <name>` to fetch the newly selected ref.
+With an explicit ref, the command sets the record's ref without downloading
+content or changing the stored copy's provenance. When the ref is an
+unqualified GitHub tag, enver may write the selection to the sidecar separately
+from the provenance. A named GitHub ref, even when qualified,
+requires a GitHub API lookup; `--allow-private` permits the lookup to connect
+to private addresses. `HEAD` and a full commit SHA need no lookup. A branch
+selection is saved as `refs/heads/<name>` and reported as tracking, not as a
+fixed pin. Select `refs/tags/<name>` for a tag or a full commit SHA for a fixed
+revision. Run `enver remote update <name>` to fetch the newly selected ref.
 A pin without a ref and without a downloaded commit is refused with exit
 code 3:
 
@@ -463,8 +486,12 @@ lose every inherited key.
 
 ### Updates and the pull alias
 
-`remote update` fetches the named records — or every registered record when no
-name is given — and prints the per-record summary (`✓ remote "<name>" ← <source>`,
+`remote update` plans an update for the named records, or every registered
+record when no name is given. It fetches top-level GitHub branches and `HEAD`
+on each update, but can keep verified tags, commit pins and unchanged children.
+When an applied update fetches an older record with an unknown named ref, it
+saves the resolved type in the sidecar without rewriting the declaration.
+The command prints a per-record summary (`✓ remote "<name>" ← <source>`,
 `commit:`, `profiles:` and `warning:` lines; nested children indented). `pull`
 is the same command under another name: same flags, same output.
 
@@ -597,10 +624,9 @@ section is about pulled content.
 content they store, and `enver validate` reports each profile that would be
 refused, before you run it.
 
-- **Pin what matters.** An unpinned (`@HEAD`) record tracks the default branch,
-  so future content is whatever the namespace holder serves — including after a
-  repository transfer or an account rename. Pin a ref, and pin a commit sha
-  (`@<sha>`) for anything secret-adjacent.
+- **Pin what matters.** `@HEAD` and named branches track upstream changes,
+  including after a repository transfer or account rename. Use a full commit
+  SHA (`@<sha>`) for anything secret-adjacent.
 - **Watch provenance.** `show` marks every value a remote supplied with its
   `remote:<name>` layer, which is the fastest way to notice an endpoint that
   changed under you.

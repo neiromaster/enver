@@ -35,7 +35,7 @@ func TestRemoteStatuses(t *testing.T) {
 		}
 	}
 	for name, st := range map[string]config.RemoteState{
-		"pinned":   {URL: "https://raw.githubusercontent.com/someone/llm/v2/enver.yaml", Ref: "v2", Commit: "aaa111", PulledAt: pulledAt},
+		"pinned":   {URL: "https://raw.githubusercontent.com/someone/llm/v2/enver.yaml", Ref: "v2", RefKind: "tag", Commit: "aaa111", PulledAt: pulledAt},
 		"floating": {URL: "https://example.com/float.yaml", Commit: "bbb222", PulledAt: pulledAt},
 		"moved":    {URL: "https://example.com/old.yaml", Commit: "ccc333", PulledAt: pulledAt},
 	} {

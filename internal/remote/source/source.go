@@ -41,8 +41,7 @@ var (
 //
 // A github: source takes owner/repo, an optional path (default enver.yaml at
 // the repo root) and an optional @ref (default HEAD), and resolves to the
-// raw.githubusercontent.com file URL. The ref is a segment of that URL, so the
-// returned ref restates a segment already inside the returned URL: append it
+// raw.githubusercontent.com file URL. The returned ref is already in its path: append it
 // nowhere.
 //
 // A gist: source takes owner/id, an optional file (default enver.yaml) and an
@@ -83,11 +82,8 @@ func ResolveRecord(raw, ref string) (string, string, error) {
 	return src.resolve(ref)
 }
 
-// Unpinned reports whether a resolved ref leaves the content floating: no ref
-// at all on an https or gist source, or the HEAD default a github source
-// resolves to. Such a source can serve different content at any time, so the
-// commit a pull resolved is the only fixed point worth reporting back to the
-// user.
+// Unpinned recognizes an absent ref or HEAD. A named GitHub ref additionally
+// needs its resolved kind to distinguish a branch from a tag.
 func Unpinned(ref string) bool {
 	return ref == "" || ref == githubDefaultRef
 }
@@ -310,14 +306,60 @@ func (s source) resolve(override string) (string, string, error) {
 	}
 }
 
-// validateRef admits the refs every source form can carry. A ref becomes a path
-// segment of the raw URL a github source resolves to, and travels into sidecar
-// state and fetch metadata everywhere else, so one grammar covers both: no
-// slash, no whitespace, nothing that changes URL structure — which rules out
-// "." and "..", the segments that step around the raw URL's path.
+type RefKind string
+
+const (
+	RefBranch RefKind = "branch"
+	RefTag    RefKind = "tag"
+	RefCommit RefKind = "commit"
+	RefHead   RefKind = "head"
+)
+
+type RefResolver func(owner, repo, ref string) (RefKind, string, error)
+
+var commitRE = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
+
+func IsCommit(ref string) bool { return commitRE.MatchString(ref) }
+
+// GitHubKind only trusts a saved type for the matching declaration.
+func GitHubKind(ref string, saved RefKind) RefKind {
+	switch {
+	case Unpinned(ref):
+		return RefHead
+	case IsCommit(ref):
+		return RefCommit
+	case strings.HasPrefix(ref, "refs/heads/"):
+		return RefBranch
+	case strings.HasPrefix(ref, "refs/tags/"):
+		return RefTag
+	case saved == RefBranch || saved == RefTag:
+		return saved
+	default:
+		return ""
+	}
+}
+
+func (k RefKind) Qualified(ref string) string {
+	if k == RefBranch && !strings.HasPrefix(ref, "refs/heads/") {
+		return "refs/heads/" + ref
+	}
+	if k == RefTag && !strings.HasPrefix(ref, "refs/tags/") {
+		return "refs/tags/" + ref
+	}
+	return ref
+}
+
 func validateRef(raw, ref string) error {
 	if ref == "" {
 		return fmt.Errorf("source %q has an empty ref", raw)
+	}
+	if IsGitHub(raw) && strings.Contains(ref, "/") {
+		for segment := range strings.SplitSeq(ref, "/") {
+			if !tokenRe.MatchString(segment) || segment == "." || segment == ".." {
+				return fmt.Errorf("source %q pins ref %q with an invalid path segment", raw, ref)
+			}
+		}
+		return nil
 	}
 	if ref == "." || ref == ".." {
 		return fmt.Errorf("source %q pins ref %q; path segment %q is not allowed", raw, ref, ref)
@@ -339,10 +381,7 @@ func splitScheme(raw string) (scheme, rest string, ok bool) {
 // splitRef peels an inline @ref off the end of s. The ref is whatever follows
 // the last @, unless that @ opens a segment: a path can hold @types or a
 // directory named after an address, and the head before an @ inside a segment
-// is read as such a directory. An @ inside a segment that goes on past a slash
-// is the case a ref and a directory cannot be told apart in, so the ref reading
-// is taken and validateRef refuses it rather than let pull silently fetch the
-// ref as path.
+// is read as such a directory. Only GitHub accepts slashes inside a ref.
 func splitRef(raw, s string) (head, ref string, has bool, err error) {
 	i := strings.LastIndexByte(s, '@')
 	if i <= 0 || s[i-1] == '/' {

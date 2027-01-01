@@ -21,9 +21,12 @@ import (
 func (en *cli) newPullCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "pull [<name>…]",
-		Short: "Fetch registered remotes again (alias of remote update)",
-		Long: `Fetch the named records again, or every registered record when none is
-named. pull is an alias of remote update and does the same thing.
+		Short: "Update registered remotes (alias of remote update)",
+		Long: `Update the named records, or every registered record when none is named.
+pull is an alias of remote update. Top-level GitHub branches and HEAD are
+fetched on each update. Verified tags and commit pins can be kept, as can
+unchanged, verified children even if their upstream branch moved. A failed
+named ref lookup does not fall back to HEAD.
 
 Registration moved to enver remote add, the listing to enver remote list and
 removal to enver remote rm. A fetch refuses to connect to loopback, link-local,
@@ -78,19 +81,20 @@ func (en *cli) pullOptions(ws *workspace.Workspace, includeHidden bool) (app.Pul
 		label = "file " + ws.File
 	}
 	opts := app.PullOptions{
-		TargetIsGlobal: !ws.Local && ws.File == "",
-		TargetLabel:    label,
-		Force:          en.pullForce,
-		AllowPrivate:   en.pullAllowPrivate,
-		View:           view,
-		Fetch:          en.pullFetch,
-		GistHead:       en.pullGistHead,
-		Tags:           en.pullTags,
-		HeadCommit:     en.pullHeadCommit,
-		Confirm:        ui.Confirm,
-		Command:        commandOf(ws),
-		TargetPath:     target,
-		OtherPath:      other,
+		TargetIsGlobal:   !ws.Local && ws.File == "",
+		TargetLabel:      label,
+		Force:            en.pullForce,
+		AllowPrivate:     en.pullAllowPrivate,
+		View:             view,
+		Fetch:            en.pullFetch,
+		ResolveGitHubRef: en.pullResolveRef,
+		GistHead:         en.pullGistHead,
+		Tags:             en.pullTags,
+		HeadCommit:       en.pullHeadCommit,
+		Confirm:          ui.Confirm,
+		Command:          commandOf(ws),
+		TargetPath:       target,
+		OtherPath:        other,
 	}
 	if opts.Target, err = config.LoadFile(opts.TargetPath); err != nil {
 		return app.PullOptions{}, err

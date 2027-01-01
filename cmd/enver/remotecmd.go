@@ -24,11 +24,11 @@ extend names another machine publishes; nothing is fetched while a profile is
 read.
 
   enver remote add <source> [--as <name>]   register a source and fetch it now
-  enver remote list [--refresh]             list records and their freshness
-  enver remote update [name…]               fetch records again (pull is an alias)
+  enver remote list [--refresh]             list records offline unless refreshed
+  enver remote update [name…]               update records (pull is an alias)
   enver remote diff <name>                  show the plan without applying it
   enver remote rm <name>                    remove the record and its content
-  enver remote pin <name> [ref]             pin the record to a commit or ref
+  enver remote pin <name> [ref]             pin a downloaded commit or select a ref
 
 A remote's profiles appear under its record name as a prefix, unless
 --no-prefix stores them under their bare upstream names. A record defaults to
@@ -70,10 +70,15 @@ is the full 40-character sha), an https URL, or file:<path> — a local file rea
 from disk with no network, stored by its absolute path. Without --as a github
 source takes its repository name and a gist gist-<id>; https and file sources
 need --as. A github source without a ref is pinned to the repository's latest
-semver tag, or to the commit behind HEAD when it has none; @HEAD follows the
-branch. An https source without a ref stays unpinned. A fetch refuses to
-connect to loopback, link-local, CGNAT and private addresses; --allow-private
-allows them.
+semver tag, or to the commit behind HEAD when it has none. Use @HEAD to track
+its default branch, @refs/heads/<name> to track a named branch, or
+@refs/tags/<name> to select a tag. Use a full commit SHA for a fixed revision.
+Branch and tag names may contain slashes. An unqualified name is checked as
+both a branch and a tag. If both exist, qualify the name; if neither exists
+or the API lookup fails, the command does not fall back to HEAD.
+
+An https source without a ref stays unpinned. A fetch refuses to connect to
+loopback, link-local, CGNAT and private addresses; --allow-private allows them.
 
 After the plan is applied the command prints what the remote connects, the
 profiles it brings, the hosts it newly contacts, the keys that can change what
@@ -127,14 +132,14 @@ func (en *cli) newRemoteListCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list [--refresh]",
 		Short: "List registered remotes and their freshness",
-		Long: `List every record the merged view declares, with its source, the pin it
-carries, and the freshness of its stored content. The listing reads saved
-state only and never fetches.
+		Long: `List records in the merged view with their sources and last fetches. The
+listing is offline by default. GitHub refs show their type and name; HEAD
+shows as unpinned, and an unqualified ref with no saved type shows as unknown.
 
---refresh asks each source whether something newer exists — the tag list for a
-tag-pinned github record, the default branch's commit for an unpinned one or one
-pinned to a commit — and marks the record update available. A pin and the
-freshness it names are independent: a record on HEAD can be up to date.`,
+--refresh checks the selected branch, the default branch for HEAD and commit
+pins, or the tag list for newer semver tags. It can identify an unknown type
+for this listing but writes nothing. A failed named ref lookup does not fall
+back to the default branch. Non-GitHub sources are not checked.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -172,20 +177,29 @@ func (en *cli) remoteLookups() app.RemoteLookups {
 			head = f.HeadCommit
 		}
 	}
-	return app.RemoteLookups{Tags: tags, HeadCommit: head}
+	resolve := en.pullResolveRef
+	if resolve == nil {
+		f := fetch.DefaultFetcher()
+		f.AllowPrivate = en.pullAllowPrivate
+		resolve = f.ResolveGitHubRef
+	}
+	return app.RemoteLookups{Tags: tags, HeadCommit: head, ResolveGitHubRef: resolve}
 }
 
 // newRemoteUpdateCmd re-fetches records: every record when none is named.
 func (en *cli) newRemoteUpdateCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "update [name…]",
-		Short: "Fetch registered remotes again",
-		Long: `Fetch the named records again, or every registered record when none is
-named. The record is not rewritten: an update refreshes content, while the
-source and the pull mode stay whatever the config declares. A record whose
-stored content the sidecar says came from another source is a takeover when
-patch profiles sit under its prefix and is confirmed first; --force accepts it
-without asking. --dry-run prints the plan and writes nothing.
+		Short: "Update registered remotes",
+		Long: `Update the named records, or every registered record when none is named.
+Top-level GitHub branches and HEAD are fetched on each update. Verified tags
+and commit pins can be kept, as can unchanged, verified children even if their
+upstream branch moved. A failed named ref lookup does not fall back to HEAD.
+
+An update leaves the declarations unchanged. A record whose stored content
+came from another source is a takeover when patch profiles sit under its
+prefix and is confirmed first; --force accepts it without asking. --dry-run
+prints the plan and writes nothing.
 
 The pull command is an alias of remote update.`,
 		Args:              cobra.ArbitraryArgs,
@@ -280,11 +294,17 @@ User-layer profiles under the prefix lose the keys they inherited.`,
 func (en *cli) newRemotePinCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "pin <name> [ref]",
-		Short: "Pin a remote record to a commit or ref",
-		Long: `Change the ref a registered record is pinned to. Without a ref the record
-is pinned to the commit its sidecar records as downloaded, and the sidecar is
-read as that pinned source so the next update finds nothing to fetch. With a
-ref the record points at it and the next update fetches it.
+		Short: "Pin a downloaded commit or select a ref",
+		Long: `Without a ref, pin the record offline to the downloaded commit in its
+sidecar. This requires a verified stored copy. With a ref, change the
+record's declaration without downloading content. Run remote update to fetch
+the selected ref.
+
+A named GitHub ref requires an API lookup; --allow-private permits private
+addresses for that lookup. Use refs/heads/<name> to track a branch or
+refs/tags/<name> to select a tag. An ambiguous unqualified name or a failed
+lookup leaves the record unchanged. HEAD tracks the default branch. Neither
+HEAD nor a full commit SHA needs a lookup.
 
 The layer selection is the same as for remote rm: the closest declaration by
 default, or the explicit layer with -g/--local.`,
@@ -354,10 +374,11 @@ func (en *cli) initRemotecmd() {
 	en.remoteAddCmd.Flags().BoolVar(&en.remoteDryRun, "dry-run", false, "print the plan without writing anything")
 	en.remoteAddCmd.Flags().BoolVar(&en.pullForce, "force", false, "accept a takeover of existing profiles without confirming")
 	en.remoteAddCmd.Flags().BoolVar(&en.pullAllowPrivate, "allow-private", false, "allow connections to loopback, link-local, private and CGNAT addresses")
-	en.remoteListCmd.Flags().BoolVar(&en.remoteRefresh, "refresh", false, "compare each record with its source and mark updates available")
+	en.remoteListCmd.Flags().BoolVar(&en.remoteRefresh, "refresh", false, "check GitHub sources for updates without writing anything")
 	en.remoteListCmd.Flags().BoolVar(&en.pullAllowPrivate, "allow-private", false, "allow refresh connections to loopback, link-local, private and CGNAT addresses")
 	en.remoteUpdateCmd.Flags().BoolVar(&en.pullForce, "force", false, "accept a takeover of existing profiles without confirming")
 	en.remoteUpdateCmd.Flags().BoolVar(&en.remoteUpdateDryRun, "dry-run", false, "print the plan without writing anything")
 	en.remoteUpdateCmd.Flags().BoolVar(&en.pullAllowPrivate, "allow-private", false, "allow connections to loopback, link-local, private and CGNAT addresses")
+	en.remotePinCmd.Flags().BoolVar(&en.pullAllowPrivate, "allow-private", false, "allow ref lookups on loopback, link-local, private and CGNAT addresses")
 	en.remoteDiffCmd.Flags().BoolVar(&en.pullAllowPrivate, "allow-private", false, "allow connections to loopback, link-local, private and CGNAT addresses")
 }

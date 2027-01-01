@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Breaking:** Named GitHub refs are resolved as branches or tags instead of
+  being used as written. Add, update (including `pull`), and explicit `remote
+  pin` fail if a required lookup fails; they do not fall back to `HEAD`.
+  If a name is ambiguous, use `refs/heads/<name>` to track the branch or
+  `refs/tags/<name>` to select the tag, after `@` in the source, in YAML `ref`,
+  or with `enver remote pin <name> <ref>`. Use a full commit SHA if the
+  revision must stay fixed. Run `enver remote update <name>` to refresh an
+  existing top-level record and save its resolved type. Named top-level branches
+  now fetch on each update, like `HEAD`, while unchanged verified children can be
+  kept. Plain `remote list` is still offline; `--refresh` checks the selected
+  branch without writing the resolved type.
+
 - **Breaking:** Offline reads skip pending remote copies, copies with missing
   or invalid sidecars, and files whose bytes do not match the saved SHA-256
   checksum. `enver seal` refuses if any declared remote lacks a usable copy.
