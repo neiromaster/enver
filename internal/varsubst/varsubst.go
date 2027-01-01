@@ -111,36 +111,33 @@ func evalBraced(expr string, lookup func(name string) (expansion, bool)) expansi
 		return expansion{text: "${" + expr + "}"}
 	}
 	rest := expr[n:]
-	v, ok := lookup(name)
+	var opLen int
 	switch {
 	case rest == "":
-		if ok {
-			return v
-		}
-		return expansion{}
-	case strings.HasPrefix(rest, ":-"):
-		if ok && v.text != "" {
-			return v
-		}
-		return expandValue(rest[2:], lookup)
-	case strings.HasPrefix(rest, "-"):
-		if ok {
-			return v
-		}
-		return expandValue(rest[1:], lookup)
-	case strings.HasPrefix(rest, ":+"):
-		if ok && v.text != "" {
-			return expandValue(rest[2:], lookup)
-		}
-		return expansion{}
-	case strings.HasPrefix(rest, "+"):
-		if ok {
-			return expandValue(rest[1:], lookup)
-		}
-		return expansion{}
+	case strings.HasPrefix(rest, ":-"), strings.HasPrefix(rest, ":+"):
+		opLen = 2
+	case strings.HasPrefix(rest, "-"), strings.HasPrefix(rest, "+"):
+		opLen = 1
 	default:
 		return expansion{text: "${" + expr + "}"}
 	}
+	v, ok := lookup(name)
+	switch rest[:opLen] {
+	case ":-", "-":
+		if ok && (opLen == 1 || v.text != "") {
+			return v
+		}
+		return expandValue(rest[opLen:], lookup)
+	case ":+", "+":
+		if ok && (opLen == 1 || v.text != "") {
+			return expandValue(rest[opLen:], lookup)
+		}
+	case "":
+		if ok {
+			return v
+		}
+	}
+	return expansion{}
 }
 
 // Rules narrows what a value may refer to. A nil func answers false for
