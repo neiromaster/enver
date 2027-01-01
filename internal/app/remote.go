@@ -430,7 +430,7 @@ func firstProfile(r *pullResult) string {
 // the record to the commit its sidecar records as downloaded and rewrites the
 // sidecar to that pinned source, so the next update finds the stored copy
 // current and fetches nothing. With a ref the record points at that ref and
-// the sidecar stays: the next update fetches it. The layer selection is the
+// downloaded provenance stays unchanged until the next update. The layer selection is the
 // same as for a removal.
 func Pin(name, ref string, opts PullOptions) (string, error) {
 	if parent, _, nested := strings.Cut(name, "/"); nested && config.ValidRecordName(parent) {
@@ -449,9 +449,10 @@ func Pin(name, ref string, opts PullOptions) (string, error) {
 	var st config.RemoteState
 	pinToState := false
 	if ref == "" {
-		var ok bool
-		st, ok = config.ReadRemoteState(opts.View.Store, name)
-		if !ok || st.Commit == "" {
+		meta, readErr := config.ReadRemoteMetadata(opts.View.Store, name)
+		currentURL, currentRef, _ := source.ResolveRecord(rec.URL, rec.Ref)
+		st = meta.RemoteState
+		if readErr != nil || st.URL == "" || st.Commit == "" || meta.TagSelected(currentURL, currentRef) {
 			return "", apperr.New(apperr.Config, fmt.Sprintf("remote %q has no downloaded commit to pin", name)).
 				WithHint(apperr.Hint{Run: &apperr.Command{Verb: "remote pin", Args: []string{name, "<ref>"}}})
 		}
@@ -465,31 +466,55 @@ func Pin(name, ref string, opts PullOptions) (string, error) {
 	if err != nil {
 		return "", apperr.Wrap(err, apperr.Usage, err.Error())
 	}
+	var kind source.RefKind
+	if owner, repo, ok := source.GitHubRepo(rec.URL); ok {
+		kind = source.GitHubKind(nextRef, "")
+		if !pinToState && kind != source.RefCommit && kind != source.RefHead {
+			kind, _, err = opts.refResolver()(owner, repo, nextRef)
+			if err != nil {
+				return "", apperr.Wrap(err, apperr.Remote, err.Error())
+			}
+			if kind == source.RefBranch {
+				nextRef = kind.Qualified(nextRef)
+			}
+		}
+	}
 	next := maps.Clone(from.cfg.Remotes)
 	updated := rec
 	updated.Ref = nextRef
 	next[name] = updated
-	if !updated.Equal(rec) {
-		if err := config.WriteRemotes(from.path, next); err != nil {
+	writeRecord := func() error {
+		if updated.Equal(rec) {
+			return nil
+		}
+		return config.WriteRemotes(from.path, next)
+	}
+	rs := opts.View.Store
+	if kind == source.RefTag && source.GitHubKind(nextRef, "") == "" {
+		if err := config.PinRemoteTag(rs, name, url, nextRef, writeRecord); err != nil {
 			return "", err
 		}
+	} else if err := writeRecord(); err != nil {
+		return "", err
 	}
 	if pinToState {
 		_, resolvedRef, err := source.ResolveRecord(rec.URL, nextRef)
 		if err != nil {
 			return "", apperr.Wrap(err, apperr.Usage, err.Error())
 		}
-		rs := opts.View.Store
 		if err := store.WithDirLock(rs.Root(), func() error {
 			current, ok := config.ReadRemoteState(rs, name)
 			if !ok || current != st || config.RemotePending(rs, name) {
 				return fmt.Errorf("remote %q changed while pinning; run remote update", name)
 			}
-			st.URL, st.Ref = url, resolvedRef
+			st.URL, st.Ref, st.RefKind = url, resolvedRef, kind
 			return config.WriteRemoteState(rs, name, st)
 		}); err != nil {
 			return "", err
 		}
+	}
+	if kind == source.RefBranch || kind == source.RefHead {
+		return fmt.Sprintf("\n✓ remote %q is tracking %s\n", name, nextRef), nil
 	}
 	return fmt.Sprintf("\n✓ pinned remote %q to %s\n", name, nextRef), nil
 }
@@ -497,15 +522,13 @@ func Pin(name, ref string, opts PullOptions) (string, error) {
 // RemoteLookups are the network seams a listing refresh compares each record
 // with; nil leaves that lookup out.
 type RemoteLookups struct {
-	Tags       func(owner, repo string) ([]string, bool)
-	HeadCommit func(owner, repo string) string
+	ResolveGitHubRef source.RefResolver
+	Tags             func(owner, repo string) ([]string, bool)
+	HeadCommit       func(owner, repo string) string
 }
 
-// RefreshRemoteStatuses returns rows with Update filled in wherever the
-// source has something newer than what the record pins: a newer semver tag
-// for a tag-pinned record, the commit the default branch now points at for an
-// unpinned record or one pinned to a commit. A branch pin and a non-github
-// source are not checked.
+// RefreshRemoteStatuses compares against the selected branch, the default
+// branch (HEAD and commits), or the available versions of a release tag.
 func RefreshRemoteStatuses(rows []RemoteStatus, lookups RemoteLookups) []RemoteStatus {
 	out := slices.Clone(rows)
 	for i := range out {
@@ -514,46 +537,42 @@ func RefreshRemoteStatuses(rows []RemoteStatus, lookups RemoteLookups) []RemoteS
 		if !ok {
 			continue
 		}
-		switch {
-		case !row.Pinned:
-			if lookups.HeadCommit == nil || row.Commit == "" {
+		kind := source.GitHubKind(row.Ref, row.RefKind)
+		var tip string
+		if kind == "" || kind == source.RefBranch {
+			if lookups.ResolveGitHubRef == nil {
 				continue
 			}
-			if head := lookups.HeadCommit(owner, repo); head != "" && head != row.Commit {
-				row.Update = head
-			}
-		case source.IsVersionTag(row.Ref):
-			if lookups.Tags == nil {
+			var err error
+			kind, tip, err = lookups.ResolveGitHubRef(owner, repo, kind.Qualified(row.Ref))
+			if err != nil {
 				continue
 			}
-			names, listed := lookups.Tags(owner, repo)
-			if !listed {
-				continue
+		}
+		row.setKind(kind)
+		current := row.Commit
+		switch kind {
+		case source.RefTag:
+			tag := strings.TrimPrefix(row.Ref, "refs/tags/")
+			if lookups.Tags != nil && source.IsVersionTag(tag) {
+				if names, listed := lookups.Tags(owner, repo); listed {
+					if newer, ok := source.NewerTag(tag, names); ok {
+						row.Update = newer
+					}
+				}
 			}
-			if tag, ok := source.NewerTag(row.Ref, names); ok {
-				row.Update = tag
+			continue
+		case source.RefCommit, source.RefHead:
+			if kind == source.RefCommit {
+				current = row.Ref
 			}
-		case isCommitRef(row.Ref):
-			if lookups.HeadCommit == nil {
-				continue
+			if current != "" && lookups.HeadCommit != nil {
+				tip = lookups.HeadCommit(owner, repo)
 			}
-			if head := lookups.HeadCommit(owner, repo); head != "" && head != row.Ref {
-				row.Update = head
-			}
+		}
+		if current != "" && tip != "" && !strings.EqualFold(current, tip) {
+			row.Update = tip
 		}
 	}
 	return out
-}
-
-// isCommitRef reports whether ref is a full lowercase git commit sha.
-func isCommitRef(ref string) bool {
-	if len(ref) != 40 {
-		return false
-	}
-	for i := 0; i < len(ref); i++ {
-		if (ref[i] < '0' || ref[i] > '9') && (ref[i] < 'a' || ref[i] > 'f') {
-			return false
-		}
-	}
-	return true
 }

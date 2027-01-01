@@ -132,7 +132,7 @@ func applyPlan(t *testing.T, st *memStored, p plan.Plan) {
 			}
 			st.entries[s.Path] = memEntry{
 				content:    append([]byte(nil), s.Content...),
-				state:      plan.State{URL: u, Ref: ref, Commit: s.Commit, SHA256: fmt.Sprintf("%x", sha256.Sum256(s.Content))},
+				state:      plan.State{RefKind: s.RefKind, URL: u, Ref: ref, Commit: s.Commit, SHA256: fmt.Sprintf("%x", sha256.Sum256(s.Content))},
 				hasContent: true,
 			}
 		case plan.Keep:
@@ -151,7 +151,7 @@ func removeUnder(st *memStored, path string) {
 }
 
 func options(n *fakeNet, st plan.Stored) plan.Options {
-	return plan.Options{Stored: st, Fetch: n.fetch, Gate: admit}
+	return plan.Options{Stored: st, Fetch: n.fetch, Gate: admit, ResolveGitHubRef: func(string, string, string) (source.RefKind, string, error) { return source.RefTag, pinSHA, nil }}
 }
 
 func sameRecord(a, b model.Record) bool {
@@ -593,11 +593,11 @@ func TestPlanSweepsDroppedChild(t *testing.T) {
 
 // R-12: a record pinned to a tag and unchanged is kept whole, network untouched.
 func TestPlanPinnedTreeKeepsEverything(t *testing.T) {
-	const rootURL = "https://raw.githubusercontent.com/owner/repo/v1.2.0/enver.yaml"
+	const rootURL = "https://raw.githubusercontent.com/owner/repo/" + pinSHA + "/enver.yaml"
 	const childURL = "https://cdn.example.com/c.yaml"
 	rootRec := model.Record{URL: "github:owner/repo", Ref: "v1.2.0"}
 	n := newNet()
-	n.add(rootURL, "v1.2.0", rootOnlyTree(childURL), "commit-root")
+	n.add(rootURL, pinSHA, rootOnlyTree(childURL), pinSHA)
 	n.add(childURL, "", leafDoc, "commit-child")
 	st := newMemStored()
 
@@ -624,8 +624,8 @@ func TestPlanPinnedTreeKeepsEverything(t *testing.T) {
 		}
 	}
 	root := stepAt(t, second, "presets")
-	if root.Commit != "commit-root" || !bytes.Equal(root.Content, []byte(rootOnlyTree(childURL))) {
-		t.Errorf("root step = %+v, want the stored bytes and commit", root)
+	if root.Commit != pinSHA || !bytes.Equal(root.Content, []byte(rootOnlyTree(childURL))) {
+		t.Error("root step lost the stored bytes or commit")
 	}
 	child := stepAt(t, second, "presets/b")
 	if child.Commit != "commit-child" || !bytes.Equal(child.Content, []byte(leafDoc)) {
@@ -974,6 +974,57 @@ func TestPlanPrivateAddressRefusedAtConnection(t *testing.T) {
 			}
 			if got := dials.Load(); got != 0 {
 				t.Errorf("dialer called %d times, want none", got)
+			}
+		})
+	}
+}
+
+const pinSHA = "0123456789abcdef0123456789abcdef01234567"
+
+func TestPlanMixedGitHubSources(t *testing.T) {
+	const literal = "https://raw.githubusercontent.com/team/repo/stable/enver.yaml"
+	const github = "github:team/repo"
+	const sha = "1111111111111111111111111111111111111111"
+	const root = "https://example.com/tree.yaml"
+	for _, first := range []string{literal, github} {
+		t.Run(first, func(t *testing.T) {
+			second := github
+			if first == github {
+				second = literal
+			}
+			doc := fmt.Sprintf("remotes:\n  a:\n    url: %s\n    ref: stable\n  b:\n    url: %s\n    ref: stable\n", first, second)
+			n := newNet()
+			n.add(root, "", doc, "")
+			n.add(literal, "stable", leafDoc, "")
+			n.add(strings.Replace(literal, "stable", sha, 1), sha, "# resolved\n"+leafDoc, sha)
+			opts := options(n, nil)
+			build := func() (plan.Plan, error) { return plan.Build("root", model.Record{URL: root}, opts) }
+			for _, msg := range []string{"ambiguous", "API failed"} {
+				opts.ResolveGitHubRef = func(string, string, string) (source.RefKind, string, error) { return "", "", errors.New(msg) }
+				if _, err := build(); err == nil || !strings.Contains(err.Error(), msg) {
+					t.Errorf("missed %s: %v", msg, err)
+				}
+			}
+			opts.ResolveGitHubRef = func(string, string, string) (source.RefKind, string, error) { return source.RefBranch, sha, nil }
+			p, err := build()
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, resolved := stepAt(t, p, "root/a"), stepAt(t, p, "root/b")
+			if first == github {
+				raw, resolved = resolved, raw
+			}
+			if raw.RefKind != "" || raw.Commit != "" || string(raw.Content) != leafDoc {
+				t.Error("literal source inherited GitHub resolution")
+			}
+			if resolved.RefKind != source.RefBranch || resolved.Commit != sha || string(resolved.Content) != "# resolved\n"+leafDoc {
+				t.Error("GitHub source reused literal response")
+			}
+			for _, limits := range []plan.Limits{{Records: 2}, {Bytes: len(doc) + 2*len(leafDoc)}} {
+				opts.Limits = limits
+				if _, err := build(); err == nil || !strings.Contains(err.Error(), "limit") {
+					t.Errorf("mixed sources charged once: %v", err)
+				}
 			}
 		})
 	}

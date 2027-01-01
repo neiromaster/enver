@@ -87,12 +87,13 @@ func TestRemoteAddPinsGitHubToLatestTag(t *testing.T) {
 }
 
 // TestRemoteAddExplicitRefSkipsTagLookup pins that an explicit @ref is used as
-// written: the tags API is never asked.
+// written: exact lookups establish the type without listing all tags.
 func TestRemoteAddExplicitRefSkipsTagLookup(t *testing.T) {
 	skipNoCertTrust(t)
 	s := newSandbox(t)
 	gh := startFakeGitHub(t, s)
-	gh.rawBody("raw.githubusercontent.com", "/team/presets/v1.2.0/enver.yaml", githubContent)
+	gh.exact("team/presets", "tags/v1.2.0", refOne)
+	gh.rawBody("raw.githubusercontent.com", "/team/presets/"+refOne+"/enver.yaml", githubContent)
 
 	r := s.run("remote", "add", "github:team/presets@v1.2.0", "--allow-private")
 	if r.ExitCode != 0 {
@@ -101,8 +102,8 @@ func TestRemoteAddExplicitRefSkipsTagLookup(t *testing.T) {
 	if cfg := s.readFile(s.configPath()); !strings.Contains(cfg, "ref: v1.2.0") {
 		t.Fatalf("record must pin the explicit ref:\n%s", cfg)
 	}
-	if n := gh.countMatching("api.github.com"); n != 0 {
-		t.Fatalf("an explicit ref asked the API %d times, want none", n)
+	if gh.countMatching("/repos/team/presets/tags") != 0 || gh.countMatching("/git/ref/tags/v1.2.0") != 1 {
+		t.Fatal("expected exact tag lookup without listing")
 	}
 }
 
@@ -440,19 +441,33 @@ func TestRemotePinToCommitAndRef(t *testing.T) {
 		t.Fatalf("an update after pin fetched %d times, want none", after-before)
 	}
 
-	// Pinning a ref rewrites the record only; the next update fetches that ref.
-	gh.rawBody("raw.githubusercontent.com", "/team/presets/v1.3.0/enver.yaml", githubContent)
-	refPin := s.run("remote", "pin", "presets", "v1.3.0")
+	// Pinning a ref remembers its type; only the next update downloads it.
+	gh.rawBody("raw.githubusercontent.com", "/team/presets/"+refTwo+"/enver.yaml", githubContent)
+	gh.exact("team/presets", "tags/v1.3.0", refTwo)
+	refPin := s.run("remote", "pin", "presets", "v1.3.0", "--allow-private")
 	if refPin.ExitCode != 0 || !strings.Contains(refPin.Stdout, `✓ pinned remote "presets" to v1.3.0`) {
 		t.Fatalf("remote pin v1.3.0: exit %d, stdout: %s, stderr: %s", refPin.ExitCode, refPin.Stdout, refPin.Stderr)
 	}
 	if cfg := s.readFile(s.configPath()); !strings.Contains(cfg, "ref: v1.3.0") {
 		t.Fatalf("record not pinned to v1.3.0:\n%s", cfg)
 	}
+	before = gh.count()
+	if r := s.run("remote", "list"); r.ExitCode != 0 || !strings.Contains(r.Stdout, "tag v1.3.0") || gh.count() != before {
+		t.Error("offline list lost pinned tag")
+	}
+	gh.mu.Lock()
+	delete(gh.raw, "api.github.com/repos/team/presets/git/ref/tags/v1.3.0")
+	gh.mu.Unlock()
+	gh.exact("team/presets", "heads/v1.3.0", refThree)
+	gh.rawBody("raw.githubusercontent.com", "/team/presets/"+refThree+"/enver.yaml", githubContent)
+	if r := s.run("remote", "update", "presets", "--allow-private"); r.ExitCode == 0 || gh.countMatching("/team/presets/"+refThree+"/enver.yaml") != 0 {
+		t.Fatal("missing tag silently switched to a branch")
+	}
+	gh.exact("team/presets", "tags/v1.3.0", refTwo)
 	if r := s.run("remote", "update", "presets", "--allow-private"); r.ExitCode != 0 {
 		t.Fatalf("remote update after ref pin: exit = %d, stderr: %s", r.ExitCode, r.Stderr)
 	}
-	if n := gh.countMatching("/team/presets/v1.3.0/enver.yaml"); n == 0 {
+	if n := gh.countMatching("/team/presets/" + refTwo + "/enver.yaml"); n == 0 {
 		t.Fatalf("the update after pinning v1.3.0 never fetched it: %v", gh.requestsSnapshot())
 	}
 }
@@ -526,5 +541,126 @@ func TestRemoteListRefreshComparesWithTheSource(t *testing.T) {
 	}
 	if n := gh.countMatching("api.github.com"); n == 0 {
 		t.Fatalf("--refresh never asked the API: %v", gh.requestsSnapshot())
+	}
+}
+
+const refOne = "1111111111111111111111111111111111111111"
+const refTwo = "2222222222222222222222222222222222222222"
+const refThree = "3333333333333333333333333333333333333333"
+
+func TestRemoteGitHubRefTracking(t *testing.T) {
+	skipNoCertTrust(t)
+	s := newSandbox(t)
+	gh := startFakeGitHub(t, s)
+	run := func(args ...string) string {
+		t.Helper()
+		r := s.run(append([]string{"remote"}, append(args, "--allow-private")...)...)
+		if r.ExitCode != 0 {
+			t.Fatalf("%s failed: %s", args[0], r.Stderr)
+		}
+		return r.Stdout
+	}
+	raw := func(repo, ref, body string) {
+		gh.rawBody("raw.githubusercontent.com", "/team/"+repo+"/"+ref+"/enver.yaml", body)
+	}
+	publish := func(sha string) {
+		body := "# " + sha + "\n" + githubContent
+		branch := body + "remotes:\n  child:\n    url: github:team/child\n    ref: refs/heads/release/next\n"
+		gh.exact("team/branch", "heads/main", sha)
+		gh.exact("team/tag", "tags/stable", sha)
+		gh.exact("team/child", "heads/release/next", sha)
+		gh.setHead("team/defaults", sha)
+		raw("defaults", "HEAD", body)
+		raw("branch", sha, branch)
+		raw("tag", sha, body)
+		raw("fixed", refOne, body)
+		raw("child", sha, cdnChildContent)
+	}
+	publish(refOne)
+	for _, src := range []string{"branch@main", "tag@stable", "fixed@" + refOne, "defaults@HEAD"} {
+		run("add", "github:team/"+src)
+	}
+	gets := func(repo string) int { return gh.countMatching("raw.githubusercontent.com GET /team/" + repo + "/") }
+	for _, sha := range []string{refTwo, refThree} {
+		publish(sha)
+		run("update")
+	}
+	branchGets, tagGets, shaGets := gets("branch")-1, gets("tag")-1, gets("fixed")-1
+	if branchGets != 2 || tagGets != 0 || shaGets != 0 {
+		t.Fatal("wrong tracking")
+	}
+	if gets("child") != 1 || gets("defaults") != 3 || gh.countMatching("/git/ref/heads/main") != 3 || gh.countMatching("/git/ref/tags/main") != 1 || gh.countMatching("/git/ref/tags/stable") != 1 || gh.countMatching("/git/ref/heads/release/next") != 1 {
+		t.Fatal("wrong ref lookups or child fetched again")
+	}
+	for repo, sha := range map[string]string{"branch": refThree, "defaults": refThree, "fixed": refOne, "tag": refOne} {
+		if !strings.HasPrefix(s.readFile(filepath.Join(s.remotesDir(), repo+".yaml")), "# "+sha) {
+			t.Fatalf("wrong bytes for %s", repo)
+		}
+	}
+	meta := filepath.Join(s.remotesDir(), "branch.meta")
+	state := s.readFile(meta)
+	n := gh.count()
+	list := run("list")
+	if !strings.Contains(state, "ref_kind: branch") || !strings.Contains(list, "branch main") || !strings.Contains(list, "tag stable") || gh.count() != n {
+		t.Fatal("offline type missing")
+	}
+	publish(refTwo)
+	if !strings.Contains(run("list", "--refresh"), "branch main · update available ("+refTwo+")") || gh.countMatching("/git/ref/tags/main") != 1 || s.readFile(meta) != state {
+		t.Fatal("refresh did not use only the saved branch")
+	}
+	unchanged := func() func() bool {
+		path := filepath.Join(s.remotesDir(), "branch.yaml")
+		content, cfg := s.readFile(path), s.readFile(s.configPath())
+		return func() bool { return s.readFile(path) == content && s.readFile(s.configPath()) == cfg }
+	}
+	intact := unchanged()
+	legacy := strings.Replace(state, "ref_kind: branch\n", "", 1)
+	if err := os.WriteFile(meta, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(run("list"), "unknown main") || !strings.Contains(run("list", "--refresh"), "branch main · update available ("+refTwo+")") {
+		t.Fatal("wrong legacy status")
+	}
+	run("update", "branch", "--dry-run")
+	if s.readFile(meta) != legacy || !intact() {
+		t.Fatal("read-only migration")
+	}
+	gh.mu.Lock()
+	gh.failPath = "/repos/team/branch/git/ref/tags/main"
+	gh.mu.Unlock()
+	if s.run("remote", "update", "branch", "--allow-private").ExitCode == 0 || s.readFile(meta) != legacy || !intact() {
+		t.Fatal("partial answer accepted")
+	}
+	gh.mu.Lock()
+	gh.failPath = ""
+	gh.mu.Unlock()
+	run("update", "branch")
+	if !strings.Contains(s.readFile(meta), "ref_kind: branch") {
+		t.Fatal("missing migration")
+	}
+	gh.mu.Lock()
+	delete(gh.raw, "api.github.com/repos/team/branch/git/ref/heads/main")
+	gh.mu.Unlock()
+	gh.exact("team/branch", "tags/main", refThree)
+	before := s.readFile(meta)
+	intact = unchanged()
+	if s.run("remote", "update", "branch", "--allow-private").ExitCode == 0 || s.readFile(meta) != before || !intact() {
+		t.Fatal("missing branch silently switched to tag")
+	}
+	gh.exact("team/branch", "heads/stable", refTwo)
+	gh.exact("team/branch", "tags/stable", refOne)
+	cfg := s.readFile(s.configPath())
+	r := s.run("remote", "pin", "branch", "stable", "--allow-private")
+	if r.ExitCode == 0 || !strings.Contains(r.Stderr, "refs/heads/stable") || !strings.Contains(r.Stderr, "refs/tags/stable") || s.readFile(s.configPath()) != cfg {
+		t.Fatal("ambiguous pin")
+	}
+	if !strings.Contains(run("pin", "branch", "refs/heads/stable"), "tracking") {
+		t.Fatal("branch pin not tracking")
+	}
+	run("update", "branch")
+	run("pin", "branch", "refs/tags/stable")
+	run("update", "branch")
+	if !strings.HasPrefix(s.readFile(filepath.Join(s.remotesDir(), "branch.yaml")), "# "+refOne) {
+		t.Fatal("qualified tag fetched branch")
 	}
 }

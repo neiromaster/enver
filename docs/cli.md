@@ -26,11 +26,11 @@ enver default [profile] [--clear]         Set, show, or clear the default profil
 enver validate [files...] [--strict]      Check config health, or named files by their own rules
 enver doctor                              Check the install, config files, key, remotes and completions
 enver remote add <source> [--as <name>] [--no-prefix]  Register a remote config and fetch it now (--local, --global, --file, --yes, --dry-run, --force, --allow-private)
-enver remote list [--refresh] [--allow-private]  List records with their source and last fetch (--refresh checks the source)
-enver remote update [name…] [--dry-run] [--force] [--allow-private]  Re-fetch registered remotes
+enver remote list [--refresh] [--allow-private]  List remotes offline; --refresh checks GitHub for updates
+enver remote update [name…] [--dry-run] [--force] [--allow-private]  Update registered remotes
 enver remote diff <name> [--allow-private]  Plan an update without applying it
 enver remote rm <name>                    Remove the record (and its content)
-enver remote pin <name> [ref]             Pin the record to its downloaded commit or a ref
+enver remote pin <name> [ref] [--allow-private]  Pin a downloaded commit or select a ref
 enver pull [name…]                        Alias of remote update
 enver seal --file <file> -o <out> [--force]  Write an editable offline snapshot of the file and its pulled remotes
 enver publish init [--file <path>]        Create a starter config file marked for publication
@@ -479,7 +479,7 @@ enver remote list [--refresh] [--allow-private]    merged view; never fetches wi
 enver remote update [name…] [--dry-run] [--force] [--allow-private]
 enver remote diff <name> [--allow-private]         plan an update without applying it
 enver remote rm <name>                             closest declaration, or -g/--local
-enver remote pin <name> [ref]                      closest declaration, or -g/--local
+enver remote pin <name> [ref] [--allow-private]    closest declaration, or -g/--local
 enver pull [name…]                                 alias of remote update (same flags, same output)
 ```
 
@@ -513,8 +513,9 @@ remote without confirming`. `--yes` accepts and still prints the screen with
 the `new hosts` line.
 
 `--dry-run` on `remote add` and `remote update` prints the plan and writes
-nothing; it asks and refuses nothing. `remote diff <name>` prints the same plan
-for one registered record and writes nothing:
+nothing. It skips confirmation prompts, not lookup, fetch or validation checks.
+`remote diff <name>` prints the same plan for one registered record and writes
+nothing:
 
 ```console
 plan for remote "presets":
@@ -529,44 +530,58 @@ plan for remote "presets":
 Steps are `fetch`, `keep` and `sweep`; `profiles:` appears under fetch steps;
 `new hosts:` and `warning:` lines only when there is something to show.
 
-`remote list` prints a tree with a dim comment per record from saved state
-only; it never touches the network. `--refresh` compares each record with its
-source and marks `update available (…)` (a tag-pinned github record against
-the tag list; an unpinned/HEAD or commit-pinned one against the default
-branch's commit; a branch pin and a non-github source are not checked). An empty
-registry prints `# no remotes registered; register one with enver remote add <source>`.
+`remote list` is offline by default. It shows each GitHub ref's type and name,
+`unpinned` for `HEAD`, or `unknown <ref>` for an unqualified ref with no saved
+type. `--refresh` checks the selected branch, the default branch for `HEAD`
+and commit pins, or the tag list for newer semver tags. Non-GitHub sources
+are not checked. A refresh can identify an unknown type for that listing, but
+it writes nothing and does not fall back to `HEAD` if a named lookup fails.
+An empty registry prints `# no remotes registered; register one with enver remote add <source>`.
 `remote list` reads the merged view and refuses `-g`/`--local`.
 
-`remote pin <name>` pins the record to the commit its sidecar recorded as
-downloaded (rewrites the sidecar to that pinned source, prints
-`✓ pinned remote "presets" to <sha>`, and the next update fetches nothing);
-with a ref it sets the record's ref (the sidecar is untouched) and the next
-update fetches that ref. A record with no downloaded commit is refused with
-exit code 3 and `hint: enver remote pin presets <ref>`.
+`remote pin <name>` pins the record offline to the commit in its sidecar if
+its stored copy is verified. That copy can be kept on the next update. A
+record with no downloaded commit is refused with exit code 3 and
+`hint: enver remote pin presets <ref>`. With an explicit ref, the command
+sets the declared ref without changing the stored copy or its provenance.
+For an unqualified GitHub tag, it may save the tag selection separately in
+that same sidecar. Named GitHub refs, including `refs/heads/<name>` and
+`refs/tags/<name>`, require a GitHub API lookup that accepts `--allow-private`.
+`HEAD` and a full GitHub commit SHA need no lookup. A branch selection is
+saved as `refs/heads/<name>` and reported as tracking. Run
+`enver remote update <name>` to fetch the newly selected ref.
 
 `remote rm <name>` removes the closest declaration in the merged view, or an
 explicit layer with `-g`/`--local`, and deletes the content only when no layer
 still declares the name.
 
-`remote update` fetches the named records, or all of them, and prints the
-per-record summary. `pull` is the same command under another name: same flags,
-same output. Its former modes are gone: `enver pull --list` exits 2 with
+`remote update` updates the named records, or all of them, and prints a
+per-record summary. Top-level GitHub branches and `HEAD` are fetched on each
+update. Verified tags and commit pins can be kept, as can unchanged, verified
+children even if their upstream branch has moved. `pull` is the same command
+under another name: same flags, same output. Its former modes are gone: `enver pull --list` exits 2 with
 `enver: pull is an alias of remote update; list records with enver remote list`
 and `enver pull --rm presets` exits 2 with
 `enver: pull is an alias of remote update; remove a record with enver remote rm`;
 `--as` and `--no-prefix` are unknown flags on `pull`.
 
 A `file:<path>` source reads a local file with no network; the path is stored
-absolute. `--allow-private` turns off the refusal of private network addresses
-for that fetch; it is not stored in the record, is accepted by `remote add`,
-`remote update`, `remote diff` and `remote list --refresh`, and is not a flag of
-`remote rm` or `remote pin`. Both are described in [`remotes.md`](./remotes.md).
+absolute. `--allow-private` disables the private-address check for the current
+command, not the record. It is accepted by `remote add`, `remote update`
+(and `pull`), `remote diff`, `remote list --refresh` and `remote pin`; it is not
+available on `remote rm`. See [`remotes.md`](./remotes.md#private-addresses).
 
 Registering a `github:` source without `@ref` pins the record to the
 repository's latest semver tag, or to the commit behind HEAD when the repository
 has no tag, and the command says so when it fell back to the commit or could not
-pin the record at all; pass `@HEAD` to follow the branch as before. An `https:`
-source registered without a ref stays unpinned, and the command says so.
+pin the record at all. Use `@HEAD` to track the default branch,
+`@refs/heads/release/next` to track a named branch, `@refs/tags/v2` to select a
+tag, or `@<full-commit-sha>` to select a fixed revision. The same ref forms
+work in YAML `ref`, including nested declarations. An unqualified GitHub
+name is looked up as both a branch and a tag when its type is not known. If
+both exist, qualify the name; if neither exists or the API fails, enver stops
+without falling back to `HEAD`. An `https:` source registered without a ref
+stays unpinned, and the command says so.
 
 A fetched file may declare its own `remotes:` records, and one fetch brings
 the whole tree it declares. Fetching a provider that declares the base it

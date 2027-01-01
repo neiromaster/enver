@@ -7,6 +7,7 @@ import (
 
 	"github.com/neiromaster/enver/internal/keys"
 	"github.com/neiromaster/enver/internal/remote/fetch"
+	"github.com/neiromaster/enver/internal/remote/source"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/neiromaster/enver/internal/update"
 	"github.com/spf13/cobra"
@@ -71,6 +72,7 @@ type cli struct {
 	// default fetcher.
 	pullTags       func(owner, repo string) ([]string, bool)
 	pullHeadCommit func(owner, repo string) string
+	pullResolveRef source.RefResolver
 	// pullForce accepts a takeover without asking; remote add and the pull
 	// alias share it, since both registers and updates can take over patches.
 	pullForce bool

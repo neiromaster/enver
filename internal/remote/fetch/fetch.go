@@ -244,3 +244,98 @@ func (f Fetcher) HeadCommit(owner, repo string) string {
 	}
 	return payload.SHA
 }
+
+type gitObject struct {
+	Type string `json:"type"`
+	SHA  string `json:"sha"`
+}
+
+func (f Fetcher) gitObject(owner, repo, path string) (gitObject, error) {
+	origin, err := url.Parse(f.APIOrigin)
+	if err != nil {
+		return gitObject{}, err
+	}
+	endpoint := f.APIOrigin + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/git/" + path
+	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	if err != nil {
+		return gitObject{}, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := f.client(commitTimeout, origin).Do(req)
+	if err != nil {
+		return gitObject{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound {
+		return gitObject{}, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return gitObject{}, fmt.Errorf("GitHub %s: HTTP %d", path, resp.StatusCode)
+	}
+	var payload struct {
+		SHA    string    `json:"sha"`
+		Ref    string    `json:"ref"`
+		Object gitObject `json:"object"`
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
+	if err != nil || len(data) > maxBodyBytes || json.Unmarshal(data, &payload) != nil || !source.IsCommit(payload.Object.SHA) {
+		return gitObject{}, fmt.Errorf("invalid GitHub response for %s", path)
+	}
+	if ref, ok := strings.CutPrefix(path, "ref/"); ok && payload.Ref != "refs/"+ref {
+		return gitObject{}, fmt.Errorf("GitHub returned a different ref for %s", path)
+	}
+	if sha, ok := strings.CutPrefix(path, "tags/"); ok && payload.SHA != sha {
+		return gitObject{}, fmt.Errorf("GitHub returned a different tag object for %s", path)
+	}
+	return payload.Object, nil
+}
+
+// ResolveGitHubRef distinguishes an exact branch from a tag without listing either namespace.
+func (f Fetcher) ResolveGitHubRef(owner, repo, ref string) (source.RefKind, string, error) {
+	if _, _, err := source.ResolveRecord("github:"+owner+"/"+repo, ref); err != nil {
+		return "", "", err
+	}
+	kind := source.GitHubKind(ref, "")
+	switch kind {
+	case source.RefCommit:
+		return kind, ref, nil
+	case source.RefHead:
+		sha := f.HeadCommit(owner, repo)
+		if !source.IsCommit(sha) {
+			return "", "", errors.New("cannot resolve GitHub HEAD")
+		}
+		return kind, sha, nil
+	}
+	var head, tag gitObject
+	var err error
+	if kind != source.RefTag {
+		head, err = f.gitObject(owner, repo, "ref/heads/"+strings.TrimPrefix(ref, "refs/heads/"))
+		if err != nil {
+			return "", "", err
+		}
+	}
+	if kind != source.RefBranch {
+		tag, err = f.gitObject(owner, repo, "ref/tags/"+strings.TrimPrefix(ref, "refs/tags/"))
+		if err != nil {
+			return "", "", err
+		}
+	}
+	if head.SHA != "" && tag.SHA != "" {
+		return "", "", fmt.Errorf("ambiguous GitHub ref %q; specify refs/heads/%s or refs/tags/%s", ref, ref, ref)
+	}
+	if head.Type == "commit" {
+		return source.RefBranch, head.SHA, nil
+	}
+	if head.SHA == "" {
+		for depth := 0; tag.Type == "tag" && depth < 8; depth++ {
+			tag, err = f.gitObject(owner, repo, "tags/"+tag.SHA)
+			if err != nil {
+				return "", "", err
+			}
+		}
+		if tag.Type == "commit" {
+			return source.RefTag, tag.SHA, nil
+		}
+	}
+	return "", "", fmt.Errorf("GitHub ref %q not found or does not resolve to a commit", ref)
+}

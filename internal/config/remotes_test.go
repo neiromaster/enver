@@ -200,6 +200,28 @@ func TestRemoteStateRoundtrip(t *testing.T) {
 
 // A sidecar that parses but names no source is not state: trusting it would
 // report content as fetched from nowhere.
+func TestPinRemoteTagRollback(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rs := store.DefaultRemotes()
+	path := rs.StatePath("presets")
+	for _, before := range []string{"", "# existing metadata\nurl: https://example.com/presets\n"} {
+		if before != "" {
+			if err := rs.Write(path, []byte(before)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		called := false
+		err := PinRemoteTag(rs, "presets", "https://raw.githubusercontent.com/team/presets/stable/enver.yaml", "stable", func() error { called = true; return os.ErrPermission })
+		if err == nil || !called {
+			t.Fatal("expected declaration write failure")
+		}
+		data, err := os.ReadFile(path)
+		if before == "" && !os.IsNotExist(err) || before != "" && (err != nil || string(data) != before) {
+			t.Fatal("failed pin changed sidecar")
+		}
+	}
+}
+
 func TestRemoteStateWithoutSourceIsNotState(t *testing.T) {
 	cases := []struct{ name, body string }{
 		{"empty file", ""},
@@ -1608,5 +1630,18 @@ func TestDivergenceRedactsUnsafeSources(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRemoteSourceLabelGitHubSlashes(t *testing.T) {
+	const raw = "https://raw.githubusercontent.com/team/repo/refs/heads/release/next/enver.yaml"
+	const ref = "refs/heads/release/next"
+	if label, ok := RemoteSourceLabel(raw, ref); !ok || label != raw+" at ref "+ref {
+		t.Fatal("safe ref redacted")
+	}
+	for _, bad := range []string{"release/next", "refs/heads/../next", ref + "\n", ref + "?x"} {
+		if _, safe := RemoteSourceLabel(raw, bad); safe {
+			t.Fatal("accepted unsafe or mismatched ref")
+		}
 	}
 }

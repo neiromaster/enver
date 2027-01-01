@@ -109,7 +109,7 @@ func TestPullTrustScreen(t *testing.T) {
 	f := newPullFixture(t)
 	opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
 		switch url {
-		case "https://raw.githubusercontent.com/team/presets/v1.2.0/enver.yaml":
+		case "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml":
 			return []byte(screenContent), "1f0c9ab", nil
 		case "https://cdn.example.net/base.yaml":
 			return []byte(screenChild), "c2", nil
@@ -183,7 +183,7 @@ func TestPullNewHostGuard(t *testing.T) {
 	serve := func(t *testing.T) func(string, string) ([]byte, string, error) {
 		return func(url, _ string) ([]byte, string, error) {
 			switch url {
-			case "https://raw.githubusercontent.com/team/presets/v1.2.0/enver.yaml":
+			case "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml":
 				return []byte(screenContent), "1f0c9ab", nil
 			case "https://cdn.example.net/base.yaml":
 				return []byte(screenChild), "c2", nil
@@ -270,7 +270,7 @@ func TestPullNewHostGuard(t *testing.T) {
 	t.Run("a saved host is not new", func(t *testing.T) {
 		f, opts := setup(t, func(url, _ string) ([]byte, string, error) {
 			switch url {
-			case "https://raw.githubusercontent.com/team/presets/v1.2.0/enver.yaml":
+			case "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml":
 				return []byte("profiles:\n  a:\n    env:\n      K: v\nremotes:\n  child:\n    url: https://cdn.example.net/child.yaml\n"), "c1", nil
 			case "https://cdn.example.net/child.yaml":
 				return []byte("profiles:\n  b:\n    env:\n      J: w\n"), "c2", nil
@@ -419,7 +419,7 @@ func TestPullDryRunWritesNothing(t *testing.T) {
 	f := newPullFixture(t)
 	opts := f.options(t, true, func(url, _ string) ([]byte, string, error) {
 		switch url {
-		case "https://raw.githubusercontent.com/team/presets/v1.2.0/enver.yaml":
+		case "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml":
 			return []byte(screenContent), "1f0c9ab", nil
 		case "https://cdn.example.net/base.yaml":
 			return []byte(screenChild), "c2", nil
@@ -649,8 +649,9 @@ func TestPinToRef(t *testing.T) {
 	}
 
 	next := f.options(t, true, func(url, ref string) ([]byte, string, error) {
-		if want := "https://raw.githubusercontent.com/team/presets/v1.3.0/enver.yaml"; url != want || ref != "v1.3.0" {
-			t.Errorf("fetched (%q, %q), want (%q, \"v1.3.0\")", url, ref, want)
+		// The declaration keeps its ref but the fetch must use its exact commit.
+		if want := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; url != want || ref != pinSHA {
+			t.Errorf("fetched (%q, %q), want (%q, %q)", url, ref, want, pinSHA)
 		}
 		return []byte(goodRemoteContent), "c1", nil
 	})
@@ -659,6 +660,90 @@ func TestPinToRef(t *testing.T) {
 	}
 	if st, _ := f.state(t, "presets"); st.Ref != "v1.3.0" {
 		t.Fatalf("state = %+v, want the update recorded at v1.3.0", st)
+	}
+}
+
+func TestPinShortTagIntent(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		name := "not downloaded"
+		if cached {
+			name = "same name branch"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newPullFixture(t)
+			f.write(t, f.globalPath, "remotes:\n  presets:\n    url: github:team/presets\n    ref: v1.3.0\n")
+			const tag = "v1.3.0"
+			rs := store.DefaultRemotes()
+			if cached {
+				if err := config.WriteRemoteContent(rs, "presets", []byte(goodRemoteContent)); err != nil {
+					t.Fatal(err)
+				}
+				st := config.RemoteState{URL: "https://raw.githubusercontent.com/team/presets/v1.3.0/enver.yaml", Ref: tag, RefKind: source.RefBranch, Commit: pinSHA, SHA256: config.RemoteChecksum([]byte(goodRemoteContent))}
+				if err := config.WriteRemoteState(rs, "presets", st); err != nil {
+					t.Fatal(err)
+				}
+			}
+			old, ok := f.state(t, "presets")
+			if _, err := Pin("presets", tag, f.options(t, true, nil)); err != nil {
+				t.Fatal(err)
+			}
+			rec := f.remotes(t, f.globalPath)["presets"]
+			row := remoteStatus(rs, "presets", rec, 0)
+			if rec.Ref != tag || row.RefKind != source.RefTag || !row.Pinned || row.Stale != cached || row.Pulled != cached {
+				t.Error("offline list lost the tag or attributed old content to it")
+			}
+			rec.URL = "github:other/presets"
+			if remoteStatus(rs, "presets", rec, 0).RefKind != "" {
+				t.Error("pin escaped its source")
+			}
+			if _, err := Pin("presets", "", f.options(t, true, nil)); err == nil {
+				t.Fatal("pinned an undownloaded tag by commit")
+			}
+			next := f.options(t, true, func(string, string) ([]byte, string, error) {
+				t.Error("downloaded replacement branch")
+				return []byte(goodRemoteContent), pinSHA, nil
+			})
+			if cached && (len(next.View.Warnings) == 0 || !strings.Contains(next.View.Warnings[0].Text, "predates the tag pin")) {
+				t.Error("same-name branch content was accepted without a divergence warning")
+			}
+			missing := errors.New("tag disappeared")
+			next.ResolveGitHubRef = func(_, _, ref string) (source.RefKind, string, error) {
+				if ref == "refs/tags/"+tag {
+					return "", "", missing
+				}
+				return source.RefBranch, pinSHA, nil
+			}
+			if _, err := PullUpdate("presets", next); err == nil || !strings.Contains(err.Error(), missing.Error()) {
+				t.Errorf("update did not require the missing tag: %v", err)
+			}
+			if st, found := f.state(t, "presets"); found != ok || st != old {
+				t.Fatal("pin or failed update changed downloaded provenance")
+			}
+			gets := 0
+			fetch := func(string, string) ([]byte, string, error) { gets++; return []byte(goodRemoteContent), pinSHA, nil }
+			for range 2 {
+				if _, err := PullUpdate("presets", f.options(t, true, fetch)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			row = remoteStatus(rs, "presets", f.remotes(t, f.globalPath)["presets"], 0)
+			if gets != 1 || !row.Pulled || row.Stale || row.RefKind != source.RefTag {
+				t.Error("successful update did not replace pin intent with tag provenance")
+			}
+			if _, err := Pin("presets", tag, f.options(t, true, nil)); err != nil {
+				t.Fatal(err)
+			}
+			if remoteStatus(rs, "presets", f.remotes(t, f.globalPath)["presets"], 0).Stale {
+				t.Error("repeated tag pin invalidated verified content")
+			}
+			if _, err := PullUpdate("presets", f.options(t, true, fetch)); err != nil || gets != 1 {
+				t.Errorf("repeated pin did not keep verified tag: %v", err)
+			}
+			if _, err := Pin("presets", "", f.options(t, true, nil)); err != nil {
+				t.Errorf("repeated pin blocked commit pin: %v", err)
+			}
+
+		})
 	}
 }
 
@@ -682,7 +767,8 @@ func TestPinRefusalsAndLayer(t *testing.T) {
 		f := newPullFixture(t)
 		f.write(t, f.globalPath, "remotes:\n  presets:\n    url: github:team/presets\n")
 		opts := f.options(t, true, nil)
-		_, err := Pin("presets", "a/b", opts)
+		// GitHub refs may contain slashes, but not empty segments.
+		_, err := Pin("presets", "a//b", opts)
 		wantsCode(t, err, apperr.Usage)
 	})
 
@@ -724,7 +810,7 @@ func TestRefreshRemoteStatuses(t *testing.T) {
 		sha2 = "2222222222222222222222222222222222222222"
 	)
 	t.Run("pinned tag offers a newer tag", func(t *testing.T) {
-		rows := []RemoteStatus{{Name: "presets", URL: "github:team/presets", Ref: "v1.2.0", Pinned: true}}
+		rows := []RemoteStatus{{Name: "presets", URL: "github:team/presets", Ref: "v1.2.0", RefKind: source.RefTag, Pinned: true}}
 		got := RefreshRemoteStatuses(rows, RemoteLookups{
 			Tags: func(owner, repo string) ([]string, bool) {
 				if owner != "team" || repo != "presets" {
@@ -742,7 +828,7 @@ func TestRefreshRemoteStatuses(t *testing.T) {
 		}
 	})
 	t.Run("up-to-date tag has no update", func(t *testing.T) {
-		rows := []RemoteStatus{{Name: "presets", URL: "github:team/presets", Ref: "v1.3.0", Pinned: true}}
+		rows := []RemoteStatus{{Name: "presets", URL: "github:team/presets", Ref: "v1.3.0", RefKind: source.RefTag, Pinned: true}}
 		got := RefreshRemoteStatuses(rows, RemoteLookups{
 			Tags:       func(string, string) ([]string, bool) { return []string{"v1.2.0", "v1.3.0"}, true },
 			HeadCommit: func(string, string) string { return "" },

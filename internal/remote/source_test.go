@@ -141,9 +141,10 @@ func TestParseSource(t *testing.T) {
 			wantErr: `segment ""`,
 		},
 		{
-			name:    "github ref with a slash",
-			raw:     "github:u/r/models.yaml@release/v1",
-			wantErr: `pins ref "release/v1"`,
+			// GitHub names can span path segments; each segment must still be safe.
+			name: "github ref with a slash",
+			raw:  "github:u/r/models.yaml@release/v1",
+			url:  "https://raw.githubusercontent.com/u/r/release/v1/models.yaml", ref: "release/v1",
 		},
 		{
 			name:    "https ref with a slash",
@@ -307,9 +308,10 @@ func TestResolveRecord(t *testing.T) {
 			ref:  "HEAD",
 		},
 		{
-			name:    "record ref with a slash cannot be carried",
-			rec:     config.RemoteRecord{URL: "github:u/r", Ref: "release/v1"},
-			wantErr: `pins ref "release/v1"`,
+			// YAML accepts the same GitHub names as inline sources.
+			name: "record ref with a slash",
+			rec:  config.RemoteRecord{URL: "github:u/r", Ref: "release/v1"},
+			url:  "https://raw.githubusercontent.com/u/r/release/v1/enver.yaml", ref: "release/v1",
 		},
 		{
 			name:    "record ref may not step up",
@@ -374,7 +376,10 @@ func TestSplitRef(t *testing.T) {
 		{name: "https query at-sign is part of the address", raw: "https://example.com/c.yaml?sig=a@1", body: "https://example.com/c.yaml?sig=a@1"},
 		{name: "plain http is refused", raw: "http://example.com/c.yaml", wantErr: "https"},
 		{name: "no scheme is refused", raw: "llm", wantErr: "scheme"},
-		{name: "unusable ref is refused", raw: "github:u/r@a/b", wantErr: "ref"},
+		// A slash separates segments, but empty and parent segments remain invalid.
+		{name: "slash", raw: "github:u/r@a/b", body: "github:u/r", ref: "a/b"},
+		{name: "empty segment", raw: "github:u/r@a//b", wantErr: "ref"},
+		{name: "parent segment", raw: "github:u/r@a/../b", wantErr: "ref"},
 		{name: "gist without a ref", raw: "gist:someone/abc123", body: "gist:someone/abc123"},
 		{name: "gist file and ref", raw: "gist:someone/abc123/settings.yaml@4fafbd300aaddbe4e16069d9fd25d4b5713c0130", body: "gist:someone/abc123/settings.yaml", ref: "4fafbd300aaddbe4e16069d9fd25d4b5713c0130"},
 	}

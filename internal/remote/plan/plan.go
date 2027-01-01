@@ -76,6 +76,7 @@ func (k StepKind) String() string {
 
 // Step is one record the plan acts on.
 type Step struct {
+	RefKind source.RefKind
 	Path    string // "presets", "presets/base"
 	Kind    StepKind
 	Record  model.Record
@@ -89,20 +90,23 @@ type Step struct {
 
 // Plan is what a pull of the record Root would do.
 type Plan struct {
-	Root     string
-	Steps    []Step   // in walk order, parents before children; Sweep steps last
-	Hosts    []string // hosts the plan contacts, sorted, no repeats
-	NewHosts []string // hosts of Hosts no saved record knows and the user did not name
-	Warnings []string // what the gate and the fold admit with an advisory
+	RootState *State // root metadata observed before fetching, checked at publication
+	Root      string
+	Steps     []Step   // in walk order, parents before children; Sweep steps last
+	Hosts     []string // hosts the plan contacts, sorted, no repeats
+	NewHosts  []string // hosts of Hosts no saved record knows and the user did not name
+	Warnings  []string // what the gate and the fold admit with an advisory
 }
 
 // State is the sidecar a saved record carries: the resolved source it was
 // pulled from and the commit that source resolved to.
 type State struct {
-	SHA256 string
-	URL    string
-	Ref    string
-	Commit string
+	TagURL, TagRef string
+	RefKind        source.RefKind
+	SHA256         string
+	URL            string
+	Ref            string
+	Commit         string
 }
 
 // Stored is the saved side of the tree as the plan reads it. The plan imports
@@ -151,6 +155,9 @@ type GateFunc func(content []byte, opts GateOpts) (warnings []string, err error)
 
 // Options are the seams and inputs of one Build.
 type Options struct {
+	ResolveGitHubRef source.RefResolver
+	AutoTag          bool
+
 	// Stored is the saved side; nil reads as nothing saved.
 	Stored Stored
 	// Existing holds the profile names outside the subtree, for the gate's
@@ -170,11 +177,15 @@ type Options struct {
 }
 
 type fetched struct {
+	kind    source.RefKind
 	content []byte
 	commit  string
 }
 
-type sourceKey struct{ url, ref string }
+type sourceKey struct {
+	url, ref string
+	github   bool
+}
 
 type node struct {
 	path      string
@@ -187,6 +198,7 @@ type builder struct {
 	opts       Options
 	limits     Limits
 	stored     Stored
+	rootState  State
 	rootAllow  []string
 	rootHost   string
 	existing   map[string]bool
@@ -245,7 +257,7 @@ func Build(root string, rec model.Record, opts Options) (Plan, error) {
 	}
 	b.sweep(root)
 
-	out := Plan{Root: root, Steps: b.steps, Warnings: b.warnings}
+	out := Plan{RootState: new(b.rootState), Root: root, Steps: b.steps, Warnings: b.warnings}
 	out.Hosts = slices.Sorted(maps.Keys(b.hostSet))
 	for _, host := range out.Hosts {
 		if host != b.rootHost && !known[host] {
@@ -256,6 +268,7 @@ func Build(root string, rec model.Record, opts Options) (Plan, error) {
 }
 
 type keepInfo struct {
+	kind    source.RefKind
 	content []byte
 	commit  string
 	change  string
@@ -271,32 +284,41 @@ type keepInfo struct {
 // new; a sidecar naming another source is re-pointed; a stored entry under
 // another spelling is a rename, fetched fresh with the old spelling cleared;
 // content that vanished refetches silently.
-func (b *builder) classify(path string, rec model.Record, url, ref string, isRoot, pinned bool) keepInfo {
+func (b *builder) classify(path string, rec model.Record, url, ref string, isRoot bool) keepInfo {
+	st, ok := b.stored.State(path)
+	if isRoot {
+		b.rootState = st
+	}
 	exact, old := b.stored.Spelling(path)
 	if !exact && old != "" {
 		return keepInfo{change: fmt.Sprintf("renamed from %q", old), old: old}
 	}
-	st, ok := b.stored.State(path)
-	if !ok {
+	if ok && isRoot && !b.opts.AutoTag && source.IsGitHub(rec.URL) && st.TagURL == url && st.TagRef == ref {
+		info := keepInfo{kind: source.RefTag, change: "new"}
+		if st.URL != "" {
+			info.change = fmt.Sprintf("re-pointed from %s to %s", recordSource(st.URL, st.RefKind.Qualified(st.Ref)), recordSource(rec.URL, source.RefTag.Qualified(ref)))
+		}
+		return info
+	}
+	if !ok || st.URL == "" {
 		return keepInfo{change: "new"}
 	}
 	if st.URL != url || st.Ref != ref {
 		return keepInfo{change: fmt.Sprintf("re-pointed from %s to %s", recordSource(st.URL, st.Ref), recordSource(rec.URL, rec.Ref))}
 	}
-	if !exact {
-		return keepInfo{}
+	info := keepInfo{}
+	pinned := !source.Unpinned(ref)
+	if source.IsGitHub(rec.URL) {
+		info.kind = source.GitHubKind(ref, st.RefKind)
+		pinned = info.kind == source.RefCommit || info.kind == source.RefTag
 	}
-	if isRoot && !pinned {
-		return keepInfo{}
+	if !exact || isRoot && !pinned || st.SHA256 == "" {
+		return info
 	}
-	if st.SHA256 == "" {
-		return keepInfo{}
+	if content, ok := b.stored.Content(path, st.SHA256); ok {
+		info.content, info.commit, info.kept = content, st.Commit, true
 	}
-	content, ok := b.stored.Content(path, st.SHA256)
-	if !ok {
-		return keepInfo{}
-	}
-	return keepInfo{content: content, commit: st.Commit, kept: true}
+	return info
 }
 
 func (b *builder) record(path, name string, rec model.Record, prefix string, chainNames, chainSources []string, isRoot bool) error {
@@ -320,9 +342,15 @@ func (b *builder) record(path, name string, rec model.Record, prefix string, cha
 	if slices.Contains(chainSources, src) {
 		return apperr.New(apperr.Remote, fmt.Sprintf("remote %q: its declaration tree loops back to a source this pull is already fetching: %s", path, strings.Join(nextNames, " -> ")))
 	}
-	pinned := !source.Unpinned(ref)
-	info := b.classify(path, rec, u, ref, isRoot, pinned)
-	key := sourceKey{url: u, ref: ref}
+	info := b.classify(path, rec, u, ref, isRoot)
+	owner, repo, github := source.GitHubRepo(rec.URL)
+	if github {
+		info.kind = source.GitHubKind(ref, info.kind)
+		if isRoot && b.opts.AutoTag {
+			info.kind = source.RefTag
+		}
+	}
+	key := sourceKey{url: u, ref: ref, github: github}
 	if _, seen := b.charged[key]; !seen && !local {
 		b.records++
 		if b.records > b.limits.Records {
@@ -331,7 +359,12 @@ func (b *builder) record(path, name string, rec model.Record, prefix string, cha
 	}
 	content, commit := info.content, info.commit
 	if !info.kept {
-		if cached, ok := b.fetchCache[key]; ok {
+		fetchKey := key
+		if github {
+			fetchKey.ref = info.kind.Qualified(ref)
+		}
+		if cached, ok := b.fetchCache[fetchKey]; ok {
+			info.kind = cached.kind
 			content, commit = cached.content, cached.commit
 		} else {
 			host := hostOf(u)
@@ -341,6 +374,26 @@ func (b *builder) record(path, name string, rec model.Record, prefix string, cha
 				}
 			}
 			fetchURL, hint := u, ""
+			fetchRef := ref
+			if github && info.kind == source.RefCommit {
+				hint = ref
+			}
+			if github && info.kind != source.RefHead && info.kind != source.RefCommit && (!isRoot || !b.opts.AutoTag) {
+				if b.opts.ResolveGitHubRef == nil {
+					return remoteErr(fmt.Errorf("remote %q: missing GitHub ref resolver", path))
+				}
+				info.kind, hint, err = b.opts.ResolveGitHubRef(owner, repo, fetchKey.ref)
+				if err != nil {
+					return fetchErr(name, err)
+				}
+				if !source.IsCommit(hint) || info.kind != source.RefBranch && info.kind != source.RefTag {
+					return remoteErr(fmt.Errorf("remote %q: incomplete GitHub ref resolution", path))
+				}
+				fetchURL, fetchRef, err = source.ResolveRecord(rec.URL, hint)
+				if err != nil {
+					return fetchErr(name, err)
+				}
+			}
 			if source.IsGist(rec.URL) {
 				if source.Unpinned(ref) {
 					if b.opts.GistHead != nil {
@@ -352,7 +405,7 @@ func (b *builder) record(path, name string, rec model.Record, prefix string, cha
 					hint = ref
 				}
 			}
-			data, got, err := b.opts.Fetch(fetchURL, ref)
+			data, got, err := b.opts.Fetch(fetchURL, fetchRef)
 			if err != nil {
 				return fetchErr(name, err)
 			}
@@ -360,7 +413,7 @@ func (b *builder) record(path, name string, rec model.Record, prefix string, cha
 				got = hint
 			}
 			content, commit = data, got
-			b.fetchCache[key] = fetched{content: content, commit: commit}
+			b.fetchCache[fetchKey] = fetched{content: content, commit: commit, kind: info.kind}
 		}
 		if host := hostOf(u); host != "" {
 			b.hostSet[host] = true
@@ -410,6 +463,7 @@ func (b *builder) record(path, name string, rec model.Record, prefix string, cha
 		Record:      rec,
 		Content:     content,
 		Commit:      commit,
+		RefKind:     info.kind,
 		Change:      info.change,
 		RenamedFrom: info.old,
 	})

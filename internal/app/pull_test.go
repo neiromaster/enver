@@ -15,6 +15,7 @@ import (
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/crypto"
 	"github.com/neiromaster/enver/internal/remote/plan"
+	"github.com/neiromaster/enver/internal/remote/source"
 	"github.com/neiromaster/enver/internal/store"
 )
 
@@ -104,13 +105,14 @@ func (f *pullFixture) options(t *testing.T, targetIsGlobal bool, fetch func(url,
 		t.Fatalf("load other: %v", err)
 	}
 	return PullOptions{
-		TargetIsGlobal: targetIsGlobal,
-		TargetPath:     targetPath,
-		OtherPath:      otherPath,
-		View:           view,
-		Target:         target,
-		Other:          other,
-		Fetch:          fetch,
+		ResolveGitHubRef: func(string, string, string) (source.RefKind, string, error) { return source.RefTag, pinSHA, nil },
+		TargetIsGlobal:   targetIsGlobal,
+		TargetPath:       targetPath,
+		OtherPath:        otherPath,
+		View:             view,
+		Target:           target,
+		Other:            other,
+		Fetch:            fetch,
 		// A github source registered without a ref is pinned by default; the
 		// fixture answers the pin lookups offline, and a test that cares sets
 		// its own.
@@ -158,11 +160,12 @@ func TestPullRegistersAndFetches(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Pull: %v", err)
 		}
-		if want := "https://raw.githubusercontent.com/someone/llm-profiles/v2/enver.yaml"; gotURL != want {
+		// Only the fetch uses the SHA; the stored source keeps its name.
+		if want := "https://raw.githubusercontent.com/someone/llm-profiles/" + pinSHA + "/enver.yaml"; gotURL != want {
 			t.Fatalf("fetched URL = %q, want %q", gotURL, want)
 		}
-		if gotRef != "v2" {
-			t.Fatalf("fetched ref = %q, want v2", gotRef)
+		if gotRef != pinSHA {
+			t.Fatalf("fetched ref = %q, want resolved commit", gotRef)
 		}
 
 		// The record keeps the source spelling with the ref split into its own
@@ -186,7 +189,7 @@ func TestPullRegistersAndFetches(t *testing.T) {
 		if !ok {
 			t.Fatal("sidecar not written")
 		}
-		if st.URL != gotURL || st.Ref != "v2" || st.Commit != "9f2c1ab" {
+		if st.URL != "https://raw.githubusercontent.com/someone/llm-profiles/v2/enver.yaml" || st.RefKind != source.RefTag || st.Ref != "v2" || st.Commit != "9f2c1ab" {
 			t.Fatalf("state = %+v, want the resolved source, ref and commit", st)
 		}
 		if st.PulledAt.IsZero() {
@@ -2638,8 +2641,12 @@ func TestPullExplicitRefSkipsPinLookup(t *testing.T) {
 			if rec.URL != "github:team/presets" || rec.Ref != ref {
 				t.Fatalf("record = %+v, want ref %q", rec, ref)
 			}
-			if fetchedRef != ref {
-				t.Fatalf("fetched ref = %q, want %q", fetchedRef, ref)
+			want := ref
+			if want != "HEAD" {
+				want = pinSHA
+			}
+			if fetchedRef != want {
+				t.Fatalf("fetched ref = %q, want %q", fetchedRef, want)
 			}
 			if strings.Contains(summary, "warning:") {
 				t.Errorf("an explicit ref carries no warning:\n%s", summary)
@@ -2849,5 +2856,87 @@ func TestPendingRemoteWithMatchingBytes(t *testing.T) {
 	}
 	if config.RemotePending(rs, "root") {
 		t.Fatal("retry did not remove marker")
+	}
+}
+
+func TestPullTagReplacesBranch(t *testing.T) {
+	for _, scenario := range []string{"pending", "consumed", "patch", "register"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newPullFixture(t)
+			cfg := "remotes:\n  presets:\n    url: github:team/presets\n    ref: stable\n"
+			if scenario == "patch" || scenario == "register" {
+				cfg += "profiles:\n  presets/ollama:\n    env:\n      LOCAL: yes\n"
+			}
+			f.write(t, f.globalPath, cfg)
+			body := goodRemoteContent
+			fetch := func(string, string) ([]byte, string, error) { return []byte(body), pinSHA, nil }
+			branch := f.options(t, true, fetch)
+			rs := branch.View.Store
+			branch.ResolveGitHubRef = func(string, string, string) (source.RefKind, string, error) { return source.RefBranch, pinSHA, nil }
+			if _, err := PullUpdate("presets", branch); err != nil {
+				t.Fatal(err)
+			}
+			body = "# stale\n" + goodRemoteContent
+			rec := f.remotes(t, f.globalPath)["presets"]
+			stale, err := buildPlan("presets", rec, branch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Pin("presets", "stable", f.options(t, true, nil)); err != nil {
+				t.Fatal(err)
+			}
+			body = "# tag\n" + goodRemoteContent
+			opts := f.options(t, true, fetch)
+			apply := func(p plan.Plan) error { return remotes.Apply(p, remotes.Options{Store: rs}) }
+			if scenario == "consumed" {
+				fresh, err := buildPlan("presets", rec, opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for range 2 {
+					if err := apply(fresh); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			snapshot := func() []string {
+				var out []string
+				for _, path := range []string{rs.ContentPath("presets"), rs.StatePath("presets"), f.globalPath} {
+					v, ok := readOrMissing(t, path)
+					if !ok {
+						t.Fatal("missing file")
+					}
+					out = append(out, v)
+				}
+				return out
+			}
+			before := snapshot()
+			if scenario == "patch" || scenario == "register" {
+				var err error
+				if scenario == "register" {
+					_, err = Pull("github:team/presets@stable", "presets", opts)
+				} else {
+					_, err = PullUpdate("presets", opts)
+				}
+				carriesTakeOverStep(t, err)
+				if !strings.Contains(err.Error(), "refs/heads/stable") || !strings.Contains(err.Error(), "refs/tags/stable") {
+					t.Error("takeover did not identify namespaces")
+				}
+			} else if err := apply(stale); err == nil {
+				t.Error("stale branch publication accepted")
+			}
+			if !slices.Equal(before, snapshot()) || config.RemotePending(rs, "presets") {
+				t.Fatal("failed update changed files")
+			}
+			if scenario == "patch" {
+				opts.Force = true
+				if _, err := PullUpdate("presets", opts); err != nil {
+					t.Fatal(err)
+				}
+				if snapshot()[0] != body {
+					t.Error("force did not publish tag")
+				}
+			}
+		})
 	}
 }

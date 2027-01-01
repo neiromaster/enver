@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -397,5 +398,85 @@ func TestFetchHEADOutsideGitHub(t *testing.T) {
 	}
 	if got := lookups.Load(); got != 0 {
 		t.Fatalf("Fetch made %d commit lookups for a non-GitHub host, want none", got)
+	}
+}
+
+type refTransport func(*http.Request) (*http.Response, error)
+
+func (fn refTransport) RoundTrip(req *http.Request) (*http.Response, error) { return fn(req) }
+func TestResolveGitHubRef(t *testing.T) {
+	const tagSHA = "1111111111111111111111111111111111111111"
+	const sha = "abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcde"
+	for _, tc := range []struct {
+		name, ref, kind string
+		heads, tags     int
+	}{
+		{"branch", "release/next", "branch", 200, 404},
+		{"tag", "stable", "tag", 404, 200},
+		{"ambiguous", "stable", "", 200, 200},
+		{"missing", "stable", "", 404, 404},
+		{"partial", "stable", "", 200, 403},
+		{"other partial", "stable", "", 500, 200},
+		{"qualified branch", "refs/heads/stable", "branch", 200, 0},
+		{"qualified tag", "refs/tags/stable", "tag", 0, 200},
+		{"bad sha", "stable", "", 200, 404},
+		{"wrong name", "stable", "", 200, 404},
+		{"annotated", "stable", "tag", 404, 200},
+		{"annotated missing", "stable", "", 404, 200},
+		{"annotated wrong", "stable", "", 404, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := DefaultFetcher()
+			seen := map[string]int{}
+			f.Transport = refTransport(func(r *http.Request) (*http.Response, error) {
+				path := strings.TrimPrefix(r.URL.Path, "/repos/team/repo/git/ref/")
+				seen[path]++
+				code := 0
+				name := strings.TrimPrefix(strings.TrimPrefix(tc.ref, "refs/tags/"), "refs/heads/")
+				switch path {
+				case "heads/" + name:
+					code = tc.heads
+				case "tags/" + name:
+					code = tc.tags
+				case "/repos/team/repo/git/tags/" + tagSHA:
+					code = 200
+				}
+				if code == 0 {
+					t.Fatal("unexpected lookup")
+				}
+				kind, commit := "commit", sha
+				if tc.name == "bad sha" {
+					commit = "invalid"
+				}
+				if tc.name == "wrong name" {
+					path += "/suffix"
+				}
+				if strings.HasPrefix(tc.name, "annotated") && strings.HasPrefix(path, "tags/") {
+					kind, commit = "tag", tagSHA
+				}
+				body := fmt.Sprintf(`{"ref":"refs/%s","object":{"type":"%s","sha":"%s"}}`, path, kind, commit)
+				if code == 200 && strings.Contains(path, "/git/tags/") && tc.name != "annotated missing" {
+					id := tagSHA
+					if tc.name == "annotated wrong" {
+						id = sha
+					}
+					body = fmt.Sprintf(`{"sha":"%s","object":{"type":"commit","sha":"%s"}}`, id, sha)
+				}
+				return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			kind, got, err := f.ResolveGitHubRef("team", "repo", tc.ref)
+			if tc.kind == "" {
+				if err == nil {
+					t.Fatal("unsafe resolution")
+				}
+				return
+			}
+			if err != nil || string(kind) != tc.kind || got != sha {
+				t.Fatalf("unexpected resolution: %v", err)
+			}
+			if tc.name == "annotated" && seen["/repos/team/repo/git/tags/"+tagSHA] != 1 {
+				t.Fatal("annotated tag not peeled")
+			}
+		})
 	}
 }

@@ -8,6 +8,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/neiromaster/enver/internal/app"
+	"github.com/neiromaster/enver/internal/remote/source"
 	"github.com/neiromaster/enver/internal/workspace"
 )
 
@@ -46,9 +47,16 @@ func (en *cli) printRemoteStatuses(ws *workspace.Workspace, w io.Writer, rows []
 // fixed point its content has.
 func freshnessNote(ws *workspace.Workspace, row app.RemoteStatus, now time.Time) string {
 	var parts []string
-	if row.Pinned {
+	switch {
+	case source.IsGitHub(row.URL) && !source.Unpinned(row.Ref):
+		kind := string(row.RefKind)
+		if kind == "" {
+			kind = "unknown"
+		}
+		parts = append(parts, kind+" "+row.Ref)
+	case row.Pinned:
 		parts = append(parts, row.Ref)
-	} else {
+	default:
 		parts = append(parts, "unpinned")
 	}
 	if row.Update != "" {

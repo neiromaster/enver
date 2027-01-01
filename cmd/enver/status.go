@@ -198,7 +198,7 @@ func (s remoteState) text(row app.RemoteStatus) string {
 // source it resolves to, unpinned when it floats, and its pull state.
 func remoteLine(row app.RemoteStatus) string {
 	parts := []string{row.Name, row.Source}
-	if !row.Pinned {
+	if row.Floating() {
 		parts = append(parts, "unpinned")
 	}
 	return joinParts(append(parts, remoteStateOf(row).text(row)))
@@ -210,7 +210,7 @@ func remoteFix(row app.RemoteStatus) apperr.Hint {
 	if remoteStateOf(row) != remoteCurrent {
 		return apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{row.Name}}}
 	}
-	if !row.Pinned {
+	if row.Floating() {
 		return apperr.Hint{Run: &apperr.Command{Verb: "remote pin", Args: []string{row.Name}}}
 	}
 	return apperr.Hint{}
