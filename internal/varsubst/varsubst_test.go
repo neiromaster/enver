@@ -179,6 +179,28 @@ func TestExpandRulesRestrictedReadsPlainKeys(t *testing.T) {
 	}
 }
 
+func TestEvalBracedUnsupportedOperatorSkipsLookup(t *testing.T) {
+	calls := 0
+	got := evalBraced("S.foo", func(string) (expansion, bool) {
+		calls++
+		return expansion{text: "synthetic-secret", sensitive: true}, true
+	})
+	if got != (expansion{text: "${S.foo}"}) || calls != 0 {
+		t.Fatalf("expected a literal without lookup; lookup called %d times", calls)
+	}
+}
+
+func TestExpandRulesUnsupportedOperatorIsLiteral(t *testing.T) {
+	rules := Rules{
+		Restricted: func(k string) bool { return k == "H" },
+		Secret:     func(k string) bool { return k == "S" },
+	}
+	got, err := ExpandRules(map[string]string{"H": "${S.foo}", "S": "synthetic-secret"}, nil, rules)
+	if err != nil || got["H"] != "${S.foo}" {
+		t.Fatal("unsupported form was evaluated")
+	}
+}
+
 func TestExpandRulesRestrictedSecretReference(t *testing.T) {
 	tests := []struct {
 		name string

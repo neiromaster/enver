@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Fixed:** Unsupported braced substitutions such as `${API.foo}` stay
+  literal without looking up `API`, so they no longer trigger a false policy
+  error in remote values. Actual access to secrets and the process environment
+  remains blocked for restricted values.
+
 - **Fixed:** The `enver remote add` screen calculates `needs from you` in the
   same layer order as `enver x`, with remotes sorted by top-level record name
   and user config layers taking precedence. A new remote no longer hides a

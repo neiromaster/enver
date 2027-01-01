@@ -92,6 +92,36 @@ func TestRemoteInterpolationRules(t *testing.T) {
 	})
 }
 
+func TestRemoteUnsupportedOperatorIsLiteral(t *testing.T) {
+	for _, tc := range []struct {
+		name, expr, want string
+		blocked          bool
+	}{
+		{name: "unsupported", expr: "${S.foo}", want: "${S.foo}"},
+		{name: "direct reference", expr: "${S}", blocked: true},
+		{name: "selected operand", expr: "${M:-$S}", blocked: true},
+		{name: "unselected operand", expr: "${MODE:-$S}", want: "public"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSandbox(t)
+			seedPolicyRemote(s, "profiles:\n  p:\n    env:\n      H: '"+tc.expr+"'\n      MODE: public\n", "", "")
+			s.writeLocal("profiles:\n  llm/p:\n    env:\n      ~S: synthetic-secret\n")
+			r := s.run(append([]string{"x", "llm/p", "--"}, childPrinter("H")...)...)
+			if tc.blocked {
+				const want = "enver x: remote value of H (remote:llm) references secret S\n" +
+					"  hint: patch H in your layer\n"
+				if r.ExitCode != 3 || r.Stdout != "" || r.Stderr != want {
+					t.Fatalf("expected a policy refusal with no child output, exit %d", r.ExitCode)
+				}
+				return
+			}
+			if r.ExitCode != 0 || strings.TrimRight(r.Stdout, "\r\n") != tc.want || r.Stderr != "" {
+				t.Fatalf("expected only the literal or public value, exit %d", r.ExitCode)
+			}
+		})
+	}
+}
+
 func TestRemoteDangerousKeys(t *testing.T) {
 	for _, key := range []string{"PATH", "https_proxy"} {
 		t.Run(key+" is refused without allow_keys", func(t *testing.T) {

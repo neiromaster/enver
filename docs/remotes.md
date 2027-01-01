@@ -640,6 +640,12 @@ section is about pulled content.
 
   A plain key of yours is fair game: remote `URL: "https://h/${MODEL}"` with
   `MODEL: m` in your layer resolves to `https://h/m`.
+
+  Unsupported braced forms such as `${API.foo}` stay literal: enver does not
+  look up `API`. The same rules still block actual access to secrets and the
+  process environment. If `API` is a secret, `${API}` still fails, as does
+  `${MODE:-$API}` when enver evaluates the fallback. An unselected fallback
+  is not evaluated.
 - **No keys that change what runs**, unless you allow them. A remote value of
   one of these keys (case does not matter) refuses the profile with exit code 3:
 
