@@ -472,6 +472,9 @@ func Pin(name, ref string, opts PullOptions) (string, error) {
 	if owner, repo, ok := source.GitHubRepo(rec.URL); ok {
 		kind = source.GitHubKind(ref, "")
 		if kind != source.RefCommit && kind != source.RefHead {
+			if err := opts.checkLookup(name, url); err != nil {
+				return "", err
+			}
 			kind, _, err = opts.refResolver()(owner, repo, ref)
 			if err != nil {
 				return "", apperr.Wrap(err, apperr.Remote, err.Error())
@@ -504,7 +507,7 @@ func pinDownloaded(rs store.Remotes, target config.RemotePin, name string, rec c
 	verified := func() (config.RemoteMetadata, error) {
 		meta, err := config.ReadRemoteMetadata(rs, name)
 		st := meta.RemoteState
-		if err != nil || st.URL != "" && (st.URL != url || st.Ref != ref) || meta.TagSelected(url, ref) {
+		if err != nil || st.URL != "" && !st.MatchesSource(rec.URL, url, ref) || meta.TagSelected(url, ref) {
 			return meta, apperr.New(apperr.Config, fmt.Sprintf("remote %q has no matching download for this source", name)).WithHint(update)
 		}
 		if st.URL == "" || st.Commit == "" {

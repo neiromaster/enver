@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/neiromaster/enver/internal/keys"
-	"github.com/neiromaster/enver/internal/remote/fetch"
 	"github.com/neiromaster/enver/internal/remote/source"
 	"github.com/neiromaster/enver/internal/ui"
 	"github.com/neiromaster/enver/internal/update"
@@ -64,7 +63,7 @@ type cli struct {
 	publishCmd   *cobra.Command
 	// pullFetch is the network seam: nil fetches through the default fetcher,
 	// tests replace it so a pull runs hermetic.
-	pullFetch func(rawURL string, ref string) ([]byte, string, error)
+	pullFetch func(rawURL string, exactEndpoint bool) ([]byte, error)
 	// pullGistHead is the gist-revision seam, replaced by tests like pullFetch.
 	pullGistHead func(rawURL string) (string, string)
 	// pullTags and pullHeadCommit are the default-pin seams of a github source
@@ -194,7 +193,6 @@ func newCLI() *cli {
 	en.keyCmd = en.newKeyCmd()
 	en.listCmd = en.newListCmd()
 	en.publishCmd = en.newPublishCmd()
-	en.pullGistHead = fetch.GistHead
 	en.pullCmd = en.newPullCmd()
 	en.remoteCmd = en.newRemoteCmd()
 	en.pullListNow = time.Now

@@ -66,9 +66,13 @@ interact. The fields are:
   happens only at registration; an update never rewrites a record's ref.
 - `gist:owner/id[/file][@revision]` — one file in a GitHub Gist; `file` defaults
   to `enver.yaml`. A gist has no branches, tags or HEAD, so `revision` must be
-  the full 40-character revision sha. A secret gist works the same way: the raw
-  file is fetched anonymously, and anyone holding the id can read it.
-- `https://…` — stored and fetched exactly as written. A trailing `@ref` is
+  full 40-character lowercase revision SHA. An explicit revision needs no API
+  lookup. Without one, enver looks up the current revision and downloads from
+  its revision-specific URL without pinning the declaration. If the lookup
+  fails or returns no valid revision, enver tries the unpinned URL and records
+  no commit. A secret gist works the same way: the raw file is fetched
+  anonymously, and anyone holding the id can read it.
+- `https://…` — used directly as the download URL. A trailing `@ref` is
   split into the record's `ref` at registration, but on a plain https source
   that ref is **label-only metadata**: it is compared by the divergence check
   and reported by an update, never appended to the URL — what such a source serves
@@ -115,8 +119,15 @@ it does not change which revision enver downloads. A full SHA in the
 source or declaration goes straight to the download without a GitHub API
 lookup for that ref. Apart from the initial registration fallback above,
 a failed lookup or download stops the operation without replacing the
-saved snapshot. This does not change how `gist:` or plain HTTPS sources
-are fetched, even if an HTTPS URL points to GitHub's raw file host.
+saved snapshot.
+
+All network sources use the same HTTPS download rules and 8 MiB per-file
+limit. When planning a fetch, enver checks host policy before looking up a
+revision or downloading content. It resolves versions only for `github:` and
+`gist:` declarations, and only when needed. It keeps the declared source form
+rather than replacing it with the download URL. A literal HTTPS URL never
+triggers a provider lookup or gains a recorded revision, even when it points
+to the same raw file as a provider declaration.
 
 Use these forms after `@` in a `github:` source, as a YAML `ref` (including
 for nested records), or as the argument to `remote pin <name>`. Ref names take
@@ -151,8 +162,9 @@ enver: remote "llm" points at a private address (10.0.0.5); pass --allow-private
 not stored in the record. It is available on `remote add`, `remote update`
 (and `pull`), `remote diff`, `remote list --refresh` and `remote pin` when it
 looks up a named GitHub ref. `remote rm` does not accept it. The redirect
-rules are unchanged: an `http://` redirect and a redirect to a different host
-are still refused.
+rules are unchanged by this flag: enver refuses redirects to plain HTTP or a
+different host or port. Downloads at a specific GitHub commit or gist revision
+also refuse redirects that change the request path or query.
 
 ### Prefix projection
 
@@ -261,31 +273,47 @@ Renaming never touches a file. Register or update a provider under a different n
 applied in memory, and the stored bytes stay byte-identical to what the
 sources serve.
 
-Siblings are strangers, and nothing deduplicates. The same source under two
-parents is two records, with separate pristine copies and separate freshness —
-`ollama/claude` and `zai/claude` may sit at different revisions. A sibling
-that needs the same base declares its own record.
+Each record has its own stored copy and freshness. A sibling that needs the
+same base declares its own record. Within one tree update, records that need
+the same download URL under the same redirect rules share one download.
+A download under the ordinary HTTPS rules cannot stand in for one bound to a
+specific revision. Sharing a download does not refresh kept copies:
+`ollama/claude` and `zai/claude` can still sit at different revisions.
 
 An update syncs the subtree to the parent's current declaration. Newly
-declared children are fetched; a child whose declaration changed URL or ref is
-fetched fresh under the same name; children the declaration dropped have their
-stored files deleted — they are reproducible cache, and each deletion is
-listed in the update output. An unchanged child can be kept (`keep` in the
+declared children are fetched, as are children whose URL or ref changed. A
+saved copy also cannot be kept if the sidecar records a different source form.
+For example, `github:` and a literal HTTPS URL are different sources even
+when they resolve to the same URL and ref. Children the declaration dropped
+have their stored files deleted — they are reproducible cache, and each deletion
+is listed in the update output. An unchanged child can be kept (`keep` in the
 plan) even if its upstream branch moved. A fixed GitHub tag or commit can also
 be kept at the top level. To keep a copy, the sidecar must match the declared
 source, the file must match the saved checksum, and no write may be pending.
 GitHub tags and full-SHA refs also require a verified revision, at any depth.
-An unchanged nested branch or `HEAD` can be kept without revision verification;
-keeping its bytes does not verify its commit. If a copy cannot be kept, enver
-fetches a fresh one. A declaration tree
-that loops back to a source already being fetched is refused naming the chain
-of records, and a chain deeper than 8 records is refused loudly — both before
-anything is written. The tree has a separate 16 MiB budget for content from
-unique network sources, including kept copies. A `file:` record itself is not
-counted against the record, byte or depth limits. Loading never touches
-the network either: a declared child whose stored content is missing
-contributes no profiles and warns, naming the `enver pull` that fetches the
-subtree again.
+An unchanged nested branch or `HEAD` with known source identity can be kept
+without verifying its revision or contacting GitHub. Keeping its bytes does
+not verify its commit. If a copy cannot be kept, enver fetches a fresh one.
+A declaration tree that loops back to the same source is refused, naming the
+chain of records. A short GitHub ref and its qualified equivalent are the same
+source once the ref type is known. A `github:` declaration and a literal HTTPS
+child with the same raw URL and ref are distinct sources, so that match alone
+is not a cycle. A chain deeper than 8 records is refused.
+
+The 64-source limit and 16 MiB content budget are per tree and include kept
+copies. They count distinct declarations by source form, normalized source URL,
+and ref, not by download URL or resolved revision. A short GitHub ref and its
+qualified equivalent count once after enver knows the ref type; a short ref
+with no saved type still requires a branch-or-tag check. A branch and a tag
+with the same name count separately even if they resolve to the same commit
+and share a download. If a source is both kept and downloaded, the fresh
+size counts, regardless of record order. Exceeding a tree limit stops the
+plan before any writes. A `file:` record itself is not counted against the
+record, byte or depth limits.
+
+Loading never touches the network. A declared child whose stored content is
+missing contributes no profiles and warns, naming the `enver pull` command
+that fetches the subtree again.
 
 ### Stored content, and what pull guarantees
 
@@ -298,8 +326,9 @@ subtree again.
   `.enver/<file>/` beside the file (see
   [Working on one file](./config.md#working-on-one-file)).
 - **Provenance** lives in a machine-local [sidecar](./glossary.md#sidecar),
-  `remotes/<name>.meta`: the fetched URL, resolved ref, GitHub ref type when
-  known, recorded commit, pull time, and `sha256` checksum of the stored bytes.
+  `remotes/<name>.meta`: the fetched URL and ref, the source form (such as
+  `github:` or literal HTTPS), the GitHub ref type when known, the recorded
+  commit, the pull time, and the `sha256` checksum of the stored bytes.
   For a new `github:` fetch, a recorded commit means enver requested the file
   at that SHA, not at a moving ref. The checksum checks that the local file
   matches its sidecar; it is not a signature and does not authenticate the
@@ -342,16 +371,37 @@ subtree again.
   its current state before retrying.
 - **Source divergence.** The offline check compares a copy's sidecar with its
   current declaration, including declarations inside a parent remote. After a
-  URL or ref change, a copy that still matches its checksum can serve with a
-  warning until you update it. Content with a missing, unreadable, or invalid
-  sidecar is skipped. Run `enver remote update <name>` for the top-level record
-  to fetch a usable copy.
+  change to the source form, URL or ref, a copy that still matches its checksum
+  can serve with a warning until you update it. Content with a missing,
+  unreadable, or invalid sidecar is skipped. Run `enver remote update <name>`
+  for the top-level record to fetch a usable copy.
 
 #### Migrating older stored copies
 
-A checksum-free copy is not necessarily a legacy copy. If the sidecar has
-`revision_verified: true` or a non-empty `ref_kind`, the missing checksum makes
-the copy unusable offline, even if its source matches the declaration.
+A checksum-free copy is not necessarily a legacy copy. If the sidecar records
+`source_form`, `revision_verified: true`, or a non-empty `ref_kind`, the missing
+checksum makes the copy unusable offline, even if its source matches the
+declaration.
+
+An older sidecar without `source_form` does not need to be rewritten just for
+that field. A saved GitHub ref type still identifies a `github:` source. Without
+that type or a `source_form`, an older copy can still load offline if it meets
+the usual checks, but a `github:` update refetches it instead of keeping it.
+For example, the old sidecar cannot tell whether a nested `HEAD` copy came from
+`github:` or a literal raw HTTPS URL with a `HEAD` label. A fresh fetch records
+the source form.
+
+An older sidecar without `source_form` may also be ambiguous between `gist:`
+and literal HTTPS, but only if a valid `gist:` source could produce the exact
+URL and ref. On `https://gist.githubusercontent.com`, that means
+`/owner/id/raw/file` with no ref, or `/owner/id/raw/revision/file` with a ref
+identical to the 40-character lowercase hexadecimal revision in the path.
+URLs with a query string, fragment, or invalid `gist:` path components do
+not trigger this migration.
+An otherwise usable copy can still load offline. Run `enver remote update
+<name>` for its top-level record to refetch under the declared source's
+redirect rules and record the source form. Once the update saves it, the
+ambiguity no longer forces a refetch.
 
 A genuine legacy sidecar without a checksum can still be used offline if its
 saved source matches the current declaration and no separately selected tag
@@ -384,9 +434,8 @@ or when re-adding the same tag. A successful fetch records revision
 verification even if the bytes and commit are unchanged. Review the
 refreshed content before pinning without a ref.
 
-An otherwise usable copy can still load offline. Unchanged nested branches
-and `HEAD` records can still be kept during a parent update if they meet the
-usual checksum and source checks. Keeping them does not verify their revision.
+An otherwise usable copy can still load offline. Keeping an unchanged nested
+branch or `HEAD` with known source identity does not verify its revision.
 
 ## The remote command group
 
@@ -414,10 +463,11 @@ profiles sit under that prefix, a changed source or pull mode is a **takeover**
 — it changes what your credentials compose with, so the command asks first
 (`--force` accepts without asking, and is the only non-interactive way through).
 The same gate covers a re-fetch that replaces stored content the sidecar says
-came from another source, which is how a cloned project that re-declares one of
-your records is caught. Registering under `--no-local` does not read the project
-file, so that takeover check never sees the patch profiles a hidden local
-layer holds.
+came from another source, including a change between `github:` and literal
+HTTPS when the saved form is known. This is how a cloned project that
+re-declares one of your records is caught. Registering under `--no-local`
+does not read the project file, so that takeover check never sees the patch
+profiles a hidden local layer holds.
 
 ### Trust screen and confirmation
 
@@ -506,24 +556,23 @@ refuses `-g`/`--local`.
 
 A GitHub record can show the commit used for its last verified fetch.
 Older GitHub copies without revision verification and unpinned fallbacks
-have no usable commit to show. An unpinned gist resolves the revision it
-serves through the gist API before the fetch, so its recorded commit names
-what was downloaded. If the API is down or rate-limited, the fetch still
-succeeds and leaves the commit empty. Plain HTTPS sources do not get commit
-tracking.
+have no usable commit to show. A gist can show the revision used for its
+last fetch. If the current revision could not be resolved and the unpinned
+download succeeded, the commit is empty. Plain HTTPS sources do not get
+commit tracking.
 
 ### Pinning
 
 `remote pin <name>` without a ref works offline. It pins the selected
 record to its downloaded commit only if the stored download matches that
-layer's normalized source URL and ref, has a usable commit, and passes its
-checksum check with no write pending. A matching name alone is not enough.
-If the URL or ref has changed, or the stored copy came from a different
-source declared under the same name in another layer, pin refuses without
-changing the config, cached content, or sidecar. Older GitHub `HEAD`, branch,
-tag and full-SHA copies without revision verification cannot supply a commit,
-even if the sidecar lists one. The initial unpinned fallback also has no
-usable commit.
+layer's source form, normalized URL and ref, has a usable commit, and passes
+its checksum check with no write pending. A matching name alone is not enough.
+If the source form, URL or ref has changed, or the stored copy came from a
+different source declared under the same name in another layer, pin refuses
+without changing the config, cached content, or sidecar. Older GitHub `HEAD`,
+branch, tag and full-SHA copies without revision verification cannot supply a
+commit, even if the sidecar lists one. The initial unpinned fallback also has
+no usable commit.
 
 Refresh the selected source with `enver remote update <name>` and review
 what it downloaded before retrying. If a local `presets` declaration shadows

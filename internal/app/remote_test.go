@@ -159,15 +159,15 @@ func TestAddNameDerivedGitHubDoesNotCollide(t *testing.T) {
 // and its lines that carry nothing are left out.
 func TestPullTrustScreen(t *testing.T) {
 	f := newPullFixture(t)
-	opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
+	opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
 		switch url {
 		case "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml":
-			return []byte(screenContent), "1f0c9ab", nil
+			return []byte(screenContent), nil
 		case "https://cdn.example.net/base.yaml":
-			return []byte(screenChild), "c2", nil
+			return []byte(screenChild), nil
 		}
 		t.Errorf("unexpected fetch of %s", url)
-		return nil, "", nil
+		return nil, nil
 	})
 	opts.Guard = &AddGuard{Yes: true}
 
@@ -176,14 +176,14 @@ func TestPullTrustScreen(t *testing.T) {
 		t.Fatalf("Pull: %v", err)
 	}
 	lines := []string{
-		`✓ presets ← github:team/presets @ v1.2.0 (commit 1f0c9ab)`,
+		`✓ presets ← github:team/presets @ v1.2.0 (commit ` + pinSHA + `)`,
 		"  profiles: presets/base, presets/glm",
 		"  new hosts: cdn.example.net",
 		"  keys that can change what runs: presets/glm/PATH",
 		"  needs from you: API_TOKEN (presets/glm), DATABASE_URL (presets/glm)",
 		"  hint: enver edit presets/glm, or enver import <file> presets/glm",
 		"  next: enver x presets/glm -- <command>",
-		`  ✓ presets/extra ← https://cdn.example.net/base.yaml (commit c2)`,
+		`  ✓ presets/extra ← https://cdn.example.net/base.yaml` + "\n",
 		"    profiles: presets/extra/base",
 	}
 	for _, want := range lines {
@@ -198,8 +198,8 @@ func TestPullTrustScreen(t *testing.T) {
 
 func TestPullTrustScreenOmitsEmptyLines(t *testing.T) {
 	f := newPullFixture(t)
-	opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-		return []byte(goodRemoteContent), "9f2c1ab", nil
+	opts := f.options(t, true, func(string, bool) ([]byte, error) {
+		return []byte(goodRemoteContent), nil
 	})
 	opts.Guard = &AddGuard{}
 
@@ -208,7 +208,7 @@ func TestPullTrustScreenOmitsEmptyLines(t *testing.T) {
 		t.Fatalf("Pull: %v", err)
 	}
 	for _, want := range []string{
-		`✓ llm ← github:someone/llm-profiles @ v2 (commit 9f2c1ab)`,
+		`✓ llm ← github:someone/llm-profiles @ v2 (commit ` + pinSHA + `)`,
 		"  profiles: llm/ollama, llm/qwen",
 		"  next: enver x llm/ollama -- <command>",
 	} {
@@ -226,32 +226,32 @@ func TestPullTrustScreenOmitsEmptyLines(t *testing.T) {
 // A host no saved record knows is a question: refused outside a terminal
 // unless --yes, asked in a terminal, allowed once --yes is given.
 func TestPullNewHostGuard(t *testing.T) {
-	setup := func(t *testing.T, fetch func(string, string) ([]byte, string, error)) (*pullFixture, PullOptions) {
+	setup := func(t *testing.T, fetch func(string, bool) ([]byte, error)) (*pullFixture, PullOptions) {
 		t.Helper()
 		f := newPullFixture(t)
 		opts := f.options(t, true, fetch)
 		return f, opts
 	}
-	serve := func(t *testing.T) func(string, string) ([]byte, string, error) {
-		return func(url, _ string) ([]byte, string, error) {
+	serve := func(t *testing.T) func(string, bool) ([]byte, error) {
+		return func(url string, exact bool) ([]byte, error) {
 			switch url {
 			case "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml":
-				return []byte(screenContent), "1f0c9ab", nil
+				return []byte(screenContent), nil
 			case "https://cdn.example.net/base.yaml":
-				return []byte(screenChild), "c2", nil
+				return []byte(screenChild), nil
 			}
 			t.Errorf("unexpected fetch of %s", url)
-			return nil, "", nil
+			return nil, nil
 		}
 	}
 
 	t.Run("non-interactive refuses naming the host and --yes", func(t *testing.T) {
 		childFetched := false
-		f, opts := setup(t, func(url, ref string) ([]byte, string, error) {
+		f, opts := setup(t, func(url string, exact bool) ([]byte, error) {
 			if strings.Contains(url, "cdn.example.net") {
 				childFetched = true
 			}
-			return serve(t)(url, ref)
+			return serve(t)(url, exact)
 		})
 		opts.Guard = &AddGuard{}
 		_, err := Pull("github:team/presets@v1.2.0", "presets", opts)
@@ -320,15 +320,15 @@ func TestPullNewHostGuard(t *testing.T) {
 	})
 
 	t.Run("a saved host is not new", func(t *testing.T) {
-		f, opts := setup(t, func(url, _ string) ([]byte, string, error) {
+		f, opts := setup(t, func(url string, exact bool) ([]byte, error) {
 			switch url {
 			case "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml":
-				return []byte("profiles:\n  a:\n    env:\n      K: v\nremotes:\n  child:\n    url: https://cdn.example.net/child.yaml\n"), "c1", nil
+				return []byte("profiles:\n  a:\n    env:\n      K: v\nremotes:\n  child:\n    url: https://cdn.example.net/child.yaml\n"), nil
 			case "https://cdn.example.net/child.yaml":
-				return []byte("profiles:\n  b:\n    env:\n      J: w\n"), "c2", nil
+				return []byte("profiles:\n  b:\n    env:\n      J: w\n"), nil
 			}
 			t.Errorf("unexpected fetch of %s", url)
-			return nil, "", nil
+			return nil, nil
 		})
 		if err := config.WriteRemoteState(store.DefaultRemotes(), "older", config.RemoteState{URL: "https://cdn.example.net/older.yaml"}); err != nil {
 			t.Fatal(err)
@@ -344,15 +344,15 @@ func TestPullNewHostGuard(t *testing.T) {
 
 	t.Run("the root host is never new", func(t *testing.T) {
 		f := newPullFixture(t)
-		opts := f.options(t, true, func(url, _ string) ([]byte, string, error) {
+		opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
 			switch url {
 			case "https://example.com/top.yaml":
-				return []byte("profiles:\n  a:\n    env:\n      K: v\nremotes:\n  child:\n    url: https://example.com/child.yaml\n"), "c1", nil
+				return []byte("profiles:\n  a:\n    env:\n      K: v\nremotes:\n  child:\n    url: https://example.com/child.yaml\n"), nil
 			case "https://example.com/child.yaml":
-				return []byte("profiles:\n  b:\n    env:\n      J: w\n"), "c2", nil
+				return []byte("profiles:\n  b:\n    env:\n      J: w\n"), nil
 			}
 			t.Errorf("unexpected fetch of %s", url)
-			return nil, "", nil
+			return nil, nil
 		})
 		opts.Guard = &AddGuard{}
 		if _, err := Pull("https://example.com/top.yaml", "top", opts); err != nil {
@@ -367,8 +367,8 @@ func TestPullDangerousKeyGuard(t *testing.T) {
 	keyContent := "profiles:\n  base:\n    env:\n      PATH: /opt/x\n"
 	t.Run("non-interactive refuses naming the key", func(t *testing.T) {
 		f := newPullFixture(t)
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return []byte(keyContent), "c1", nil
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return []byte(keyContent), nil
 		})
 		opts.Guard = &AddGuard{}
 		_, err := Pull("https://example.com/k.yaml", "team", opts)
@@ -390,8 +390,8 @@ func TestPullDangerousKeyGuard(t *testing.T) {
 
 	t.Run("--yes accepts and prints the key line", func(t *testing.T) {
 		f := newPullFixture(t)
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return []byte(keyContent), "c1", nil
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return []byte(keyContent), nil
 		})
 		opts.Guard = &AddGuard{Yes: true}
 		summary, err := Pull("https://example.com/k.yaml", "team", opts)
@@ -408,8 +408,8 @@ func TestPullDangerousKeyGuard(t *testing.T) {
 
 	t.Run("ask declining writes nothing", func(t *testing.T) {
 		f := newPullFixture(t)
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return []byte(keyContent), "c1", nil
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return []byte(keyContent), nil
 		})
 		opts.Guard = &AddGuard{Ask: func(string, bool) (bool, error) { return false, nil }}
 		summary, err := Pull("https://example.com/k.yaml", "team", opts)
@@ -427,8 +427,8 @@ func TestPullDangerousKeyGuard(t *testing.T) {
 	t.Run("an allow_keys grant answers the key", func(t *testing.T) {
 		f := newPullFixture(t)
 		f.write(t, f.globalPath, "remotes:\n  team:\n    url: https://example.com/k.yaml\n    allow_keys: [PATH]\n")
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return []byte(keyContent), "c1", nil
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return []byte(keyContent), nil
 		})
 		opts.Guard = &AddGuard{}
 		summary, err := Pull("https://example.com/k.yaml", "team", opts)
@@ -442,15 +442,15 @@ func TestPullDangerousKeyGuard(t *testing.T) {
 
 	t.Run("one question covers host and key", func(t *testing.T) {
 		f := newPullFixture(t)
-		opts := f.options(t, true, func(url, _ string) ([]byte, string, error) {
+		opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
 			switch url {
 			case "https://example.com/top.yaml":
-				return []byte("profiles:\n  a:\n    env:\n      PATH: /opt/x\nremotes:\n  child:\n    url: https://cdn.example.net/child.yaml\n"), "c1", nil
+				return []byte("profiles:\n  a:\n    env:\n      PATH: /opt/x\nremotes:\n  child:\n    url: https://cdn.example.net/child.yaml\n"), nil
 			case "https://cdn.example.net/child.yaml":
-				return []byte("profiles:\n  b:\n    env:\n      J: w\n"), "c2", nil
+				return []byte("profiles:\n  b:\n    env:\n      J: w\n"), nil
 			}
 			t.Errorf("unexpected fetch of %s", url)
-			return nil, "", nil
+			return nil, nil
 		})
 		var asked int
 		opts.Guard = &AddGuard{Ask: func(string, bool) (bool, error) {
@@ -469,15 +469,15 @@ func TestPullDangerousKeyGuard(t *testing.T) {
 // --dry-run prints the plan and touches neither the config nor the store.
 func TestPullDryRunWritesNothing(t *testing.T) {
 	f := newPullFixture(t)
-	opts := f.options(t, true, func(url, _ string) ([]byte, string, error) {
+	opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
 		switch url {
 		case "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml":
-			return []byte(screenContent), "1f0c9ab", nil
+			return []byte(screenContent), nil
 		case "https://cdn.example.net/base.yaml":
-			return []byte(screenChild), "c2", nil
+			return []byte(screenChild), nil
 		}
 		t.Errorf("unexpected fetch of %s", url)
-		return nil, "", nil
+		return nil, nil
 	})
 	opts.Guard = &AddGuard{}
 	opts.DryRun = true
@@ -488,9 +488,9 @@ func TestPullDryRunWritesNothing(t *testing.T) {
 	}
 	for _, want := range []string{
 		`plan for remote "presets":`,
-		"  fetch presets ← github:team/presets @ v1.2.0 (commit 1f0c9ab)",
+		"  fetch presets ← github:team/presets @ v1.2.0 (commit " + pinSHA + ")",
 		"    profiles: presets/base, presets/glm",
-		`  fetch presets/extra ← https://cdn.example.net/base.yaml (commit c2)`,
+		`  fetch presets/extra ← https://cdn.example.net/base.yaml` + "\n",
 		"    profiles: presets/extra/base",
 		"  new hosts: cdn.example.net",
 	} {
@@ -519,11 +519,11 @@ func TestDiff(t *testing.T) {
 	if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{URL: "https://example.com/llm.yaml", Ref: "", Commit: "c0", PulledAt: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
-	opts := f.options(t, true, func(url, _ string) ([]byte, string, error) {
+	opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
 		if url != "https://example.com/llm.yaml" {
 			t.Errorf("unexpected fetch of %s", url)
 		}
-		return []byte(goodRemoteContent), "c1", nil
+		return []byte(goodRemoteContent), nil
 	})
 	summary, err := Diff("llm", opts)
 	if err != nil {
@@ -531,7 +531,7 @@ func TestDiff(t *testing.T) {
 	}
 	for _, want := range []string{
 		`plan for remote "llm":`,
-		"  fetch llm ← https://example.com/llm.yaml (commit c1)",
+		"  fetch llm ← https://example.com/llm.yaml\n",
 		"    profiles: llm/ollama, llm/qwen",
 		"  sweep llm/stale",
 	} {
@@ -561,15 +561,15 @@ func TestPullUpdateDryRun(t *testing.T) {
 	if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{URL: "https://example.com/llm.yaml", Commit: "c0"}); err != nil {
 		t.Fatal(err)
 	}
-	opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-		return []byte("profiles:\n  other:\n    env:\n      K: v\n"), "c1", nil
+	opts := f.options(t, true, func(string, bool) ([]byte, error) {
+		return []byte("profiles:\n  other:\n    env:\n      K: v\n"), nil
 	})
 	opts.DryRun = true
 	summary, err := PullUpdate("llm", opts)
 	if err != nil {
 		t.Fatalf("PullUpdate --dry-run: %v", err)
 	}
-	if !strings.Contains(summary, `plan for remote "llm":`) || !strings.Contains(summary, "fetch llm ← https://example.com/llm.yaml (commit c1)") {
+	if !strings.Contains(summary, `plan for remote "llm":`) || !strings.Contains(summary, "fetch llm ← https://example.com/llm.yaml\n") {
 		t.Fatalf("plan = %q", summary)
 	}
 	if content, _ := readOrMissing(t, store.DefaultRemotes().ContentPath("llm")); content != goodRemoteContent {
@@ -585,11 +585,11 @@ func TestPullUpdateDryRun(t *testing.T) {
 func TestPullUpdateMany(t *testing.T) {
 	f := newPullFixture(t)
 	f.write(t, f.globalPath, "remotes:\n  one:\n    url: https://example.com/one.yaml\n  two:\n    url: https://example.com/two.yaml\n")
-	fetch := func(url, _ string) ([]byte, string, error) {
+	fetch := func(url string, exact bool) ([]byte, error) {
 		if strings.Contains(url, "one") {
-			return nil, "", errors.New("boom")
+			return nil, errors.New("boom")
 		}
-		return []byte(goodRemoteContent), "c2", nil
+		return []byte(goodRemoteContent), nil
 	}
 	opts := f.options(t, true, fetch)
 	summary, err := PullUpdateMany([]string{"one", "two", "nope"}, opts)
@@ -605,15 +605,15 @@ func TestPullUpdateMany(t *testing.T) {
 		t.Fatal("the record after the failing one must still be updated")
 	}
 
-	one := f.options(t, true, func(string, string) ([]byte, string, error) {
-		return []byte(goodRemoteContent), "c3", nil
+	one := f.options(t, true, func(string, bool) ([]byte, error) {
+		return []byte(goodRemoteContent), nil
 	})
 	summary, err = PullUpdateMany([]string{"two"}, one)
 	if err != nil || !strings.Contains(summary, `✓ remote "two" ←`) {
 		t.Fatalf("PullUpdateMany(one name) = %q, %v", summary, err)
 	}
-	all := f.options(t, true, func(string, string) ([]byte, string, error) {
-		return []byte(goodRemoteContent), "c4", nil
+	all := f.options(t, true, func(string, bool) ([]byte, error) {
+		return []byte(goodRemoteContent), nil
 	})
 	summary, err = PullUpdateMany(nil, all)
 	if err != nil || !strings.Contains(summary, `remote "one"`) || !strings.Contains(summary, `remote "two"`) {
@@ -659,9 +659,9 @@ func TestPinToSidecarCommit(t *testing.T) {
 		t.Fatalf("state = %+v ok=%v, want the pinned source with the old commit and time", st, ok)
 	}
 
-	next := f.options(t, true, func(url, ref string) ([]byte, string, error) {
+	next := f.options(t, true, func(url string, exact bool) ([]byte, error) {
 		t.Errorf("a pinned commit matches the sidecar and must not fetch %s", url)
-		return nil, "", nil
+		return nil, nil
 	})
 	summary, err = PullUpdate("presets", next)
 	if err != nil {
@@ -810,12 +810,12 @@ func TestPinToRef(t *testing.T) {
 		t.Fatalf("state = %+v, want the sidecar untouched until the next update", st)
 	}
 
-	next := f.options(t, true, func(url, ref string) ([]byte, string, error) {
+	next := f.options(t, true, func(url string, exact bool) ([]byte, error) {
 		// The declaration keeps its ref but the fetch must use its exact commit.
-		if want := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; url != want || ref != pinSHA {
-			t.Errorf("fetched (%q, %q), want (%q, %q)", url, ref, want, pinSHA)
+		if want := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; url != want || !exact {
+			t.Fatal("unexpected download URL or redirect policy")
 		}
-		return []byte(goodRemoteContent), "c1", nil
+		return []byte(goodRemoteContent), nil
 	})
 	if _, err := PullUpdate("presets", next); err != nil {
 		t.Fatalf("PullUpdate after pin: %v", err)
@@ -861,9 +861,9 @@ func TestPinShortTagIntent(t *testing.T) {
 			if _, err := Pin("presets", "", f.options(t, true, nil)); err == nil {
 				t.Fatal("pinned an undownloaded tag by commit")
 			}
-			next := f.options(t, true, func(string, string) ([]byte, string, error) {
+			next := f.options(t, true, func(string, bool) ([]byte, error) {
 				t.Error("downloaded replacement branch")
-				return []byte(goodRemoteContent), pinSHA, nil
+				return []byte(goodRemoteContent), nil
 			})
 			if cached && (len(next.View.Warnings) == 0 || !strings.Contains(next.View.Warnings[0].Text, "predates the tag pin")) {
 				t.Error("same-name branch content was accepted without a divergence warning")
@@ -882,7 +882,7 @@ func TestPinShortTagIntent(t *testing.T) {
 				t.Fatal("pin or failed update changed downloaded provenance")
 			}
 			gets := 0
-			fetch := func(string, string) ([]byte, string, error) { gets++; return []byte(goodRemoteContent), pinSHA, nil }
+			fetch := func(string, bool) ([]byte, error) { gets++; return []byte(goodRemoteContent), nil }
 			for range 2 {
 				if _, err := PullUpdate("presets", f.options(t, true, fetch)); err != nil {
 					t.Fatal(err)

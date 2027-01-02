@@ -502,3 +502,26 @@ func TestSealRedactsUnsafeSources(t *testing.T) {
 		}
 	}
 }
+
+func TestSealSavedSourceForm(t *testing.T) {
+	f := newSealFixture(t, "remotes: {team: {url: 'github:team/repo', ref: stable}}\n")
+	rs := store.FileRemotes(f.source)
+	const literal = "https://raw.githubusercontent.com/team/repo/stable/enver.yaml"
+	if err := config.WriteRemoteContent(rs, "team", []byte(sealLLM)); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteRemoteState(rs, "team", config.RemoteState{SourceForm: "https", URL: literal, Ref: "stable", SHA256: config.RemoteChecksum([]byte(sealLLM))}); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(f.dir, "sealed.yaml")
+	if _, err := Seal(f.opts, out, false); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "# team: "+literal+" at ref stable\n") {
+		t.Fatal("seal misattributes literal download")
+	}
+}

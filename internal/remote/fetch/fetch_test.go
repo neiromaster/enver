@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/neiromaster/enver/internal/apperr"
+	"github.com/neiromaster/enver/internal/model"
+	"github.com/neiromaster/enver/internal/remote/plan"
 	"github.com/neiromaster/enver/internal/remote/source"
 )
 
@@ -32,15 +34,26 @@ func newTLSServer(t *testing.T, f *Fetcher, handler http.Handler) *httptest.Serv
 	return srv
 }
 
-// pointGitHubAt makes commit resolution talk to origin, both as the raw source
-// host and as the API root.
-func pointGitHubAt(t *testing.T, f *Fetcher, origin string) {
-	t.Helper()
-	f.RawOrigin, f.APIOrigin = origin, origin
+const rawOrigin = "https://raw.githubusercontent.com"
+
+// Revision metadata now comes from planning, never from the body transport.
+func plannedSource(f Fetcher, raw, ref string) ([]byte, string, error) {
+	p, err := plan.Build("test", model.Record{URL: raw, Ref: ref}, plan.Options{
+		ResolveGitHubRef: f.ResolveGitHubRef,
+		Fetch: func(u string, exact bool) ([]byte, error) {
+			if f.APIOrigin != source.GitHubAPI {
+				u = strings.Replace(u, rawOrigin, f.APIOrigin, 1)
+			}
+			return f.Fetch(u, exact)
+		},
+		Gate: func([]byte, plan.GateOpts) ([]string, error) { return nil, nil },
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return p.Steps[0].Content, p.Steps[0].Commit, nil
 }
 
-// pointGitHubAPIAt makes only the API root local, so a test can observe a
-// lookup that must not happen.
 func pointGitHubAPIAt(t *testing.T, f *Fetcher, origin string) {
 	t.Helper()
 	f.APIOrigin = origin
@@ -55,15 +68,12 @@ func TestFetchOK(t *testing.T) {
 		}
 		_, _ = fmt.Fprint(w, testConfigBody)
 	}))
-	body, commit, err := f.Fetch(srv.URL+"/configs/enver.yaml", "v2")
+	body, err := f.Fetch(srv.URL+"/configs/enver.yaml", false)
 	if err != nil {
 		t.Fatalf("Fetch err = %v", err)
 	}
 	if string(body) != testConfigBody {
 		t.Fatalf("Fetch body = %q, want %q", body, testConfigBody)
-	}
-	if commit != "" {
-		t.Fatalf("Fetch commit = %q, want empty for a plain https source", commit)
 	}
 }
 
@@ -78,7 +88,7 @@ func TestFetchSameHostRedirect(t *testing.T) {
 		_, _ = fmt.Fprint(w, testConfigBody)
 	})
 	srv := newTLSServer(t, &f, mux)
-	body, _, err := f.Fetch(srv.URL+"/old.yaml", "")
+	body, err := f.Fetch(srv.URL+"/old.yaml", false)
 	if err != nil {
 		t.Fatalf("Fetch err = %v", err)
 	}
@@ -99,7 +109,7 @@ func TestFetchCrossHostRedirect(t *testing.T) {
 	srv := newTLSServer(t, &f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, elsewhere.URL+"/c.yaml", http.StatusFound)
 	}))
-	_, _, err := f.Fetch(srv.URL+"/c.yaml", "")
+	_, err := f.Fetch(srv.URL+"/c.yaml", false)
 	if !errors.Is(err, ErrCrossHostRedirect) {
 		t.Fatalf("Fetch err = %v, want ErrCrossHostRedirect", err)
 	}
@@ -118,7 +128,7 @@ func TestFetchHTTPDowngrade(t *testing.T) {
 		w.Header().Set("Location", "http://"+r.Host+"/c.yaml")
 		w.WriteHeader(http.StatusFound)
 	}))
-	_, _, err := f.Fetch(srv.URL+"/c.yaml", "")
+	_, err := f.Fetch(srv.URL+"/c.yaml", false)
 	if !errors.Is(err, ErrDowngrade) {
 		t.Fatalf("Fetch err = %v, want ErrDowngrade", err)
 	}
@@ -131,7 +141,7 @@ func TestFetchRefusesPlainHTTP(t *testing.T) {
 		t.Error("Fetch requested an http source")
 	}))
 	t.Cleanup(srv.Close)
-	_, _, err := f.Fetch(srv.URL+"/c.yaml", "")
+	_, err := f.Fetch(srv.URL+"/c.yaml", false)
 	if err == nil || !strings.Contains(err.Error(), "https") {
 		t.Fatalf("Fetch err = %v, want a refusal naming https", err)
 	}
@@ -148,7 +158,7 @@ func TestFetchTooLarge(t *testing.T) {
 			}
 		}
 	}))
-	_, _, err := f.Fetch(srv.URL+"/big.yaml", "")
+	_, err := f.Fetch(srv.URL+"/big.yaml", false)
 	if !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("Fetch err = %v, want ErrTooLarge", err)
 	}
@@ -171,7 +181,7 @@ func TestFetchSizeCapBoundary(t *testing.T) {
 			srv := newTLSServer(t, &f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				_, _ = w.Write(payload)
 			}))
-			body, _, err := f.Fetch(srv.URL+"/c.yaml", "")
+			body, err := f.Fetch(srv.URL+"/c.yaml", false)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("Fetch err = %v, want %v", err, tc.wantErr)
@@ -207,7 +217,7 @@ func TestFetchFileSizeBoundary(t *testing.T) {
 			if err := os.WriteFile(path, want, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			body, commit, err := f.Fetch(source.FileSource(path), "")
+			body, err := f.Fetch(source.FileSource(path), false)
 			if tc.size > limit {
 				if !errors.Is(err, ErrTooLarge) {
 					t.Fatalf("Fetch err = %v, want ErrTooLarge", err)
@@ -219,9 +229,6 @@ func TestFetchFileSizeBoundary(t *testing.T) {
 			}
 			if !bytes.Equal(body, want) {
 				t.Fatalf("Fetch returned different content (%d bytes, want the original %d bytes)", len(body), len(want))
-			}
-			if commit != "" {
-				t.Fatal("Fetch returned a commit for a file: source")
 			}
 		})
 	}
@@ -239,8 +246,8 @@ func TestFetchResolvesCommit(t *testing.T) {
 		_, _ = fmt.Fprintf(w, `{"sha":%q}`, sha)
 	})
 	srv := newTLSServer(t, &f, mux)
-	pointGitHubAt(t, &f, srv.URL)
-	body, commit, err := f.Fetch(srv.URL+"/u/r/HEAD/enver.yaml", "HEAD")
+	pointGitHubAPIAt(t, &f, srv.URL)
+	body, commit, err := plannedSource(f, "github:u/r/enver.yaml", "HEAD")
 	if err != nil {
 		t.Fatalf("Fetch err = %v", err)
 	}
@@ -263,8 +270,8 @@ func TestFetchCommitLookupFailure(t *testing.T) {
 		http.Error(w, "rate limited", http.StatusForbidden)
 	})
 	srv := newTLSServer(t, &f, mux)
-	pointGitHubAt(t, &f, srv.URL)
-	body, commit, err := f.Fetch(srv.URL+"/u/r/HEAD/enver.yaml", "HEAD")
+	pointGitHubAPIAt(t, &f, srv.URL)
+	body, commit, err := plannedSource(f, "github:u/r/enver.yaml", "HEAD")
 	// Explicit HEAD must not silently replace a verified snapshot with floating bytes.
 	if err == nil || body != nil || commit != "" {
 		t.Fatal("failed HEAD lookup did not stop the fetch")
@@ -288,8 +295,8 @@ func TestFetchCommitLookupRefusesDowngrade(t *testing.T) {
 		w.WriteHeader(http.StatusFound)
 	})
 	srv := newTLSServer(t, &f, mux)
-	pointGitHubAt(t, &f, srv.URL)
-	body, commit, err := f.Fetch(srv.URL+"/u/r/HEAD/enver.yaml", "HEAD")
+	pointGitHubAPIAt(t, &f, srv.URL)
+	body, commit, err := plannedSource(f, "github:u/r/enver.yaml", "HEAD")
 	// Explicit HEAD must not silently replace a verified snapshot with floating bytes.
 	if err == nil || body != nil || commit != "" {
 		t.Fatal("failed HEAD lookup did not stop the fetch")
@@ -320,16 +327,16 @@ func TestFetchNoCommitResolution(t *testing.T) {
 				http.NotFound(w, r)
 			})
 			srv := newTLSServer(t, &f, mux)
-			pointGitHubAt(t, &f, srv.URL)
-			body, commit, err := f.Fetch(srv.URL+tc.path, tc.ref)
+			pointGitHubAPIAt(t, &f, srv.URL)
+			body, commit, err := plannedSource(f, rawOrigin+tc.path, tc.ref)
+			if commit != "" {
+				t.Fatal("literal source claimed a revision")
+			}
 			if err != nil {
 				t.Fatalf("Fetch err = %v", err)
 			}
 			if string(body) != testConfigBody {
 				t.Fatalf("Fetch body = %q, want %q", body, testConfigBody)
-			}
-			if commit != "" {
-				t.Fatalf("Fetch commit = %q, want empty for ref %q", commit, tc.ref)
 			}
 			if got := lookups.Load(); got != 0 {
 				t.Fatalf("Fetch made %d commit lookups for ref %q, want none", got, tc.ref)
@@ -391,7 +398,7 @@ func TestFetchGistNotFoundHint(t *testing.T) {
 			if tc.pointGist {
 				pointGistAt(t, &f, srv.URL)
 			}
-			_, _, err := f.Fetch(srv.URL+tc.path, "")
+			_, err := f.Fetch(srv.URL+tc.path, false)
 			fact := fmt.Sprintf("fetch %s: %d %s", srv.URL+tc.path, tc.status, http.StatusText(tc.status))
 			if err == nil || err.Error() != fact {
 				t.Fatalf("Fetch err = %v, want the fact %q", err, fact)
@@ -418,15 +425,15 @@ func TestFetchHEADOutsideGitHub(t *testing.T) {
 	})
 	srv := newTLSServer(t, &f, mux)
 	pointGitHubAPIAt(t, &f, srv.URL)
-	body, commit, err := f.Fetch(srv.URL+"/u/r/HEAD/enver.yaml", "HEAD")
+	body, commit, err := plannedSource(f, srv.URL+"/u/r/HEAD/enver.yaml", "HEAD")
+	if commit != "" {
+		t.Fatal("non-GitHub source claimed a revision")
+	}
 	if err != nil {
 		t.Fatalf("Fetch err = %v", err)
 	}
 	if string(body) != testConfigBody {
 		t.Fatalf("Fetch body = %q, want %q", body, testConfigBody)
-	}
-	if commit != "" {
-		t.Fatalf("Fetch commit = %q, want empty: the host is not a GitHub raw host", commit)
 	}
 	if got := lookups.Load(); got != 0 {
 		t.Fatalf("Fetch made %d commit lookups for a non-GitHub host, want none", got)
@@ -516,7 +523,7 @@ func TestResolveGitHubRef(t *testing.T) {
 func TestFetchBindsBodyToRevision(t *testing.T) {
 	const a = "1111111111111111111111111111111111111111"
 	const b = "2222222222222222222222222222222222222222"
-	bySHA := map[string][]byte{a: []byte("first"), b: []byte("second")}
+	bySHA := map[string][]byte{a: []byte("# first\n" + testConfigBody), b: []byte("# second\n" + testConfigBody)}
 	for _, tc := range []struct {
 		name, ref, reply string
 		rawStatus        int
@@ -541,9 +548,9 @@ func TestFetchBindsBodyToRevision(t *testing.T) {
 				switch r.URL.String() {
 				case f.APIOrigin + "/repos/u/r/commits/HEAD":
 					body = strings.Replace(body, a, tip, 1)
-				case f.RawOrigin + "/u/r/HEAD/sub/enver.yaml":
+				case rawOrigin + "/u/r/HEAD/sub/enver.yaml":
 					body = string(bySHA[tip])
-				case f.RawOrigin + "/u/r/" + a + "/sub/enver.yaml":
+				case rawOrigin + "/u/r/" + a + "/sub/enver.yaml":
 					body = string(bySHA[a])
 					status = tc.rawStatus
 				default:
@@ -551,7 +558,7 @@ func TestFetchBindsBodyToRevision(t *testing.T) {
 				}
 				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
 			})
-			body, commit, err := f.Fetch(f.RawOrigin+"/u/r/"+tc.ref+"/sub/enver.yaml", tc.ref)
+			body, commit, err := plannedSource(f, "github:u/r/sub/enver.yaml", tc.ref)
 			if tc.wantErr {
 				if err == nil || commit != "" || body != nil {
 					t.Fatal("failed revision lookup or download returned a result")
@@ -561,7 +568,7 @@ func TestFetchBindsBodyToRevision(t *testing.T) {
 			if err != nil || commit != a || !bytes.Equal(body, bySHA[commit]) {
 				t.Fatal("revision and body differ")
 			}
-			want := f.RawOrigin + "/u/r/" + a + "/sub/enver.yaml"
+			want := rawOrigin + "/u/r/" + a + "/sub/enver.yaml"
 			if tc.ref == "HEAD" {
 				want = f.APIOrigin + "/repos/u/r/commits/HEAD " + want
 			}
@@ -582,8 +589,8 @@ func TestFetchRevisionRedirect(t *testing.T) {
 	})
 	mux.HandleFunc("/u/r/HEAD/enver.yaml", func(w http.ResponseWriter, r *http.Request) { _, _ = fmt.Fprint(w, testConfigBody) })
 	srv := newTLSServer(t, &f, mux)
-	pointGitHubAt(t, &f, srv.URL)
-	if body, commit, err := f.Fetch(srv.URL+"/u/r/"+sha+"/enver.yaml", sha); err == nil || body != nil || commit != "" {
+	pointGitHubAPIAt(t, &f, srv.URL)
+	if body, err := f.Fetch(srv.URL+"/u/r/"+sha+"/enver.yaml", true); err == nil || body != nil {
 		t.Fatal("redirected bytes claimed original revision")
 	}
 }
@@ -627,12 +634,33 @@ func TestRevisionEndpointRedirect(t *testing.T) {
 					t.Error("accepted redirected list")
 				}
 			case "raw":
-				if b, c, err := f.Fetch(f.RawOrigin+"/u/r/"+sha+"/enver.yaml", sha); err == nil || b != nil || c != "" {
+				if b, err := f.Fetch(rawOrigin+"/u/r/"+sha+"/enver.yaml", true); err == nil || b != nil {
 					t.Error("accepted redirected bytes")
 				}
 			}
 			if calls != 1 {
 				t.Error("followed redirect to a different endpoint")
+			}
+		})
+	}
+}
+
+func TestFetchResolvedRedirect(t *testing.T) {
+	for _, target := range []string{"/other", "/config?changed"} {
+		t.Run(target, func(t *testing.T) {
+			f := DefaultFetcher()
+			srv := newTLSServer(t, &f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.RequestURI() == "/config" {
+					http.Redirect(w, r, target, http.StatusFound)
+					return
+				}
+				_, _ = fmt.Fprint(w, testConfigBody)
+			}))
+			if _, err := f.Fetch(srv.URL+"/config", false); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.Fetch(srv.URL+"/config", true); err == nil {
+				t.Fatal("pinned endpoint changed")
 			}
 		})
 	}

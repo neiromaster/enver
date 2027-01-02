@@ -1747,3 +1747,25 @@ func TestRemoteStateRevisionEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestDivergenceSavedSourceForm(t *testing.T) {
+	const raw = "https://raw.githubusercontent.com/team/repo/stable/enver.yaml"
+	for _, tc := range []struct{ form, declared, before, after string }{
+		{"https", "github:team/repo", "[https]", "[github]"},
+		{"github", raw, "[github]", "[https]"},
+		{"private-marker", raw, "[unknown]", "[https]"},
+	} {
+		rs := store.Remotes{Dir: t.TempDir()}
+		if err := WriteRemoteState(rs, "team", RemoteState{URL: raw, Ref: "stable", SourceForm: tc.form}); err != nil {
+			t.Fatal(err)
+		}
+		warnings := stateDivergenceWarning(rs, "team", RemoteRecord{URL: tc.declared, Ref: "stable"}, "team")
+		if len(warnings) != 1 {
+			t.Fatal("missing warning")
+		}
+		before, after, ok := strings.Cut(warnings[0].Text, "but the record")
+		if !ok || !strings.Contains(before, tc.before) || !strings.Contains(after, tc.after) || strings.Contains(warnings[0].Text, "private-marker") {
+			t.Error("warning must safely distinguish old and new forms")
+		}
+	}
+}

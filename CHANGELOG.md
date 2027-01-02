@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- **Fixed:** Remote updates distinguish `github:` from literal HTTPS even
+  when the URL and ref match. A known source switch triggers the existing
+  takeover check when user patches are affected. A GitHub update refetches an
+  older copy whose sidecar cannot establish its source form; an otherwise
+  usable copy can still load offline.
+
+- **Fixed:** A gist with a known revision downloads from its revision-specific
+  URL. Downloads at a specific GitHub commit or gist revision reject redirects
+  that change the path or query. Literal HTTPS URLs never trigger provider
+  lookups or inherit revision metadata. An update refetches an older copy
+  without `source_form` only if a valid `gist:` source could produce its exact
+  URL and ref. A successful update saves the form, so this migration does not
+  repeat.
+
+- **Fixed:** A nested literal HTTPS source no longer causes a false cycle
+  just because it matches an ancestor `github:` source's raw URL and ref.
+
+- **Fixed:** A remote tree update can share downloads with the same URL and
+  redirect rules, but counts source forms and refs separately toward its limits.
+  A short GitHub ref and its qualified equivalent count once after resolving
+  the type; same-named branches and tags count separately even at the same
+  commit. When a source is both kept and downloaded, the fresh size counts.
+
 - **Fixed:** An interrupted case-only rename of stored remote files can be
   retried without treating the incomplete write as a competing update.
 
@@ -68,13 +91,13 @@
   checksum. `enver seal` refuses if any declared remote lacks a usable copy.
   Only genuine legacy copies without a checksum still load offline with one
   warning per command if their valid sidecar matches the declared source.
-  A sidecar with `revision_verified: true` or a non-empty `ref_kind` but no
-  checksum is inconsistent and its copy is skipped. `enver remote pin <name>`
-  cannot use a saved commit from a checksum-free copy. Run
-  `enver remote update <name>` for the top-level record to recover or migrate.
-  It refetches unverified copies, including nested ones, so a branch that has
-  moved may bring different content. The checksum checks local consistency,
-  not publisher authenticity.
+  A sidecar with `source_form`, `revision_verified: true`, or a non-empty
+  `ref_kind` but no checksum is inconsistent and its copy is skipped.
+  `enver remote pin <name>` cannot use a saved commit from a checksum-free
+  copy. Run `enver remote update <name>` for the top-level record to recover or
+  migrate. It refetches unverified copies, including nested ones, so a branch
+  that has moved may bring different content. The checksum checks local
+  consistency, not publisher authenticity.
 
 - **Security:** `enver seal` records the sources it loaded, including nested
   remotes. Unsafe source labels, such as HTTPS URLs with user information, a

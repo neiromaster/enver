@@ -183,8 +183,8 @@ func TestPullCommandWarnsAboutItsOwnConfig(t *testing.T) {
 	en := newCLI()
 	f := en.divergentConfig(t)
 	warnings := en.captureLoadWarnings(t)
-	en.withPullFlags(t, func(string, string) ([]byte, string, error) {
-		return []byte(pullContent), "", nil
+	en.withPullFlags(t, func(string, bool) ([]byte, error) {
+		return []byte(pullContent), nil
 	})
 
 	if _, err := en.runPull(t, "llm"); err != nil {

@@ -44,9 +44,7 @@ var (
 // transport it talks to, so a test points one at an httptest server without
 // touching package state.
 type Fetcher struct {
-	// RawOrigin and APIOrigin are the GitHub endpoints commit resolution
-	// talks to.
-	RawOrigin, APIOrigin string
+	APIOrigin string
 	// GistOrigin is the host an unpinned gist raw source resolves against.
 	GistOrigin string
 	// Transport is behind every client the fetcher builds; nil means the
@@ -68,85 +66,69 @@ type Fetcher struct {
 // DefaultFetcher talks to the real GitHub endpoints.
 func DefaultFetcher() Fetcher {
 	return Fetcher{
-		RawOrigin:  "https://raw.githubusercontent.com",
-		APIOrigin:  "https://api.github.com",
+		APIOrigin:  source.GitHubAPI,
 		GistOrigin: "https://gist.githubusercontent.com",
 	}
 }
 
-// Fetch is DefaultFetcher().Fetch.
-func Fetch(rawURL, ref string) ([]byte, string, error) { return DefaultFetcher().Fetch(rawURL, ref) }
-
-// GistHead is DefaultFetcher().GistHead.
-func GistHead(rawURL string) (string, string) { return DefaultFetcher().GistHead(rawURL) }
-
-// Fetch resolves GitHub HEAD before downloading the file. An empty ref
-// requests the literal URL without claiming a commit.
-//
+// Fetch reads a concrete URL. An exact endpoint may not redirect to another path or query.
 // Only https is fetched; a connection to a private address fails with
 // PrivateAddressError unless AllowPrivate, a hop to another host or to plain
 // http fails the fetch with ErrCrossHostRedirect or ErrDowngrade, and a body
 // past maxBodyBytes fails it with ErrTooLarge.
-func (f Fetcher) Fetch(rawURL, ref string) ([]byte, string, error) {
+func (f Fetcher) Fetch(rawURL string, exactEndpoint bool) ([]byte, error) {
 	if source.IsFile(rawURL) {
 		return readFile(rawURL)
 	}
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, "", fmt.Errorf("remote source %q is not a URL: %w", rawURL, err)
+		return nil, fmt.Errorf("remote source %q is not a URL: %w", rawURL, err)
 	}
 	if u.Scheme != "https" {
-		return nil, "", fmt.Errorf("remote source %q is not https; enver fetches remotes over https only", rawURL)
+		return nil, fmt.Errorf("remote source %q is not https; enver fetches remotes over https only", rawURL)
 	}
-	commit, err := f.downloadRevision(u, ref)
-	if err != nil {
-		return nil, "", err
-	}
-	if commit != "" {
-		rawURL = u.String()
-	}
-	resp, err := f.client(fetchTimeout, u, commit != "").Get(rawURL)
+	resp, err := f.client(fetchTimeout, u, exactEndpoint).Get(rawURL)
 	if err != nil {
 		var refused *PrivateAddressError
 		if errors.As(err, &refused) {
-			return nil, "", refused
+			return nil, refused
 		}
-		return nil, "", err
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, "", apperr.WithHint(fmt.Errorf("fetch %s: %s", rawURL, resp.Status), f.notFoundStep(resp.StatusCode, u))
+		return nil, apperr.WithHint(fmt.Errorf("fetch %s: %s", rawURL, resp.Status), f.notFoundStep(resp.StatusCode, u))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
 	if err != nil {
-		return nil, "", fmt.Errorf("read %s: %w", rawURL, err)
+		return nil, fmt.Errorf("read %s: %w", rawURL, err)
 	}
 	if len(body) > maxBodyBytes {
-		return nil, "", fmt.Errorf("%w: %s", ErrTooLarge, rawURL)
+		return nil, fmt.Errorf("%w: %s", ErrTooLarge, rawURL)
 	}
-	return body, commit, nil
+	return body, nil
 }
 
 // readFile reads a file: source from disk, holding it to the same body cap as
 // a fetched one.
-func readFile(rawURL string) ([]byte, string, error) {
+func readFile(rawURL string) ([]byte, error) {
 	path, ok := source.FilePath(rawURL)
 	if !ok {
-		return nil, "", fmt.Errorf("remote source %q is not a file: source", rawURL)
+		return nil, fmt.Errorf("remote source %q is not a file: source", rawURL)
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, "", fmt.Errorf("read %s: %w", rawURL, err)
+		return nil, fmt.Errorf("read %s: %w", rawURL, err)
 	}
 	defer func() { _ = file.Close() }()
 	body, err := io.ReadAll(io.LimitReader(file, maxBodyBytes+1))
 	if err != nil {
-		return nil, "", fmt.Errorf("read %s: %w", rawURL, err)
+		return nil, fmt.Errorf("read %s: %w", rawURL, err)
 	}
 	if len(body) > maxBodyBytes {
-		return nil, "", fmt.Errorf("%w: %s", ErrTooLarge, rawURL)
+		return nil, fmt.Errorf("%w: %s", ErrTooLarge, rawURL)
 	}
-	return body, "", nil
+	return body, nil
 }
 
 // transport is the transport behind every client the fetcher builds: Transport
@@ -195,31 +177,10 @@ func (f Fetcher) redirectPolicy(origin *url.URL, exactEndpoint bool) func(*http.
 			return fmt.Errorf("%w: %s redirects to %s", ErrCrossHostRedirect, origin, req.URL)
 		}
 		if exactEndpoint && req.URL.RequestURI() != via[0].URL.RequestURI() {
-			return errors.New("GitHub revision redirect changed endpoint")
+			return errors.New("revision redirect changed endpoint")
 		}
 		return nil
 	}
-}
-
-func (f Fetcher) downloadRevision(u *url.URL, ref string) (string, error) {
-	if u.Scheme+"://"+u.Host != f.RawOrigin || ref != "HEAD" && !source.IsCommit(ref) {
-		return "", nil
-	}
-	parts := strings.SplitN(strings.TrimPrefix(u.EscapedPath(), "/"), "/", 4)
-	if len(parts) != 4 || parts[2] != ref {
-		return "", nil
-	}
-	if ref != "HEAD" {
-		return ref, nil
-	}
-	sha := f.HeadCommit(parts[0], parts[1])
-	if sha == "" {
-		return "", errors.New("cannot resolve GitHub HEAD")
-	}
-	parts[2] = sha
-	u.RawPath = "/" + strings.Join(parts, "/")
-	u.Path, _ = url.PathUnescape(u.RawPath)
-	return sha, nil
 }
 
 // HeadCommit returns the full commit behind HEAD, or "" on failure.

@@ -124,7 +124,7 @@ func remoteStatus(rs store.Remotes, name string, rec config.RemoteRecord, depth 
 		var saved source.RefKind
 		if selected {
 			saved = source.RefTag
-		} else if ok && st.URL == url && st.Ref == ref {
+		} else if ok && st.MatchesSource(rec.URL, url, ref) {
 			saved = st.RefKind
 		}
 		status.setKind(source.GitHubKind(ref, saved))
@@ -135,7 +135,7 @@ func remoteStatus(rs store.Remotes, name string, rec config.RemoteRecord, depth 
 	status.Pulled = true
 	status.Commit = st.Commit
 	status.PulledAt = st.PulledAt
-	if status.Stored && url != "" && (selected || st.URL != url || st.Ref != ref) {
+	if status.Stored && url != "" && (selected || !st.MatchesSource(rec.URL, url, ref)) {
 		status.Stale = true
 		status.StaleFrom = sourceLabelURL(st.URL, st.RefKind.Qualified(st.Ref))
 	}

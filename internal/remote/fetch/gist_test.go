@@ -56,6 +56,8 @@ func TestGistHead(t *testing.T) {
 			wantRev:    sha,
 			wantHits:   1,
 		},
+		{name: "malformed revision", source: on("/someone/" + id + "/raw/enver.yaml"), apiStatus: http.StatusOK, apiBody: `{"history":[{"version":"not-a-revision"}]}`, wantPinned: none, wantHits: 1},
+		{name: "trailing data", source: on("/someone/" + id + "/raw/enver.yaml"), apiStatus: http.StatusOK, apiBody: `{"history":[{"version":"` + sha + `"}]}x`, wantPinned: none, wantHits: 1},
 		{
 			name:       "API answers 500",
 			source:     on("/someone/" + id + "/raw/enver.yaml"),

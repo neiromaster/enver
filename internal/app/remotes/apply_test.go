@@ -346,12 +346,13 @@ func TestApplyRetryCaseRename(t *testing.T) {
 			}
 			p, err := plan.Build("team", model.Record{URL: url}, plan.Options{
 				Stored: foldedTeam{StoredState(meta)},
-				Fetch:  func(string, string) ([]byte, string, error) { return []byte(body), "new", nil },
+				Fetch:  func(string, bool) ([]byte, error) { return []byte(body), nil },
 				Gate:   func([]byte, plan.GateOpts) ([]string, error) { return nil, nil },
 			})
 			if err != nil || p.RootState == nil || p.RootState.Commit != "old" || p.Steps[0].RenamedFrom != "Team" {
 				t.Fatal("missing rename snapshot")
 			}
+			p.Steps[0].Commit = "new"
 			// Stop between Apply's content and sidecar phases.
 			if err := writeContent(rs, p.Steps[0], p.RootState); err != nil {
 				t.Fatal(err)
@@ -426,12 +427,13 @@ func TestApplyRetryCaseRenameOwnership(t *testing.T) {
 				t.Helper()
 				p, err := plan.Build(name, model.Record{URL: raw, Ref: "v1"}, plan.Options{
 					Stored: foldedTeam{StoredState(meta)},
-					Fetch:  func(string, string) ([]byte, string, error) { return []byte(body), commit, nil },
+					Fetch:  func(string, bool) ([]byte, error) { return []byte(body), nil },
 					Gate:   func([]byte, plan.GateOpts) ([]string, error) { return nil, nil },
 				})
 				if err != nil || p.RootState == nil || p.RootState.Commit != "old" || p.Steps[0].RenamedFrom != "Team" {
 					t.Fatal("missing rename snapshot")
 				}
+				p.Steps[0].Commit = commit
 				return p
 			}
 			owner := build("team", url, "new")

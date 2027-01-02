@@ -27,6 +27,7 @@ import (
 // PullOptions is one pull run: the layer it writes, the view it judges fetched
 // content against, and the seams tests inject.
 type PullOptions struct {
+	Policy           plan.HostPolicy
 	ResolveGitHubRef source.RefResolver
 	autoTag          bool
 	unresolvedHead   bool
@@ -79,8 +80,8 @@ type PullOptions struct {
 	// Fetch downloads a resolved source; nil means the default fetcher built
 	// with AllowPrivate. Tests inject it to make a pull hermetic and to fail one
 	// on purpose.
-	Fetch func(url, ref string) ([]byte, string, error)
-	// GistHead resolves the revision a gist head serves; nil means fetch.GistHead.
+	Fetch func(url string, exactEndpoint bool) ([]byte, error)
+	// GistHead resolves the revision a gist head serves; nil uses the default fetcher.
 	// Tests inject it so a pull never reaches the network.
 	GistHead func(rawURL string) (pinned, revision string)
 	// Tags lists the tag names of a github repository, reporting false when the
@@ -141,6 +142,15 @@ func Pull(rawSource, name string, opts PullOptions) (string, error) {
 	}
 	var notes []string
 	if ref == "" {
+		if source.IsGitHub(body) {
+			u, _, err := source.ResolveRecord(body, "")
+			if err != nil {
+				return "", err
+			}
+			if err := opts.checkLookup(name, u); err != nil {
+				return "", err
+			}
+		}
 		ref, notes = defaultRef(body, opts)
 		opts.autoTag = source.IsGitHub(body) && source.IsVersionTag(ref)
 		opts.unresolvedHead = source.IsGitHub(body) && ref == ""
@@ -589,13 +599,19 @@ func confirmTakeover(name string, rec config.RemoteRecord, opts *PullOptions) (c
 	}
 	st := opts.snapshotRoot(name)
 	before := storedSource(st, effective)
-	if url, ref, err := source.ResolveRecord(rec.URL, rec.Ref); err == nil && st.URL != "" && source.IsGitHub(rec.URL) && st.TagSelected(url, ref) {
-		before.Ref = st.RefKind.Qualified(st.Ref)
-		rec.Ref = source.RefTag.Qualified(ref)
-	}
 	sourceChanged := !sameSource(before, rec)
+	url, ref, err := source.ResolveRecord(rec.URL, rec.Ref)
+	if err == nil && st.URL != "" {
+		sourceChanged = !st.MatchesSource(rec.URL, url, ref)
+		if source.IsGitHub(rec.URL) && st.TagSelected(url, ref) {
+			sourceChanged = true
+			before.Ref = st.RefKind.Qualified(st.Ref)
+			rec.Ref = source.RefTag.Qualified(ref)
+		}
+	}
+	oldLabel, newLabel := source.ChangeLabels(st.SourceForm, st.RefKind, rec.URL, recordSource(before), recordSource(rec))
 	if sourceChanged {
-		changes = append(changes, fmt.Sprintf("source changed from %s to %s", recordSource(before), recordSource(rec)))
+		changes = append(changes, fmt.Sprintf("source changed from %s to %s", oldLabel, newLabel))
 	}
 	if before.NoPrefix != rec.NoPrefix {
 		changes = append(changes, fmt.Sprintf("pull mode changed from %s to %s", pullMode(before.NoPrefix), pullMode(rec.NoPrefix)))
@@ -607,7 +623,7 @@ func confirmTakeover(name string, rec config.RemoteRecord, opts *PullOptions) (c
 	if len(patches) == 0 {
 		return changes, true, nil
 	}
-	warning := takeoverWarning(name, before, rec, patches, sourceChanged)
+	warning := takeoverWarning(name, oldLabel, newLabel, patches, sourceChanged, rec.NoPrefix)
 	proceed, err = gateTakeover(warning, *opts)
 	if err != nil {
 		return nil, false, err
@@ -635,7 +651,7 @@ func confirmRefetch(name string, rec config.RemoteRecord, opts *PullOptions) (ch
 	}
 	st := opts.snapshotRoot(name)
 	selected := source.IsGitHub(rec.URL) && st.TagSelected(url, ref)
-	if st.URL == "" || (st.URL == url && st.Ref == ref && !selected) {
+	if st.URL == "" || (st.MatchesSource(rec.URL, url, ref) && !selected) {
 		return nil, true, nil
 	}
 	stored := config.RemoteRecord{URL: st.URL, Ref: st.Ref}
@@ -643,12 +659,13 @@ func confirmRefetch(name string, rec config.RemoteRecord, opts *PullOptions) (ch
 		stored.Ref = st.RefKind.Qualified(st.Ref)
 		rec.Ref = source.RefTag.Qualified(ref)
 	}
-	changes = append(changes, fmt.Sprintf("stored content came from %s, but the record now points at %s", recordSource(stored), recordSource(rec)))
+	oldLabel, newLabel := source.ChangeLabels(st.SourceForm, st.RefKind, rec.URL, recordSource(stored), recordSource(rec))
+	changes = append(changes, fmt.Sprintf("stored content came from %s, but the record now points at %s", oldLabel, newLabel))
 	patches := patchProfiles(name, opts.Target, opts.Other)
 	if len(patches) == 0 {
 		return changes, true, nil
 	}
-	warning := takeoverWarning(name, stored, rec, patches, true)
+	warning := takeoverWarning(name, oldLabel, newLabel, patches, true, rec.NoPrefix)
 	proceed, err = gateTakeover(warning, *opts)
 	if err != nil {
 		return nil, false, err
@@ -691,7 +708,7 @@ func storedSource(st config.RemoteMetadata, rec config.RemoteRecord) config.Remo
 		return rec
 	}
 	url, ref, err := source.ResolveRecord(rec.URL, rec.Ref)
-	if err == nil && st.URL == url && st.Ref == ref {
+	if err == nil && st.MatchesSource(rec.URL, url, ref) {
 		return rec
 	}
 	return config.RemoteRecord{URL: st.URL, Ref: st.Ref, NoPrefix: rec.NoPrefix}
@@ -703,14 +720,14 @@ func storedSource(st config.RemoteMetadata, rec config.RemoteRecord) config.Remo
 // what actually happens in that direction: a prefix dropped means the patches
 // stop meeting the profiles they were written against, a prefix added means they
 // start meeting profiles they did not patch before.
-func takeoverWarning(name string, before, after config.RemoteRecord, patches []string, sourceChanged bool) string {
+func takeoverWarning(name, before, after string, patches []string, sourceChanged, noPrefix bool) string {
 	list := strings.Join(patches, ", ")
-	what := fmt.Sprintf("now points at %s instead of %s", recordSource(after), recordSource(before))
+	what := fmt.Sprintf("now points at %s instead of %s", after, before)
 	effect := list + " will now compose with content from that source"
 	if !sourceChanged {
-		what = fmt.Sprintf("now stores %s instead of %s", pullMode(after.NoPrefix), pullMode(before.NoPrefix))
+		what = fmt.Sprintf("now stores %s instead of %s", pullMode(noPrefix), pullMode(!noPrefix))
 		effect = list + " will now patch the remote's profiles under the prefix they are stored with"
-		if after.NoPrefix {
+		if noPrefix {
 			effect = list + " will no longer patch the remote's profiles under the names they use"
 		}
 	}
@@ -733,7 +750,7 @@ func sameSource(a, b config.RemoteRecord) bool {
 	if aErr != nil || bErr != nil {
 		return a.Equal(b)
 	}
-	return aURL == bURL && aRef == bRef
+	return aURL == bURL && aRef == bRef && source.Form(a.URL) == source.Form(b.URL)
 }
 
 // patchProfiles lists the user-layer profiles under name's prefix, the ones a
@@ -812,10 +829,13 @@ func pullTree(name string, rec config.RemoteRecord, opts PullOptions, reg *remot
 	return summarizePlan(p)
 }
 
-// buildPlan walks one record's declaration tree against the view through the
-// injected seams without writing anything. An add arms the host guard so a
-// host no saved record knows stops the plan before it connects; a dry run
-// leaves it disarmed and lists the new hosts instead.
+func (o PullOptions) checkLookup(name, rawURL string) error {
+	if err := plan.CheckHost(o.Policy, name, rawURL); err != nil {
+		return err
+	}
+	return plan.CheckHost(o.Policy, name, source.GitHubAPI)
+}
+
 func (o PullOptions) refResolver() source.RefResolver {
 	if o.ResolveGitHubRef != nil {
 		return o.ResolveGitHubRef
@@ -825,18 +845,23 @@ func (o PullOptions) refResolver() source.RefResolver {
 	return f.ResolveGitHubRef
 }
 
+// buildPlan walks one record's declaration tree against the view through the
+// injected seams without writing anything. An add arms the host guard so a
+// host no saved record knows stops the plan before it connects; a dry run
+// leaves it disarmed and lists the new hosts instead.
 func buildPlan(name string, rec config.RemoteRecord, opts PullOptions) (plan.Plan, error) {
+	f := fetch.DefaultFetcher()
+	f.AllowPrivate = opts.AllowPrivate
 	fetchFn := opts.Fetch
 	if fetchFn == nil {
-		f := fetch.DefaultFetcher()
-		f.AllowPrivate = opts.AllowPrivate
 		fetchFn = f.Fetch
 	}
 	gistHead := opts.GistHead
 	if gistHead == nil {
-		gistHead = fetch.GistHead
+		gistHead = f.GistHead
 	}
 	planOpts := plan.Options{
+		Policy:           opts.Policy,
 		ResolveGitHubRef: opts.refResolver(),
 		AutoTag:          opts.autoTag,
 		UnresolvedHead:   opts.unresolvedHead,
@@ -854,7 +879,7 @@ func buildPlan(name string, rec config.RemoteRecord, opts PullOptions) (plan.Pla
 		},
 	}
 	if opts.Guard != nil && !opts.DryRun {
-		planOpts.Policy = newHostGuard(name, rec, opts)
+		planOpts.Consent = newHostGuard(name, rec, opts)
 	}
 	return plan.Build(name, model.Record{URL: rec.URL, Ref: rec.Ref, NoPrefix: rec.NoPrefix, AllowKeys: rec.AllowKeys}, planOpts)
 }

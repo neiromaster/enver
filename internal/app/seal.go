@@ -134,7 +134,7 @@ func sealHeader(view config.StackView, file string) []string {
 			continue
 		}
 		if rec, ok := records[name]; ok && !source.IsFile(rec.URL) {
-			if url, ref, err := source.ResolveRecord(rec.URL, rec.Ref); err == nil && st.URL == url && st.Ref == ref {
+			if url, ref, err := source.ResolveRecord(rec.URL, rec.Ref); err == nil && st.MatchesSource(rec.URL, url, ref) {
 				label = sourceLabel(rec, ref)
 			}
 		}
