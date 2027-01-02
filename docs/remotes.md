@@ -336,22 +336,32 @@ subtree again.
   files changed. Fix the cause of the failure, then run
   `enver remote update <name>` to recover, naming the top-level record even
   if the affected copy is nested.
+- **Case-only renames.** If an update is interrupted while moving stored files
+  to a new spelling (for example, `Team` to `team`), retry the update using
+  the name in the declaration. If the record changed in the meantime, review
+  its current state before retrying.
 - **Source divergence.** The offline check compares a copy's sidecar with its
   current declaration, including declarations inside a parent remote. After a
   URL or ref change, a copy that still matches its checksum can serve with a
-  warning until you update it. An old sidecar without a checksum must match
-  the declaration or its content is skipped. Content with a missing,
-  unreadable, or invalid sidecar is also skipped. Run
-  `enver remote update <name>` for the top-level record to fetch a usable copy.
+  warning until you update it. Content with a missing, unreadable, or invalid
+  sidecar is skipped. Run `enver remote update <name>` for the top-level record
+  to fetch a usable copy.
 
 #### Migrating older stored copies
 
-If an old sidecar has no checksum but matches the declared source, enver can
-still load the copy offline and warns once per command when it uses one or
-more such copies. `enver remote pin <name>` cannot pin from that saved commit
-until the copy has been updated and verified against its new checksum.
+A checksum-free copy is not necessarily a legacy copy. If the sidecar has
+`revision_verified: true` or a non-empty `ref_kind`, the missing checksum makes
+the copy unusable offline, even if its source matches the declaration.
 
-Run `enver remote update <name>` for the affected top-level record (add
+A genuine legacy sidecar without a checksum can still be used offline if its
+saved source matches the current declaration and no separately selected tag
+supersedes it. A saved commit or tag selection alone does not make the
+sidecar modern. enver warns once per command when it uses one or more such
+copies. `enver remote pin <name>` cannot pin from their saved commits until
+those copies have been updated and verified against their new checksums.
+
+To repair a damaged copy or migrate a legacy one, run
+`enver remote update <name>` for the affected top-level record (add
 `--file <path>` if you use a separate config file), or omit the name to update
 all records. The first applied update refetches copies without a checksum,
 including nested ones, rather than calculating checksums from the old files.
@@ -889,9 +899,10 @@ The refresh cycle is to update the store, re-seal, and commit:
 
 `pull` is a separate step and stays one: `seal` reads the store offline and
 refuses if any declared record, including a nested one, has no usable stored
-copy. This includes pending copies, checksum mismatches, and missing or
-invalid sidecars. A legacy copy with a valid sidecar that matches its declared
-source can still be sealed with a warning. `--force` on `remote update`
+copy. This includes pending copies, checksum mismatches, missing or invalid
+sidecars, and modern sidecars missing a checksum. A genuine legacy copy whose
+sidecar matches its declared source can still be sealed with a warning; see
+[Migrating older stored copies](#migrating-older-stored-copies). `--force` on `remote update`
 (or its `pull` alias) accepts the takeover gate without asking — the only
 non-interactive way through it — and on `seal` lets it replace the previous
 sealed file. When one record fails partway, `pull` still prints its per-record

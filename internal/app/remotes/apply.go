@@ -118,13 +118,14 @@ func publish(rs store.Remotes, fetched []plan.Step, p plan.Plan) error {
 		if current != *p.RootState {
 			// A retry may find the root published before a child failed.
 			expected, err := publication(p.Steps[0])
-			if err != nil || current != expected {
+			renaming := p.Steps[0].RenamedFrom != "" && current == (plan.State{}) && config.RemoteRenamePending(rs, p.Root, renameDigest(p.RootState, p.Steps[0], expected))
+			if err != nil || current != expected && !renaming {
 				return fmt.Errorf("remote %q changed during download; retry the update", p.Root)
 			}
 		}
 	}
 	for _, step := range fetched {
-		if err := writeContent(rs, step); err != nil {
+		if err := writeContent(rs, step, p.RootState); err != nil {
 			return err
 		}
 	}
@@ -177,32 +178,48 @@ func oldSpellingExists(rs store.Remotes, name string) (bool, error) {
 	}
 }
 
+// Include the declaration as well as the resolved publication: two source
+// forms can resolve to the same URL but verify revisions differently.
+func renameDigest(snapshot *plan.State, step plan.Step, next plan.State) string {
+	identity := fmt.Sprintf("%q %q %q %q %q %q", snapshot, step.RenamedFrom, step.Path, step.Record.URL, step.Record.Ref, next)
+	return config.RemoteChecksum([]byte(identity))
+}
+
 // writeContent stores one fetched record's content, clearing the previous
 // spelling of a renamed record first. Content that is already on disk is not
 // written again, so a repeat apply leaves the file and its time alone.
-func writeContent(rs store.Remotes, step plan.Step) error {
+func writeContent(rs store.Remotes, step plan.Step, snapshot *plan.State) error {
+	renamePending := false
 	if step.RenamedFrom != "" {
 		exists, err := oldSpellingExists(rs, step.RenamedFrom)
 		if err != nil {
 			return err
 		}
+		next, err := publication(step)
+		if err != nil {
+			return err
+		}
+		digest := renameDigest(snapshot, step, next)
 		if exists {
 			if err := config.RemoveRemoteContent(rs, step.RenamedFrom); err != nil {
 				return err
 			}
-			if err := config.RemoveRemoteState(rs, step.RenamedFrom); err != nil {
+			if err := config.BeginRemoteRename(rs, step.RenamedFrom, step.Path, digest); err != nil {
 				return err
 			}
 		}
+		renamePending = exists || config.RemoteRenamePending(rs, step.Path, digest)
 	}
 	if current, err := os.ReadFile(rs.ContentPath(step.Path)); err == nil && bytes.Equal(current, step.Content) {
-		if st, ok := config.ReadRemoteState(rs, step.Path); !ok || st.SHA256 == "" {
-			return config.BeginRemoteWrite(rs, step.Path)
+		if st, ok := config.ReadRemoteState(rs, step.Path); renamePending || ok && st.SHA256 != "" {
+			return nil
 		}
-		return nil
+		return config.BeginRemoteWrite(rs, step.Path)
 	}
-	if err := config.BeginRemoteWrite(rs, step.Path); err != nil {
-		return err
+	if !renamePending {
+		if err := config.BeginRemoteWrite(rs, step.Path); err != nil {
+			return err
+		}
 	}
 	return config.WriteRemoteContent(rs, step.Path, step.Content)
 }

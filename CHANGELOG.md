@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Fixed:** An interrupted case-only rename of stored remote files can be
+  retried without treating the incomplete write as a competing update.
+
 - **Fixed:** `remote add`, `remote update` (including `pull`), `remote pin`,
   and `remote rm` refuse changes for a record if its affected store paths
   overlap a user config. This includes pending markers and subtrees being
@@ -63,9 +66,11 @@
 - **Breaking:** Offline reads skip pending remote copies, copies with missing
   or invalid sidecars, and files whose bytes do not match the saved SHA-256
   checksum. `enver seal` refuses if any declared remote lacks a usable copy.
-  Older copies without a checksum still load offline with one warning per
-  command if their valid sidecar matches the declared source, but
-  `enver remote pin <name>` cannot use their saved commit. Run
+  Only genuine legacy copies without a checksum still load offline with one
+  warning per command if their valid sidecar matches the declared source.
+  A sidecar with `revision_verified: true` or a non-empty `ref_kind` but no
+  checksum is inconsistent and its copy is skipped. `enver remote pin <name>`
+  cannot use a saved commit from a checksum-free copy. Run
   `enver remote update <name>` for the top-level record to recover or migrate.
   It refetches unverified copies, including nested ones, so a branch that has
   moved may bring different content. The checksum checks local consistency,

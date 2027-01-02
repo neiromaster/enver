@@ -449,6 +449,7 @@ func writeSealChild(t *testing.T, rs store.Remotes, body, commit string) {
 }
 
 func TestSealRedactsUnsafeSources(t *testing.T) {
+	const commit = "abc123deadbeef"
 	const sentinel = "private-marker"
 	const clean = "https://example.invalid/team.yaml"
 	for kind, raw := range map[string]string{
@@ -478,12 +479,12 @@ func TestSealRedactsUnsafeSources(t *testing.T) {
 				if err := config.WriteRemoteContent(rs, name, []byte(sealLLM)); err != nil {
 					t.Fatal("cache fixture failed")
 				}
-				if err := config.WriteRemoteState(rs, name, config.RemoteState{URL: raw, SHA256: config.RemoteChecksum([]byte(sealLLM))}); err != nil {
+				if err := config.WriteRemoteState(rs, name, config.RemoteState{URL: raw, Commit: commit, SHA256: config.RemoteChecksum([]byte(sealLLM))}); err != nil {
 					t.Fatal("state fixture failed")
 				}
 				f.opts.Warn = func(warnings []config.Warning) {
 					for _, warning := range warnings {
-						if strings.Contains(warning.Text+warning.Hint.Text, sentinel) {
+						if text := warning.Text + warning.Hint.Text; strings.Contains(text, sentinel) || strings.Contains(text, commit) {
 							t.Error("seal advisory leaked a source")
 						}
 					}
@@ -494,7 +495,7 @@ func TestSealRedactsUnsafeSources(t *testing.T) {
 					t.Fatal("expected successful seal with a redacted source")
 				}
 				data, err := os.ReadFile(out)
-				if err != nil || strings.Contains(string(data), sentinel) || !strings.Contains(string(data), "# "+name+": [redacted]\n") {
+				if err != nil || strings.Contains(string(data), sentinel) || strings.Contains(string(data), commit) || !strings.Contains(string(data), "# "+name+": [redacted]\n") {
 					t.Fatal("unsafe provenance in snapshot")
 				}
 			})
