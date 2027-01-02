@@ -881,6 +881,46 @@ func TestRemoteLiteralGitHubURL(t *testing.T) {
 	}
 }
 
+func TestRemoteModernMissingChecksum(t *testing.T) {
+	for name, evidence := range map[string]string{
+		"verified":   "revision_verified: true\n",
+		"kind":       "ref_kind: branch\n",
+		"legacy":     "",
+		"tag intent": "tag_url: https://raw.githubusercontent.com/team/presets/v2/enver.yaml\ntag_ref: v2\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t)
+			s.writeFile(filepath.Join(s.project, "team.yaml"), "remotes: {presets: {url: 'github:team/presets', ref: stable}}\n")
+			dir := filepath.Join(s.project, ".enver", "team.yaml")
+			body, meta := filepath.Join(dir, "presets.yaml"), filepath.Join(dir, "presets.meta")
+			s.writeFile(meta, "url: https://raw.githubusercontent.com/team/presets/stable/enver.yaml\nref: stable\ncommit: '"+refOne+"'\n"+evidence)
+			s.writeFile(body, strings.Replace(githubContent, "11434", "9999", 1))
+			show := s.run("show", "--file", "team.yaml", "presets/ollama")
+			showOK := show.ExitCode == 0
+			sealOK := s.run("seal", "--file", "team.yaml", "-o", "sealed.yaml").ExitCode == 0
+			if name == "legacy" || name == "tag intent" {
+				if !showOK || !sealOK || strings.Count(show.Stderr, "using legacy remote cache without a checksum") != 1 {
+					t.Fatal("legacy cache not admitted with one warning")
+				}
+			} else if showOK || sealOK {
+				t.Fatal("accepted inconsistent state")
+			}
+			if runtime.GOOS == "windows" {
+				return
+			}
+			gh := startFakeGitHub(t, s)
+			gh.exact("team/presets", "heads/stable", refOne)
+			gh.rawBody("raw.githubusercontent.com", "/team/presets/"+refOne+"/enver.yaml", githubContent)
+			if s.run("remote", "update", "presets", "--file", "team.yaml", "--allow-private").ExitCode != 0 || s.readFile(body) != githubContent || !strings.Contains(s.readFile(meta), "sha256:") {
+				t.Fatal("update did not replace the cache")
+			}
+			if r := s.run("show", "--file", "team.yaml", "presets/ollama"); r.ExitCode != 0 || strings.Contains(r.Stderr, "legacy remote cache") {
+				t.Fatal("repaired cache unavailable")
+			}
+		})
+	}
+}
+
 func TestRemoteLegacyNamedPin(t *testing.T) {
 	skipNoCertTrust(t)
 	for _, namespace := range []string{"heads", "tags"} {

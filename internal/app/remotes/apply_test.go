@@ -318,6 +318,175 @@ func TestApplySerializesCachePublication(t *testing.T) {
 	}
 }
 
+type foldedTeam struct{ state plan.State }
+
+func (s foldedTeam) State(string) (plan.State, bool)     { return s.state, true }
+func (foldedTeam) Spelling(string) (bool, string)        { return false, "Team" }
+func (foldedTeam) Content(string, string) ([]byte, bool) { return nil, false }
+func (foldedTeam) Paths(string) []string                 { return nil }
+func (foldedTeam) Hosts() []string                       { return nil }
+
+func TestApplyRetryCaseRename(t *testing.T) {
+	const url = "https://example.com/team.yaml"
+	const body = "profiles: {}\n"
+	for _, scenario := range []string{"retry", "before content", "competitor", "removed", "unrelated write"} {
+		t.Run(scenario, func(t *testing.T) {
+			rs := store.Remotes{Dir: t.TempDir()}
+			opts := Options{Store: rs}
+			publishTeam := func(name, content, commit string) {
+				t.Helper()
+				if err := Apply(plan.Plan{Root: name, Steps: []plan.Step{fetchStep(name, url, "", content, commit)}}, opts); err != nil {
+					t.Fatal(err)
+				}
+			}
+			publishTeam("Team", "# old\n"+body, "old")
+			meta, err := config.ReadRemoteMetadata(rs, "Team")
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := plan.Build("team", model.Record{URL: url}, plan.Options{
+				Stored: foldedTeam{StoredState(meta)},
+				Fetch:  func(string, string) ([]byte, string, error) { return []byte(body), "new", nil },
+				Gate:   func([]byte, plan.GateOpts) ([]string, error) { return nil, nil },
+			})
+			if err != nil || p.RootState == nil || p.RootState.Commit != "old" || p.Steps[0].RenamedFrom != "Team" {
+				t.Fatal("missing rename snapshot")
+			}
+			// Stop between Apply's content and sidecar phases.
+			if err := writeContent(rs, p.Steps[0], p.RootState); err != nil {
+				t.Fatal(err)
+			}
+			requireGone(t, rs.StatePath("Team"))
+			if !config.RemotePending(rs, "team") || readContent(t, rs, "team") != body {
+				t.Fatal("missing partial publication")
+			}
+			switch scenario {
+			case "competitor":
+				publishTeam("team", "# competing\n"+body, "other")
+				if Apply(p, opts) == nil || readContent(t, rs, "team") != "# competing\n"+body {
+					t.Fatal("overwrote competing publication")
+				}
+				requireRemoteState(t, rs, "team", url, "", "other")
+			case "removed", "unrelated write":
+				if err := config.RemoveRemoteContent(rs, "team"); err != nil {
+					t.Fatal(err)
+				}
+				if err := config.RemoveRemoteState(rs, "team"); err != nil {
+					t.Fatal(err)
+				}
+				if scenario == "unrelated write" {
+					if err := config.BeginRemoteWrite(rs, "team"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if Apply(p, opts) == nil {
+					t.Fatal("recreated removed record")
+				}
+				requireGone(t, rs.ContentPath("team"))
+			case "retry", "before content":
+				if scenario == "before content" {
+					if err := config.RemoveRemoteContent(rs, "team"); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := os.Chtimes(rs.ContentPath("team"), time.Unix(1600000000, 0), time.Unix(1600000000, 0)); err != nil {
+					t.Fatal(err)
+				}
+				if err := Apply(p, opts); err != nil {
+					t.Fatal(err)
+				}
+				requireRemoteState(t, rs, "team", url, "", "new")
+				if scenario == "retry" {
+					if fi, err := os.Stat(rs.ContentPath("team")); err != nil || fi.ModTime().Unix() != 1600000000 {
+						t.Fatal("retry replaced unchanged content")
+					}
+				}
+				if config.RemotePending(rs, "team") || readContent(t, rs, "team") != body {
+					t.Fatal("incomplete retry")
+				}
+			}
+		})
+	}
+}
+
+func TestApplyRetryCaseRenameOwnership(t *testing.T) {
+	const url = "https://example.com/team.yaml"
+	const body = "profiles: {}\n"
+	for _, scenario := range []string{"source", "source form", "commit", "snapshot", "old spelling", "destination", "kind", "content"} {
+		t.Run(scenario, func(t *testing.T) {
+			rs := store.Remotes{Dir: t.TempDir()}
+			opts := Options{Store: rs}
+			if err := Apply(plan.Plan{Root: "Team", Steps: []plan.Step{fetchStep("Team", url, "", body, "old")}}, opts); err != nil {
+				t.Fatal(err)
+			}
+			meta, err := config.ReadRemoteMetadata(rs, "Team")
+			if err != nil {
+				t.Fatal(err)
+			}
+			build := func(name, raw, commit string) plan.Plan {
+				t.Helper()
+				p, err := plan.Build(name, model.Record{URL: raw, Ref: "v1"}, plan.Options{
+					Stored: foldedTeam{StoredState(meta)},
+					Fetch:  func(string, string) ([]byte, string, error) { return []byte(body), commit, nil },
+					Gate:   func([]byte, plan.GateOpts) ([]string, error) { return nil, nil },
+				})
+				if err != nil || p.RootState == nil || p.RootState.Commit != "old" || p.Steps[0].RenamedFrom != "Team" {
+					t.Fatal("missing rename snapshot")
+				}
+				return p
+			}
+			owner := build("team", url, "new")
+			name, raw, revision := "team", url, "new"
+			switch scenario {
+			case "source":
+				raw = "https://example.com/other.yaml"
+			case "source form":
+				raw = url + "@v1"
+			case "commit":
+				revision = "different"
+			case "destination":
+				name = "TEAM"
+			}
+			p := build(name, raw, revision)
+			switch scenario {
+			case "snapshot":
+				p.RootState.Commit = "earlier"
+			case "old spelling":
+				p.Steps[0].RenamedFrom = "TeAm"
+			case "kind":
+				p.Steps[0].RefKind = "tag"
+			case "content":
+				p.Steps[0].Content = []byte("# other\n" + body)
+			}
+			if err := writeContent(rs, owner.Steps[0], owner.RootState); err != nil {
+				t.Fatal(err)
+			}
+			path := rs.StatePath("team") + ".pending"
+			marker, err := os.ReadFile(path)
+			if err != nil || len(marker) != 64 {
+				t.Fatal("expected an opaque rename digest")
+			}
+			// Expose the same marker through both spellings even on case-sensitive disks.
+			if name == "TEAM" && !config.RemotePending(rs, name) {
+				if err := rs.Write(rs.StatePath("TEAM")+".pending", marker); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if Apply(p, opts) == nil {
+				t.Fatal("accepted competing interrupted rename with identical bytes")
+			}
+			requireGone(t, rs.StatePath(p.Root))
+			if got, err := os.ReadFile(path); err != nil || string(got) != string(marker) || readContent(t, rs, "team") != body {
+				t.Fatal("competitor changed pending publication")
+			}
+			if err := Apply(owner, opts); err != nil {
+				t.Fatal(err)
+			}
+			requireRemoteState(t, rs, "team", url, "v1", "new")
+		})
+	}
+}
+
 func TestApplyRepeatCaseRename(t *testing.T) {
 	rs := store.Remotes{Dir: t.TempDir()}
 	const url = "https://example.com/team.yaml"

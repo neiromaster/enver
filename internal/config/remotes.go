@@ -319,6 +319,34 @@ func BeginRemoteWrite(rs store.Remotes, name string) error {
 	return rs.Write(rs.StatePath(name)+".pending", nil)
 }
 
+// Record the replacement before deleting the old sidecar: on a folding
+// filesystem the two spellings name the same state and pending marker.
+func BeginRemoteRename(rs store.Remotes, old, name, digest string) error {
+	if !ValidRecordPath(name) {
+		return fmt.Errorf("remote %q: not a valid record path", name)
+	}
+	if err := FinishRemoteWrite(rs, old); err != nil {
+		return err
+	}
+	if err := rs.Write(rs.StatePath(name)+".pending", []byte(digest)); err != nil {
+		return err
+	}
+	return removeRemoteFile(old, rs.StatePath(old), "state")
+}
+
+func RemoteRenamePending(rs store.Remotes, name, digest string) bool {
+	if _, err := os.Lstat(rs.StatePath(name)); !os.IsNotExist(err) {
+		return false
+	}
+	path := rs.StatePath(name) + ".pending"
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(digest)) {
+		return false
+	}
+	marker, err := os.ReadFile(path)
+	return err == nil && string(marker) == digest
+}
+
 func FinishRemoteWrite(rs store.Remotes, name string) error {
 	return removeRemoteFile(name, rs.StatePath(name)+".pending", "pending marker")
 }
@@ -353,6 +381,9 @@ func readRemoteCopy(rs store.Remotes, path string, rec RemoteRecord) ([]byte, Re
 		return nil, RemoteState{}, errRemoteDiverged
 	}
 	if st.SHA256 == "" {
+		if st.RevisionVerified || st.RefKind != "" {
+			return nil, RemoteState{}, ErrRemoteChecksum
+		}
 		url, ref, err := source.ResolveRecord(rec.URL, rec.Ref)
 		if err != nil || st.URL != url || st.Ref != ref || meta.TagSelected(url, ref) {
 			return nil, RemoteState{}, errRemoteDiverged

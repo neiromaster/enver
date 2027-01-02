@@ -1670,8 +1670,17 @@ func TestRemoteUninspectableParentDoesNotOrphanChild(t *testing.T) {
 }
 
 func TestDivergenceRedactsUnsafeSources(t *testing.T) {
+	const commit = "abc123deadbeef"
 	const clean = "https://example.invalid/team.yaml"
 	const marker = "private-marker"
+	rs := store.Remotes{Dir: t.TempDir()}
+	if err := WriteRemoteState(rs, "team", RemoteState{URL: clean, Commit: commit}); err != nil {
+		t.Fatal(err)
+	}
+	warnings := stateDivergenceWarning(rs, "team", RemoteRecord{URL: "https://example.invalid/other.yaml"}, "team")
+	if len(warnings) != 1 || !strings.Contains(warnings[0].Text, commit) {
+		t.Fatal("missing safe commit")
+	}
 	for kind, raw := range map[string]string{
 		"userinfo":  "https://" + marker + "@example.invalid/a.yaml",
 		"query":     clean + "?signature=" + marker,
@@ -1681,12 +1690,15 @@ func TestDivergenceRedactsUnsafeSources(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			rs := store.Remotes{Dir: t.TempDir()}
 			for _, tc := range []struct{ declared, stored string }{{clean, raw}, {raw, clean}, {raw, ""}} {
-				if err := WriteRemoteState(rs, "team", RemoteState{URL: tc.stored}); err != nil {
+				if err := WriteRemoteState(rs, "team", RemoteState{URL: tc.stored, Commit: commit}); err != nil {
 					t.Fatal("cache fixture failed")
 				}
 				warnings := stateDivergenceWarning(rs, "team", RemoteRecord{URL: tc.declared}, "team")
 				if len(warnings) != 1 || !strings.Contains(warnings[0].Text, "[redacted]") || strings.Contains(warnings[0].Text+warnings[0].Hint.Text, marker) {
 					t.Fatal("unsafe source not redacted in advisory")
+				}
+				if tc.stored != clean && strings.Contains(warnings[0].Text+warnings[0].Hint.Text, commit) {
+					t.Fatal("commit visibility does not match stored source")
 				}
 				if tc.declared == clean && !strings.Contains(warnings[0].Text, clean) {
 					t.Fatal("clean declaration lost")
