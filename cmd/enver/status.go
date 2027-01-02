@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"charm.land/lipgloss/v2"
 	"github.com/neiromaster/enver/internal/app"
@@ -40,6 +41,11 @@ func (en *cli) runStatus(cmd *cobra.Command, w io.Writer) error {
 	view, err := app.LoadStack(quietLoad(ws.Opts))
 	if err != nil {
 		return err
+	}
+	for _, warning := range view.Warnings {
+		if warning.LegacyCache {
+			en.renderWarnings(en.loadWarningsOut, warning)
+		}
 	}
 	var dim, bold lipgloss.Style
 	if en.colorEnabled(w) {
@@ -156,6 +162,7 @@ const (
 	remoteNoPullState
 	remoteContentMissing
 	remoteStale
+	remoteUnknownRef
 	remoteUpdate
 )
 
@@ -172,6 +179,8 @@ func remoteStateOf(row app.RemoteStatus) remoteState {
 		return remoteContentMissing
 	case row.Stale:
 		return remoteStale
+	case !row.Pinned && !row.Floating():
+		return remoteUnknownRef
 	case row.Update != "":
 		return remoteUpdate
 	}
@@ -188,6 +197,8 @@ func (s remoteState) text(row app.RemoteStatus) string {
 		return "content missing"
 	case remoteStale:
 		return "stale (stored content came from " + row.StaleFrom + ")"
+	case remoteUnknownRef:
+		return "unknown ref type"
 	case remoteUpdate:
 		return "update available (" + row.Update + ")"
 	}
@@ -207,7 +218,12 @@ func remoteLine(row app.RemoteStatus) string {
 // remoteFix is the next step for a record's state: the pull that refreshes
 // content that is not current, else the pin that fixes a floating record.
 func remoteFix(row app.RemoteStatus) apperr.Hint {
-	if remoteStateOf(row) != remoteCurrent {
+	state := remoteStateOf(row)
+	if state == remoteUnknownRef {
+		root, _, _ := strings.Cut(row.Name, "/")
+		return apperr.Hint{Run: &apperr.Command{Verb: "remote update", Args: []string{root}}}
+	}
+	if state != remoteCurrent {
 		return apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{row.Name}}}
 	}
 	if row.Floating() {

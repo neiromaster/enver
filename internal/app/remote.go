@@ -507,7 +507,7 @@ func pinDownloaded(rs store.Remotes, target config.RemotePin, name string, rec c
 	verified := func() (config.RemoteMetadata, error) {
 		meta, err := config.ReadRemoteMetadata(rs, name)
 		st := meta.RemoteState
-		if err != nil || st.URL != "" && !st.MatchesSource(rec.URL, url, ref) || meta.TagSelected(url, ref) {
+		if err != nil || st.URL != "" && !st.MatchesSource(rec.URL, url, ref) || meta.SelectsTagFor(rec.URL, url, ref) {
 			return meta, apperr.New(apperr.Config, fmt.Sprintf("remote %q has no matching download for this source", name)).WithHint(update)
 		}
 		if st.URL == "" || st.Commit == "" {
@@ -533,6 +533,7 @@ func pinDownloaded(rs store.Remotes, target config.RemotePin, name string, rec c
 	}
 	var pinned string
 	next := st
+	next.TagSelections = st.RetainPublishedTag(st.SourceForm, st.RefKind, st.URL, st.Ref)
 	next.URL, next.Ref = pinnedURL, pinnedRef
 	if source.IsGitHub(rec.URL) {
 		next.RefKind = source.RefCommit

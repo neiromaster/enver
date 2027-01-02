@@ -5,10 +5,13 @@
 package source
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -478,4 +481,76 @@ func splitPathRef(raw string) (head, ref string, has bool, err error) {
 		return raw, "", false, err
 	}
 	return raw[:start+len(head)] + raw[start+len(path):], ref, true, nil
+}
+
+// TagSelections keeps root snapshots comparable, including when a shared
+// cache has pending short tags for several declarations.
+type TagSelections struct {
+	TagURL string `yaml:"tag_url,omitempty"`
+	TagRef string `yaml:"tag_ref,omitempty"`
+	extra  string
+}
+
+type TagSelection struct {
+	URL string `yaml:"url"`
+	Ref string `yaml:"ref"`
+}
+
+func (s TagSelections) AdditionalTags() []TagSelection {
+	var tags []TagSelection
+	if s.extra != "" {
+		_ = json.Unmarshal([]byte(s.extra), &tags)
+	}
+	return tags
+}
+
+func (s TagSelections) SelectsTagFor(raw, url, ref string) bool {
+	return IsGitHub(raw) && s.TagSelected(url, ref)
+}
+
+func (s TagSelections) TagSelected(url, ref string) bool {
+	return url != "" && ref != "" && (s.TagURL == url && s.TagRef == ref || slices.Contains(s.AdditionalTags(), TagSelection{url, ref}))
+}
+
+// A displaced download may be the only evidence that another layer's
+// short ref names a tag, even after this layer pins a commit.
+func (s TagSelections) RetainPublishedTag(form string, kind RefKind, url, ref string) TagSelections {
+	if kind == RefTag && (form == "github" || form == "") && GitHubKind(ref, "") == "" {
+		return s.WithTags(TagSelection{URL: url, Ref: ref})
+	}
+	return s
+}
+
+func (s TagSelections) WithTags(tags ...TagSelection) TagSelections {
+	all := append(s.AdditionalTags(), tags...)
+	all = slices.DeleteFunc(all, func(tag TagSelection) bool { return tag.URL == "" || tag.Ref == "" })
+	if s.TagURL != "" && s.TagRef != "" {
+		all = append(all, TagSelection{s.TagURL, s.TagRef})
+	}
+	slices.SortFunc(all, func(a, b TagSelection) int { return cmp.Or(cmp.Compare(a.URL, b.URL), cmp.Compare(a.Ref, b.Ref)) })
+	return selections(slices.Compact(all))
+}
+
+func (s TagSelections) WithoutTag(url, ref string) TagSelections {
+	if s.TagURL == "" {
+		return s
+	}
+	all := append([]TagSelection{{s.TagURL, s.TagRef}}, s.AdditionalTags()...)
+	i := slices.Index(all, TagSelection{url, ref})
+	if i < 0 {
+		return s
+	}
+	return selections(slices.Delete(all, i, i+1))
+}
+
+func selections(tags []TagSelection) TagSelections {
+	var s TagSelections
+	if len(tags) > 0 {
+		s.TagURL, s.TagRef = tags[0].URL, tags[0].Ref
+	}
+	if len(tags) > 1 {
+		data, _ := json.Marshal(tags[1:])
+		s.extra = string(data)
+	}
+	return s
 }

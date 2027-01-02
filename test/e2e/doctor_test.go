@@ -174,3 +174,25 @@ func TestDoctorReportsInvalidConfig(t *testing.T) {
 		t.Fatalf("doctor output misses %q:\n%s", want, r.Stdout)
 	}
 }
+
+func TestDoctorUnknownRef(t *testing.T) {
+	s := newSandbox(t)
+	gh := startFakeGitHub(t, s)
+	s.writeGlobal("remotes:\n  root: {url: https://example.com/root}\n")
+	s.seedCache(s.remotesDir(), "root", "https://example.com/root", "remotes:\n  child: {url: github:team/presets, ref: stable}\n")
+	s.seedCache(s.remotesDir(), "root/child", "https://raw.githubusercontent.com/team/presets/stable/enver.yaml", remoteBody)
+	path := filepath.Join(s.remotesDir(), "root/child.meta")
+	s.writeFile(path, s.readFile(path)+"ref: stable\n")
+	r := s.run("doctor")
+	if gh.count() != 0 {
+		t.Fatal("doctor contacted GitHub")
+	}
+	if r.ExitCode != 0 {
+		t.Fatal("unknown type should be advisory")
+	}
+	_, after, ok := strings.Cut(r.Stdout, "root/child")
+	line, rest, _ := strings.Cut(after, "\n")
+	if !ok || strings.Contains(line, "current") || !strings.Contains(line, "unknown ref type") || !strings.HasPrefix(rest, "  hint: enver remote update root\n") {
+		t.Fatal("missing unknown ref explanation or root update hint")
+	}
+}

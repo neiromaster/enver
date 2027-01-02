@@ -365,10 +365,11 @@ that fetches the subtree again.
   files changed. Fix the cause of the failure, then run
   `enver remote update <name>` to recover, naming the top-level record even
   if the affected copy is nested.
-- **Case-only renames.** If an update is interrupted while moving stored files
-  to a new spelling (for example, `Team` to `team`), retry the update using
-  the name in the declaration. If the record changed in the meantime, review
-  its current state before retrying.
+- **Case-only renames.** Changing only the spelling's case (for example,
+  `Team` to `team`) preserves pending and previously fetched tag selections.
+  If the update is interrupted, retry using the name in the declaration;
+  the selections survive the interruption. If the record changed in the
+  meantime, review its current state before retrying.
 - **Source divergence.** The offline check compares a copy's sidecar with its
   current declaration, including declarations inside a parent remote. After a
   change to the source form, URL or ref, a copy that still matches its checksum
@@ -407,8 +408,9 @@ A genuine legacy sidecar without a checksum can still be used offline if its
 saved source matches the current declaration and no separately selected tag
 supersedes it. A saved commit or tag selection alone does not make the
 sidecar modern. enver warns once per command when it uses one or more such
-copies. `enver remote pin <name>` cannot pin from their saved commits until
-those copies have been updated and verified against their new checksums.
+copies, including when you run bare `enver` in a terminal.
+`enver remote pin <name>` cannot pin from their saved commits until those
+copies have been updated and verified against their new checksums.
 
 To repair a damaged copy or migrate a legacy one, run
 `enver remote update <name>` for the affected top-level record (add
@@ -464,10 +466,13 @@ profiles sit under that prefix, a changed source or pull mode is a **takeover**
 (`--force` accepts without asking, and is the only non-interactive way through).
 The same gate covers a re-fetch that replaces stored content the sidecar says
 came from another source, including a change between `github:` and literal
-HTTPS when the saved form is known. This is how a cloned project that
-re-declares one of your records is caught. Registering under `--no-local`
-does not read the project file, so that takeover check never sees the patch
-profiles a hidden local layer holds.
+HTTPS when the saved form is known. When `remote add` automatically picks a
+GitHub tag with the same name as the stored branch, switching to that tag
+also requires confirmation or `--force` if user patches are affected.
+Re-adding the same stored tag is not a takeover on that basis. This gate
+also catches a cloned project that re-declares one of your records.
+Registering under `--no-local` does not read the project file, so that
+takeover check never sees the patch profiles a hidden local layer holds.
 
 ### Trust screen and confirmation
 
@@ -544,6 +549,12 @@ recorded commit, pull date and age, and `stored content came from <source>`
 if the saved source differs. An empty registry prints
 `# no remotes registered; register one with enver remote add <source>`.
 
+`enver doctor` and the status shown by bare `enver` in a terminal also work
+offline. If a matching stored copy has an unqualified GitHub ref whose type
+is unknown, they show `unknown ref type` instead of `current` and suggest
+`enver remote update <name>`. For a nested record, the hint names its
+top-level record.
+
 `--refresh` checks for `update available (…)` without writing any files. It
 compares a named branch with that branch's current tip, `HEAD` or a record
 without a ref with the default branch's tip, a commit pin with the default
@@ -583,14 +594,24 @@ pin updates the sidecar to match the pinned source and prints
 still checks nested records separately.
 
 `remote pin <name> <ref>` sets the selected record's ref without downloading
-content or changing the stored copy's provenance. For an unqualified GitHub
-tag, enver may record the tag selection in the sidecar, separately from the
-record of what was downloaded. A named GitHub ref, even when qualified,
-requires a GitHub API lookup; `--allow-private` permits the lookup to connect
-to private addresses. `HEAD` and a full commit SHA need no lookup. A branch
-selection is saved as `refs/heads/<name>` and reported as tracking, not as a
-fixed pin. Select `refs/tags/<name>` for a tag or a full commit SHA for a fixed
-revision. Update the selected source to fetch the newly selected ref.
+content or changing the stored copy's provenance. When an unqualified GitHub
+ref resolves to a tag, enver keeps the short ref in the declaration and saves
+the tag selection separately from what was downloaded. Different sources
+registered under the same name in different layers keep their tag selections
+independently. Updating another layer's source or pinning that layer to its
+fetched commit does not erase the saved type of a short tag for another
+layer. If enver needs to fetch a saved tag and the tag is gone, the update
+fails rather than using a branch with the same name. An explicit tag pin
+preserves a historical commit in the sidecar, but `remote pin <name>` without
+a ref still cannot use an unverified GitHub commit.
+
+A named GitHub ref, even when qualified, requires a GitHub API lookup;
+`--allow-private` permits the lookup to connect to private addresses. `HEAD`
+and a full commit SHA need no lookup. A branch selection is saved as
+`refs/heads/<name>` and reported as tracking, not as a fixed pin. Use
+`refs/tags/<name>` to select a tag explicitly, or a full commit SHA for a
+fixed revision. Update the selected source to fetch the newly selected ref.
+
 A pin without a ref and without a downloaded commit is refused with exit
 code 3:
 

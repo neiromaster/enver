@@ -119,7 +119,7 @@ func remoteStatus(rs store.Remotes, name string, rec config.RemoteRecord, depth 
 	}
 	meta, _ := config.ReadRemoteMetadata(rs, name)
 	st, ok := meta.RemoteState, meta.URL != ""
-	selected := source.IsGitHub(rec.URL) && meta.TagSelected(url, ref)
+	selected := meta.SelectsTagFor(rec.URL, url, ref)
 	if err == nil && source.IsGitHub(rec.URL) {
 		var saved source.RefKind
 		if selected {

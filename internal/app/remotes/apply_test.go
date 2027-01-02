@@ -1,14 +1,17 @@
 package remotes
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/model"
 	"github.com/neiromaster/enver/internal/remote/plan"
+	"github.com/neiromaster/enver/internal/remote/source"
 	"github.com/neiromaster/enver/internal/store"
 )
 
@@ -627,4 +630,211 @@ func TestRemoteConfigCollisionNestedDirectory(t *testing.T) {
 		t.Fatal("created directory at missing config path")
 	}
 	requireGone(t, rs.Root())
+}
+
+func TestCaseRenameTagNamespace(t *testing.T) {
+	const url = "https://raw.githubusercontent.com/team/presets/stable/enver.yaml"
+	for _, published := range []bool{false, true} {
+		st := plan.State{TagSelections: source.TagSelections{TagURL: url, TagRef: "stable"}}
+		if published {
+			st = plan.State{URL: url, Ref: "stable", SourceForm: "github", RefKind: source.RefTag}
+		}
+		gone := errors.New("tag disappeared")
+		_, err := plan.Build("team", model.Record{URL: "github:team/presets", Ref: "stable"}, plan.Options{
+			Stored: foldedTeam{st},
+			Gate:   func([]byte, plan.GateOpts) ([]string, error) { return nil, nil },
+			ResolveGitHubRef: func(_, _, ref string) (source.RefKind, string, error) {
+				if ref == "refs/tags/stable" {
+					return "", "", gone
+				}
+				return source.RefBranch, "0123456789012345678901234567890123456789", nil
+			},
+			Fetch: func(string, bool) ([]byte, error) {
+				t.Error("downloaded replacement branch")
+				return []byte("profiles: {}\n"), nil
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), gone.Error()) {
+			t.Errorf("rename lost tag namespace (published=%t)", published)
+		}
+	}
+}
+
+type renamedTeam struct{ foldedTeam }
+
+func (renamedTeam) Spelling(string) (bool, string) { return true, "" }
+
+func TestCaseRenameTagRecovery(t *testing.T) {
+	for _, spelling := range []string{"Team", "team"} {
+		t.Run("metadata-"+spelling, func(t *testing.T) { testRenameRecovery(t, spelling) })
+	}
+}
+
+func testRenameRecovery(t *testing.T, spelling string) {
+	const url = "https://raw.githubusercontent.com/team/presets/stable/enver.yaml"
+	const other = "https://raw.githubusercontent.com/other/presets/beta/enver.yaml"
+	for _, scenario := range []string{"rebuild", "retry", "competitor"} {
+		t.Run(scenario, func(t *testing.T) {
+			rs := store.Remotes{Dir: t.TempDir()}
+			meta := config.RemoteMetadata{
+				RemoteState:   config.RemoteState{URL: url, Ref: "stable", SourceForm: "github", RefKind: source.RefTag},
+				TagSelections: source.TagSelections{TagURL: other, TagRef: "beta"},
+			}
+			if err := config.WriteRemoteContent(rs, "Team", []byte("profiles: {}\n")); err != nil {
+				t.Fatal(err)
+			}
+			if err := config.WriteRemoteMetadata(rs, spelling, meta); err != nil {
+				t.Fatal(err)
+			}
+			build := func(stored plan.Stored) plan.Plan {
+				t.Helper()
+				p, err := plan.Build("team", model.Record{URL: "https://example.com/team.yaml"}, plan.Options{
+					Stored: stored,
+					Fetch:  func(string, bool) ([]byte, error) { return []byte("profiles: {}\n"), nil },
+					Gate:   func([]byte, plan.GateOpts) ([]string, error) { return nil, nil },
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return p
+			}
+			original := foldedTeam{StoredState(meta)}
+			owner := build(original)
+			if err := writeContent(rs, owner.Steps[0], owner.RootState); err != nil {
+				t.Fatal(err)
+			}
+			marker, err := os.ReadFile(rs.StatePath("team") + ".pending")
+			if err != nil || len(marker) != 64 {
+				t.Fatal("expected opaque rename digest")
+			}
+			fresh, err := config.ReadRemoteMetadata(rs, "team")
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "rebuild":
+				owner = build(renamedTeam{foldedTeam{StoredState(fresh)}})
+			case "competitor":
+				competitor := build(original)
+				competitor.Steps[0].Commit = "different"
+				if Apply(competitor, Options{Store: rs}) == nil {
+					t.Fatal("accepted competing rename")
+				}
+			}
+			if err := Apply(owner, Options{Store: rs}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := config.ReadRemoteMetadata(rs, "team")
+			if err != nil || !got.TagSelected(url, "stable") || !got.TagSelected(other, "beta") || config.RemotePending(rs, "team") {
+				t.Fatal("lost tag namespaces during rename recovery")
+			}
+		})
+	}
+}
+
+func TestCaseRenameTagInterruptedMove(t *testing.T) {
+	const url = "https://raw.githubusercontent.com/team/presets/stable/enver.yaml"
+	const other = "https://raw.githubusercontent.com/other/presets/beta/enver.yaml"
+	for _, scenario := range []string{"retry", "rebuild"} {
+		t.Run(scenario, func(t *testing.T) {
+			rs := store.Remotes{Dir: t.TempDir()}
+			meta := config.RemoteMetadata{
+				RemoteState:   config.RemoteState{URL: url, Ref: "stable", SourceForm: "github", RefKind: source.RefTag},
+				TagSelections: source.TagSelections{TagURL: other, TagRef: "beta"},
+			}
+			if err := config.WriteRemoteMetadata(rs, "previous", meta); err != nil {
+				t.Fatal(err)
+			}
+			step := fetchStep("team", "https://example.com/team.yaml", "", "profiles: {}\n", "")
+			step.RenamedFrom = "previous"
+			snapshot := StoredState(meta)
+			p := plan.Plan{Root: "team", RootState: &snapshot, Steps: []plan.Step{step}}
+			// Block the move after the marker is written, even on folding volumes.
+			if err := os.Mkdir(rs.StatePath("team"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if writeContent(rs, step, &snapshot) == nil || !config.RemotePending(rs, "team") {
+				t.Fatal("expected interrupted rename")
+			}
+			if err := os.Remove(rs.StatePath("team")); err != nil {
+				t.Fatal(err)
+			}
+			fresh, err := ReadRootMetadata(rs, "team", "previous")
+			if err != nil || !fresh.TagSelected(url, "stable") || !fresh.TagSelected(other, "beta") {
+				t.Fatal("interrupted rename lost pending selections")
+			}
+			competitor := step
+			competitor.Commit = "different"
+			opts := Options{Store: rs}
+			if Apply(plan.Plan{Root: "team", RootState: &snapshot, Steps: []plan.Step{competitor}}, opts) == nil {
+				t.Fatal("accepted competing rename before move")
+			}
+			if scenario == "rebuild" {
+				snapshot = StoredState(fresh)
+			}
+			if err := Apply(p, opts); err != nil {
+				t.Fatal(err)
+			}
+			requireGone(t, rs.StatePath("previous"))
+			got, err := config.ReadRemoteMetadata(rs, "team")
+			if err != nil || !got.TagSelected(url, "stable") || !got.TagSelected(other, "beta") || config.RemotePending(rs, "team") {
+				t.Fatal("failed to recover tag selections")
+			}
+		})
+	}
+}
+
+func TestCaseRenameTagDistinctPaths(t *testing.T) {
+	const other = "https://raw.githubusercontent.com/other/presets/beta/enver.yaml"
+	for _, scenario := range []string{"retry", "conflict", "hardlink", "stale", "protected"} {
+		t.Run(scenario, func(t *testing.T) {
+			rs := store.Remotes{Dir: t.TempDir()}
+			meta := config.RemoteMetadata{TagSelections: source.TagSelections{TagURL: other, TagRef: "beta"}}
+			if err := config.WriteRemoteMetadata(rs, "previous", meta); err != nil {
+				t.Fatal(err)
+			}
+			step := fetchStep("team", "https://example.com/team.yaml", "", "profiles: {}\n", "")
+			step.RenamedFrom = "previous"
+			snapshot := StoredState(meta)
+			p := plan.Plan{Root: "team", RootState: &snapshot, Steps: []plan.Step{step}}
+			opts := Options{Store: rs}
+			switch scenario {
+			case "retry":
+				for range 2 {
+					if err := Apply(p, opts); err != nil {
+						t.Fatal(err)
+					}
+				}
+				got, err := config.ReadRemoteMetadata(rs, "team")
+				if err != nil || !got.TagSelected(other, "beta") {
+					t.Fatal("lost unrelated selection")
+				}
+				requireGone(t, rs.StatePath("previous"))
+				return
+			case "hardlink":
+				if err := os.Link(rs.StatePath("previous"), rs.StatePath("team")); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := ReadRootMetadata(rs, "team", "previous"); err == nil {
+					t.Error("planned over two distinct metadata entries")
+				}
+			case "conflict":
+				if err := config.WriteRemoteMetadata(rs, "team", meta); err != nil {
+					t.Fatal(err)
+				}
+			case "stale":
+				snapshot = plan.State{}
+			case "protected":
+				opts.ConfigPaths = []string{rs.StatePath("previous")}
+			}
+			if Apply(p, opts) == nil {
+				t.Fatal("overwrote unexpected rename state")
+			}
+			requireGone(t, rs.ContentPath("team"))
+			got, err := config.ReadRemoteMetadata(rs, "previous")
+			if err != nil || !got.TagSelected(other, "beta") {
+				t.Fatal("changed old selection")
+			}
+		})
+	}
 }

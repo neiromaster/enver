@@ -267,7 +267,7 @@ func TestPinRemoteTagRollback(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	rs := store.DefaultRemotes()
 	path := rs.StatePath("presets")
-	for _, before := range []string{"", "# existing metadata\nurl: https://example.com/presets\n"} {
+	for _, before := range []string{"", "# existing metadata\nurl: https://example.com/presets\n", "tag_url: https://raw.githubusercontent.com/other/presets/v1/enver.yaml\ntag_ref: v1\n"} {
 		if before != "" {
 			if err := rs.Write(path, []byte(before)); err != nil {
 				t.Fatal(err)
@@ -1767,5 +1767,39 @@ func TestDivergenceSavedSourceForm(t *testing.T) {
 		if !ok || !strings.Contains(before, tc.before) || !strings.Contains(after, tc.after) || strings.Contains(warnings[0].Text, "private-marker") {
 			t.Error("warning must safely distinguish old and new forms")
 		}
+	}
+}
+
+func TestBeginRemoteRenameSplitSpelling(t *testing.T) {
+	rs := store.Remotes{Dir: t.TempDir()}
+	var meta RemoteMetadata
+	meta.TagURL, meta.TagRef = "https://example.com/team.yaml", "stable"
+	if err := WriteRemoteMetadata(rs, "team", meta); err != nil {
+		t.Fatal(err)
+	}
+	meta.RenameDigest = "owner"
+	// A missing parent makes even transient staging at the old location observable.
+	if err := BeginRemoteRename(rs, "old/team", "team", "owner", meta); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(rs.Root(), "old")); !os.IsNotExist(err) {
+		t.Fatal("created a second staging location for existing metadata")
+	}
+	got, err := ReadRemoteMetadata(rs, "team")
+	if err != nil || !got.TagSelected("https://example.com/team.yaml", "stable") || !RemoteRenamePending(rs, "team", "owner") {
+		t.Fatal("missing selection or owner marker")
+	}
+}
+
+func TestBeginRemoteRenameBlockedDestination(t *testing.T) {
+	rs := store.Remotes{Dir: t.TempDir()}
+	if err := os.Mkdir(rs.StatePath("team"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if BeginRemoteRename(rs, "previous", "team", "owner", RemoteMetadata{RenameDigest: "owner"}) == nil {
+		t.Fatal("wrote through blocked destination")
+	}
+	if _, err := os.Lstat(rs.StatePath("previous")); !os.IsNotExist(err) {
+		t.Fatal("interrupted rename created competing metadata")
 	}
 }

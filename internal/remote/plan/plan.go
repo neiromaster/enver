@@ -101,13 +101,14 @@ type Plan struct {
 // State is the sidecar a saved record carries: the resolved source it was
 // pulled from and the commit that source resolved to.
 type State struct {
-	SourceForm     string
-	TagURL, TagRef string
-	RefKind        source.RefKind
-	SHA256         string
-	URL            string
-	Ref            string
-	Commit         string
+	RenameDigest string
+	SourceForm   string
+	source.TagSelections
+	RefKind source.RefKind
+	SHA256  string
+	URL     string
+	Ref     string
+	Commit  string
 }
 
 // Stored is the saved side of the tree as the plan reads it. The plan imports
@@ -304,10 +305,18 @@ func (b *builder) classify(path string, rec model.Record, url, ref string, isRoo
 		b.rootState = st
 	}
 	exact, old := b.stored.Spelling(path)
+	selected := ok && isRoot && !b.opts.AutoTag && st.SelectsTagFor(rec.URL, url, ref)
+	matches := ok && st.URL == url && st.Ref == ref && source.MatchesForm(st.SourceForm, st.RefKind, rec.URL)
 	if !exact && old != "" {
-		return keepInfo{change: fmt.Sprintf("renamed from %q", old), old: old}
+		info := keepInfo{change: fmt.Sprintf("renamed from %q", old), old: old}
+		if selected {
+			info.kind = source.RefTag
+		} else if matches && source.IsGitHub(rec.URL) {
+			info.kind = source.GitHubKind(ref, st.RefKind)
+		}
+		return info
 	}
-	if ok && isRoot && !b.opts.AutoTag && source.IsGitHub(rec.URL) && st.TagURL == url && st.TagRef == ref {
+	if selected {
 		info := keepInfo{kind: source.RefTag, change: "new"}
 		if st.URL != "" {
 			info.change = fmt.Sprintf("re-pointed from %s to %s", recordSource(st.URL, st.RefKind.Qualified(st.Ref)), recordSource(rec.URL, source.RefTag.Qualified(ref)))
@@ -317,7 +326,7 @@ func (b *builder) classify(path string, rec model.Record, url, ref string, isRoo
 	if !ok || st.URL == "" {
 		return keepInfo{change: "new"}
 	}
-	if st.URL != url || st.Ref != ref || !source.MatchesForm(st.SourceForm, st.RefKind, rec.URL) {
+	if !matches {
 		before, after := source.ChangeLabels(st.SourceForm, st.RefKind, rec.URL, recordSource(st.URL, st.Ref), recordSource(rec.URL, rec.Ref))
 		return keepInfo{change: fmt.Sprintf("re-pointed from %s to %s", before, after)}
 	}
