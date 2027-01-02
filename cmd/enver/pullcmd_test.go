@@ -62,7 +62,12 @@ type pullCmdFixture struct {
 
 func (en *cli) newPullCmdFixture(t *testing.T) *pullCmdFixture {
 	t.Helper()
-	en.pullResolveRef = func(string, string, string) (source.RefKind, string, error) { return source.RefTag, pinSHA, nil }
+	en.pullResolveRef = func(_, _, ref string) (source.RefKind, string, error) {
+		if ref == "HEAD" {
+			return source.RefHead, pinSHA, nil
+		}
+		return source.RefTag, pinSHA, nil
+	}
 	dir := chdirTemp(t)
 	en.saveGlobalFlags(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -89,7 +94,7 @@ func (en *cli) newPullCmdFixture(t *testing.T) *pullCmdFixture {
 // default seams fail the test when a path reaches them, so a lookup no
 // command should make is caught; a test that pins by default replaces them
 // after calling this.
-func (en *cli) withPullFlags(t *testing.T, fetchFn func(url, ref string) ([]byte, string, error)) {
+func (en *cli) withPullFlags(t *testing.T, fetchFn func(url string, exact bool) ([]byte, error)) {
 	t.Helper()
 	prevAs, prevNoPrefix, prevYes, prevDryRun, prevUpdateDryRun, prevRefresh := en.remoteAs, en.remoteNoPrefix, en.remoteYes, en.remoteDryRun, en.remoteUpdateDryRun, en.remoteRefresh
 	prevForce, prevList, prevRm, prevAllowPrivate := en.pullForce, en.pullList, en.pullRm, en.pullAllowPrivate
@@ -102,9 +107,9 @@ func (en *cli) withPullFlags(t *testing.T, fetchFn func(url, ref string) ([]byte
 	en.remoteAs, en.remoteNoPrefix, en.remoteYes, en.remoteDryRun, en.remoteUpdateDryRun, en.remoteRefresh = "", false, false, false, false, false
 	en.pullForce, en.pullList, en.pullRm, en.pullAllowPrivate = false, false, false, false
 	if fetchFn == nil {
-		fetchFn = func(string, string) ([]byte, string, error) {
+		fetchFn = func(string, bool) ([]byte, error) {
 			t.Error("no fetch expected on this path")
-			return nil, "", errors.New("unexpected fetch")
+			return nil, errors.New("unexpected fetch")
 		}
 	}
 	en.pullFetch = fetchFn
@@ -165,10 +170,11 @@ func TestRemoteAddRegistersRemote(t *testing.T) {
 	en := newCLI()
 	en.setNonInteractive(t)
 	f := en.newPullCmdFixture(t)
-	var fetchedURL, fetchedRef string
-	en.withPullFlags(t, func(url, ref string) ([]byte, string, error) {
-		fetchedURL, fetchedRef = url, ref
-		return []byte(pullContent), pinSHA, nil
+	var fetchedURL string
+	var exactURL bool
+	en.withPullFlags(t, func(url string, exact bool) ([]byte, error) {
+		fetchedURL, exactURL = url, exact
+		return []byte(pullContent), nil
 	})
 	en.remoteAs = "llm"
 
@@ -180,8 +186,8 @@ func TestRemoteAddRegistersRemote(t *testing.T) {
 	if want := "https://raw.githubusercontent.com/someone/llm-profiles/" + pinSHA + "/enver.yaml"; fetchedURL != want {
 		t.Fatalf("fetched %q, want %q", fetchedURL, want)
 	}
-	if fetchedRef != pinSHA {
-		t.Fatalf("fetched ref %q, want resolved commit", fetchedRef)
+	if !exactURL {
+		t.Fatal("unexpected download URL or redirect policy")
 	}
 	for _, want := range []string{
 		"✓ llm ← github:someone/llm-profiles @ v2 (commit " + pinSHA + ")",
@@ -217,8 +223,8 @@ func TestRemoteAddDerivesNameFromSource(t *testing.T) {
 	en := newCLI()
 	en.setNonInteractive(t)
 	f := en.newPullCmdFixture(t)
-	en.withPullFlags(t, func(string, string) ([]byte, string, error) {
-		return []byte(pullContent), "9f2c1ab", nil
+	en.withPullFlags(t, func(string, bool) ([]byte, error) {
+		return []byte(pullContent), nil
 	})
 
 	out, err := en.runSub(t, en.remoteAddCmd, "github:someone/llm-profiles@v2")
@@ -295,10 +301,11 @@ func TestRemoteAddPinsGitHubSourceByDefault(t *testing.T) {
 	en := newCLI()
 	en.setNonInteractive(t)
 	f := en.newPullCmdFixture(t)
-	var fetchedURL, fetchedRef string
-	en.withPullFlags(t, func(url, ref string) ([]byte, string, error) {
-		fetchedURL, fetchedRef = url, ref
-		return []byte(pullContent), pinSHA, nil
+	var fetchedURL string
+	var exactURL bool
+	en.withPullFlags(t, func(url string, exact bool) ([]byte, error) {
+		fetchedURL, exactURL = url, exact
+		return []byte(pullContent), nil
 	})
 	// Resolve the selected tag in its own namespace, then download by SHA.
 	lookups := 0
@@ -319,7 +326,7 @@ func TestRemoteAddPinsGitHubSourceByDefault(t *testing.T) {
 	if _, err := en.runSub(t, en.remoteAddCmd, "github:team/presets"); err != nil {
 		t.Fatalf("remote add: %v", err)
 	}
-	if want := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; lookups != 1 || fetchedURL != want || fetchedRef != pinSHA {
+	if want := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; lookups != 1 || fetchedURL != want || !exactURL {
 		t.Fatal("expected one exact tag lookup and a download at the resolved SHA")
 	}
 	if rec, ok := pullRemotes(t, f.globalPath)["presets"]; !ok || rec.URL != "github:team/presets" || rec.Ref != "v1.10.0" {
@@ -352,10 +359,11 @@ func TestRemoteAddPinsGitHubSourceToCommitWithoutTags(t *testing.T) {
 	en := newCLI()
 	en.setNonInteractive(t)
 	f := en.newPullCmdFixture(t)
-	var fetchedURL, fetchedRef string
-	en.withPullFlags(t, func(url, ref string) ([]byte, string, error) {
-		fetchedURL, fetchedRef = url, ref
-		return []byte(pullContent), "", nil
+	var fetchedURL string
+	var exactURL bool
+	en.withPullFlags(t, func(url string, exact bool) ([]byte, error) {
+		fetchedURL, exactURL = url, exact
+		return []byte(pullContent), nil
 	})
 	en.pullTags = func(owner, repo string) ([]string, bool) {
 		return []string{"nightly"}, true
@@ -370,8 +378,8 @@ func TestRemoteAddPinsGitHubSourceToCommitWithoutTags(t *testing.T) {
 	if _, err := en.runSub(t, en.remoteAddCmd, "github:team/presets"); err != nil {
 		t.Fatalf("remote add: %v", err)
 	}
-	if want := "https://raw.githubusercontent.com/team/presets/" + sha + "/enver.yaml"; fetchedURL != want || fetchedRef != sha {
-		t.Fatalf("fetched (%q, %q), want (%q, %q)", fetchedURL, fetchedRef, want, sha)
+	if want := "https://raw.githubusercontent.com/team/presets/" + sha + "/enver.yaml"; fetchedURL != want || !exactURL {
+		t.Fatal("unexpected download URL or redirect policy")
 	}
 	if rec, ok := pullRemotes(t, f.globalPath)["presets"]; !ok || rec.URL != "github:team/presets" || rec.Ref != sha {
 		t.Fatalf("record = %+v (found %v), want github:team/presets at ref %s", rec, ok, sha)
@@ -382,8 +390,8 @@ func TestRemoteAddLocalWritesProjectFile(t *testing.T) {
 	en := newCLI()
 	en.setNonInteractive(t)
 	f := en.newPullCmdFixture(t)
-	en.withPullFlags(t, func(string, string) ([]byte, string, error) {
-		return []byte(pullContent), "", nil
+	en.withPullFlags(t, func(string, bool) ([]byte, error) {
+		return []byte(pullContent), nil
 	})
 	en.remoteAs = "llm"
 	en.globalFlags.local = true
@@ -404,16 +412,16 @@ func TestRemoteAddLocalWritesProjectFile(t *testing.T) {
 // accepted and the trust screen prints the host; in a terminal the question is
 // asked once, and a decline writes nothing.
 func TestRemoteAddNewHostGuard(t *testing.T) {
-	serve := func(t *testing.T) func(string, string) ([]byte, string, error) {
-		return func(url, ref string) ([]byte, string, error) {
+	serve := func(t *testing.T) func(string, bool) ([]byte, error) {
+		return func(url string, exact bool) ([]byte, error) {
 			switch url {
 			case "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml":
-				return []byte(hostContent), "1f0c9ab", nil
+				return []byte(hostContent), nil
 			case "https://cdn.example.net/base.yaml":
-				return []byte(childContent), "c2", nil
+				return []byte(childContent), nil
 			}
 			t.Errorf("unexpected fetch of %s", url)
-			return nil, "", nil
+			return nil, nil
 		}
 	}
 
@@ -422,11 +430,11 @@ func TestRemoteAddNewHostGuard(t *testing.T) {
 		en.setNonInteractive(t)
 		f := en.newPullCmdFixture(t)
 		childFetched := false
-		en.withPullFlags(t, func(url, ref string) ([]byte, string, error) {
+		en.withPullFlags(t, func(url string, exact bool) ([]byte, error) {
 			if strings.Contains(url, "cdn.example.net") {
 				childFetched = true
 			}
-			return serve(t)(url, ref)
+			return serve(t)(url, exact)
 		})
 		_, err := en.runSub(t, en.remoteAddCmd, "github:team/presets@v1.2.0")
 		if err == nil || err.Error() != `remote "presets" declares a new host cdn.example.net` {
@@ -513,8 +521,8 @@ func TestRemoteAddDangerousKeyGuard(t *testing.T) {
 		en := newCLI()
 		en.setNonInteractive(t)
 		f := en.newPullCmdFixture(t)
-		en.withPullFlags(t, func(string, string) ([]byte, string, error) {
-			return []byte(keyContent), "c1", nil
+		en.withPullFlags(t, func(string, bool) ([]byte, error) {
+			return []byte(keyContent), nil
 		})
 		en.remoteAs = "team"
 		_, err := en.runSub(t, en.remoteAddCmd, "https://example.com/k.yaml")
@@ -537,8 +545,8 @@ func TestRemoteAddDangerousKeyGuard(t *testing.T) {
 		en := newCLI()
 		en.setNonInteractive(t)
 		f := en.newPullCmdFixture(t)
-		en.withPullFlags(t, func(string, string) ([]byte, string, error) {
-			return []byte(keyContent), "c1", nil
+		en.withPullFlags(t, func(string, bool) ([]byte, error) {
+			return []byte(keyContent), nil
 		})
 		en.remoteAs = "team"
 		en.remoteYes = true
@@ -558,15 +566,15 @@ func TestRemoteAddDangerousKeyGuard(t *testing.T) {
 		en := newCLI()
 		f := en.newPullCmdFixture(t)
 		content := "profiles:\n  a:\n    env:\n      PATH: /opt/x\nremotes:\n  child:\n    url: https://cdn.example.net/child.yaml\n"
-		en.withPullFlags(t, func(url, _ string) ([]byte, string, error) {
+		en.withPullFlags(t, func(url string, exact bool) ([]byte, error) {
 			switch url {
 			case "https://example.com/top.yaml":
-				return []byte(content), "c1", nil
+				return []byte(content), nil
 			case "https://cdn.example.net/child.yaml":
-				return []byte(childContent), "c2", nil
+				return []byte(childContent), nil
 			}
 			t.Errorf("unexpected fetch of %s", url)
-			return nil, "", nil
+			return nil, nil
 		})
 		en.interactive = func() bool { return true }
 		en.remoteAs = "top"
@@ -592,15 +600,15 @@ func TestRemoteAddDangerousKeyGuard(t *testing.T) {
 func TestRemoteAddDryRunWritesNothing(t *testing.T) {
 	en := newCLI()
 	f := en.newPullCmdFixture(t)
-	en.withPullFlags(t, func(url, _ string) ([]byte, string, error) {
+	en.withPullFlags(t, func(url string, exact bool) ([]byte, error) {
 		switch url {
 		case "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml":
-			return []byte(hostContent + "  extra2:\n    url: https://cdn.example.net/x.yaml\n"), "1f0c9ab", nil
+			return []byte(hostContent + "  extra2:\n    url: https://cdn.example.net/x.yaml\n"), nil
 		case "https://cdn.example.net/base.yaml", "https://cdn.example.net/x.yaml":
-			return []byte(childContent), "c2", nil
+			return []byte(childContent), nil
 		}
 		t.Errorf("unexpected fetch of %s", url)
-		return nil, "", nil
+		return nil, nil
 	})
 	en.interactive = func() bool { return true }
 	en.uiConfirm = func(string, bool) (bool, error) {
@@ -616,9 +624,9 @@ func TestRemoteAddDryRunWritesNothing(t *testing.T) {
 	}
 	for _, want := range []string{
 		`plan for remote "presets":`,
-		"  fetch presets ← github:team/presets @ v1.2.0 (commit 1f0c9ab)",
+		"  fetch presets ← github:team/presets @ v1.2.0 (commit " + pinSHA + ")",
 		"    profiles: presets/base",
-		`  fetch presets/extra ← https://cdn.example.net/base.yaml (commit c2)`,
+		`  fetch presets/extra ← https://cdn.example.net/base.yaml` + "\n",
 		"  new hosts: cdn.example.net",
 	} {
 		if !strings.Contains(out, want) {
@@ -803,11 +811,11 @@ func TestRemoteUpdateByNameAndAll(t *testing.T) {
 	en.setNonInteractive(t)
 	f := en.newPullCmdFixture(t)
 	writePullFile(t, f.globalPath, "remotes:\n  one:\n    url: https://example.com/one.yaml\n  two:\n    url: https://example.com/two.yaml\n")
-	en.withPullFlags(t, func(url, ref string) ([]byte, string, error) {
+	en.withPullFlags(t, func(url string, exact bool) ([]byte, error) {
 		if url != "https://example.com/one.yaml" && url != "https://example.com/two.yaml" {
 			t.Errorf("unexpected fetch of %s", url)
 		}
-		return []byte(pullContent), "", nil
+		return []byte(pullContent), nil
 	})
 
 	out, err := en.runSub(t, en.remoteUpdateCmd, "one")
@@ -853,11 +861,11 @@ func TestRemoteUpdatePartialFailureKeepsSummary(t *testing.T) {
 	en.setNonInteractive(t)
 	f := en.newPullCmdFixture(t)
 	writePullFile(t, f.globalPath, "remotes:\n  a:\n    url: https://example.invalid/a.yaml\n  b:\n    url: https://example.invalid/b.yaml\n")
-	en.withPullFlags(t, func(url, ref string) ([]byte, string, error) {
+	en.withPullFlags(t, func(url string, exact bool) ([]byte, error) {
 		if strings.HasSuffix(url, "/b.yaml") {
-			return nil, "", errors.New("boom")
+			return nil, errors.New("boom")
 		}
-		return []byte(pullContent), "", nil
+		return []byte(pullContent), nil
 	})
 
 	out, err := en.runSub(t, en.remoteUpdateCmd)
@@ -883,8 +891,8 @@ func TestRemoteUpdateDryRunWritesNothing(t *testing.T) {
 	if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{URL: "https://example.com/llm.yaml", Commit: "c0"}); err != nil {
 		t.Fatal(err)
 	}
-	en.withPullFlags(t, func(string, string) ([]byte, string, error) {
-		return []byte("profiles:\n  other:\n    env:\n      K: v\n"), "c1", nil
+	en.withPullFlags(t, func(string, bool) ([]byte, error) {
+		return []byte("profiles:\n  other:\n    env:\n      K: v\n"), nil
 	})
 	en.remoteUpdateDryRun = true
 
@@ -892,7 +900,7 @@ func TestRemoteUpdateDryRunWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("remote update --dry-run: %v", err)
 	}
-	if !strings.Contains(out, `plan for remote "llm":`) || !strings.Contains(out, "fetch llm ← https://example.com/llm.yaml (commit c1)") {
+	if !strings.Contains(out, `plan for remote "llm":`) || !strings.Contains(out, "fetch llm ← https://example.com/llm.yaml\n") {
 		t.Fatalf("plan = %q", out)
 	}
 	if st, _ := config.ReadRemoteState(store.DefaultRemotes(), "llm"); st.Commit != "c0" {
@@ -910,7 +918,7 @@ func TestRemoteUpdateDryRunWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("remote update --dry-run: %v", err)
 	}
-	if !strings.Contains(out, `plan for remote "llm":`) || !strings.Contains(out, "fetch llm ← https://example.com/llm.yaml (commit c1)") {
+	if !strings.Contains(out, `plan for remote "llm":`) || !strings.Contains(out, "fetch llm ← https://example.com/llm.yaml\n") {
 		t.Fatalf("plan without a name = %q", out)
 	}
 	if st, _ := config.ReadRemoteState(store.DefaultRemotes(), "llm"); st.Commit != "c0" {
@@ -950,11 +958,11 @@ func TestRemoteDiff(t *testing.T) {
 	if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{URL: "https://example.com/llm.yaml", Commit: "c0"}); err != nil {
 		t.Fatal(err)
 	}
-	en.withPullFlags(t, func(url, _ string) ([]byte, string, error) {
+	en.withPullFlags(t, func(url string, exact bool) ([]byte, error) {
 		if url != "https://example.com/llm.yaml" {
 			t.Errorf("unexpected fetch of %s", url)
 		}
-		return []byte(pullContent), "c1", nil
+		return []byte(pullContent), nil
 	})
 
 	out, err := en.runSub(t, en.remoteDiffCmd, "llm")
@@ -963,7 +971,7 @@ func TestRemoteDiff(t *testing.T) {
 	}
 	for _, want := range []string{
 		`plan for remote "llm":`,
-		"  fetch llm ← https://example.com/llm.yaml (commit c1)",
+		"  fetch llm ← https://example.com/llm.yaml\n",
 		"    profiles: llm/ollama, llm/qwen",
 		"  sweep llm/stale",
 	} {
@@ -1286,12 +1294,12 @@ func TestRemotePinToRefAndErrors(t *testing.T) {
 		t.Fatalf("state = %+v, want the sidecar untouched until the next update", st)
 	}
 
-	en.pullFetch = func(url, ref string) ([]byte, string, error) {
+	en.pullFetch = func(url string, exact bool) ([]byte, error) {
 		// The declaration keeps its ref but the fetch must use its exact commit.
-		if want := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; url != want || ref != pinSHA {
-			t.Errorf("fetched (%q, %q), want (%q, %q)", url, ref, want, pinSHA)
+		if want := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; url != want || !exact {
+			t.Fatal("unexpected download URL or redirect policy")
 		}
-		return []byte(pullContent), pinSHA, nil
+		return []byte(pullContent), nil
 	}
 	if _, err := en.runSub(t, en.remoteUpdateCmd, "presets"); err != nil {
 		t.Fatalf("remote update after pin: %v", err)
@@ -1344,8 +1352,8 @@ func TestRemoteUpdateFetchFailureKeepsEverything(t *testing.T) {
 	if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{URL: "https://example.com/llm.yaml"}); err != nil {
 		t.Fatal(err)
 	}
-	en.withPullFlags(t, func(string, string) ([]byte, string, error) {
-		return nil, "", errors.New("connection reset")
+	en.withPullFlags(t, func(string, bool) ([]byte, error) {
+		return nil, errors.New("connection reset")
 	})
 
 	if _, err := en.runSub(t, en.remoteUpdateCmd, "llm"); err == nil || !strings.Contains(err.Error(), "connection reset") {
@@ -1377,8 +1385,8 @@ func TestRemoteAddTakeoverNeedsForceWhenNonInteractive(t *testing.T) {
 	if err := config.WriteRemoteContent(store.DefaultRemotes(), "llm", []byte(pullContent)); err != nil {
 		t.Fatal(err)
 	}
-	en.withPullFlags(t, func(string, string) ([]byte, string, error) {
-		return []byte(pullContent), "", nil
+	en.withPullFlags(t, func(string, bool) ([]byte, error) {
+		return []byte(pullContent), nil
 	})
 	en.remoteAs = "llm"
 
@@ -1425,9 +1433,9 @@ func TestRemoteUpdateTakeoverNeedsForceWhenNonInteractive(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fetches int
-	en.withPullFlags(t, func(string, string) ([]byte, string, error) {
+	en.withPullFlags(t, func(string, bool) ([]byte, error) {
 		fetches++
-		return []byte(pullContent), "bbbb222", nil
+		return []byte(pullContent), nil
 	})
 
 	_, err := en.runSub(t, en.remoteUpdateCmd, "llm")
@@ -1475,8 +1483,8 @@ func TestRemoteAddFileTakeoverNeedsForceWhenNonInteractive(t *testing.T) {
 	if err := config.WriteRemoteContent(store.DefaultRemotes(), "llm", []byte(pullContent)); err != nil {
 		t.Fatal(err)
 	}
-	en.withPullFlags(t, func(string, string) ([]byte, string, error) {
-		return []byte(pullContent), "", nil
+	en.withPullFlags(t, func(string, bool) ([]byte, error) {
+		return []byte(pullContent), nil
 	})
 	en.remoteAs = "llm"
 
@@ -1594,10 +1602,11 @@ func TestRemoteAddFileSourceStoresAbsolutePath(t *testing.T) {
 	f := en.newPullCmdFixture(t)
 	proj := filepath.Dir(f.localPath)
 	writePullFile(t, filepath.Join(proj, "enver.yaml"), pullContent)
-	var fetchedURL, fetchedRef string
-	en.withPullFlags(t, func(url, ref string) ([]byte, string, error) {
-		fetchedURL, fetchedRef = url, ref
-		return []byte(pullContent), "", nil
+	var fetchedURL string
+	var exactURL bool
+	en.withPullFlags(t, func(url string, exact bool) ([]byte, error) {
+		fetchedURL, exactURL = url, exact
+		return []byte(pullContent), nil
 	})
 	en.remoteAs = "test"
 
@@ -1606,8 +1615,8 @@ func TestRemoteAddFileSourceStoresAbsolutePath(t *testing.T) {
 		t.Fatalf("remote add: %v", err)
 	}
 	want := "file:" + filepath.ToSlash(filepath.Join(proj, "enver.yaml"))
-	if fetchedURL != want || fetchedRef != "" {
-		t.Fatalf("fetched (%q, %q), want (%q, \"\")", fetchedURL, fetchedRef, want)
+	if fetchedURL != want || exactURL {
+		t.Fatal("unexpected download URL or redirect policy")
 	}
 	if rec, ok := pullRemotes(t, f.globalPath)["test"]; !ok || rec.URL != want {
 		t.Fatalf("record = %+v (found %v), want url %s", rec, ok, want)

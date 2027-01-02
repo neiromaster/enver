@@ -14,13 +14,13 @@ import (
 )
 
 // fileNet serves file: sources from disk and every other source from n.
-func fileNet(n *fakeNet) func(url, ref string) ([]byte, string, error) {
+func fileNet(n *fakeNet) func(url string, exact bool) ([]byte, error) {
 	f := fetch.DefaultFetcher()
-	return func(url, ref string) ([]byte, string, error) {
+	return func(url string, exact bool) ([]byte, error) {
 		if source.IsFile(url) {
-			return f.Fetch(url, ref)
+			return f.Fetch(url, exact)
 		}
-		return n.fetch(url, ref)
+		return n.fetch(url, exact)
 	}
 }
 
@@ -46,7 +46,7 @@ func TestPlanFileSource(t *testing.T) {
 	const childURL = "https://cdn.example.net/x.yaml"
 	fileURL := writeSourceFile(t, rootOnlyTree(childURL))
 	n := newNet()
-	n.add(childURL, "", leafDoc, "")
+	n.add(childURL, leafDoc)
 	opts := options(n, newMemStored())
 	opts.Fetch = fileNet(n)
 	opts.Policy = newHostPolicy{allowed: map[string]bool{"cdn.example.net": true}}
@@ -77,7 +77,7 @@ func TestPlanFileRecordIsExemptFromTreeLimits(t *testing.T) {
 		const c1, c2 = "https://example.com/c1.yaml", "https://example.com/c2.yaml"
 		one := writeSourceFile(t, childTree("c", c1))
 		n := newNet()
-		n.add(c1, "", leafDoc, "")
+		n.add(c1, leafDoc)
 		opts := options(n, newMemStored())
 		opts.Fetch = fileNet(n)
 		opts.Limits = plan.Limits{Records: 1}
@@ -86,7 +86,7 @@ func TestPlanFileRecordIsExemptFromTreeLimits(t *testing.T) {
 		}
 
 		two := writeSourceFile(t, childTree("c1", c1)+"  c2:\n    url: "+c2+"\n")
-		n.add(c2, "", leafDoc, "")
+		n.add(c2, leafDoc)
 		opts = options(n, newMemStored())
 		opts.Fetch = fileNet(n)
 		opts.Limits = plan.Limits{Records: 1}
@@ -100,7 +100,7 @@ func TestPlanFileRecordIsExemptFromTreeLimits(t *testing.T) {
 		doc := "profiles:\n  p:\n    env:\n      K: v\n# " + strings.Repeat("x", 200) + "\nremotes:\n  c:\n    url: " + c + "\n"
 		fileURL := writeSourceFile(t, doc)
 		n := newNet()
-		n.add(c, "", leafDoc, "")
+		n.add(c, leafDoc)
 		opts := options(n, newMemStored())
 		opts.Fetch = fileNet(n)
 		opts.Limits = plan.Limits{Bytes: len(leafDoc)}
@@ -117,8 +117,8 @@ func TestPlanFileRecordIsExemptFromTreeLimits(t *testing.T) {
 		)
 		shallow := writeSourceFile(t, childTree("a", a))
 		n := newNet()
-		n.add(a, "", childTree("b", b), "")
-		n.add(b, "", leafDoc, "")
+		n.add(a, childTree("b", b))
+		n.add(b, leafDoc)
 		opts := options(n, newMemStored())
 		opts.Fetch = fileNet(n)
 		opts.Limits = plan.Limits{Depth: 2}
@@ -127,8 +127,8 @@ func TestPlanFileRecordIsExemptFromTreeLimits(t *testing.T) {
 		}
 
 		deep := writeSourceFile(t, childTree("a", a))
-		n.add(b, "", childTree("c", c), "")
-		n.add(c, "", leafDoc, "")
+		n.add(b, childTree("c", c))
+		n.add(c, leafDoc)
 		opts = options(n, newMemStored())
 		opts.Fetch = fileNet(n)
 		opts.Limits = plan.Limits{Depth: 2}

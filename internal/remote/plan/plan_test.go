@@ -26,36 +26,25 @@ const leafDoc = "profiles:\n  p:\n    env:\n      K: v\n"
 
 func admit([]byte, plan.GateOpts) ([]string, error) { return nil, nil }
 
-type fetchKey struct{ url, ref string }
-
 type fakeNet struct {
-	files   map[fetchKey]string
-	commits map[fetchKey]string
-	calls   []fetchKey
+	files map[string]string
+	calls []string
 }
 
-func newNet() *fakeNet {
-	return &fakeNet{files: map[fetchKey]string{}, commits: map[fetchKey]string{}}
-}
-
-func (n *fakeNet) add(url, ref, content, commit string) {
-	n.files[fetchKey{url, ref}] = content
-	n.commits[fetchKey{url, ref}] = commit
-}
-
-func (n *fakeNet) fetch(url, ref string) ([]byte, string, error) {
-	n.calls = append(n.calls, fetchKey{url, ref})
-	content, ok := n.files[fetchKey{url, ref}]
+func newNet() *fakeNet                     { return &fakeNet{files: map[string]string{}} }
+func (n *fakeNet) add(url, content string) { n.files[url] = content }
+func (n *fakeNet) fetch(url string, exact bool) ([]byte, error) {
+	n.calls = append(n.calls, url)
+	content, ok := n.files[url]
 	if !ok {
-		return nil, "", fmt.Errorf("unexpected fetch of %s@%s", url, ref)
+		return nil, fmt.Errorf("unexpected fetch of %s", url)
 	}
-	return []byte(content), n.commits[fetchKey{url, ref}], nil
+	return []byte(content), nil
 }
-
 func (n *fakeNet) called(url string) int {
 	count := 0
 	for _, c := range n.calls {
-		if c.url == url {
+		if c == url {
 			count++
 		}
 	}
@@ -132,7 +121,7 @@ func applyPlan(t *testing.T, st *memStored, p plan.Plan) {
 			}
 			st.entries[s.Path] = memEntry{
 				content:    append([]byte(nil), s.Content...),
-				state:      plan.State{RefKind: s.RefKind, URL: u, Ref: ref, Commit: s.Commit, SHA256: fmt.Sprintf("%x", sha256.Sum256(s.Content))},
+				state:      plan.State{SourceForm: source.Form(s.Record.URL), RefKind: s.RefKind, URL: u, Ref: ref, Commit: s.Commit, SHA256: fmt.Sprintf("%x", sha256.Sum256(s.Content))},
 				hasContent: true,
 			}
 		case plan.Keep:
@@ -151,7 +140,12 @@ func removeUnder(st *memStored, path string) {
 }
 
 func options(n *fakeNet, st plan.Stored) plan.Options {
-	return plan.Options{Stored: st, Fetch: n.fetch, Gate: admit, ResolveGitHubRef: func(string, string, string) (source.RefKind, string, error) { return source.RefTag, pinSHA, nil }}
+	return plan.Options{Stored: st, Fetch: n.fetch, Gate: admit, ResolveGitHubRef: func(_, _, ref string) (source.RefKind, string, error) {
+		if ref == "HEAD" {
+			return source.RefHead, pinSHA, nil
+		}
+		return source.RefTag, pinSHA, nil
+	}}
 }
 
 func sameRecord(a, b model.Record) bool {
@@ -178,7 +172,7 @@ func rootOnlyTree(childURL string) string {
 func TestPlanRootOnly(t *testing.T) {
 	const rootURL = "https://raw.githubusercontent.com/owner/repo/main/presets.yaml"
 	n := newNet()
-	n.add(rootURL, "", "profiles:\n  base:\n    env:\n      A: one\n", "abc123")
+	n.add(rootURL, "profiles:\n  base:\n    env:\n      A: one\n")
 	rec := model.Record{URL: rootURL}
 
 	p, err := plan.Build("presets", rec, options(n, nil))
@@ -195,8 +189,8 @@ func TestPlanRootOnly(t *testing.T) {
 	if s.Path != "presets" || s.Kind != plan.Fetch || !sameRecord(s.Record, rec) {
 		t.Errorf("step = %+v, want a Fetch of presets", s)
 	}
-	if s.Commit != "abc123" {
-		t.Errorf("Commit = %q, want abc123", s.Commit)
+	if s.Commit != "" {
+		t.Errorf("Commit = %q, want no revision for literal HTTPS", s.Commit)
 	}
 	if s.Change != "new" {
 		t.Errorf("Change = %q, want new", s.Change)
@@ -227,8 +221,8 @@ remotes:
     url: https://example.com/shared.yaml
 `
 	n := newNet()
-	n.add(rootURL, "", rootDoc, "root-commit")
-	n.add(sharedURL, "", leafDoc, "shared-commit")
+	n.add(rootURL, rootDoc)
+	n.add(sharedURL, leafDoc)
 
 	p, err := plan.Build("tree", model.Record{URL: rootURL}, options(n, newMemStored()))
 	if err != nil {
@@ -250,8 +244,8 @@ remotes:
 	if len(one.Content) == 0 || &one.Content[0] != &two.Content[0] {
 		t.Error("steps on one source do not share the fetched bytes")
 	}
-	if one.Commit != "shared-commit" || two.Commit != "shared-commit" {
-		t.Errorf("commits = %q, %q, want shared-commit", one.Commit, two.Commit)
+	if one.Commit != "" || two.Commit != "" {
+		t.Errorf("commits = %q, %q, want no revision for literal HTTPS", one.Commit, two.Commit)
 	}
 	if one.Change != "new" || two.Change != "new" {
 		t.Errorf("changes = %q, %q, want new", one.Change, two.Change)
@@ -272,9 +266,9 @@ func TestPlanRecordLimit(t *testing.T) {
 	doc.WriteString("profiles:\n  base:\n    env:\n      A: one\nremotes:\n")
 	for i := 1; i <= 64; i++ {
 		fmt.Fprintf(&doc, "  c%02d:\n    url: https://example.com/c%02d.yaml\n", i, i)
-		n.add(fmt.Sprintf("https://example.com/c%02d.yaml", i), "", leafDoc, "")
+		n.add(fmt.Sprintf("https://example.com/c%02d.yaml", i), leafDoc)
 	}
-	n.add(rootURL, "", doc.String(), "")
+	n.add(rootURL, doc.String())
 
 	_, err := plan.Build("a", model.Record{URL: rootURL}, options(n, newMemStored()))
 	if err == nil {
@@ -308,9 +302,9 @@ remotes:
     url: https://example.com/z.yaml
 `
 	big := string(bytes.Repeat([]byte(" "), 6<<20))
-	n.add(rootURL, "", rootDoc, "")
+	n.add(rootURL, rootDoc)
 	for _, c := range []string{"x", "y", "z"} {
-		n.add("https://example.com/"+c+".yaml", "", big, "")
+		n.add("https://example.com/"+c+".yaml", big)
 	}
 
 	_, err := plan.Build("a", model.Record{URL: rootURL}, options(n, newMemStored()))
@@ -336,7 +330,7 @@ func TestPlanDepthLimit(t *testing.T) {
 	for i, name := range names[:len(names)-1] {
 		next := names[i+1]
 		doc := fmt.Sprintf("profiles:\n  p:\n    env:\n      K: v\nremotes:\n  %s:\n    url: https://example.com/%s.yaml\n", next, next)
-		n.add("https://example.com/"+name+".yaml", "", doc, "")
+		n.add("https://example.com/"+name+".yaml", doc)
 	}
 
 	_, err := plan.Build("a", model.Record{URL: "https://example.com/a.yaml"}, options(n, newMemStored()))
@@ -361,8 +355,8 @@ func TestPlanCycle(t *testing.T) {
 	const aURL = "https://example.com/a.yaml"
 	const bURL = "https://example.com/b.yaml"
 	n := newNet()
-	n.add(aURL, "", "profiles:\n  p:\n    env:\n      K: v\nremotes:\n  b:\n    url: "+bURL+"\n", "")
-	n.add(bURL, "", "profiles:\n  q:\n    env:\n      K: v\nremotes:\n  a:\n    url: "+aURL+"\n", "")
+	n.add(aURL, "profiles:\n  p:\n    env:\n      K: v\nremotes:\n  b:\n    url: "+bURL+"\n")
+	n.add(bURL, "profiles:\n  q:\n    env:\n      K: v\nremotes:\n  a:\n    url: "+aURL+"\n")
 
 	_, err := plan.Build("a", model.Record{URL: aURL}, options(n, newMemStored()))
 	if err == nil {
@@ -396,8 +390,8 @@ func TestPlanNewHost(t *testing.T) {
 	const childURL = "https://cdn.example.net/x.yaml"
 	setup := func() *fakeNet {
 		n := newNet()
-		n.add(rootURL, "", rootOnlyTree(childURL), "")
-		n.add(childURL, "", leafDoc, "")
+		n.add(rootURL, rootOnlyTree(childURL))
+		n.add(childURL, leafDoc)
 		return n
 	}
 
@@ -445,8 +439,8 @@ func privateTree() *fakeNet {
 	const rootURL = "https://example.com/a.yaml"
 	const childURL = "https://10.0.0.5/x.yaml"
 	n := newNet()
-	n.add(rootURL, "", rootOnlyTree(childURL), "")
-	n.add(childURL, "", leafDoc, "")
+	n.add(rootURL, rootOnlyTree(childURL))
+	n.add(childURL, leafDoc)
 	return n
 }
 
@@ -505,8 +499,8 @@ func TestPlanKeepsStoredChild(t *testing.T) {
 	const childURL = "https://cdn.example.com/b.yaml"
 	childRec := model.Record{URL: childURL}
 	n := newNet()
-	n.add(rootURL, "", rootOnlyTree(childURL), "root-commit")
-	n.add(childURL, "", leafDoc, "child-commit")
+	n.add(rootURL, rootOnlyTree(childURL))
+	n.add(childURL, leafDoc)
 	st := newMemStored()
 
 	first, err := plan.Build("a", model.Record{URL: rootURL}, options(n, st))
@@ -520,7 +514,7 @@ func TestPlanKeepsStoredChild(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Build: %v", err)
 	}
-	if len(n.calls) != 1 || n.calls[0].url != rootURL {
+	if len(n.calls) != 1 || n.calls[0] != rootURL {
 		t.Errorf("second build fetched %v, want only the root", n.calls)
 	}
 	root := stepAt(t, second, "a")
@@ -534,8 +528,8 @@ func TestPlanKeepsStoredChild(t *testing.T) {
 	if !bytes.Equal(child.Content, []byte(leafDoc)) {
 		t.Errorf("child content = %q, want the stored bytes", child.Content)
 	}
-	if child.Commit != "child-commit" {
-		t.Errorf("child commit = %q, want child-commit", child.Commit)
+	if child.Commit != "" {
+		t.Errorf("child commit = %q, want no revision for literal HTTPS", child.Commit)
 	}
 	if child.Change != "" {
 		t.Errorf("child change = %q, want empty", child.Change)
@@ -559,9 +553,9 @@ func TestPlanSweepsDroppedChild(t *testing.T) {
 	withC := "profiles:\n  base:\n    env:\n      A: one\nremotes:\n  b:\n    url: " + bURL + "\n  c:\n    url: " + cURL + "\n"
 	withoutC := "profiles:\n  base:\n    env:\n      A: one\nremotes:\n  b:\n    url: " + bURL + "\n"
 	n := newNet()
-	n.add(rootURL, "", withC, "")
-	n.add(bURL, "", leafDoc, "")
-	n.add(cURL, "", leafDoc, "")
+	n.add(rootURL, withC)
+	n.add(bURL, leafDoc)
+	n.add(cURL, leafDoc)
 	st := newMemStored()
 
 	first, err := plan.Build("a", model.Record{URL: rootURL}, options(n, st))
@@ -570,7 +564,7 @@ func TestPlanSweepsDroppedChild(t *testing.T) {
 	}
 	applyPlan(t, st, first)
 
-	n.files[fetchKey{rootURL, ""}] = withoutC
+	n.files[rootURL] = withoutC
 	n.calls = nil
 	second, err := plan.Build("a", model.Record{URL: rootURL}, options(n, st))
 	if err != nil {
@@ -586,7 +580,7 @@ func TestPlanSweepsDroppedChild(t *testing.T) {
 	if stepAt(t, second, "a/b").Kind != plan.Keep {
 		t.Errorf("step a/b is not Keep")
 	}
-	if len(n.calls) != 1 || n.calls[0].url != rootURL {
+	if len(n.calls) != 1 || n.calls[0] != rootURL {
 		t.Errorf("second build fetched %v, want only the root", n.calls)
 	}
 }
@@ -597,8 +591,8 @@ func TestPlanPinnedTreeKeepsEverything(t *testing.T) {
 	const childURL = "https://cdn.example.com/c.yaml"
 	rootRec := model.Record{URL: "github:owner/repo", Ref: "v1.2.0"}
 	n := newNet()
-	n.add(rootURL, pinSHA, rootOnlyTree(childURL), pinSHA)
-	n.add(childURL, "", leafDoc, "commit-child")
+	n.add(rootURL, rootOnlyTree(childURL))
+	n.add(childURL, leafDoc)
 	st := newMemStored()
 
 	first, err := plan.Build("presets", rootRec, options(n, st))
@@ -628,7 +622,7 @@ func TestPlanPinnedTreeKeepsEverything(t *testing.T) {
 		t.Error("root step lost the stored bytes or commit")
 	}
 	child := stepAt(t, second, "presets/b")
-	if child.Commit != "commit-child" || !bytes.Equal(child.Content, []byte(leafDoc)) {
+	if child.Commit != "" || !bytes.Equal(child.Content, []byte(leafDoc)) {
 		t.Errorf("child step = %+v, want the stored bytes and commit", child)
 	}
 	if len(second.Hosts) != 0 || len(second.NewHosts) != 0 {
@@ -641,8 +635,8 @@ func TestPlanDuplicateNameWarning(t *testing.T) {
 	const rootURL = "https://example.com/team.yaml"
 	const childURL = "https://example.com/child.yaml"
 	n := newNet()
-	n.add(rootURL, "", "profiles:\n  base:\n    env:\n      A: one\nremotes:\n  child:\n    url: "+childURL+"\n    no_prefix: true\n", "")
-	n.add(childURL, "", "profiles:\n  base:\n    env:\n      B: two\n", "")
+	n.add(rootURL, "profiles:\n  base:\n    env:\n      A: one\nremotes:\n  child:\n    url: "+childURL+"\n    no_prefix: true\n")
+	n.add(childURL, "profiles:\n  base:\n    env:\n      B: two\n")
 
 	p, err := plan.Build("team", model.Record{URL: rootURL}, options(n, newMemStored()))
 	if err != nil {
@@ -659,8 +653,8 @@ func TestPlanDanglingExtends(t *testing.T) {
 	const rootURL = "https://example.com/team.yaml"
 	const childURL = "https://example.com/child.yaml"
 	n := newNet()
-	n.add(rootURL, "", "profiles:\n  base:\n    extends: [c/x]\n    env:\n      A: one\nremotes:\n  c:\n    url: "+childURL+"\n", "")
-	n.add(childURL, "", "profiles:\n  y:\n    env:\n      B: two\n", "")
+	n.add(rootURL, "profiles:\n  base:\n    extends: [c/x]\n    env:\n      A: one\nremotes:\n  c:\n    url: "+childURL+"\n")
+	n.add(childURL, "profiles:\n  y:\n    env:\n      B: two\n")
 
 	_, err := plan.Build("team", model.Record{URL: rootURL}, options(n, newMemStored()))
 	if err == nil {
@@ -680,7 +674,7 @@ func TestPlanDanglingExtends(t *testing.T) {
 func TestPlanGate(t *testing.T) {
 	const rootURL = "https://example.com/a.yaml"
 	n := newNet()
-	n.add(rootURL, "", leafDoc, "")
+	n.add(rootURL, leafDoc)
 
 	opts := options(n, newMemStored())
 	opts.Gate = func([]byte, plan.GateOpts) ([]string, error) {
@@ -713,7 +707,7 @@ func TestPlanGistRevision(t *testing.T) {
 	const pinnedURL = "https://gist.githubusercontent.com/owner/id/raw/0123456789abcdef0123456789abcdef01234567/enver.yaml"
 	const rev = "0123456789abcdef0123456789abcdef01234567"
 	n := newNet()
-	n.add(pinnedURL, "", leafDoc, "")
+	n.add(pinnedURL, leafDoc)
 	opts := options(n, newMemStored())
 	opts.GistHead = func(raw string) (string, string) {
 		if raw != rawURL {
@@ -726,7 +720,7 @@ func TestPlanGistRevision(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	if len(n.calls) != 1 || n.calls[0].url != pinnedURL {
+	if len(n.calls) != 1 || n.calls[0] != pinnedURL {
 		t.Errorf("fetches = %v, want the pinned gist URL", n.calls)
 	}
 	if s := stepAt(t, p, "presets"); s.Commit != rev {
@@ -757,9 +751,9 @@ func TestPlanRepointChild(t *testing.T) {
 	const oldURL = "https://cdn.example.com/old.yaml"
 	const newURL = "https://cdn.example.com/new.yaml"
 	n := newNet()
-	n.add(rootURL, "", rootOnlyTree(oldURL), "")
-	n.add(oldURL, "", leafDoc, "old-commit")
-	n.add(newURL, "", leafDoc, "new-commit")
+	n.add(rootURL, rootOnlyTree(oldURL))
+	n.add(oldURL, leafDoc)
+	n.add(newURL, leafDoc)
 	st := newMemStored()
 
 	first, err := plan.Build("a", model.Record{URL: rootURL}, options(n, st))
@@ -768,7 +762,7 @@ func TestPlanRepointChild(t *testing.T) {
 	}
 	applyPlan(t, st, first)
 
-	n.files[fetchKey{rootURL, ""}] = rootOnlyTree(newURL)
+	n.files[rootURL] = rootOnlyTree(newURL)
 	n.calls = nil
 	second, err := plan.Build("a", model.Record{URL: rootURL}, options(n, st))
 	if err != nil {
@@ -793,8 +787,8 @@ func TestPlanRenamedChild(t *testing.T) {
 	const rootURL = "https://example.com/a.yaml"
 	const childURL = "https://cdn.example.com/b.yaml"
 	n := newNet()
-	n.add(rootURL, "", rootOnlyTree(childURL), "")
-	n.add(childURL, "", leafDoc, "child-commit")
+	n.add(rootURL, rootOnlyTree(childURL))
+	n.add(childURL, leafDoc)
 	st := newMemStored()
 	st.entries["a"] = memEntry{content: []byte(rootOnlyTree(childURL)), state: plan.State{URL: rootURL}, hasContent: true}
 	st.entries["a/B"] = memEntry{content: []byte(leafDoc), state: plan.State{URL: childURL}, hasContent: true}
@@ -820,8 +814,8 @@ func TestPlanKnownHostNotNew(t *testing.T) {
 	const rootURL = "https://example.com/a.yaml"
 	const childURL = "https://cdn.example.com/b.yaml"
 	n := newNet()
-	n.add(rootURL, "", rootOnlyTree(childURL), "")
-	n.add(childURL, "", leafDoc, "child-commit")
+	n.add(rootURL, rootOnlyTree(childURL))
+	n.add(childURL, leafDoc)
 	st := newMemStored()
 	st.entries["other/old"] = memEntry{
 		content:    []byte(leafDoc),
@@ -854,8 +848,8 @@ func TestPlanGateOpts(t *testing.T) {
 	const rootURL = "https://example.com/team.yaml"
 	const childURL = "https://example.com/child.yaml"
 	n := newNet()
-	n.add(rootURL, "", "profiles:\n  base:\n    env:\n      A: one\nremotes:\n  child:\n    url: "+childURL+"\n", "")
-	n.add(childURL, "", "profiles:\n  p:\n    env:\n      K: v\n", "")
+	n.add(rootURL, "profiles:\n  base:\n    env:\n      A: one\nremotes:\n  child:\n    url: "+childURL+"\n")
+	n.add(childURL, "profiles:\n  p:\n    env:\n      K: v\n")
 	existing := map[string]bool{"mine": true}
 	var calls []gateCall
 	opts := options(n, newMemStored())
@@ -904,9 +898,9 @@ func TestPlanChargeReplacesKeptSize(t *testing.T) {
 	rootDoc := "profiles:\n  base:\n    env:\n      A: one\nremotes:\n  a:\n    url: " + sharedURL + "\n  b:\n    url: " + sharedURL + "\n  c:\n    url: " + otherURL + "\n"
 	storedContent := "profiles:\n  p:\n    env:\n      K: v\n  q:\n    env:\n      Z: z\n  r:\n    env:\n      W: w\n"
 	n := newNet()
-	n.add(rootURL, "", rootDoc, "")
-	n.add(sharedURL, "", leafDoc, "shared-commit")
-	n.add(otherURL, "", leafDoc, "other-commit")
+	n.add(rootURL, rootDoc)
+	n.add(sharedURL, leafDoc)
+	n.add(otherURL, leafDoc)
 	st := newMemStored()
 	st.entries["a"] = memEntry{content: []byte(rootDoc), state: plan.State{URL: rootURL}, hasContent: true}
 	st.entries["a/a"] = memEntry{content: []byte(storedContent), state: plan.State{URL: sharedURL, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(storedContent)))}, hasContent: true}
@@ -942,7 +936,7 @@ func TestPlanPrivateAddressRefusedAtConnection(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			n := newNet()
-			n.add(rootURL, "", rootOnlyTree(tc.childURL), "")
+			n.add(rootURL, rootOnlyTree(tc.childURL))
 			f := fetch.DefaultFetcher()
 			f.Lookup = func(_ context.Context, host string) ([]netip.Addr, error) {
 				if host == "internal.corp" {
@@ -956,11 +950,11 @@ func TestPlanPrivateAddressRefusedAtConnection(t *testing.T) {
 				return nil, errors.New("dialed a refused address")
 			}
 			opts := options(n, newMemStored())
-			opts.Fetch = func(url, ref string) ([]byte, string, error) {
+			opts.Fetch = func(url string, exact bool) ([]byte, error) {
 				if url == tc.childURL {
-					return f.Fetch(url, ref)
+					return f.Fetch(url, exact)
 				}
-				return n.fetch(url, ref)
+				return n.fetch(url, exact)
 			}
 			_, err := plan.Build("a", model.Record{URL: rootURL}, opts)
 			if err == nil {
@@ -982,6 +976,36 @@ func TestPlanPrivateAddressRefusedAtConnection(t *testing.T) {
 const pinSHA = "0123456789abcdef0123456789abcdef01234567"
 
 func TestPlanMixedGitHubSources(t *testing.T) {
+	t.Run("literal followed by pinned same endpoint", func(t *testing.T) {
+		const root = "https://example.org/root"
+		const url = "https://raw.githubusercontent.com/team/repo/" + pinSHA + "/enver.yaml"
+		const doc = "remotes:\n  a: {url: " + url + ", ref: " + pinSHA + "}\n  b: {url: github:team/repo, ref: " + pinSHA + "}\n"
+		o := plan.Options{Gate: admit, Fetch: func(u string, exact bool) ([]byte, error) {
+			if u == root {
+				return []byte(doc), nil
+			}
+			if u != url {
+				t.Fatalf("unexpected URL %s", u)
+			}
+			if exact {
+				return []byte(leafDoc), nil
+			}
+			return []byte("# redirected\n" + leafDoc), nil
+		}}
+		build := func() (plan.Plan, error) { return plan.Build("root", model.Record{URL: root}, o) }
+		p, err := build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, b := stepAt(t, p, "root/a"), stepAt(t, p, "root/b")
+		if a.Commit != "" || b.Commit != pinSHA || string(a.Content) != "# redirected\n"+leafDoc || string(b.Content) != leafDoc {
+			t.Fatal("literal response reused as pinned revision")
+		}
+		o.Limits.Records = 2
+		if _, err := build(); err == nil || !strings.Contains(err.Error(), "limit") {
+			t.Fatal("forms charged only once")
+		}
+	})
 	const literal = "https://raw.githubusercontent.com/team/repo/stable/enver.yaml"
 	const github = "github:team/repo"
 	const sha = "1111111111111111111111111111111111111111"
@@ -994,9 +1018,9 @@ func TestPlanMixedGitHubSources(t *testing.T) {
 			}
 			doc := fmt.Sprintf("remotes:\n  a:\n    url: %s\n    ref: stable\n  b:\n    url: %s\n    ref: stable\n", first, second)
 			n := newNet()
-			n.add(root, "", doc, "")
-			n.add(literal, "stable", leafDoc, "")
-			n.add(strings.Replace(literal, "stable", sha, 1), sha, "# resolved\n"+leafDoc, sha)
+			n.add(root, doc)
+			n.add(literal, leafDoc)
+			n.add(strings.Replace(literal, "stable", sha, 1), "# resolved\n"+leafDoc)
 			opts := options(n, nil)
 			build := func() (plan.Plan, error) { return plan.Build("root", model.Record{URL: root}, opts) }
 			for _, msg := range []string{"ambiguous", "API failed"} {
@@ -1027,5 +1051,459 @@ func TestPlanMixedGitHubSources(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPlanSavedSourceForm(t *testing.T) {
+	const literal = "https://raw.githubusercontent.com/team/repo/stable/enver.yaml"
+	const github = "github:team/repo"
+	root := model.Record{URL: "https://example.com/tree.yaml"}
+	for _, first := range []string{literal, github} {
+		t.Run(first, func(t *testing.T) {
+			st := newMemStored()
+			n := newNet()
+			n.add(literal, leafDoc)
+			n.add(strings.Replace(literal, "stable", pinSHA, 1), "# resolved\n"+leafDoc)
+			opts := options(n, st)
+			build := func(child string) (plan.Plan, error) {
+				n.add(root.URL, rootOnlyTree(child)+"    ref: stable\n")
+				return plan.Build("root", root, opts)
+			}
+			p, err := build(first)
+			if err != nil {
+				t.Fatal(err)
+			}
+			applyPlan(t, st, p)
+			opts.ResolveGitHubRef = func(string, string, string) (source.RefKind, string, error) {
+				t.Fatal("lookup for unchanged child")
+				return "", "", nil
+			}
+			n.calls = nil
+			p, err = build(first)
+			if len(n.calls) != 1 || n.called(root.URL) != 1 {
+				t.Fatal("download for unchanged child")
+			}
+			opts = options(n, st)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stepAt(t, p, "root/b").Kind != plan.Keep {
+				t.Fatal("unchanged child refetched")
+			}
+			second := literal
+			if first == literal {
+				second = github
+				for _, msg := range []string{"ambiguous", "API failed"} {
+					opts.ResolveGitHubRef = func(string, string, string) (source.RefKind, string, error) { return "", "", errors.New(msg) }
+					if _, err := build(second); err == nil || !strings.Contains(err.Error(), msg) {
+						t.Errorf("missed %s: %v", msg, err)
+					}
+				}
+				opts = options(n, st)
+			}
+			p, err = build(second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			child := stepAt(t, p, "root/b")
+			if !strings.Contains(child.Change, "[https]") || !strings.Contains(child.Change, "[github]") {
+				t.Error("repoint summary hides form change")
+			}
+			if child.Kind != plan.Fetch {
+				t.Fatal("kept child across source forms")
+			}
+			if second == literal && (child.Commit != "" || child.RefKind != "" || string(child.Content) != leafDoc) {
+				t.Error("literal inherited GitHub snapshot")
+			}
+			if second == github && (child.Commit != pinSHA || child.RefKind != source.RefTag || string(child.Content) != "# resolved\n"+leafDoc) {
+				t.Error("missing resolved snapshot")
+			}
+		})
+	}
+}
+
+func TestPlanSavedSourceFormLegacyGist(t *testing.T) {
+	const raw = "https://gist.githubusercontent.com/someone/abc123/raw/" + pinSHA + "/enver.yaml"
+	const gist = "gist:someone/abc123"
+	for _, tc := range []struct {
+		name, target, oldCommit, wantCommit string
+		exact                               bool
+	}{
+		{"literal to pinned", gist, "", pinSHA, true},
+		{"pinned to literal", raw, pinSHA, "", false},
+		{"old pinned needs exact download", gist, pinSHA, pinSHA, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newMemStored()
+			st.entries["root"] = memEntry{content: []byte(leafDoc), hasContent: true, state: plan.State{
+				URL: raw, Ref: pinSHA, Commit: tc.oldCommit, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(leafDoc))),
+			}}
+			calls := 0
+			o := plan.Options{Stored: st, Gate: admit, GistHead: func(string) (string, string) {
+				t.Fatal("unexpected gist lookup")
+				return "", ""
+			}, Fetch: func(u string, exact bool) ([]byte, error) {
+				calls++
+				if u != raw || exact != tc.exact {
+					t.Fatal("wrong endpoint or redirect policy")
+				}
+				return []byte("# fresh\n" + leafDoc), nil
+			}}
+			for _, want := range []plan.StepKind{plan.Fetch, plan.Keep} {
+				p, err := plan.Build("root", model.Record{URL: tc.target, Ref: pinSHA}, o)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s := stepAt(t, p, "root")
+				if s.Kind != want || calls != 1 || s.Commit != tc.wantCommit || string(s.Content) != "# fresh\n"+leafDoc {
+					t.Fatalf("expected one migration fetch then Keep, got %v after %d downloads", s.Kind, calls)
+				}
+				applyPlan(t, st, p)
+			}
+		})
+	}
+}
+
+func TestPlanSavedSourceFormLegacyLiteralGistHost(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, ref string
+		want            plan.StepKind
+	}{
+		{"query", "someone/abc/raw/enver.yaml?version=1", "", plan.Keep},
+		{"escaped owner", "some%20one/abc/raw/enver.yaml", "", plan.Keep},
+		{"dot id", "someone/../raw/enver.yaml", "", plan.Keep},
+		{"empty id", "someone//raw/enver.yaml", "", plan.Keep},
+		{"pinned query", "someone/abc/raw/" + pinSHA + "/enver.yaml?version=1", pinSHA, plan.Keep},
+		{"colon in filename", "someone/abc/raw/" + pinSHA + "/file:rev", pinSHA, plan.Keep},
+		{"current gist", "someone/abc/raw/enver.yaml", "", plan.Fetch},
+		{"pinned custom file", "someone/abc/raw/" + pinSHA + "/a+~_b.yaml", pinSHA, plan.Fetch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := "https://gist.githubusercontent.com/" + tc.path
+			st := newMemStored()
+			st.entries["root/b"] = memEntry{content: []byte(leafDoc), hasContent: true, state: plan.State{
+				URL: raw, Ref: tc.ref, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(leafDoc))),
+			}}
+			root := model.Record{URL: "https://example.com/tree.yaml"}
+			tree := rootOnlyTree(raw)
+			if tc.ref != "" {
+				tree += "    ref: " + tc.ref + "\n"
+			}
+			n := newNet()
+			n.add(root.URL, tree)
+			n.add(raw, leafDoc)
+			p, err := plan.Build("root", root, options(n, st))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantCalls := 0
+			if tc.want == plan.Fetch {
+				wantCalls = 1
+			}
+			if got := stepAt(t, p, "root/b").Kind; got != tc.want || n.called(raw) != wantCalls {
+				t.Fatalf("got %v with %d downloads, want %v with %d", got, n.called(raw), tc.want, wantCalls)
+			}
+		})
+	}
+}
+
+func TestPlanMixedGitHubSourcesChain(t *testing.T) {
+	const raw = "https://raw.githubusercontent.com/team/repo/stable/enver.yaml"
+	const pinned = "https://raw.githubusercontent.com/team/repo/" + pinSHA + "/enver.yaml"
+	for _, tc := range []struct {
+		name, url, ref string
+		loop           bool
+	}{
+		{"literal child", raw, "stable", false},
+		{"same tag", "github:team/repo", "refs/tags/stable", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := newNet()
+			n.add(pinned, rootOnlyTree(tc.url)+"    ref: "+tc.ref+"\n")
+			n.add(raw, leafDoc)
+			o := options(n, newMemStored())
+			lookups := 0
+			o.ResolveGitHubRef = func(_, _, ref string) (source.RefKind, string, error) {
+				lookups++
+				return source.RefTag, pinSHA, nil
+			}
+			p, err := plan.Build("root", model.Record{URL: "github:team/repo", Ref: "stable"}, o)
+			if lookups != 1 || n.called(pinned) != 1 {
+				t.Fatal("expected one resolution and one pinned download")
+			}
+			if tc.loop {
+				if err == nil || !strings.Contains(err.Error(), `remote "root/b": its declaration tree loops back`) || len(n.calls) != 1 {
+					t.Fatalf("expected loop at first repeated tag, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if child := stepAt(t, p, "root/b"); child.Commit != "" || string(child.Content) != leafDoc || n.called(raw) != 1 {
+				t.Fatal("missing separate literal child")
+			}
+		})
+	}
+}
+
+func TestPlanSavedSourceFormLegacyHEAD(t *testing.T) {
+	const raw = "https://raw.githubusercontent.com/team/repo/HEAD/enver.yaml"
+	root := model.Record{URL: "https://example.com/tree.yaml"}
+	for _, tc := range []struct {
+		name string
+		kind source.RefKind
+		keep bool
+	}{
+		{"unknown", "", false}, {"known GitHub", source.RefHead, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newMemStored()
+			st.entries["root/b"] = memEntry{content: []byte(leafDoc), hasContent: true, state: plan.State{URL: raw, Ref: "HEAD", RefKind: tc.kind, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(leafDoc)))}}
+			n := newNet()
+			n.add(root.URL, rootOnlyTree("github:team/repo")+"    ref: HEAD\n")
+			n.add(strings.Replace(raw, "HEAD", pinSHA, 1), leafDoc)
+			p, err := plan.Build("root", root, options(n, st))
+			if err != nil {
+				t.Fatal(err)
+			}
+			child := stepAt(t, p, "root/b")
+			if tc.keep {
+				if child.Kind != plan.Keep || len(n.calls) != 1 || n.called(root.URL) != 1 {
+					t.Error("refetched known GitHub HEAD")
+				}
+			} else if child.Kind != plan.Fetch || child.Commit != pinSHA {
+				t.Error("kept unknown HEAD")
+			}
+		})
+	}
+}
+
+func TestPlanResolvedBudget(t *testing.T) {
+	const literal = "https://raw.githubusercontent.com/team/repo/stable/enver.yaml"
+	const siblings = "remotes:\n  a: {url: 'github:team/repo', ref: %s}\n  b: {url: 'github:team/repo', ref: %s}\n"
+	doc := fmt.Sprintf(siblings, "stable", "stable")
+	root := model.Record{URL: "https://example.com/tree.yaml"}
+	for _, saved := range []string{"root/a", "root/b"} {
+		t.Run("keep "+saved, func(t *testing.T) {
+			for _, shrink := range []bool{false, true} {
+				old, fresh := leafDoc, "# fresh\n"+leafDoc
+				if shrink {
+					old, fresh = fresh, old
+				}
+				st := newMemStored()
+				st.entries[saved] = memEntry{content: []byte(old), hasContent: true, state: plan.State{URL: literal, Ref: "stable", RefKind: source.RefBranch, Commit: strings.Repeat("a", 40), SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(old)))}}
+				n := newNet()
+				n.add(root.URL, doc)
+				url := "https://raw.githubusercontent.com/team/repo/" + pinSHA + "/enver.yaml"
+				n.add(url, fresh)
+				o := options(n, st)
+				o.ResolveGitHubRef = func(string, string, string) (source.RefKind, string, error) { return source.RefBranch, pinSHA, nil }
+				o.Limits = plan.Limits{Records: 2, Bytes: len(doc) + len(fresh)}
+				p, err := plan.Build("root", root, o)
+				if err != nil {
+					t.Fatal(err)
+				}
+				other := "root/a"
+				if saved == other {
+					other = "root/b"
+				}
+				kept, downloaded := stepAt(t, p, saved), stepAt(t, p, other)
+				if kept.Kind != plan.Keep || kept.Commit != strings.Repeat("a", 40) || string(kept.Content) != old || downloaded.Commit != pinSHA || string(downloaded.Content) != fresh || n.called(url) != 1 {
+					t.Fatal("wrong keep or download count")
+				}
+				o.Limits.Bytes--
+				if _, err := plan.Build("root", root, o); err == nil || !strings.Contains(err.Error(), "limit") {
+					t.Fatal("fresh size not charged")
+				}
+			}
+		})
+	}
+	t.Run("policy before bare lookup", func(t *testing.T) {
+		n := newNet()
+		n.add(root.URL, doc)
+		opts := options(n, newMemStored())
+		opts.Policy = newHostPolicy{allowed: map[string]bool{"example.com": true}}
+		opts.ResolveGitHubRef = func(string, string, string) (source.RefKind, string, error) {
+			t.Fatal("lookup before policy")
+			return "", "", nil
+		}
+		if _, err := plan.Build("root", root, opts); err == nil || !strings.Contains(err.Error(), "declares a new host raw.githubusercontent.com") || len(n.calls) != 1 {
+			t.Fatal("expected denial before contacting GitHub")
+		}
+	})
+	for _, tc := range []struct{ name, saved, body string }{
+		{"saved first", "root/a", doc}, {"saved last", "root/b", doc},
+		{"qualified first", "", fmt.Sprintf(siblings, "refs/heads/stable", "stable")},
+		{"qualified last", "", fmt.Sprintf(siblings, "stable", "refs/heads/stable")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newMemStored()
+			if tc.saved != "" {
+				st.entries[tc.saved] = memEntry{state: plan.State{URL: literal, Ref: "stable", RefKind: source.RefBranch, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(leafDoc)))}}
+			}
+			downloads, resolutions := 0, 0
+			opts := plan.Options{Stored: st, Gate: admit, Limits: plan.Limits{Records: 2}, ResolveGitHubRef: func(_, _, ref string) (source.RefKind, string, error) {
+				resolutions++
+				return source.RefBranch, fmt.Sprintf("%040x", resolutions), nil
+			}, Fetch: func(url string, exact bool) ([]byte, error) {
+				if url == root.URL {
+					return []byte(tc.body), nil
+				}
+				downloads++
+				return []byte("# " + url + "\n" + leafDoc), nil
+			}}
+			build := func() (plan.Plan, error) { return plan.Build("root", root, opts) }
+			p, err := build()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if downloads != 1 {
+				t.Fatal("duplicate body")
+			}
+			a, b := stepAt(t, p, "root/a"), stepAt(t, p, "root/b")
+			if a.Commit != "0000000000000000000000000000000000000001" || a.Commit != b.Commit || !bytes.Equal(a.Content, b.Content) {
+				t.Error("siblings did not share first revision")
+			}
+			opts.ResolveGitHubRef = func(_, _, ref string) (source.RefKind, string, error) {
+				if ref == "refs/heads/stable" {
+					return source.RefBranch, pinSHA, nil
+				}
+				return "", "", errors.New("ambiguous")
+			}
+			if _, err := build(); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+				t.Errorf("bare ref bypassed ambiguity: %v", err)
+			}
+		})
+	}
+	t.Run("distinct namespaces", func(t *testing.T) {
+		smallBodies := true
+		st := newMemStored()
+		for path, kind := range map[string]source.RefKind{"root/a": source.RefBranch, "root/b": source.RefTag} {
+			st.entries[path] = memEntry{state: plan.State{URL: literal, Ref: "stable", RefKind: kind, Commit: pinSHA}}
+		}
+		opts := plan.Options{Stored: st, Gate: admit, ResolveGitHubRef: func(_, _, ref string) (source.RefKind, string, error) {
+			switch ref {
+			case "refs/heads/stable":
+				return source.RefBranch, pinSHA, nil
+			case "refs/tags/stable":
+				return source.RefTag, strings.Repeat("2", 40), nil
+			}
+			return "", "", errors.New("expected qualified ref")
+		}, Fetch: func(url string, exact bool) ([]byte, error) {
+			if url == root.URL {
+				return []byte(doc), nil
+			}
+			if smallBodies {
+				return []byte(leafDoc), nil
+			}
+			return []byte(leafDoc + "#" + strings.Repeat("x", (8<<20)-len(leafDoc)-1)), nil
+		}}
+		p, err := plan.Build("root", root, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stepAt(t, p, "root/a").Commit != pinSHA || stepAt(t, p, "root/b").Commit != strings.Repeat("2", 40) {
+			t.Fatal("branch and tag shared a download")
+		}
+		for _, limits := range []plan.Limits{{Records: 2}, {}} {
+			smallBodies = limits.Records != 0
+			opts.Limits = limits
+			want := "16 MiB limit"
+			if limits.Records != 0 {
+				want = "2 record limit"
+			}
+			if _, err := plan.Build("root", root, opts); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("want %s, got %v", want, err)
+			}
+		}
+	})
+}
+
+func TestPlanResolvedDownloads(t *testing.T) {
+	const repo = "github:team/repo"
+	const raw = "https://raw.githubusercontent.com/team/repo/"
+	const pinned = raw + pinSHA + "/enver.yaml"
+	const gist = "gist:team/abc"
+	const g = "https://gist.githubusercontent.com/team/abc/raw/"
+	for _, tc := range []struct {
+		src, ref, url, commit string
+		kind                  source.RefKind
+		lookups               int
+	}{
+		{repo, "HEAD", pinned, pinSHA, source.RefHead, 1},
+		{repo, pinSHA, pinned, pinSHA, source.RefCommit, 0},
+		{repo, "refs/heads/main", pinned, pinSHA, source.RefBranch, 1},
+		{repo, "refs/tags/main", pinned, pinSHA, source.RefTag, 1},
+		{gist, "", g + pinSHA + "/enver.yaml", pinSHA, "", 1},
+		{gist, pinSHA, g + pinSHA + "/enver.yaml", pinSHA, "", 0},
+		{gist, "", g + "enver.yaml", "", "", 1},
+		{pinned, pinSHA, pinned, "", "", 0},
+	} {
+		t.Run(tc.src+"@"+tc.ref, func(t *testing.T) {
+			n := newNet()
+			opts := options(n, nil)
+			calls := 0
+			opts.ResolveGitHubRef = func(owner, repo, ref string) (source.RefKind, string, error) {
+				calls++
+				if owner != "team" || repo != "repo" || ref != tc.ref {
+					t.Fatal("wrong ref")
+				}
+				return tc.kind, pinSHA, nil
+			}
+			opts.GistHead = func(u string) (string, string) {
+				calls++
+				if u != g+"enver.yaml" {
+					t.Fatal("wrong gist")
+				}
+				return tc.url, tc.commit
+			}
+			opts.Fetch = func(u string, exact bool) ([]byte, error) {
+				if exact != (tc.commit != "") {
+					t.Error("wrong redirect policy")
+				}
+				if u != tc.url {
+					t.Errorf("got %s want %s", u, tc.url)
+				}
+				return []byte(leafDoc), nil
+			}
+			p, err := plan.Build("root", model.Record{URL: tc.src, Ref: tc.ref}, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := p.Steps[0]
+			if calls != tc.lookups || s.Commit != tc.commit || s.RefKind != tc.kind || s.Record.URL != tc.src || s.Record.Ref != tc.ref {
+				t.Errorf("wrong resolution: lookups=%d kind=%s commit=%s", calls, s.RefKind, s.Commit)
+			}
+		})
+	}
+}
+
+func TestPlanResolvedBudgetSharedURL(t *testing.T) {
+	const root = "https://example.org/root"
+	const url = "https://raw.githubusercontent.com/team/repo/" + pinSHA + "/enver.yaml"
+	const doc = "remotes:\n  a: {url: github:team/repo, ref: refs/heads/stable}\n  b: {url: github:team/repo, ref: refs/tags/stable}\n"
+	n := newNet()
+	n.add(root, doc)
+	n.add(url, leafDoc)
+	o := options(n, nil)
+	o.ResolveGitHubRef = func(_, _, ref string) (source.RefKind, string, error) {
+		if ref == "refs/heads/stable" {
+			return source.RefBranch, pinSHA, nil
+		}
+		return source.RefTag, pinSHA, nil
+	}
+	build := func() error { _, err := plan.Build("root", model.Record{URL: root}, o); return err }
+	if err := build(); err != nil {
+		t.Fatal(err)
+	}
+	if n.called(url) != 1 {
+		t.Error("same exact URL downloaded twice")
+	}
+	for _, limit := range []plan.Limits{{Records: 2}, {Bytes: len(doc) + 2*len(leafDoc) - 1}} {
+		o.Limits = limit
+		if err := build(); err == nil || !strings.Contains(err.Error(), "limit") {
+			t.Error("shared download erased a charge")
+		}
 	}
 }

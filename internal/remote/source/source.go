@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	GitHubAPI         = "https://api.github.com"
 	githubRawURL      = "https://raw.githubusercontent.com"
 	githubDefaultPath = "enver.yaml"
 	githubDefaultRef  = "HEAD"
@@ -224,6 +225,18 @@ func parseGitHubSource(raw, rest string) (source, error) {
 	return source{raw: raw, kind: githubSource, owner: segments[0], repo: segments[1], path: path, ref: ref, stored: "github:" + body}, nil
 }
 
+func validateGistSegments(raw string, segments ...string) error {
+	for _, segment := range segments {
+		if segment == "." || segment == ".." {
+			return fmt.Errorf("source %q has a %q segment; a source names one file in the gist, it does not move around it", raw, segment)
+		}
+		if !tokenRe.MatchString(segment) {
+			return fmt.Errorf("source %q has an unusable segment %q; an owner, id and file take letters, digits, . _ + ~ -", raw, segment)
+		}
+	}
+	return nil
+}
+
 func parseGistSource(raw, rest string) (source, error) {
 	body, ref, _, err := splitRef(raw, rest)
 	if err != nil {
@@ -236,13 +249,8 @@ func parseGistSource(raw, rest string) (source, error) {
 	if len(segments) > 3 {
 		return source{}, fmt.Errorf("source %q names more than one file; a gist has no directories", raw)
 	}
-	for _, segment := range segments {
-		if segment == "." || segment == ".." {
-			return source{}, fmt.Errorf("source %q has a %q segment; a source names one file in the gist, it does not move around it", raw, segment)
-		}
-		if !tokenRe.MatchString(segment) {
-			return source{}, fmt.Errorf("source %q has an unusable segment %q; an owner, id and file take letters, digits, . _ + ~ -", raw, segment)
-		}
+	if err := validateGistSegments(raw, segments...); err != nil {
+		return source{}, err
 	}
 	file := gistDefaultFile
 	if len(segments) == 3 {
@@ -306,6 +314,41 @@ func (s source) resolve(override string) (string, string, error) {
 	}
 }
 
+// Form distinguishes declarations that share a resolved URL but fetch it differently.
+func Form(raw string) string {
+	scheme, _, _ := splitScheme(raw)
+	return scheme
+}
+
+// MatchesForm accepts older sidecars without a form unless their ref kind
+// proves they came from a GitHub declaration.
+func MatchesForm(form string, kind RefKind, raw string) bool {
+	if form != "" {
+		return form == Form(raw)
+	}
+	return kind == "" || IsGitHub(raw)
+}
+
+// ChangeLabels makes a form switch visible even when both labels use the
+// same resolved URL. Never display arbitrary text from a sidecar's form.
+func ChangeLabels(form string, kind RefKind, raw, stored, declared string) (string, string) {
+	if MatchesForm(form, kind, raw) {
+		return stored, declared
+	}
+	if form == "" && kind != "" {
+		form = "github"
+	}
+	label := func(form string) string {
+		switch form {
+		case "github", "https", "gist", "file":
+			return " [" + form + "]"
+		default:
+			return " [unknown]"
+		}
+	}
+	return stored + label(form), declared + label(Form(raw))
+}
+
 type RefKind string
 
 const (
@@ -322,6 +365,23 @@ var commitRE = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 func IsCommit(ref string) bool { return commitRE.MatchString(ref) }
 
 func IsGitHubRaw(url string) bool { return strings.HasPrefix(url, githubRawURL+"/") }
+
+// CouldBeGist identifies old URL/ref pairs shared by gist: and literal HTTPS.
+func CouldBeGist(url, ref string) bool {
+	path, ok := strings.CutPrefix(url, gistRawURL+"/")
+	if !ok {
+		return false
+	}
+	parts := strings.Split(path, "/")
+	if ref == "" {
+		if len(parts) != 4 {
+			return false
+		}
+	} else if len(parts) != 5 || parts[3] != ref || !gistRevisionRe.MatchString(ref) {
+		return false
+	}
+	return parts[2] == "raw" && validateGistSegments(url, parts[0], parts[1], parts[len(parts)-1]) == nil
+}
 
 // GitHubKind only trusts a saved type for the matching declaration.
 func GitHubKind(ref string, saved RefKind) RefKind {

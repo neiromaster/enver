@@ -91,7 +91,7 @@ func TestFetchRefusesPrivateLiteral(t *testing.T) {
 				t.Errorf("the literal %s went to the resolver", host)
 				return nil, errors.New("no lookup expected")
 			}
-			_, _, err := f.Fetch("https://"+tc.host+"/x.yaml", "")
+			_, err := f.Fetch("https://"+tc.host+"/x.yaml", false)
 			var refused *PrivateAddressError
 			if !errors.As(err, &refused) {
 				t.Fatalf("Fetch err = %v, want a PrivateAddressError", err)
@@ -117,7 +117,7 @@ func TestFetchRefusesNameResolvingPrivate(t *testing.T) {
 		dials.Add(1)
 		return nil, errors.New("the refused address was dialed")
 	}
-	_, _, err := f.Fetch("https://internal.corp/x.yaml", "")
+	_, err := f.Fetch("https://internal.corp/x.yaml", false)
 	var refused *PrivateAddressError
 	if !errors.As(err, &refused) {
 		t.Fatalf("Fetch err = %v, want a PrivateAddressError", err)
@@ -143,7 +143,7 @@ func TestFetchDialsOnlyPublicAddress(t *testing.T) {
 	dial, dialed := route(srv.Listener.Addr())
 	f.Dial = dial
 	trust(t, &f, srv)
-	body, _, err := f.Fetch("https://a.example.com/x.yaml", "")
+	body, err := f.Fetch("https://a.example.com/x.yaml", false)
 	if err != nil {
 		t.Fatalf("Fetch err = %v", err)
 	}
@@ -169,7 +169,7 @@ func TestFetchRefusesPrivateRedirect(t *testing.T) {
 	dial, dialed := route(srv.Listener.Addr())
 	f.Dial = dial
 	trust(t, &f, srv)
-	_, _, err := f.Fetch("https://a.example.com/x.yaml", "")
+	_, err := f.Fetch("https://a.example.com/x.yaml", false)
 	var refused *PrivateAddressError
 	if !errors.As(err, &refused) {
 		t.Fatalf("Fetch err = %v, want a PrivateAddressError", err)
@@ -193,7 +193,7 @@ func TestFetchAllowsPrivate(t *testing.T) {
 	f := DefaultFetcher()
 	f.AllowPrivate = true
 	trust(t, &f, srv)
-	body, _, err := f.Fetch(srv.URL+"/x.yaml", "")
+	body, err := f.Fetch(srv.URL+"/x.yaml", false)
 	if err != nil {
 		t.Fatalf("Fetch err = %v", err)
 	}

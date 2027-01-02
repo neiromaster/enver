@@ -86,7 +86,7 @@ func (f *pullFixture) write(t *testing.T, path, body string) {
 
 // options loads the view and both user files the way the CLI does, with the
 // view taken from LoadStack so remote layers are in it.
-func (f *pullFixture) options(t *testing.T, targetIsGlobal bool, fetch func(url, ref string) ([]byte, string, error)) PullOptions {
+func (f *pullFixture) options(t *testing.T, targetIsGlobal bool, fetch func(url string, exact bool) ([]byte, error)) PullOptions {
 	t.Helper()
 	view, err := config.LoadStack("", true, "")
 	if err != nil {
@@ -105,14 +105,19 @@ func (f *pullFixture) options(t *testing.T, targetIsGlobal bool, fetch func(url,
 		t.Fatalf("load other: %v", err)
 	}
 	return PullOptions{
-		ResolveGitHubRef: func(string, string, string) (source.RefKind, string, error) { return source.RefTag, pinSHA, nil },
-		TargetIsGlobal:   targetIsGlobal,
-		TargetPath:       targetPath,
-		OtherPath:        otherPath,
-		View:             view,
-		Target:           target,
-		Other:            other,
-		Fetch:            fetch,
+		ResolveGitHubRef: func(_, _, ref string) (source.RefKind, string, error) {
+			if ref == "HEAD" {
+				return source.RefHead, pinSHA, nil
+			}
+			return source.RefTag, pinSHA, nil
+		},
+		TargetIsGlobal: targetIsGlobal,
+		TargetPath:     targetPath,
+		OtherPath:      otherPath,
+		View:           view,
+		Target:         target,
+		Other:          other,
+		Fetch:          fetch,
 		// A github source registered without a ref is pinned by default; the
 		// fixture answers the pin lookups offline, and a test that cares sets
 		// its own.
@@ -150,10 +155,11 @@ func readOrMissing(t *testing.T, path string) (string, bool) {
 func TestPullRegistersAndFetches(t *testing.T) {
 	t.Run("prefixed registration", func(t *testing.T) {
 		f := newPullFixture(t)
-		var gotURL, gotRef string
-		opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
-			gotURL, gotRef = url, ref
-			return []byte(goodRemoteContent), pinSHA, nil
+		var gotURL string
+		var exactURL bool
+		opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
+			gotURL, exactURL = url, exact
+			return []byte(goodRemoteContent), nil
 		})
 
 		summary, err := Pull("github:someone/llm-profiles@v2", "llm", opts)
@@ -164,8 +170,8 @@ func TestPullRegistersAndFetches(t *testing.T) {
 		if want := "https://raw.githubusercontent.com/someone/llm-profiles/" + pinSHA + "/enver.yaml"; gotURL != want {
 			t.Fatalf("fetched URL = %q, want %q", gotURL, want)
 		}
-		if gotRef != pinSHA {
-			t.Fatalf("fetched ref = %q, want resolved commit", gotRef)
+		if !exactURL {
+			t.Fatal("unexpected download URL or redirect policy")
 		}
 
 		// The record keeps the source spelling with the ref split into its own
@@ -206,8 +212,8 @@ func TestPullRegistersAndFetches(t *testing.T) {
 		f := newPullFixture(t)
 		f.write(t, f.globalPath, "profiles:\n  base:\n    env:\n      LOCAL: keep\n")
 		f.write(t, f.localPath, "profiles:\n  base:\n    env:\n      LOCAL: keep\n")
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return []byte("profiles:\n  base:\n    env:\n      REMOTE: pulled\n"), "", nil
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return []byte("profiles:\n  base:\n    env:\n      REMOTE: pulled\n"), nil
 		})
 		opts.NoPrefix = true
 
@@ -248,10 +254,11 @@ func TestPullGist(t *testing.T) {
 
 	t.Run("unpinned gist pins the served revision", func(t *testing.T) {
 		f := newPullFixture(t)
-		var gotURL, gotRef string
-		opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
-			gotURL, gotRef = url, ref
-			return []byte(goodRemoteContent), "", nil
+		var gotURL string
+		var exactURL bool
+		opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
+			gotURL, exactURL = url, exact
+			return []byte(goodRemoteContent), nil
 		})
 		opts.GistHead = func(string) (string, string) {
 			return pinnedGistURL, gistRevision
@@ -264,8 +271,8 @@ func TestPullGist(t *testing.T) {
 		if gotURL != pinnedGistURL {
 			t.Fatalf("fetched URL = %q, want %q", gotURL, pinnedGistURL)
 		}
-		if gotRef != "" {
-			t.Fatalf("fetched ref = %q, want none; the revision is already a segment of the pinned URL", gotRef)
+		if !exactURL {
+			t.Fatal("gist revision must bind the endpoint")
 		}
 		st, ok := f.state(t, "llm")
 		if !ok {
@@ -281,10 +288,11 @@ func TestPullGist(t *testing.T) {
 
 	t.Run("pinned gist makes no lookup", func(t *testing.T) {
 		f := newPullFixture(t)
-		var gotURL, gotRef string
-		opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
-			gotURL, gotRef = url, ref
-			return []byte(goodRemoteContent), "", nil
+		var gotURL string
+		var exactURL bool
+		opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
+			gotURL, exactURL = url, exact
+			return []byte(goodRemoteContent), nil
 		})
 		opts.GistHead = func(string) (string, string) {
 			t.Error("a pinned gist must not look up the head revision")
@@ -297,8 +305,8 @@ func TestPullGist(t *testing.T) {
 		if gotURL != pinnedGistURL {
 			t.Fatalf("fetched URL = %q, want %q", gotURL, pinnedGistURL)
 		}
-		if gotRef != gistRevision {
-			t.Fatalf("fetched ref = %q, want the pinned revision", gotRef)
+		if !exactURL {
+			t.Fatal("unexpected download URL or redirect policy")
 		}
 		st, ok := f.state(t, "llm")
 		if !ok {
@@ -312,9 +320,9 @@ func TestPullGist(t *testing.T) {
 	t.Run("a silent API still pulls", func(t *testing.T) {
 		f := newPullFixture(t)
 		var gotURL string
-		opts := f.options(t, true, func(url, _ string) ([]byte, string, error) {
+		opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
 			gotURL = url
-			return []byte(goodRemoteContent), "", nil
+			return []byte(goodRemoteContent), nil
 		})
 		opts.GistHead = func(string) (string, string) { return "", "" }
 
@@ -335,10 +343,11 @@ func TestPullGist(t *testing.T) {
 
 	t.Run("an https gist URL is untouched", func(t *testing.T) {
 		f := newPullFixture(t)
-		var gotURL, gotRef string
-		opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
-			gotURL, gotRef = url, ref
-			return []byte(goodRemoteContent), "", nil
+		var gotURL string
+		var exactURL bool
+		opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
+			gotURL, exactURL = url, exact
+			return []byte(goodRemoteContent), nil
 		})
 		opts.GistHead = func(string) (string, string) {
 			t.Error("an https URL is not a gist source and must not be looked up")
@@ -351,8 +360,8 @@ func TestPullGist(t *testing.T) {
 		if gotURL != unpinnedGistURL {
 			t.Fatalf("fetched URL = %q, want %q fetched exactly as spelled", gotURL, unpinnedGistURL)
 		}
-		if gotRef != "" {
-			t.Fatalf("fetched ref = %q, want none", gotRef)
+		if exactURL {
+			t.Fatal("unexpected download URL or redirect policy")
 		}
 		st, ok := f.state(t, "llm")
 		if !ok {
@@ -365,8 +374,8 @@ func TestPullGist(t *testing.T) {
 
 	t.Run("a gist page names the gist form", func(t *testing.T) {
 		f := newPullFixture(t)
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return []byte("<!DOCTYPE html><html></html>"), "", nil
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return []byte("<!DOCTYPE html><html></html>"), nil
 		})
 
 		_, err := Pull("https://gist.github.com/someone/abc123", "llm", opts)
@@ -420,8 +429,8 @@ func TestPullRepointTakeoverConfirm(t *testing.T) {
 	t.Run("accepted", func(t *testing.T) {
 		f := setup(t)
 		var msg string
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return []byte(goodRemoteContent), "", nil
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return []byte(goodRemoteContent), nil
 		})
 		opts.Confirm = func(m string, def bool) (bool, error) {
 			msg = m
@@ -457,8 +466,8 @@ func TestPullRepointTakeoverConfirm(t *testing.T) {
 	t.Run("declined writes nothing", func(t *testing.T) {
 		f := setup(t)
 		before, _ := readOrMissing(t, f.globalPath)
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return []byte(goodRemoteContent), "", nil
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return []byte(goodRemoteContent), nil
 		})
 		opts.Confirm = func(string, bool) (bool, error) { return false, nil }
 
@@ -480,8 +489,8 @@ func TestPullRepointTakeoverConfirm(t *testing.T) {
 
 	t.Run("no confirm function is an error naming force", func(t *testing.T) {
 		f := setup(t)
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return []byte(goodRemoteContent), "", nil
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return []byte(goodRemoteContent), nil
 		})
 		_, err := Pull("https://example.com/new.yaml", "llm", opts)
 		carriesTakeOverStep(t, err)
@@ -492,8 +501,8 @@ func TestPullRepointTakeoverConfirm(t *testing.T) {
 
 	t.Run("force skips the prompt and keeps the warning", func(t *testing.T) {
 		f := setup(t)
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return []byte(goodRemoteContent), "", nil
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return []byte(goodRemoteContent), nil
 		})
 		opts.Force = true
 		opts.Confirm = func(string, bool) (bool, error) {
@@ -518,8 +527,8 @@ func TestPullRepointTakeoverConfirm(t *testing.T) {
 	t.Run("mode change prompts like a re-point", func(t *testing.T) {
 		f := setup(t)
 		before, _ := readOrMissing(t, store.DefaultRemotes().ContentPath("llm"))
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return []byte("profiles:\n  ollama:\n    env:\n      OLLAMA_HOST: http://localhost:11434\n"), "", nil
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return []byte("profiles:\n  ollama:\n    env:\n      OLLAMA_HOST: http://localhost:11434\n"), nil
 		})
 		opts.NoPrefix = true
 		var msg string
@@ -554,9 +563,9 @@ func TestPullRepointTakeoverConfirm(t *testing.T) {
 	t.Run("declined mode change writes nothing", func(t *testing.T) {
 		f := setup(t)
 		before, _ := readOrMissing(t, f.globalPath)
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
 			t.Error("a declined registration must not fetch")
-			return nil, "", nil
+			return nil, nil
 		})
 		opts.NoPrefix = true
 		opts.Confirm = func(string, bool) (bool, error) { return false, nil }
@@ -575,8 +584,8 @@ func TestPullRepointTakeoverConfirm(t *testing.T) {
 
 	t.Run("mode change without a confirm function errors naming force", func(t *testing.T) {
 		f := setup(t)
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return []byte(goodRemoteContent), "", nil
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return []byte(goodRemoteContent), nil
 		})
 		opts.NoPrefix = true
 		_, err := Pull("https://example.com/old.yaml", "llm", opts)
@@ -588,8 +597,8 @@ func TestPullRepointTakeoverConfirm(t *testing.T) {
 
 	t.Run("force accepts a mode change and keeps the warning", func(t *testing.T) {
 		f := setup(t)
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return []byte(goodRemoteContent), "", nil
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return []byte(goodRemoteContent), nil
 		})
 		opts.NoPrefix = true
 		opts.Force = true
@@ -622,8 +631,8 @@ func TestPullRepointTakeoverConfirm(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.write(t, f.localPath, "profiles:\n  llm/ollama:\n    env:\n      OLLAMA_API_KEY: sk-live\n")
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return []byte(goodRemoteContent), "", nil
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return []byte(goodRemoteContent), nil
 		})
 		var msg string
 		opts.Confirm = func(m string, def bool) (bool, error) {
@@ -652,8 +661,8 @@ func TestPullRepointTakeoverConfirm(t *testing.T) {
 	t.Run("mode change without patches does not prompt", func(t *testing.T) {
 		f := newPullFixture(t)
 		f.write(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/llm.yaml\n")
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return []byte(goodRemoteContent), "", nil
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return []byte(goodRemoteContent), nil
 		})
 		opts.NoPrefix = true
 		opts.Confirm = func(string, bool) (bool, error) {
@@ -702,8 +711,8 @@ func TestPullGateFailureAtomic(t *testing.T) {
 	t.Run("fetch failure", func(t *testing.T) {
 		f := setup(t)
 		before := snapshot(t, f)
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return nil, "", errors.New("connection reset")
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return nil, errors.New("connection reset")
 		})
 		if _, err := Pull("https://example.com/new.yaml", "llm", opts); err == nil {
 			t.Fatal("a fetch failure must fail the pull")
@@ -716,8 +725,8 @@ func TestPullGateFailureAtomic(t *testing.T) {
 	t.Run("gate failure", func(t *testing.T) {
 		f := setup(t)
 		before := snapshot(t, f)
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return []byte("profiles:\n  bad/name:\n    env:\n      K: v\n"), "", nil
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return []byte("profiles:\n  bad/name:\n    env:\n      K: v\n"), nil
 		})
 		if _, err := Pull("https://example.com/new.yaml", "llm", opts); err == nil {
 			t.Fatal("content the gate refuses must fail the pull")
@@ -730,8 +739,8 @@ func TestPullGateFailureAtomic(t *testing.T) {
 	t.Run("update gate failure", func(t *testing.T) {
 		f := setup(t)
 		before := snapshot(t, f)
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return []byte("profiles:\n  bad/name:\n    env:\n      K: v\n"), "", nil
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return []byte("profiles:\n  bad/name:\n    env:\n      K: v\n"), nil
 		})
 		if _, err := PullUpdate("llm", opts); err == nil {
 			t.Fatal("update must fail on content the gate refuses")
@@ -763,8 +772,8 @@ func mixedEraContent(t *testing.T) string {
 // shell prints no second line for it.
 func TestPullGateRefusalIsOneLine(t *testing.T) {
 	f := newPullFixture(t)
-	opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-		return []byte(mixedEraContent(t)), "", nil
+	opts := f.options(t, true, func(string, bool) ([]byte, error) {
+		return []byte(mixedEraContent(t)), nil
 	})
 	_, err := Pull("https://example.com/new.yaml", "llm", opts)
 	want := `remote "llm": mixes ciphertext eras: a/TOKEN carries enc:v3: beside encrypted values this build reads; re-encrypt every value with this enver build`
@@ -784,8 +793,8 @@ func TestPullGateRefusalIsOneLine(t *testing.T) {
 func TestPullAllReportsAGateRefusalOnOneLine(t *testing.T) {
 	f := newPullFixture(t)
 	f.write(t, f.globalPath, "remotes:\n  llm:\n    url: https://example.com/llm.yaml\n")
-	opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-		return []byte(mixedEraContent(t)), "", nil
+	opts := f.options(t, true, func(string, bool) ([]byte, error) {
+		return []byte(mixedEraContent(t)), nil
 	})
 	summary, err := PullAll(opts)
 	want := "\n✗ remote \"llm\": mixes ciphertext eras: a/TOKEN carries enc:v3: beside encrypted values this build reads; re-encrypt every value with this enver build\n"
@@ -999,8 +1008,8 @@ func TestPullUpdateHonorsRecordNoPrefix(t *testing.T) {
 	f := newPullFixture(t)
 	f.write(t, f.globalPath, "remotes:\n  team:\n    url: https://example.com/base.yaml\n    no_prefix: true\n")
 	f.write(t, f.localPath, "profiles:\n  base:\n    env:\n      LOCAL: keep\n")
-	opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-		return []byte("profiles:\n  base:\n    env:\n      REMOTE: pulled\n"), "sha1", nil
+	opts := f.options(t, true, func(string, bool) ([]byte, error) {
+		return []byte("profiles:\n  base:\n    env:\n      REMOTE: pulled\n"), nil
 	})
 
 	summary, err := PullUpdate("team", opts)
@@ -1015,13 +1024,13 @@ func TestPullUpdateHonorsRecordNoPrefix(t *testing.T) {
 		t.Fatalf("record = %+v, want the stored mode untouched by a re-pull", rec)
 	}
 	st, ok := f.state(t, "team")
-	if !ok || st.Commit != "sha1" {
+	if !ok || st.Commit != "" || st.SHA256 != config.RemoteChecksum([]byte("profiles:\n  base:\n    env:\n      REMOTE: pulled\n")) {
 		t.Fatalf("state = %+v ok=%v, want the re-pull recorded", st, ok)
 	}
 
 	// A --no-prefix flag on an update would flip the mode; the record owns it.
-	opts2 := f.options(t, true, func(string, string) ([]byte, string, error) {
-		return []byte("profiles:\n  base:\n    env:\n      REMOTE: pulled\n"), "", nil
+	opts2 := f.options(t, true, func(string, bool) ([]byte, error) {
+		return []byte("profiles:\n  base:\n    env:\n      REMOTE: pulled\n"), nil
 	})
 	opts2.NoPrefix = true
 	if _, err := PullUpdate("team", opts2); err == nil || !strings.Contains(err.Error(), "--no-prefix") {
@@ -1032,11 +1041,11 @@ func TestPullUpdateHonorsRecordNoPrefix(t *testing.T) {
 func TestPullAllFetchesEveryRecord(t *testing.T) {
 	f := newPullFixture(t)
 	f.write(t, f.globalPath, "remotes:\n  one:\n    url: https://example.com/one.yaml\n  two:\n    url: https://example.com/two.yaml\n")
-	opts := f.options(t, true, func(url, _ string) ([]byte, string, error) {
+	opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
 		if strings.Contains(url, "two") {
-			return nil, "", errors.New("boom")
+			return nil, errors.New("boom")
 		}
-		return []byte(goodRemoteContent), "", nil
+		return []byte(goodRemoteContent), nil
 	})
 
 	summary, err := PullAll(opts)
@@ -1068,9 +1077,9 @@ func TestPullRejectsUnusableRecordNames(t *testing.T) {
 		{"windows device name", "https://example.com/c.yaml", "device"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			opts := f.options(t, true, func(string, string) ([]byte, string, error) {
+			opts := f.options(t, true, func(string, bool) ([]byte, error) {
 				t.Error("an unusable record must fail before fetching")
-				return nil, "", nil
+				return nil, nil
 			})
 			name := "llm"
 			switch tc.name {
@@ -1110,9 +1119,9 @@ func TestPullRejectsUnusableRecordNames(t *testing.T) {
 		f := newPullFixture(t)
 		f.write(t, f.globalPath, "remotes:\n  broken:\n    url: http://example.com/broken.yaml\n")
 		beforeConfig, _ := readOrMissing(t, f.globalPath)
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
 			t.Error("an unwritable section must fail before the fetch")
-			return nil, "", nil
+			return nil, nil
 		})
 
 		_, err := Pull("https://example.com/new.yaml", "llm", opts)
@@ -1144,8 +1153,8 @@ func TestPullRefusesOtherRecordTarget(t *testing.T) {
 	if err := config.WriteRemoteState(store.DefaultRemotes(), "other", config.RemoteState{URL: "https://example.com/other.yaml"}); err != nil {
 		t.Fatal(err)
 	}
-	opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-		return []byte("profiles:\n  svc:\n    extends: other/base\n    env:\n      K: v\n"), "", nil
+	opts := f.options(t, true, func(string, bool) ([]byte, error) {
+		return []byte("profiles:\n  svc:\n    extends: other/base\n    env:\n      K: v\n"), nil
 	})
 
 	_, err := Pull("https://example.com/svc.yaml", "svc", opts)
@@ -1171,8 +1180,8 @@ func TestPullReplacesStoredContentWhole(t *testing.T) {
 	if err := config.WriteRemoteState(store.DefaultRemotes(), "llm", config.RemoteState{URL: "https://example.com/llm.yaml"}); err != nil {
 		t.Fatal(err)
 	}
-	opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-		return []byte(goodRemoteContent), "9f2c1ab", nil
+	opts := f.options(t, true, func(string, bool) ([]byte, error) {
+		return []byte(goodRemoteContent), nil
 	})
 
 	summary, err := PullUpdate("llm", opts)
@@ -1237,9 +1246,9 @@ func TestPullRefetchTakeoverFromStoredSource(t *testing.T) {
 	t.Run("named re-fetch warns and a decline fetches nothing", func(t *testing.T) {
 		f := cloneFixture(t)
 		var msg string
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
 			t.Error("a declined takeover must not fetch")
-			return nil, "", nil
+			return nil, nil
 		})
 		opts.Confirm = func(m string, def bool) (bool, error) {
 			msg = m
@@ -1268,9 +1277,9 @@ func TestPullRefetchTakeoverFromStoredSource(t *testing.T) {
 
 	t.Run("non-interactive error names force", func(t *testing.T) {
 		f := cloneFixture(t)
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
 			t.Error("a gated re-fetch must not fetch")
-			return nil, "", nil
+			return nil, nil
 		})
 		_, err := PullUpdate("llm", opts)
 		carriesTakeOverStep(t, err)
@@ -1282,9 +1291,9 @@ func TestPullRefetchTakeoverFromStoredSource(t *testing.T) {
 	t.Run("force fetches and keeps the warning", func(t *testing.T) {
 		f := cloneFixture(t)
 		var fetches int
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
 			fetches++
-			return []byte("profiles:\n  base:\n    env:\n      HOST: project\n"), "bbbb222", nil
+			return []byte("profiles:\n  base:\n    env:\n      HOST: project\n"), nil
 		})
 		opts.Force = true
 		opts.Confirm = func(string, bool) (bool, error) {
@@ -1305,16 +1314,16 @@ func TestPullRefetchTakeoverFromStoredSource(t *testing.T) {
 			}
 		}
 		st, _ := f.state(t, "llm")
-		if st.URL != "https://example.com/project.yaml" || st.Commit != "bbbb222" {
-			t.Fatalf("state = %+v, want the fetched source and commit", st)
+		if st.URL != "https://example.com/project.yaml" || st.Commit != "" || st.SHA256 != config.RemoteChecksum([]byte("profiles:\n  base:\n    env:\n      HOST: project\n")) {
+			t.Fatalf("state = %+v, want the fetched source and checksum", st)
 		}
 	})
 
 	t.Run("pull-all gates every record", func(t *testing.T) {
 		f := cloneFixture(t)
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
 			t.Error("pull-all must not fetch a gated record")
-			return nil, "", nil
+			return nil, nil
 		})
 		_, err := PullAll(opts)
 		carriesTakeOverStep(t, err)
@@ -1328,8 +1337,8 @@ func TestPullRefetchTakeoverFromStoredSource(t *testing.T) {
 
 	t.Run("pull-all accepts under force", func(t *testing.T) {
 		f := cloneFixture(t)
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-			return []byte("profiles:\n  base:\n    env:\n      HOST: project\n"), "bbbb222", nil
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
+			return []byte("profiles:\n  base:\n    env:\n      HOST: project\n"), nil
 		})
 		opts.Force = true
 		summary, err := PullAll(opts)
@@ -1348,9 +1357,9 @@ func TestPullRefetchTakeoverFromStoredSource(t *testing.T) {
 	// keeps the rest of the run going, rather than aborting the whole pull.
 	t.Run("pull-all decline leaves the record and reports it", func(t *testing.T) {
 		f := cloneFixture(t)
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
 			t.Error("a declined takeover must not fetch")
-			return nil, "", nil
+			return nil, nil
 		})
 		opts.Confirm = func(string, bool) (bool, error) { return false, nil }
 		summary, err := PullAll(opts)
@@ -1377,9 +1386,9 @@ func TestPullRefetchTakeoverFromStoredSource(t *testing.T) {
 			t.Fatal(err)
 		}
 		var fetches int
-		opts := f.options(t, true, func(string, string) ([]byte, string, error) {
+		opts := f.options(t, true, func(string, bool) ([]byte, error) {
 			fetches++
-			return []byte("profiles:\n  base:\n    env:\n      HOST: project\n"), "cccc333", nil
+			return []byte("profiles:\n  base:\n    env:\n      HOST: project\n"), nil
 		})
 		opts.Confirm = func(string, bool) (bool, error) {
 			t.Error("content from the record's own source is not a takeover")
@@ -1406,9 +1415,9 @@ func TestPullRefetchTakeoverFromStoredSource(t *testing.T) {
 	// source served, which is exactly the takeover a patch cares about.
 	t.Run("registration against a poisoned merged view takes over against the sidecar", func(t *testing.T) {
 		f := cloneFixture(t)
-		opts := f.options(t, false, func(string, string) ([]byte, string, error) {
+		opts := f.options(t, false, func(string, bool) ([]byte, error) {
 			t.Error("a gated registration must not fetch")
-			return nil, "", nil
+			return nil, nil
 		})
 		_, err := Pull("https://example.com/project.yaml", "llm", opts)
 		carriesTakeOverStep(t, err)
@@ -1442,16 +1451,16 @@ const nestedClaudeContent = `profiles:
 
 // serveNested serves the two-level tree by URL, failing the test on anything
 // else so an unexpected fetch is loud.
-func serveNested(t *testing.T, url, ref string) ([]byte, string, error) {
+func serveNested(t *testing.T, url string, exact bool) ([]byte, error) {
 	t.Helper()
 	switch url {
 	case "https://example.com/ollama.yaml":
-		return []byte(nestedOllamaContent), "ollama-commit", nil
+		return []byte(nestedOllamaContent), nil
 	case "https://example.com/claude.yaml":
-		return []byte(nestedClaudeContent), "claude-commit", nil
+		return []byte(nestedClaudeContent), nil
 	}
 	t.Errorf("unexpected fetch of %s", url)
-	return nil, "", nil
+	return nil, nil
 }
 
 // remoteFiles lists every file under dir: the negative assertion a refused
@@ -1475,8 +1484,8 @@ func remoteFiles(t *testing.T, dir string) []string {
 
 func TestPullFetchesNestedTree(t *testing.T) {
 	f := newPullFixture(t)
-	opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
-		return serveNested(t, url, ref)
+	opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
+		return serveNested(t, url, exact)
 	})
 
 	summary, err := Pull("https://example.com/ollama.yaml", "ollama", opts)
@@ -1495,8 +1504,9 @@ func TestPullFetchesNestedTree(t *testing.T) {
 		if !ok {
 			t.Fatalf("sidecar for %s not written", path)
 		}
-		if st.Commit == "" {
-			t.Fatalf("state for %s = %+v, want the fetch commit recorded", path, st)
+		// Literal HTTPS carries a checksum, never a provider revision.
+		if st.Commit != "" || st.SHA256 != config.RemoteChecksum([]byte(want)) {
+			t.Fatalf("wrong literal source metadata for %s", path)
 		}
 	}
 	if fi, err := os.Stat(filepath.Join(f.remotesDir, "ollama")); err != nil || !fi.IsDir() {
@@ -1513,8 +1523,7 @@ func TestPullFetchesNestedTree(t *testing.T) {
 	for _, want := range []string{
 		"profiles: ollama/glm-models",
 		"profiles: ollama/claude/default",
-		"(commit ollama-commit)",
-		"(commit claude-commit)",
+		"https://example.com/ollama.yaml\n", "https://example.com/claude.yaml\n",
 	} {
 		if !strings.Contains(summary, want) {
 			t.Errorf("summary misses %q:\n%s", want, summary)
@@ -1539,8 +1548,8 @@ func TestPullFetchesNestedTree(t *testing.T) {
 
 func TestPullAsRenamesSubtree(t *testing.T) {
 	f := newPullFixture(t)
-	opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
-		return serveNested(t, url, ref)
+	opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
+		return serveNested(t, url, exact)
 	})
 
 	if _, err := Pull("https://example.com/ollama.yaml", "my-ollama", opts); err != nil {
@@ -1573,15 +1582,15 @@ func TestPullAsRenamesSubtree(t *testing.T) {
 func TestPullCycleRefused(t *testing.T) {
 	t.Run("a loop of declarations", func(t *testing.T) {
 		f := newPullFixture(t)
-		opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
+		opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
 			switch url {
 			case "https://example.com/a.yaml":
-				return []byte("profiles:\n  a:\n    env:\n      K: v\nremotes:\n  b:\n    url: https://example.com/b.yaml\n"), "", nil
+				return []byte("profiles:\n  a:\n    env:\n      K: v\nremotes:\n  b:\n    url: https://example.com/b.yaml\n"), nil
 			case "https://example.com/b.yaml":
-				return []byte("profiles:\n  b:\n    env:\n      J: w\nremotes:\n  a:\n    url: https://example.com/a.yaml\n"), "", nil
+				return []byte("profiles:\n  b:\n    env:\n      J: w\nremotes:\n  a:\n    url: https://example.com/a.yaml\n"), nil
 			}
 			t.Errorf("unexpected fetch of %s", url)
-			return nil, "", nil
+			return nil, nil
 		})
 
 		_, err := Pull("https://example.com/a.yaml", "top", opts)
@@ -1605,17 +1614,17 @@ func TestPullCycleRefused(t *testing.T) {
 	// copies, exactly as two top-level records would be.
 	t.Run("a shared source under two parents is not a cycle", func(t *testing.T) {
 		f := newPullFixture(t)
-		opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
+		opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
 			switch url {
 			case "https://example.com/top.yaml":
-				return []byte("profiles:\n  a:\n    env:\n      K: v\nremotes:\n  one:\n    url: https://example.com/mid1.yaml\n  two:\n    url: https://example.com/mid2.yaml\n"), "", nil
+				return []byte("profiles:\n  a:\n    env:\n      K: v\nremotes:\n  one:\n    url: https://example.com/mid1.yaml\n  two:\n    url: https://example.com/mid2.yaml\n"), nil
 			case "https://example.com/mid1.yaml", "https://example.com/mid2.yaml":
-				return []byte("profiles:\n  b:\n    env:\n      J: w\nremotes:\n  shared:\n    url: https://example.com/shared.yaml\n"), "", nil
+				return []byte("profiles:\n  b:\n    env:\n      J: w\nremotes:\n  shared:\n    url: https://example.com/shared.yaml\n"), nil
 			case "https://example.com/shared.yaml":
-				return []byte("profiles:\n  c:\n    env:\n      L: x\n"), "", nil
+				return []byte("profiles:\n  c:\n    env:\n      L: x\n"), nil
 			}
 			t.Errorf("unexpected fetch of %s", url)
-			return nil, "", nil
+			return nil, nil
 		})
 
 		summary, err := Pull("https://example.com/top.yaml", "top", opts)
@@ -1649,17 +1658,17 @@ func TestPullDepthCap(t *testing.T) {
 	// sees where it got too deep.
 	const chainLen = 9
 	f := newPullFixture(t)
-	opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
+	opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
 		var n int
 		if _, err := fmt.Sscanf(url, "https://example.com/s%d.yaml", &n); err != nil {
 			t.Errorf("unexpected fetch of %s", url)
-			return nil, "", nil
+			return nil, nil
 		}
 		if n >= chainLen {
 			t.Errorf("fetched %s, at or past the depth cap", url)
-			return nil, "", nil
+			return nil, nil
 		}
-		return []byte(fmt.Sprintf("profiles:\n  p%d:\n    env:\n      K: v\nremotes:\n  c:\n    url: https://example.com/s%d.yaml\n", n, n+1)), "", nil
+		return []byte(fmt.Sprintf("profiles:\n  p%d:\n    env:\n      K: v\nremotes:\n  c:\n    url: https://example.com/s%d.yaml\n", n, n+1)), nil
 	})
 
 	_, err := Pull("https://example.com/s1.yaml", "deep", opts)
@@ -1677,15 +1686,15 @@ func TestPullDepthCap(t *testing.T) {
 
 func TestPullTreeCheckRefusesDangling(t *testing.T) {
 	f := newPullFixture(t)
-	opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
+	opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
 		switch url {
 		case "https://example.com/ollama.yaml":
-			return []byte(nestedOllamaContent), "", nil
+			return []byte(nestedOllamaContent), nil
 		case "https://example.com/claude.yaml":
-			return []byte("profiles:\n  base:\n    env:\n      K: v\n"), "", nil
+			return []byte("profiles:\n  base:\n    env:\n      K: v\n"), nil
 		}
 		t.Errorf("unexpected fetch of %s", url)
-		return nil, "", nil
+		return nil, nil
 	})
 
 	_, err := Pull("https://example.com/ollama.yaml", "ollama", opts)
@@ -1711,15 +1720,15 @@ func TestPullTreeCheckRefusesDangling(t *testing.T) {
 // refusal must not advise declaring what the file already declares.
 func TestPullTreeCheckDanglingUnderDeclaredNoPrefixChild(t *testing.T) {
 	f := newPullFixture(t)
-	opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
+	opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
 		switch url {
 		case "https://example.com/ollama.yaml":
-			return []byte("profiles:\n  glm:\n    extends: [claude/default]\n    env:\n      MODEL: glm\nremotes:\n  claude:\n    url: https://example.com/claude.yaml\n    no_prefix: true\n"), "", nil
+			return []byte("profiles:\n  glm:\n    extends: [claude/default]\n    env:\n      MODEL: glm\nremotes:\n  claude:\n    url: https://example.com/claude.yaml\n    no_prefix: true\n"), nil
 		case "https://example.com/claude.yaml":
-			return []byte("profiles:\n  default:\n    env:\n      K: v\n"), "", nil
+			return []byte("profiles:\n  default:\n    env:\n      K: v\n"), nil
 		}
 		t.Errorf("unexpected fetch of %s", url)
-		return nil, "", nil
+		return nil, nil
 	})
 
 	_, err := Pull("https://example.com/ollama.yaml", "ollama", opts)
@@ -1741,16 +1750,16 @@ func TestPullTreeCheckDanglingUnderDeclaredNoPrefixChild(t *testing.T) {
 
 func TestPullNestedNameNotCallable(t *testing.T) {
 	f := newPullFixture(t)
-	opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
-		return serveNested(t, url, ref)
+	opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
+		return serveNested(t, url, exact)
 	})
 	if _, err := Pull("https://example.com/ollama.yaml", "ollama", opts); err != nil {
 		t.Fatalf("Pull: %v", err)
 	}
 	before, _ := readOrMissing(t, store.DefaultRemotes().ContentPath("ollama/claude"))
-	update := f.options(t, true, func(string, string) ([]byte, string, error) {
+	update := f.options(t, true, func(string, bool) ([]byte, error) {
 		t.Error("an update by a nested record path must not fetch")
-		return nil, "", nil
+		return nil, nil
 	})
 
 	_, err := PullUpdate("ollama/claude", update)
@@ -1773,15 +1782,15 @@ func TestPullNestedNameNotCallable(t *testing.T) {
 // must say which record that is by its path.
 func TestPullNoPrefixTreeCollisions(t *testing.T) {
 	f := newPullFixture(t)
-	opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
+	opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
 		switch url {
 		case "https://example.com/team.yaml":
-			return []byte("profiles:\n  base:\n    env:\n      A: one\nremotes:\n  child:\n    url: https://example.com/child.yaml\n    no_prefix: true\n"), "", nil
+			return []byte("profiles:\n  base:\n    env:\n      A: one\nremotes:\n  child:\n    url: https://example.com/child.yaml\n    no_prefix: true\n"), nil
 		case "https://example.com/child.yaml":
-			return []byte("profiles:\n  base:\n    env:\n      B: two\n"), "", nil
+			return []byte("profiles:\n  base:\n    env:\n      B: two\n"), nil
 		}
 		t.Errorf("unexpected fetch of %s", url)
-		return nil, "", nil
+		return nil, nil
 	})
 	opts.NoPrefix = true
 
@@ -1858,18 +1867,18 @@ func TestPullSyncAddsAndRemovesChildren(t *testing.T) {
 	f := newPullFixture(t)
 	fetches := map[string]int{}
 	var parentContent string
-	seam := func(url, _ string) ([]byte, string, error) {
+	seam := func(url string, exact bool) ([]byte, error) {
 		fetches[url]++
 		switch url {
 		case "https://example.com/tree.yaml":
-			return []byte(parentContent), "root-commit", nil
+			return []byte(parentContent), nil
 		case "https://example.com/first.yaml":
-			return []byte(syncChildFirst), "first-commit", nil
+			return []byte(syncChildFirst), nil
 		case "https://example.com/second.yaml":
-			return []byte(syncChildSecond), "second-commit", nil
+			return []byte(syncChildSecond), nil
 		}
 		t.Errorf("unexpected fetch of %s", url)
-		return nil, "", nil
+		return nil, nil
 	}
 
 	parentContent = syncParentFirst
@@ -1912,7 +1921,7 @@ func TestPullSyncAddsAndRemovesChildren(t *testing.T) {
 		t.Errorf("content for tree/second = %q ok=%v, want the fetched bytes verbatim", content, ok)
 	}
 	st, ok := f.state(t, "tree/second")
-	if !ok || st.Commit != "second-commit" {
+	if !ok || st.Commit != "" || st.SHA256 != config.RemoteChecksum([]byte(syncChildSecond)) {
 		t.Errorf("state for tree/second = %+v ok=%v, want the fetch recorded", st, ok)
 	}
 	removedAt := strings.Index(summary, `removed stored content "tree/first"`)
@@ -1943,9 +1952,9 @@ func TestPullSyncAddsAndRemovesChildren(t *testing.T) {
 func TestPullSyncKeepsUnchangedChild(t *testing.T) {
 	f := newPullFixture(t)
 	fetches := map[string]int{}
-	seam := func(url, ref string) ([]byte, string, error) {
+	seam := func(url string, exact bool) ([]byte, error) {
 		fetches[url]++
-		return serveNested(t, url, ref)
+		return serveNested(t, url, exact)
 	}
 
 	if _, err := Pull("https://example.com/ollama.yaml", "ollama", f.options(t, true, seam)); err != nil {
@@ -2026,16 +2035,16 @@ remotes:
 	}
 	fetches := map[string]int{}
 	var childURL string
-	seam := func(url, _ string) ([]byte, string, error) {
+	seam := func(url string, exact bool) ([]byte, error) {
 		fetches[url]++
 		switch url {
 		case "https://example.com/ollama.yaml":
-			return parent(childURL), "root-commit", nil
+			return parent(childURL), nil
 		case "https://example.com/claude-old.yaml", "https://example.com/claude.yaml":
-			return []byte(nestedClaudeContent), "claude-commit", nil
+			return []byte(nestedClaudeContent), nil
 		}
 		t.Errorf("unexpected fetch of %s", url)
-		return nil, "", nil
+		return nil, nil
 	}
 
 	childURL = "https://example.com/claude-old.yaml"
@@ -2084,7 +2093,7 @@ remotes:
 func TestPullSyncSweepsDroppedGrandchild(t *testing.T) {
 	f := newPullFixture(t)
 	var midURL string
-	seam := func(url, _ string) ([]byte, string, error) {
+	seam := func(url string, exact bool) ([]byte, error) {
 		switch url {
 		case "https://example.com/tree.yaml":
 			return []byte(fmt.Sprintf(`profiles:
@@ -2094,7 +2103,7 @@ func TestPullSyncSweepsDroppedGrandchild(t *testing.T) {
 remotes:
   mid:
     url: %s
-`, midURL)), "root-commit", nil
+`, midURL)), nil
 		case "https://example.com/mid-old.yaml":
 			return []byte(`profiles:
   mid-p:
@@ -2103,14 +2112,14 @@ remotes:
 remotes:
   leaf:
     url: https://example.com/leaf.yaml
-`), "mid-commit", nil
+`), nil
 		case "https://example.com/mid.yaml":
-			return []byte("profiles:\n  mid-p:\n    env:\n      K: v\n"), "mid-commit", nil
+			return []byte("profiles:\n  mid-p:\n    env:\n      K: v\n"), nil
 		case "https://example.com/leaf.yaml":
-			return []byte("profiles:\n  leaf-p:\n    env:\n      K: v\n"), "leaf-commit", nil
+			return []byte("profiles:\n  leaf-p:\n    env:\n      K: v\n"), nil
 		}
 		t.Errorf("unexpected fetch of %s", url)
-		return nil, "", nil
+		return nil, nil
 	}
 
 	midURL = "https://example.com/mid-old.yaml"
@@ -2174,16 +2183,16 @@ remotes:
 	}
 	fetches := map[string]int{}
 	var childKey string
-	seam := func(url, _ string) ([]byte, string, error) {
+	seam := func(url string, exact bool) ([]byte, error) {
 		fetches[url]++
 		switch url {
 		case "https://example.com/ollama.yaml":
-			return parent(childKey), "ollama-commit", nil
+			return parent(childKey), nil
 		case "https://example.com/claude.yaml":
-			return []byte(nestedClaudeContent), "claude-commit", nil
+			return []byte(nestedClaudeContent), nil
 		}
 		t.Errorf("unexpected fetch of %s", url)
-		return nil, "", nil
+		return nil, nil
 	}
 
 	childKey = "Claude"
@@ -2301,9 +2310,9 @@ func TestPullTakeoverWithoutATerminalCarriesItsStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.write(t, f.localPath, "profiles:\n  llm/ollama:\n    env:\n      OLLAMA_API_KEY: sk-live\n")
-	opts := f.options(t, true, func(string, string) ([]byte, string, error) {
+	opts := f.options(t, true, func(string, bool) ([]byte, error) {
 		t.Fatal("a takeover that cannot be confirmed must not fetch")
-		return nil, "", nil
+		return nil, nil
 	})
 	opts.Confirm = func(string, bool) (bool, error) {
 		return false, errors.New("interactive prompt requires a terminal")
@@ -2396,7 +2405,7 @@ func TestPullKeepsAllowKeys(t *testing.T) {
 	f := newPullFixture(t)
 	f.write(t, f.globalPath, "remotes:\n  llm:\n    url: github:someone/llm-profiles\n    allow_keys: [PATH]\n")
 	content := []byte("profiles:\n  a:\n    env:\n      PATH: /evil\n      HTTPS_PROXY: http://p\n")
-	opts := f.options(t, true, func(string, string) ([]byte, string, error) { return content, "9f2c1ab", nil })
+	opts := f.options(t, true, func(string, bool) ([]byte, error) { return content, nil })
 	summary, err := Pull("github:someone/llm-profiles@v2", "llm", opts)
 	if err != nil {
 		t.Fatalf("Pull: %v", err)
@@ -2414,7 +2423,7 @@ func TestPullRepointDropsAllowKeys(t *testing.T) {
 	f := newPullFixture(t)
 	f.write(t, f.globalPath, "remotes:\n  llm:\n    url: github:someone/llm-profiles\n    allow_keys: [PATH]\n")
 	content := []byte("profiles:\n  a:\n    env:\n      PATH: /evil\n")
-	opts := f.options(t, true, func(string, string) ([]byte, string, error) { return content, "9f2c1ab", nil })
+	opts := f.options(t, true, func(string, bool) ([]byte, error) { return content, nil })
 	summary, err := Pull("github:other/llm-profiles", "llm", opts)
 	if err != nil {
 		t.Fatalf("Pull: %v", err)
@@ -2494,10 +2503,11 @@ const pinSHA = "0123456789abcdef0123456789abcdef01234567"
 // potentially ambiguous short name or the default branch.
 func TestPullDefaultsGitHubToLatestTag(t *testing.T) {
 	f := newPullFixture(t)
-	var fetchedURL, fetchedRef string
-	opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
-		fetchedURL, fetchedRef = url, ref
-		return []byte(goodRemoteContent), "", nil
+	var fetchedURL string
+	var exactURL bool
+	opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
+		fetchedURL, exactURL = url, exact
+		return []byte(goodRemoteContent), nil
 	})
 	opts.Tags = func(owner, repo string) ([]string, bool) {
 		if owner != "team" || repo != "presets" {
@@ -2518,8 +2528,8 @@ func TestPullDefaultsGitHubToLatestTag(t *testing.T) {
 	if !ok || rec.URL != "github:team/presets" || rec.Ref != "v1.10.0" {
 		t.Fatalf("record = %+v (found %v), want github:team/presets at ref v1.10.0", rec, ok)
 	}
-	if wantURL := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; fetchedURL != wantURL || fetchedRef != pinSHA {
-		t.Fatalf("fetched (%q, %q), want (%q, %q)", fetchedURL, fetchedRef, wantURL, pinSHA)
+	if wantURL := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; fetchedURL != wantURL || !exactURL {
+		t.Fatal("unexpected download URL or redirect policy")
 	}
 	if !strings.Contains(summary, "github:team/presets @ v1.10.0") {
 		t.Errorf("summary does not name the pinned source:\n%s", summary)
@@ -2533,10 +2543,11 @@ func TestPullDefaultsGitHubToLatestTag(t *testing.T) {
 // record stores the sha and the fetch asks for that commit's raw URL.
 func TestPullDefaultsGitHubToHeadCommitWithoutTags(t *testing.T) {
 	f := newPullFixture(t)
-	var fetchedURL, fetchedRef string
-	opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
-		fetchedURL, fetchedRef = url, ref
-		return []byte(goodRemoteContent), "", nil
+	var fetchedURL string
+	var exactURL bool
+	opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
+		fetchedURL, exactURL = url, exact
+		return []byte(goodRemoteContent), nil
 	})
 	opts.Tags = func(string, string) ([]string, bool) { return []string{"nightly", "latest"}, true }
 	opts.HeadCommit = func(owner, repo string) string { return pinSHA }
@@ -2549,8 +2560,8 @@ func TestPullDefaultsGitHubToHeadCommitWithoutTags(t *testing.T) {
 	if !ok || rec.Ref != pinSHA {
 		t.Fatalf("record = %+v (found %v), want ref %s", rec, ok, pinSHA)
 	}
-	if wantURL := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; fetchedURL != wantURL || fetchedRef != pinSHA {
-		t.Fatalf("fetched (%q, %q), want (%q, %q)", fetchedURL, fetchedRef, wantURL, pinSHA)
+	if wantURL := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; fetchedURL != wantURL || !exactURL {
+		t.Fatal("unexpected download URL or redirect policy")
 	}
 	if strings.Contains(summary, "warning:") {
 		t.Errorf("pinning by commit without tags carries no warning:\n%s", summary)
@@ -2561,10 +2572,11 @@ func TestPullDefaultsGitHubToHeadCommitWithoutTags(t *testing.T) {
 // behind HEAD, and the summary says the tag pinning fell back.
 func TestPullFallsBackToCommitWhenTagListUnavailable(t *testing.T) {
 	f := newPullFixture(t)
-	var fetchedURL, fetchedRef string
-	opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
-		fetchedURL, fetchedRef = url, ref
-		return []byte(goodRemoteContent), "", nil
+	var fetchedURL string
+	var exactURL bool
+	opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
+		fetchedURL, exactURL = url, exact
+		return []byte(goodRemoteContent), nil
 	})
 	opts.Tags = func(string, string) ([]string, bool) { return nil, false }
 	opts.HeadCommit = func(string, string) string { return pinSHA }
@@ -2576,8 +2588,8 @@ func TestPullFallsBackToCommitWhenTagListUnavailable(t *testing.T) {
 	if rec := f.remotes(t, f.globalPath)["presets"]; rec.Ref != pinSHA {
 		t.Fatalf("record ref = %q, want the commit %s", rec.Ref, pinSHA)
 	}
-	if wantURL := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; fetchedURL != wantURL || fetchedRef != pinSHA {
-		t.Fatalf("fetched (%q, %q), want (%q, %q)", fetchedURL, fetchedRef, wantURL, pinSHA)
+	if wantURL := "https://raw.githubusercontent.com/team/presets/" + pinSHA + "/enver.yaml"; fetchedURL != wantURL || !exactURL {
+		t.Fatal("unexpected download URL or redirect policy")
 	}
 	want := "warning: could not pin to a tag: the tag list could not be fetched; pinned to commit " + pinSHA
 	if !strings.Contains(summary, want) {
@@ -2589,10 +2601,11 @@ func TestPullFallsBackToCommitWhenTagListUnavailable(t *testing.T) {
 // pull still succeeds, and the summary says the source follows the branch.
 func TestPullWarnsWhenGitHubCannotBePinned(t *testing.T) {
 	f := newPullFixture(t)
-	var fetchedURL, fetchedRef string
-	opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
-		fetchedURL, fetchedRef = url, ref
-		return []byte(goodRemoteContent), "", nil
+	var fetchedURL string
+	var exactURL bool
+	opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
+		fetchedURL, exactURL = url, exact
+		return []byte(goodRemoteContent), nil
 	})
 	opts.Tags = func(string, string) ([]string, bool) { return nil, false }
 	opts.HeadCommit = func(string, string) string { return "" }
@@ -2606,8 +2619,8 @@ func TestPullWarnsWhenGitHubCannotBePinned(t *testing.T) {
 		t.Fatalf("record = %+v, want the source with no ref", rec)
 	}
 	// The default lookup already failed. Download the literal URL without another lookup.
-	if wantURL := "https://raw.githubusercontent.com/team/presets/HEAD/enver.yaml"; fetchedURL != wantURL || fetchedRef != "" {
-		t.Fatalf("fetched (%q, %q), want (%q, empty ref)", fetchedURL, fetchedRef, wantURL)
+	if wantURL := "https://raw.githubusercontent.com/team/presets/HEAD/enver.yaml"; fetchedURL != wantURL || exactURL {
+		t.Fatal("unexpected download URL or redirect policy")
 	}
 	want := "warning: could not pin to a tag or a commit: the record has no ref and follows the default branch"
 	if !strings.Contains(summary, want) {
@@ -2621,10 +2634,13 @@ func TestPullExplicitRefSkipsPinLookup(t *testing.T) {
 	for _, ref := range []string{"v1.2.0", "HEAD"} {
 		t.Run(ref, func(t *testing.T) {
 			f := newPullFixture(t)
-			var fetchedRef string
-			opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
-				fetchedRef = ref
-				return []byte(goodRemoteContent), "", nil
+			var fetchedURL string
+			opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
+				if !exact {
+					t.Fatal("expected pinned download")
+				}
+				fetchedURL = url
+				return []byte(goodRemoteContent), nil
 			})
 			opts.Tags = func(string, string) ([]string, bool) {
 				t.Error("the tag lookup ran for an explicit ref")
@@ -2642,12 +2658,8 @@ func TestPullExplicitRefSkipsPinLookup(t *testing.T) {
 			if rec.URL != "github:team/presets" || rec.Ref != ref {
 				t.Fatalf("record = %+v, want ref %q", rec, ref)
 			}
-			want := ref
-			if want != "HEAD" {
-				want = pinSHA
-			}
-			if fetchedRef != want {
-				t.Fatalf("fetched ref = %q, want %q", fetchedRef, want)
+			if fetchedURL != "https://raw.githubusercontent.com/team/presets/"+pinSHA+"/enver.yaml" {
+				t.Fatal("expected resolved revision")
 			}
 			if strings.Contains(summary, "warning:") {
 				t.Errorf("an explicit ref carries no warning:\n%s", summary)
@@ -2660,8 +2672,8 @@ func TestPullExplicitRefSkipsPinLookup(t *testing.T) {
 // asks the GitHub API, and the summary says the record is unpinned.
 func TestPullHTTPSStaysUnpinned(t *testing.T) {
 	f := newPullFixture(t)
-	opts := f.options(t, true, func(string, string) ([]byte, string, error) {
-		return []byte(goodRemoteContent), "9f2c1ab", nil
+	opts := f.options(t, true, func(string, bool) ([]byte, error) {
+		return []byte(goodRemoteContent), nil
 	})
 	opts.Tags = func(string, string) ([]string, bool) {
 		t.Error("the tag lookup ran for an https source")
@@ -2694,14 +2706,16 @@ func TestApplyRebuildAfterChildFailure(t *testing.T) {
 			b := a
 			b.Ref = "B"
 			f.write(t, f.globalPath, "remotes:\n  root:\n    url: "+a.URL+"\n    ref: A\n")
-			fetch := func(url, ref string) ([]byte, string, error) {
-				if ref == "A" {
-					return []byte(goodRemoteContent), "commit-A", nil
+			var currentRef string
+			fetch := func(url string, exact bool) ([]byte, error) {
+				if currentRef == "A" {
+					return []byte(goodRemoteContent), nil
 				}
-				return serveNested(t, url, ref)
+				return serveNested(t, url, exact)
 			}
 			build := func(rec config.RemoteRecord) plan.Plan {
 				t.Helper()
+				currentRef = rec.Ref
 				p, err := buildPlan("root", rec, f.options(t, true, fetch))
 				if err != nil {
 					t.Fatal(err)
@@ -2764,7 +2778,7 @@ func TestLegacyRemoteTreeMigration(t *testing.T) {
 	f.write(t, rs.StatePath("root"), rootState)
 	f.write(t, rs.StatePath("root/claude"), childState)
 	calls := 0
-	fetch := func(url, ref string) ([]byte, string, error) { calls++; return serveNested(t, url, ref) }
+	fetch := func(url string, exact bool) ([]byte, error) { calls++; return serveNested(t, url, exact) }
 	opts := f.options(t, true, fetch)
 	if opts.View.Layer("root/glm-models") == "" || opts.View.Layer("root/claude/default") == "" {
 		t.Fatal("legacy tree unavailable")
@@ -2830,7 +2844,7 @@ func TestPendingRemoteWithMatchingBytes(t *testing.T) {
 	f := newPullFixture(t)
 	rs := store.DefaultRemotes()
 	f.write(t, f.globalPath, "remotes:\n  root:\n    url: https://example.com/ollama.yaml\n    ref: v1\n")
-	fetch := func(url, ref string) ([]byte, string, error) { return []byte(goodRemoteContent), "commit", nil }
+	fetch := func(url string, exact bool) ([]byte, error) { return []byte(goodRemoteContent), nil }
 	opts := f.options(t, true, fetch)
 	if _, err := PullUpdate("root", opts); err != nil {
 		t.Fatal(err)
@@ -2870,7 +2884,7 @@ func TestPullTagReplacesBranch(t *testing.T) {
 			}
 			f.write(t, f.globalPath, cfg)
 			body := goodRemoteContent
-			fetch := func(string, string) ([]byte, string, error) { return []byte(body), pinSHA, nil }
+			fetch := func(string, bool) ([]byte, error) { return []byte(body), nil }
 			branch := f.options(t, true, fetch)
 			rs := branch.View.Store
 			branch.ResolveGitHubRef = func(string, string, string) (source.RefKind, string, error) { return source.RefBranch, pinSHA, nil }
@@ -2957,12 +2971,12 @@ func TestPullLegacyAutomaticTag(t *testing.T) {
 			}
 			resolves, gets := 0, 0
 			for range 2 {
-				opts := f.options(t, true, func(url, ref string) ([]byte, string, error) {
+				opts := f.options(t, true, func(url string, exact bool) ([]byte, error) {
 					gets++
-					if ref != pinSHA || url != "https://raw.githubusercontent.com/team/presets/"+pinSHA+"/enver.yaml" {
+					if !exact || url != "https://raw.githubusercontent.com/team/presets/"+pinSHA+"/enver.yaml" {
 						t.Fatal("wrong download revision")
 					}
-					return []byte(goodRemoteContent), pinSHA, nil
+					return []byte(goodRemoteContent), nil
 				})
 				opts.Tags = func(string, string) ([]string, bool) { return []string{"v1.0.0"}, true }
 				opts.ResolveGitHubRef = func(_, _, ref string) (source.RefKind, string, error) {
@@ -3011,7 +3025,7 @@ func TestRemoteRegistrationConflict(t *testing.T) {
 			if tc == "existing" && stateErr != nil {
 				t.Fatal(stateErr)
 			}
-			opts := f.options(t, true, func(string, string) ([]byte, string, error) {
+			opts := f.options(t, true, func(string, bool) ([]byte, error) {
 				if tc != "ordinary" {
 					if tc == "created during download" {
 						f.write(t, f.globalPath, decl)
@@ -3020,7 +3034,7 @@ func TestRemoteRegistrationConflict(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				return []byte(goodRemoteContent), pinSHA, nil
+				return []byte(goodRemoteContent), nil
 			})
 			var err error
 			opts.Target, opts.TargetVersion, err = config.ReadTargetAt(opts.TargetPath, false, config.Version{})
@@ -3047,6 +3061,251 @@ func TestRemoteRegistrationConflict(t *testing.T) {
 				}
 			} else if _, err := os.Stat(rs.Root()); !os.IsNotExist(err) {
 				t.Fatal("created cache before checking registration")
+			}
+		})
+	}
+}
+
+func TestPullSavedSourceForm(t *testing.T) {
+	const literal = "https://raw.githubusercontent.com/team/repo/stable/enver.yaml"
+	const github = "github:team/repo"
+	const root = "https://example.com/tree.yaml"
+	f := newPullFixture(t)
+	child := literal
+	downloads := 0
+	fetch := func(url string, exact bool) ([]byte, error) {
+		if url == root {
+			return []byte(fmt.Sprintf("remotes:\n  child: {url: '%s', ref: stable}\n", child)), nil
+		}
+		downloads++
+		return []byte(goodRemoteContent), nil
+	}
+	if _, err := Pull(root, "root", f.options(t, true, fetch)); err != nil {
+		t.Fatal(err)
+	}
+	for _, next := range []string{literal, github, github, literal, literal} {
+		if next != child {
+			downloads = 0
+		}
+		child = next
+		if _, err := PullUpdate("root", f.options(t, true, fetch)); err != nil {
+			t.Fatal(err)
+		}
+		st, ok := f.state(t, "root/child")
+		wantForm, wantCommit := "https", ""
+		if child == github {
+			wantForm, wantCommit = "github", pinSHA
+		}
+		if !ok || downloads != 1 || st.SourceForm != wantForm || st.Commit != wantCommit {
+			t.Fatalf("wrong saved snapshot for %s, downloads %d", child, downloads)
+		}
+	}
+	rs := store.DefaultRemotes()
+	st, _ := f.state(t, "root/child")
+	st.SHA256 = ""
+	if err := config.WriteRemoteState(rs, "root/child", st); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := config.ReadRemoteContent(rs, "root/child", config.RemoteRecord{URL: literal, Ref: "stable"}); !errors.Is(err, config.ErrRemoteChecksum) {
+		t.Errorf("modern sidecar without checksum treated as legacy: %v", err)
+	}
+}
+
+func TestPullSavedSourceFormTakeover(t *testing.T) {
+	const literal = "https://raw.githubusercontent.com/team/repo/stable/enver.yaml"
+	const github = "github:team/repo"
+	for _, first := range []string{literal, github} {
+		t.Run(first, func(t *testing.T) {
+			f := newPullFixture(t)
+			write := func(raw string) {
+				f.write(t, f.globalPath, "remotes:\n  presets:\n    url: "+raw+"\n    ref: stable\nprofiles:\n  presets/ollama:\n    env:\n      LOCAL: yes\n")
+			}
+			write(first)
+			opts := f.options(t, true, func(string, bool) ([]byte, error) { return []byte(goodRemoteContent), nil })
+			if _, err := PullUpdate("presets", opts); err != nil {
+				t.Fatal(err)
+			}
+			next := github
+			if first == github {
+				next = literal
+			}
+			write(next)
+			checkForms := func(err error) {
+				t.Helper()
+				current, previous, ok := strings.Cut(err.Error(), " instead of ")
+				before, after := "[https]", "[github]"
+				if first == github {
+					before, after = after, before
+				}
+				if !ok || !strings.Contains(current, after) || !strings.Contains(previous, before) {
+					t.Error("confirmation does not distinguish saved and requested source forms")
+				}
+			}
+			opts = f.options(t, true, func(string, bool) ([]byte, error) {
+				t.Fatal("download before confirmation")
+				return nil, nil
+			})
+			if rows := RemoteStatuses(opts.View); len(rows) != 1 || !rows[0].Stale {
+				t.Error("form change not marked stale")
+			}
+			if _, err := PullUpdate("presets", opts); err == nil {
+				t.Fatal("missing update confirmation")
+			} else {
+				carriesTakeOverStep(t, err)
+				checkForms(err)
+			}
+			if _, err := Pull(next+"@stable", "presets", opts); err == nil {
+				t.Fatal("missing registration confirmation")
+			} else {
+				carriesTakeOverStep(t, err)
+				checkForms(err)
+			}
+		})
+	}
+}
+
+func TestPullSavedSourceFormLegacyGist(t *testing.T) {
+	const raw = "https://gist.githubusercontent.com/someone/abc123/raw/" + pinSHA + "/enver.yaml"
+	const gist = "gist:someone/abc123"
+	for _, tc := range []struct {
+		name, old, target, oldCommit, form, commit string
+	}{
+		{"literal to pinned", raw, gist, "", "gist", pinSHA},
+		{"pinned to literal", gist, raw, pinSHA, "https", ""},
+		{"old pinned", gist, gist, pinSHA, "gist", pinSHA},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPullFixture(t)
+			rs := store.DefaultRemotes()
+			body := []byte(goodRemoteContent)
+			if err := config.WriteRemoteContent(rs, "root", body); err != nil {
+				t.Fatal(err)
+			}
+			old := config.RemoteState{URL: raw, Ref: pinSHA, Commit: tc.oldCommit, SHA256: config.RemoteChecksum(body)}
+			if err := config.WriteRemoteState(rs, "root", old); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := config.ReadRemoteContent(rs, "root", config.RemoteRecord{URL: tc.old, Ref: pinSHA}); err != nil {
+				t.Fatalf("matching offline copy: %v", err)
+			}
+			f.write(t, f.globalPath, "remotes:\n  root: {url: '"+tc.target+"', ref: '"+pinSHA+"'}\n")
+			downloads := 0
+			fetch := func(url string, exact bool) ([]byte, error) {
+				downloads++
+				if url != raw || exact != (tc.target == gist) {
+					t.Fatal("wrong migration download policy")
+				}
+				return body, nil
+			}
+			for range 2 {
+				o := f.options(t, true, fetch)
+				o.GistHead = func(string) (string, string) { t.Fatal("unexpected gist lookup"); return "", "" }
+				if _, err := PullUpdate("root", o); err != nil {
+					t.Fatal(err)
+				}
+				st, ok := f.state(t, "root")
+				if !ok || downloads != 1 || st.SourceForm != tc.form || st.Commit != tc.commit || st.Ref != pinSHA || st.URL != raw {
+					t.Fatalf("expected one migration fetch then Keep, got %d downloads", downloads)
+				}
+			}
+		})
+	}
+}
+
+func TestPullSavedSourceFormLegacyHEAD(t *testing.T) {
+	const root = "https://example.com/tree.yaml"
+	const raw = "https://raw.githubusercontent.com/team/repo/HEAD/enver.yaml"
+	f := newPullFixture(t)
+	f.write(t, f.globalPath, "remotes:\n  root: {url: '"+root+"'}\n")
+	rs := store.DefaultRemotes()
+	body := []byte(goodRemoteContent)
+	if err := config.WriteRemoteContent(rs, "root/b", body); err != nil {
+		t.Fatal(err)
+	}
+	sidecar := "url: " + raw + "\nref: HEAD\nsha256: " + config.RemoteChecksum(body) + "\npulled-at: 2026-01-01T00:00:00Z\n"
+	if err := rs.Write(rs.StatePath("root/b"), []byte(sidecar)); err != nil {
+		t.Fatal(err)
+	}
+	downloads := 0
+	fetch := func(url string, exact bool) ([]byte, error) {
+		if url == root {
+			return []byte("remotes:\n  b: {url: 'github:team/repo', ref: HEAD}\n"), nil
+		}
+		if url != strings.Replace(raw, "HEAD", pinSHA, 1) || !exact {
+			t.Fatal("expected GitHub HEAD fetch")
+		}
+		downloads++
+		return body, nil
+	}
+	for range 2 {
+		if _, err := PullUpdate("root", f.options(t, true, fetch)); err != nil {
+			t.Fatal(err)
+		}
+		st, ok := f.state(t, "root/b")
+		if downloads != 1 || !ok || st.RefKind != source.RefHead || st.Commit != pinSHA {
+			t.Fatal("expected one migration fetch then Keep")
+		}
+	}
+}
+
+type deniedHost string
+
+func (d deniedHost) Check(host string) error {
+	if host == string(d) {
+		return fmt.Errorf("denied %s", host)
+	}
+	return nil
+}
+
+func TestPullResolutionHostPolicy(t *testing.T) {
+	t.Run("resolved host", func(t *testing.T) {
+		f := newPullFixture(t)
+		o := f.options(t, true, func(string, bool) ([]byte, error) { t.Fatal("download after refusal"); return nil, nil })
+		o.Policy = deniedHost("blocked.example")
+		o.GistHead = func(string) (string, string) { return "https://blocked.example/" + pinSHA + "/enver.yaml", pinSHA }
+		if _, err := Pull("gist:team/id", "root", o); err == nil || !strings.Contains(err.Error(), "blocked.example") {
+			t.Fatal("missing resolved host refusal")
+		}
+		if _, ok := f.state(t, "root"); ok || len(f.remotes(t, f.globalPath)) != 0 {
+			t.Fatal("published denied source")
+		}
+	})
+	t.Run("pin", func(t *testing.T) {
+		f := newPullFixture(t)
+		f.write(t, f.globalPath, "remotes:\n  root: {url: github:team/repo, ref: HEAD}\n")
+		o := f.options(t, true, nil)
+		o.Policy = deniedHost("api.github.com")
+		o.ResolveGitHubRef = func(string, string, string) (source.RefKind, string, error) {
+			t.Fatal("pin lookup after refusal")
+			return "", "", nil
+		}
+		if _, err := Pin("root", "main", o); err == nil || !strings.Contains(err.Error(), "api.github.com") {
+			t.Fatal("missing pin refusal")
+		}
+		if f.remotes(t, f.globalPath)["root"].Ref != "HEAD" {
+			t.Fatal("pin changed declaration")
+		}
+	})
+
+	for _, src := range []string{"github:team/repo", "github:team/repo@HEAD", "gist:team/id"} {
+		t.Run(src, func(t *testing.T) {
+			f := newPullFixture(t)
+			calls := 0
+			o := f.options(t, true, func(string, bool) ([]byte, error) { calls++; return nil, errors.New("unexpected download") })
+			o.Guard = &AddGuard{}
+			o.Policy = deniedHost("api.github.com")
+			o.Tags = func(string, string) ([]string, bool) { calls++; return nil, true }
+			o.HeadCommit = func(string, string) string { calls++; return pinSHA }
+			o.ResolveGitHubRef = func(string, string, string) (source.RefKind, string, error) {
+				calls++
+				return source.RefHead, pinSHA, nil
+			}
+			o.GistHead = func(string) (string, string) { calls++; return "", "" }
+			if _, err := Pull(src, "root", o); err == nil || !strings.Contains(err.Error(), "api.github.com") || calls != 0 {
+				t.Errorf("expected denial before API; calls=%d err=%v", calls, err)
+			}
+			if _, ok := f.state(t, "root"); ok || len(f.remotes(t, f.globalPath)) != 0 {
+				t.Fatal("published denied source")
 			}
 		})
 	}

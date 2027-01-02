@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/neiromaster/enver/internal/apperr"
+	"github.com/neiromaster/enver/internal/remote/source"
 )
 
 // GistHead pins a gist raw source to the revision the gist serves now. The
@@ -81,7 +82,7 @@ func (f Fetcher) lookupGistRevision(id string) string {
 		return ""
 	}
 	apiURL := f.APIOrigin + "/gists/" + url.PathEscape(id)
-	client := f.client(commitTimeout, origin, false)
+	client := f.client(commitTimeout, origin, true)
 	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
 	if err != nil {
 		return ""
@@ -100,10 +101,11 @@ func (f Fetcher) lookupGistRevision(id string) string {
 			Version string `json:"version"`
 		} `json:"history"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBodyBytes)).Decode(&payload); err != nil {
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
+	if err != nil || len(data) > maxBodyBytes || json.Unmarshal(data, &payload) != nil {
 		return ""
 	}
-	if len(payload.History) == 0 {
+	if len(payload.History) == 0 || !source.IsCommit(payload.History[0].Version) {
 		return ""
 	}
 	return payload.History[0].Version

@@ -105,7 +105,7 @@ func Apply(p plan.Plan, opts Options) error {
 }
 
 func StoredState(st config.RemoteMetadata) plan.State {
-	return plan.State{TagURL: st.TagURL, TagRef: st.TagRef, RefKind: st.RefKind, SHA256: st.SHA256, URL: st.URL, Ref: st.Ref, Commit: st.Commit}
+	return plan.State{SourceForm: st.SourceForm, TagURL: st.TagURL, TagRef: st.TagRef, RefKind: st.RefKind, SHA256: st.SHA256, URL: st.URL, Ref: st.Ref, Commit: st.Commit}
 }
 
 func publish(rs store.Remotes, fetched []plan.Step, p plan.Plan) error {
@@ -229,7 +229,7 @@ func publication(step plan.Step) (plan.State, error) {
 	if err != nil {
 		return plan.State{}, err
 	}
-	return plan.State{URL: url, Ref: ref, Commit: step.Commit, RefKind: step.RefKind, SHA256: config.RemoteChecksum(step.Content)}, nil
+	return plan.State{SourceForm: source.Form(step.Record.URL), URL: url, Ref: ref, Commit: step.Commit, RefKind: step.RefKind, SHA256: config.RemoteChecksum(step.Content)}, nil
 }
 
 // writeState records one fetched record's provenance, naming the source the
@@ -248,7 +248,7 @@ func writeState(rs store.Remotes, step plan.Step) error {
 		return nil
 	}
 	if err := config.WriteRemoteState(rs, step.Path, config.RemoteState{
-		SHA256: next.SHA256, URL: next.URL, Ref: next.Ref, Commit: next.Commit, RefKind: next.RefKind,
+		SourceForm: next.SourceForm, SHA256: next.SHA256, URL: next.URL, Ref: next.Ref, Commit: next.Commit, RefKind: next.RefKind,
 
 		RevisionVerified: source.IsGitHub(step.Record.URL) && source.IsCommit(next.Commit),
 		PulledAt:         time.Now().UTC(),

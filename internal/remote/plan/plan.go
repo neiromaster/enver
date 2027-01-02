@@ -101,6 +101,7 @@ type Plan struct {
 // State is the sidecar a saved record carries: the resolved source it was
 // pulled from and the commit that source resolved to.
 type State struct {
+	SourceForm     string
 	TagURL, TagRef string
 	RefKind        source.RefKind
 	SHA256         string
@@ -164,28 +165,32 @@ type Options struct {
 	// Existing holds the profile names outside the subtree, for the gate's
 	// collision check. Build does not change it.
 	Existing map[string]bool
-	// Fetch downloads url at ref, returning the content and the commit it
-	// resolved to ("" when unknown).
-	Fetch func(url, ref string) (content []byte, commit string, err error)
+	Fetch    func(url string, exactEndpoint bool) ([]byte, error)
 	// GistHead resolves a gist's current revision; nil skips the lookup.
 	GistHead func(rawURL string) (pinned, revision string)
 	// Gate admits or refuses each record's content; required.
 	Gate GateFunc
 	// Policy vets every host before the plan connects to it; nil allows all.
 	Policy HostPolicy
+	// Consent covers content hosts named by declarations, not the provider API.
+	Consent HostPolicy
 	// Limits caps the tree; zero fields take DefaultLimits.
 	Limits Limits
 }
 
-type fetched struct {
-	kind    source.RefKind
-	content []byte
-	commit  string
+type download struct {
+	url   string
+	exact bool
+}
+
+type resolution struct {
+	download
+	commit string
 }
 
 type sourceKey struct {
 	url, ref string
-	github   bool
+	form     string
 }
 
 type node struct {
@@ -204,8 +209,11 @@ type builder struct {
 	rootHost   string
 	existing   map[string]bool
 	knownHosts map[string]bool
-	fetchCache map[sourceKey]fetched
-	charged    map[sourceKey]int
+	bareKinds  map[sourceKey]source.RefKind
+	resolved   map[sourceKey]resolution
+	downloads  map[download][]byte
+	freshBytes int
+	charged    map[sourceKey]charge
 	totalBytes int
 	records    int
 	hostSet    map[string]bool
@@ -245,12 +253,17 @@ func Build(root string, rec model.Record, opts Options) (Plan, error) {
 		rootAllow:  rec.AllowKeys,
 		existing:   existing,
 		knownHosts: known,
-		fetchCache: map[sourceKey]fetched{},
-		charged:    map[sourceKey]int{},
+		bareKinds:  map[sourceKey]source.RefKind{},
+		resolved:   map[sourceKey]resolution{},
+		downloads:  map[download][]byte{},
+		charged:    map[sourceKey]charge{},
 		hostSet:    map[string]bool{},
 		reached:    map[string]bool{},
 	}
 	if err := b.record(root, root, rec, childPrefix("", root, rec.NoPrefix), nil, nil, true); err != nil {
+		return Plan{}, err
+	}
+	if err := b.checkBytes(b.totalBytes); err != nil {
 		return Plan{}, err
 	}
 	if err := b.checkTree(); err != nil {
@@ -304,15 +317,26 @@ func (b *builder) classify(path string, rec model.Record, url, ref string, isRoo
 	if !ok || st.URL == "" {
 		return keepInfo{change: "new"}
 	}
-	if st.URL != url || st.Ref != ref {
-		return keepInfo{change: fmt.Sprintf("re-pointed from %s to %s", recordSource(st.URL, st.Ref), recordSource(rec.URL, rec.Ref))}
+	if st.URL != url || st.Ref != ref || !source.MatchesForm(st.SourceForm, st.RefKind, rec.URL) {
+		before, after := source.ChangeLabels(st.SourceForm, st.RefKind, rec.URL, recordSource(st.URL, st.Ref), recordSource(rec.URL, rec.Ref))
+		return keepInfo{change: fmt.Sprintf("re-pointed from %s to %s", before, after)}
 	}
 	info := keepInfo{}
+	// Old gist downloads allowed endpoint changes even when a revision
+	// was saved, and the same URL/ref could have been literal HTTPS.
+	if st.SourceForm == "" && source.CouldBeGist(url, ref) {
+		return info
+	}
 	pinned := !source.Unpinned(ref)
 	if source.IsGitHub(rec.URL) {
 		info.kind = source.GitHubKind(ref, st.RefKind)
 		pinned = info.kind == source.RefCommit || info.kind == source.RefTag
-		if pinned && !source.IsCommit(st.Commit) {
+		// A literal raw URL can also carry a HEAD label. Inferring the
+		// namespace from the new declaration cannot authenticate old bytes.
+		if st.SourceForm == "" && st.RefKind == "" {
+			return info
+		}
+		if info.kind == "" || pinned && !source.IsCommit(st.Commit) {
 			return info
 		}
 	}
@@ -325,7 +349,7 @@ func (b *builder) classify(path string, rec model.Record, url, ref string, isRoo
 	return info
 }
 
-func (b *builder) record(path, name string, rec model.Record, prefix string, chainNames, chainSources []string, isRoot bool) error {
+func (b *builder) record(path, name string, rec model.Record, prefix string, chainNames []string, chainSources []sourceKey, isRoot bool) error {
 	u, ref, err := source.ResolveRecord(rec.URL, rec.Ref)
 	if err != nil {
 		return remoteErr(fmt.Errorf("remote %q: %w", path, err))
@@ -334,17 +358,12 @@ func (b *builder) record(path, name string, rec model.Record, prefix string, cha
 	// costs nothing against the tree limits, while the records it declares are
 	// walked by the common rules.
 	local := source.IsFile(rec.URL)
-	src := chainSource(u, ref)
 	nextNames := slices.Clone(chainNames)
-	nextSources := append(slices.Clone(chainSources), src)
 	if !local {
 		nextNames = append(nextNames, name)
 		if len(nextNames) > b.limits.Depth {
 			return apperr.New(apperr.Remote, fmt.Sprintf("remote tree exceeds the depth limit of %d: %s", b.limits.Depth, strings.Join(nextNames, " -> ")))
 		}
-	}
-	if slices.Contains(chainSources, src) {
-		return apperr.New(apperr.Remote, fmt.Sprintf("remote %q: its declaration tree loops back to a source this pull is already fetching: %s", path, strings.Join(nextNames, " -> ")))
 	}
 	info := b.classify(path, rec, u, ref, isRoot)
 	owner, repo, github := source.GitHubRepo(rec.URL)
@@ -354,7 +373,32 @@ func (b *builder) record(path, name string, rec model.Record, prefix string, cha
 			info.kind = source.RefTag
 		}
 	}
-	key := sourceKey{url: u, ref: ref, github: github}
+	key := sourceKey{url: u, ref: ref, form: source.Form(rec.URL)}
+	hint := ""
+	if github && info.kind == "" {
+		// A qualified lookup cannot prove that the bare name is unambiguous.
+		info.kind = b.bareKinds[key]
+		if info.kind == "" {
+			if err := b.checkHost(name, u); err != nil {
+				return err
+			}
+			info.kind, hint, err = b.resolveRef(name, owner, repo, ref)
+			if err != nil {
+				return err
+			}
+			b.bareKinds[key] = info.kind
+		}
+	}
+	if github && (info.kind == source.RefBranch || info.kind == source.RefTag) {
+		key.url, key.ref, err = source.ResolveRecord(rec.URL, info.kind.Qualified(ref))
+		if err != nil {
+			return fetchErr(name, err)
+		}
+	}
+	if slices.Contains(chainSources, key) {
+		return apperr.New(apperr.Remote, fmt.Sprintf("remote %q: its declaration tree loops back to a source this pull is already fetching: %s", path, strings.Join(nextNames, " -> ")))
+	}
+	nextSources := append(slices.Clone(chainSources), key)
 	if _, seen := b.charged[key]; !seen && !local {
 		b.records++
 		if b.records > b.limits.Records {
@@ -363,73 +407,27 @@ func (b *builder) record(path, name string, rec model.Record, prefix string, cha
 	}
 	content, commit := info.content, info.commit
 	if !info.kept {
-		fetchKey := key
-		if github {
-			fetchKey.ref = info.kind.Qualified(ref)
+		r, ok := b.resolved[key]
+		if !ok {
+			r, err = b.resolve(name, rec.URL, key, info.kind, hint, isRoot)
+			if err != nil {
+				return err
+			}
+			b.resolved[key] = r
 		}
-		if cached, ok := b.fetchCache[fetchKey]; ok {
-			info.kind = cached.kind
-			content, commit = cached.content, cached.commit
-		} else {
-			host := hostOf(u)
-			if b.opts.Policy != nil && host != "" {
-				if err := b.opts.Policy.Check(host); err != nil {
-					return policyErr(name, err)
-				}
+		commit = r.commit
+		content, ok = b.downloads[r.download]
+		if !ok {
+			if err := b.checkHost(name, r.url); err != nil {
+				return err
 			}
-			fetchURL, hint := u, ""
-			fetchRef := ref
-			if !github && source.IsHTTPS(rec.URL) && (ref == "HEAD" || source.IsCommit(ref)) {
-				// A literal HTTPS ref is only a label, even on GitHub's raw host.
-				fetchRef = ""
-			}
-			if github && isRoot && b.opts.UnresolvedHead && info.kind == source.RefHead {
-				if b.rootState.URL != "" {
-					return remoteErr(fmt.Errorf("remote %q: cannot replace a saved snapshot without resolving GitHub HEAD", path))
-				}
-				fetchRef = ""
-			}
-			if github && info.kind == source.RefCommit {
-				hint = ref
-			}
-			if github && info.kind != source.RefHead && info.kind != source.RefCommit {
-				if b.opts.ResolveGitHubRef == nil {
-					return remoteErr(fmt.Errorf("remote %q: missing GitHub ref resolver", path))
-				}
-				info.kind, hint, err = b.opts.ResolveGitHubRef(owner, repo, fetchKey.ref)
-				if err != nil {
-					return fetchErr(name, err)
-				}
-				if !source.IsCommit(hint) || info.kind != source.RefBranch && info.kind != source.RefTag {
-					return remoteErr(fmt.Errorf("remote %q: incomplete GitHub ref resolution", path))
-				}
-				fetchURL, fetchRef, err = source.ResolveRecord(rec.URL, hint)
-				if err != nil {
-					return fetchErr(name, err)
-				}
-			}
-			if source.IsGist(rec.URL) {
-				if source.Unpinned(ref) {
-					if b.opts.GistHead != nil {
-						if pinnedURL, revision := b.opts.GistHead(u); revision != "" {
-							fetchURL, hint = pinnedURL, revision
-						}
-					}
-				} else {
-					hint = ref
-				}
-			}
-			data, got, err := b.opts.Fetch(fetchURL, fetchRef)
+			content, err = b.opts.Fetch(r.url, r.exact)
 			if err != nil {
 				return fetchErr(name, err)
 			}
-			if got == "" {
-				got = hint
-			}
-			content, commit = data, got
-			b.fetchCache[fetchKey] = fetched{content: content, commit: commit, kind: info.kind}
+			b.downloads[r.download] = content
 		}
-		if host := hostOf(u); host != "" {
+		if host := hostOf(r.url); host != "" {
 			b.hostSet[host] = true
 		}
 	}
@@ -496,20 +494,110 @@ func (b *builder) record(path, name string, rec model.Record, prefix string, cha
 	return nil
 }
 
-// charge accounts one unique source's bytes. A source first met through its
-// kept copy is charged the saved size; fetching the same source later replaces
-// that with the fetched size.
+func (b *builder) checkHost(name, u string) error {
+	if err := CheckHost(b.opts.Policy, name, u); err != nil {
+		return err
+	}
+	return CheckHost(b.opts.Consent, name, u)
+}
+
+func CheckHost(policy HostPolicy, name, u string) error {
+	if host := hostOf(u); policy != nil && host != "" {
+		if err := policy.Check(host); err != nil {
+			return policyErr(name, err)
+		}
+	}
+	return nil
+}
+
+func (b *builder) resolve(name, raw string, key sourceKey, kind source.RefKind, hint string, root bool) (resolution, error) {
+	u, ref := key.url, key.ref
+	if owner, repo, github := source.GitHubRepo(raw); github {
+		switch {
+		case kind == source.RefCommit:
+			hint = ref
+		case kind == source.RefHead && root && b.opts.UnresolvedHead:
+			if b.rootState.URL != "" {
+				return resolution{}, remoteErr(fmt.Errorf("remote %q: cannot replace a saved snapshot without resolving GitHub HEAD", name))
+			}
+		case hint == "":
+			if err := b.checkHost(name, u); err != nil {
+				return resolution{}, err
+			}
+			_, sha, err := b.resolveRef(name, owner, repo, ref)
+			if err != nil {
+				return resolution{}, err
+			}
+			hint = sha
+		}
+		if hint != "" {
+			var err error
+			u, _, err = source.ResolveRecord(raw, hint)
+			if err != nil {
+				return resolution{}, fetchErr(name, err)
+			}
+		}
+	} else if source.IsGist(raw) {
+		hint = ref
+		if ref == "" && b.opts.GistHead != nil {
+			if err := b.checkHost(name, u); err != nil {
+				return resolution{}, err
+			}
+			if err := CheckHost(b.opts.Policy, name, source.GitHubAPI); err != nil {
+				return resolution{}, err
+			}
+			if url, rev := b.opts.GistHead(u); rev != "" {
+				u, hint = url, rev
+			}
+		}
+	}
+	return resolution{download: download{url: u, exact: hint != ""}, commit: hint}, nil
+}
+
+func (b *builder) resolveRef(name, owner, repo, ref string) (source.RefKind, string, error) {
+	if b.opts.ResolveGitHubRef == nil {
+		return "", "", remoteErr(fmt.Errorf("remote %q: missing GitHub ref resolver", name))
+	}
+	if err := CheckHost(b.opts.Policy, name, source.GitHubAPI); err != nil {
+		return "", "", err
+	}
+	kind, hint, err := b.opts.ResolveGitHubRef(owner, repo, ref)
+	if err != nil {
+		return "", "", fetchErr(name, err)
+	}
+	expected := source.GitHubKind(ref, "")
+	validKind := kind == expected
+	if expected == "" {
+		validKind = kind == source.RefBranch || kind == source.RefTag
+	}
+	if !source.IsCommit(hint) || !validKind {
+		return "", "", remoteErr(fmt.Errorf("remote %q: incomplete GitHub ref resolution", name))
+	}
+	return kind, hint, nil
+}
+
+type charge struct {
+	size  int
+	fresh bool
+}
+
+// A later fetch replaces a Keep charge, even if the fresh body is smaller.
+// Only the fresh subtotal is irreversible before the walk ends.
 func (b *builder) charge(key sourceKey, n int, fetched bool) error {
 	prev, seen := b.charged[key]
-	switch {
-	case !seen:
-		b.charged[key] = n
-		b.totalBytes += n
-	case fetched && prev != n:
-		b.charged[key] = n
-		b.totalBytes += n - prev
+	if seen && (prev.fresh || !fetched) {
+		return nil
 	}
-	if b.totalBytes > b.limits.Bytes {
+	b.charged[key] = charge{n, fetched}
+	b.totalBytes += n - prev.size
+	if fetched {
+		b.freshBytes += n
+	}
+	return b.checkBytes(b.freshBytes)
+}
+
+func (b *builder) checkBytes(n int) error {
+	if n > b.limits.Bytes {
 		return apperr.New(apperr.Remote, fmt.Sprintf("remote tree exceeds the %s limit", bytesLabel(b.limits.Bytes)))
 	}
 	return nil
@@ -616,13 +704,6 @@ func childPrefix(parent, name string, noPrefix bool) string {
 		return name
 	}
 	return parent + "/" + name
-}
-
-func chainSource(u, ref string) string {
-	if ref == "" {
-		return u
-	}
-	return u + "@" + ref
 }
 
 func hostOf(rawURL string) string {

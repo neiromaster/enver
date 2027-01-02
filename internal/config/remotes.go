@@ -84,6 +84,7 @@ func ValidRecordPath(path string) bool {
 // the pull ran. It lives in a machine-local sidecar next to the content, so a
 // checked-in config never carries machine-local state.
 type RemoteState struct {
+	SourceForm       string         `yaml:"source_form,omitempty"`
 	RevisionVerified bool           `yaml:"revision_verified,omitempty"`
 	RefKind          source.RefKind `yaml:"ref_kind,omitempty"`
 	SHA256           string         `yaml:"sha256,omitempty"`
@@ -91,6 +92,10 @@ type RemoteState struct {
 	Ref              string         `yaml:"ref,omitempty"`
 	Commit           string         `yaml:"commit,omitempty"`
 	PulledAt         time.Time      `yaml:"pulled-at"`
+}
+
+func (st RemoteState) MatchesSource(raw, url, ref string) bool {
+	return st.URL == url && st.Ref == ref && source.MatchesForm(st.SourceForm, st.RefKind, raw)
 }
 
 func RemoteChecksum(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
@@ -381,7 +386,7 @@ func readRemoteCopy(rs store.Remotes, path string, rec RemoteRecord) ([]byte, Re
 		return nil, RemoteState{}, errRemoteDiverged
 	}
 	if st.SHA256 == "" {
-		if st.RevisionVerified || st.RefKind != "" {
+		if st.SourceForm != "" || st.RevisionVerified || st.RefKind != "" {
 			return nil, RemoteState{}, ErrRemoteChecksum
 		}
 		url, ref, err := source.ResolveRecord(rec.URL, rec.Ref)
@@ -925,13 +930,14 @@ func stateDivergenceWarning(rs store.Remotes, path string, rec RemoteRecord, pul
 			Hint: apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{pullTarget}}},
 		}}
 	}
-	if url == st.URL && ref == st.Ref {
+	if st.MatchesSource(rec.URL, url, ref) {
 		if meta.TagSelected(url, ref) {
 			return []Warning{{Text: fmt.Sprintf("remote %q: stored content predates the tag pin", path), Hint: apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{pullTarget}}}}}
 		}
 		return nil
 	}
 	stored, safe := RemoteSourceLabel(st.URL, st.Ref)
+	stored, declared = source.ChangeLabels(st.SourceForm, st.RefKind, rec.URL, stored, declared)
 	warning := fmt.Sprintf("remote %q: content was fetched from %s, but the record now points at %s", path, stored, declared)
 	if safe && source.Unpinned(ref) && st.Commit != "" {
 		warning += fmt.Sprintf("; the record pins no ref, so that source can serve different content at any time and the stored content is commit %s", st.Commit)
