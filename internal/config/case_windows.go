@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/binary"
 	"os"
 
 	"golang.org/x/sys/windows"
@@ -11,10 +12,14 @@ func directoryFoldsCase(dir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer f.Close()
-	var flags [4]byte
-	if err := windows.GetFileInformationByHandleEx(windows.Handle(f.Fd()), windows.FileCaseSensitiveInfo, &flags[0], 4); err != nil {
+	defer func() { _ = f.Close() }()
+	var info struct {
+		_     [0]uint32 // FILE_CASE_SENSITIVE_INFO requires ULONG alignment.
+		flags [4]byte
+	}
+	if err := windows.GetFileInformationByHandleEx(windows.Handle(f.Fd()), windows.FileCaseSensitiveInfo,
+		&info.flags[0], uint32(len(info.flags))); err != nil {
 		return false, err
 	}
-	return flags[0]&windows.FILE_CS_FLAG_CASE_SENSITIVE_DIR == 0, nil
+	return binary.LittleEndian.Uint32(info.flags[:])&windows.FILE_CS_FLAG_CASE_SENSITIVE_DIR == 0, nil
 }
