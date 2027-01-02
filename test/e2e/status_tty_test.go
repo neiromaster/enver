@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -89,5 +90,23 @@ remotes:
 		if !strings.Contains(got, want) {
 			t.Fatalf("status misses %q; screen:\n%s", want, got)
 		}
+	}
+}
+
+func TestStatusLegacyWarning(t *testing.T) {
+	s := newSandbox(t)
+	s.setEnv("NO_COLOR", "1")
+	s.writeGlobal("remotes:\n  one: {url: https://example.com/one}\n  two: {url: https://example.com/two}\n")
+	for _, name := range []string{"one", "two"} {
+		s.writeFile(filepath.Join(s.remotesDir(), name+".yaml"), remoteBody)
+		s.writeFile(filepath.Join(s.remotesDir(), name+".meta"), "url: https://example.com/"+name+"\n")
+	}
+	output, code := runInPTY(t, s, nil)
+	if code != 0 {
+		t.Fatal("bare status failed")
+	}
+	const advisory = "using legacy remote cache without a checksum"
+	if strings.Count(output, advisory) != 1 {
+		t.Fatal("legacy warning count")
 	}
 }

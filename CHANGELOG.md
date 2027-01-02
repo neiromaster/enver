@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Fixed:** Short GitHub tags keep their identity when another layer updates
+  a remote under the same name or pins it to a commit, and through case-only
+  renames, even if the update is interrupted. When a saved tag needs to be
+  fetched, a branch with the same name cannot replace it. Explicit tag pins
+  preserve historical commits without making unverified commits usable for
+  pinning without a ref.
+
+- **Fixed:** When user patches are affected, re-registering a GitHub remote
+  that automatically selects a tag in place of a same-named branch requires
+  confirmation or `--force`.
+
+- **Fixed:** Bare `enver` in a terminal warns once when it uses one or more
+  legacy remote copies without checksums. Terminal status and `enver doctor`
+  report `unknown ref type` instead of `current` for matching stored copies
+  with unknown GitHub ref types and suggest updating the top-level record.
+  Both reports stay offline.
+
 - **Fixed:** Remote updates distinguish `github:` from literal HTTPS even
   when the URL and ref match. A known source switch triggers the existing
   takeover check when user patches are affected. A GitHub update refetches an

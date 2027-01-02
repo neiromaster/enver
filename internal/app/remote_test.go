@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/neiromaster/enver/internal/app/remotes"
 	"github.com/neiromaster/enver/internal/apperr"
 	"github.com/neiromaster/enver/internal/config"
 	"github.com/neiromaster/enver/internal/model"
@@ -1219,5 +1220,130 @@ func TestPinRejectsConfigAliasingContent(t *testing.T) {
 	got, _ := readOrMissing(t, f.globalPath)
 	if err == nil || got != pinDeclaration {
 		t.Fatal("config write overwrote cached content")
+	}
+}
+
+func TestPinIndependentTags(t *testing.T) {
+	for _, name := range []string{"second pin", "other publication", "alternating publications"} {
+		t.Run(name, func(t *testing.T) {
+			f := newPullFixture(t)
+			f.write(t, f.globalPath, pinDeclaration)
+			f.write(t, f.localPath, strings.Replace(pinDeclaration, "team/", "other/", 1))
+			if _, err := Pin("presets", "stable", f.options(t, false, nil)); err != nil {
+				t.Fatal(err)
+			}
+			if name == "alternating publications" {
+				local := f.options(t, false, func(string, bool) ([]byte, error) { return []byte(goodRemoteContent), nil })
+				if _, err := PullUpdate("presets", local); err != nil {
+					t.Fatal(err)
+				}
+			}
+			opts := f.options(t, true, nil)
+			opts.LayerPinned = true
+			if _, err := Pin("presets", "v1.3.0", opts); err != nil {
+				t.Fatal(err)
+			}
+			if name != "second pin" {
+				if err := os.Remove(f.localPath); err != nil {
+					t.Fatal(err)
+				}
+				opts = f.options(t, true, func(string, bool) ([]byte, error) { return []byte(goodRemoteContent), nil })
+				p, err := buildPlan("presets", opts.Target.Remotes["presets"], opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for range 2 {
+					if err := remotes.Apply(p, opts.applyOptions(nil)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				row := remoteStatus(opts.View.Store, "presets", opts.Target.Remotes["presets"], 0)
+				if row.Stale || !row.Pulled || row.RefKind != source.RefTag {
+					t.Fatal("published tag selection not consumed")
+				}
+				f.write(t, f.localPath, "remotes:\n  presets:\n    url: github:other/presets\n    ref: stable\n")
+			}
+			next := f.options(t, false, func(string, bool) ([]byte, error) {
+				t.Error("downloaded replacement branch")
+				return []byte(goodRemoteContent), nil
+			})
+			next.ResolveGitHubRef = func(_, _, ref string) (source.RefKind, string, error) {
+				if ref == "refs/tags/stable" {
+					return "", "", errors.New("tag disappeared")
+				}
+				return source.RefBranch, pinSHA, nil
+			}
+			if _, err := PullUpdate("presets", next); err == nil || !strings.Contains(err.Error(), "tag disappeared") {
+				t.Fatal("lost local tag selection")
+			}
+		})
+	}
+}
+
+func TestPinIndependentTagsCommitDisplacement(t *testing.T) {
+	f := newPullFixture(t)
+	f.write(t, f.globalPath, pinDeclaration+"    ref: stable\n")
+	f.write(t, f.localPath, pinDeclaration+"    ref: stable\n")
+	opts := f.options(t, false, func(string, bool) ([]byte, error) { return []byte(goodRemoteContent), nil })
+	if _, err := PullUpdate("presets", opts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Pin("presets", "", f.options(t, false, nil)); err != nil {
+		t.Fatal(err)
+	}
+	row := remoteStatus(opts.View.Store, "presets", f.remotes(t, f.globalPath)["presets"], 0)
+	if row.RefKind != source.RefTag || !row.Stale || !row.Pinned {
+		t.Fatal("commit pin discarded the other layer's tag namespace")
+	}
+}
+
+func TestPinIndependentTagsStalePlan(t *testing.T) {
+	f := newPullFixture(t)
+	f.write(t, f.globalPath, pinDeclaration)
+	if _, err := Pin("presets", "v1.3.0", f.options(t, true, nil)); err != nil {
+		t.Fatal(err)
+	}
+	opts := f.options(t, true, func(string, bool) ([]byte, error) { return []byte(goodRemoteContent), nil })
+	p, err := buildPlan("presets", opts.Target.Remotes["presets"], opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, f.localPath, strings.Replace(pinDeclaration, "team/", "zteam/", 1))
+	if _, err := Pin("presets", "stable", f.options(t, false, nil)); err != nil {
+		t.Fatal(err)
+	}
+	rs := opts.View.Store
+	before, _ := readOrMissing(t, rs.StatePath("presets"))
+	if err := remotes.Apply(p, opts.applyOptions(nil)); err == nil || !strings.Contains(err.Error(), "changed during download") {
+		t.Fatal("stale plan did not reject another source's pin")
+	}
+	if after, _ := readOrMissing(t, rs.StatePath("presets")); after != before {
+		t.Fatal("rejected publication modified selections")
+	}
+	if _, ok := readOrMissing(t, rs.ContentPath("presets")); ok {
+		t.Fatal("rejected publication changed cached content")
+	}
+}
+
+func TestPinHistoricalCommit(t *testing.T) {
+	f := newPullFixture(t)
+	f.write(t, f.globalPath, pinDeclaration+"    ref: stable\n")
+	rs := store.DefaultRemotes()
+	if err := config.WriteRemoteContent(rs, "presets", []byte(goodRemoteContent)); err != nil {
+		t.Fatal(err)
+	}
+	st := config.RemoteState{URL: "https://raw.githubusercontent.com/team/presets/stable/enver.yaml", Ref: "stable", Commit: pinSHA, SHA256: config.RemoteChecksum([]byte(goodRemoteContent))}
+	if err := config.WriteRemoteState(rs, "presets", st); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Pin("presets", "v1.3.0", f.options(t, true, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := readOrMissing(t, rs.StatePath("presets")); !strings.Contains(raw, pinSHA) {
+		t.Error("lost historical commit")
+	}
+	f.write(t, f.globalPath, pinDeclaration+"    ref: stable\n")
+	if _, err := Pin("presets", "", f.options(t, true, nil)); err == nil {
+		t.Error("trusted historical commit")
 	}
 }

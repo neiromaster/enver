@@ -324,24 +324,44 @@ func BeginRemoteWrite(rs store.Remotes, name string) error {
 	return rs.Write(rs.StatePath(name)+".pending", nil)
 }
 
-// Record the replacement before deleting the old sidecar: on a folding
-// filesystem the two spellings name the same state and pending marker.
-func BeginRemoteRename(rs store.Remotes, old, name, digest string) error {
+// Stage at the existing sidecar, which may already have the new spelling.
+// An interrupted rename must never leave two competing snapshots.
+func BeginRemoteRename(rs store.Remotes, old, name, digest string, pending RemoteMetadata) error {
+	if !ValidRecordPath(old) {
+		return fmt.Errorf("remote %q: not a valid record path", old)
+	}
 	if !ValidRecordPath(name) {
 		return fmt.Errorf("remote %q: not a valid record path", name)
 	}
-	if err := FinishRemoteWrite(rs, old); err != nil {
-		return err
+	// A retry on a folding volume must not unlink its own marker through old.
+	if pending.RenameDigest == "" || !RemoteRenamePending(rs, name, digest) {
+		if err := FinishRemoteWrite(rs, old); err != nil {
+			return err
+		}
 	}
 	if err := rs.Write(rs.StatePath(name)+".pending", []byte(digest)); err != nil {
 		return err
 	}
-	return removeRemoteFile(old, rs.StatePath(old), "state")
+	if pending.RenameDigest == "" {
+		return removeRemoteFile(old, rs.StatePath(old), "state")
+	}
+	if _, err := os.Lstat(rs.StatePath(old)); os.IsNotExist(err) {
+		return WriteRemoteMetadata(rs, name, pending)
+	} else if err != nil {
+		return err
+	}
+	if err := WriteRemoteMetadata(rs, old, pending); err != nil {
+		return err
+	}
+	return os.Rename(rs.StatePath(old), rs.StatePath(name))
 }
 
 func RemoteRenamePending(rs store.Remotes, name, digest string) bool {
 	if _, err := os.Lstat(rs.StatePath(name)); !os.IsNotExist(err) {
-		return false
+		meta, err := ReadRemoteMetadata(rs, name)
+		if err != nil || meta.RenameDigest != digest {
+			return false
+		}
 	}
 	path := rs.StatePath(name) + ".pending"
 	info, err := os.Lstat(path)
@@ -390,7 +410,7 @@ func readRemoteCopy(rs store.Remotes, path string, rec RemoteRecord) ([]byte, Re
 			return nil, RemoteState{}, ErrRemoteChecksum
 		}
 		url, ref, err := source.ResolveRecord(rec.URL, rec.Ref)
-		if err != nil || st.URL != url || st.Ref != ref || meta.TagSelected(url, ref) {
+		if err != nil || st.URL != url || st.Ref != ref || meta.SelectsTagFor(rec.URL, url, ref) {
 			return nil, RemoteState{}, errRemoteDiverged
 		}
 		return data, st, nil
@@ -416,15 +436,15 @@ func ReadRemoteState(rs store.Remotes, name string) (RemoteState, bool) {
 }
 
 // A short tag selected by pin is not evidence that the cached bytes came from it.
-// Publishing the next download replaces the whole sidecar, consuming the intent.
 type RemoteMetadata struct {
-	RemoteState `yaml:",inline"`
-	TagURL      string `yaml:"tag_url,omitempty"`
-	TagRef      string `yaml:"tag_ref,omitempty"`
+	RenameDigest         string `yaml:"rename_digest,omitempty"`
+	RemoteState          `yaml:",inline"`
+	source.TagSelections `yaml:",inline"`
 }
 
-func (m RemoteMetadata) TagSelected(url, ref string) bool {
-	return url != "" && ref != "" && m.TagURL == url && m.TagRef == ref
+type metadataFile struct {
+	RemoteMetadata `yaml:",inline"`
+	AdditionalTags []source.TagSelection `yaml:"additional_tags,omitempty"`
 }
 
 func ReadRemoteMetadata(rs store.Remotes, name string) (RemoteMetadata, error) {
@@ -438,14 +458,24 @@ func ReadRemoteMetadata(rs store.Remotes, name string) (RemoteMetadata, error) {
 	if err != nil {
 		return RemoteMetadata{}, err
 	}
-	return decodeRemoteMetadata(name, data)
+	meta, err := decodeRemoteMetadata(name, data)
+	if err != nil {
+		return RemoteMetadata{}, err
+	}
+	return trustedMetadata(meta), nil
 }
 
 func decodeRemoteMetadata(name string, data []byte) (RemoteMetadata, error) {
-	var meta RemoteMetadata
-	if err := yaml.Unmarshal(data, &meta); err != nil {
+	var file metadataFile
+	if err := yaml.Unmarshal(data, &file); err != nil {
 		return RemoteMetadata{}, fmt.Errorf("remote %q: invalid metadata", name)
 	}
+	meta := file.RemoteMetadata
+	meta.TagSelections = meta.WithTags(file.AdditionalTags...)
+	return meta, nil
+}
+
+func trustedMetadata(meta RemoteMetadata) RemoteMetadata {
 	// A legacy commit alone cannot establish that the bytes were fetched
 	// by SHA. Require the same evidence before and after an implicit pin.
 	if source.IsGitHubRaw(meta.URL) {
@@ -453,7 +483,7 @@ func decodeRemoteMetadata(name string, data []byte) (RemoteMetadata, error) {
 			meta.Commit = ""
 		}
 	}
-	return meta, nil
+	return meta
 }
 
 // PinRemoteTag saves the selected namespace before exposing a short ref in
@@ -473,14 +503,11 @@ func PinRemoteTag(rs store.Remotes, name, url, ref string, writeRecord func() er
 		if err != nil {
 			return err
 		}
-		if meta.URL == url && meta.Ref == ref && meta.RefKind == source.RefTag {
-			url, ref = "", ""
-		}
-		if meta.TagURL == url && meta.TagRef == ref {
+		if meta.TagSelected(url, ref) || meta.URL == url && meta.Ref == ref && meta.RefKind == source.RefTag && (meta.SourceForm == "" || meta.SourceForm == "github") {
 			return writeRecord()
 		}
-		meta.TagURL, meta.TagRef = url, ref
-		if err := writeRemoteMetadata(rs, name, meta); err != nil {
+		meta.TagSelections = meta.WithTags(source.TagSelection{URL: url, Ref: ref})
+		if err := WriteRemoteMetadata(rs, name, meta); err != nil {
 			return err
 		}
 		if err := writeRecord(); err != nil {
@@ -498,14 +525,14 @@ func PinRemoteTag(rs store.Remotes, name, url, ref string, writeRecord func() er
 // rename, so a pull that dies mid-write leaves the old state, never a truncated
 // one.
 func WriteRemoteState(rs store.Remotes, name string, st RemoteState) error {
-	return writeRemoteMetadata(rs, name, RemoteMetadata{RemoteState: st})
+	return WriteRemoteMetadata(rs, name, RemoteMetadata{RemoteState: st})
 }
 
-func writeRemoteMetadata(rs store.Remotes, name string, st RemoteMetadata) error {
+func WriteRemoteMetadata(rs store.Remotes, name string, st RemoteMetadata) error {
 	if !ValidRecordPath(name) {
 		return fmt.Errorf("remote %q: not a valid record path", name)
 	}
-	data, err := yaml.Marshal(st)
+	data, err := yaml.Marshal(metadataFile{RemoteMetadata: st, AdditionalTags: st.AdditionalTags()})
 	if err != nil {
 		return fmt.Errorf("remote %q: encode state: %w", name, err)
 	}
@@ -931,7 +958,7 @@ func stateDivergenceWarning(rs store.Remotes, path string, rec RemoteRecord, pul
 		}}
 	}
 	if st.MatchesSource(rec.URL, url, ref) {
-		if meta.TagSelected(url, ref) {
+		if meta.SelectsTagFor(rec.URL, url, ref) {
 			return []Warning{{Text: fmt.Sprintf("remote %q: stored content predates the tag pin", path), Hint: apperr.Hint{Run: &apperr.Command{Verb: "pull", Args: []string{pullTarget}}}}}
 		}
 		return nil

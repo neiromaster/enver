@@ -390,7 +390,7 @@ func (p RemotePin) WriteDownload(rs store.Remotes, meta RemoteMetadata, recheck 
 		if err := p.write(meta.Ref, rs.Root()); err != nil {
 			return err
 		}
-		return writeRemoteMetadata(rs, p.name, meta)
+		return WriteRemoteMetadata(rs, p.name, meta)
 	})
 }
 

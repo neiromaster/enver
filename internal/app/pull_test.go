@@ -3310,3 +3310,75 @@ func TestPullResolutionHostPolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestPullAutomaticTagTakeover(t *testing.T) {
+	f := newPullFixture(t)
+	f.write(t, f.globalPath, pinDeclaration+"    ref: v1.0.0\nprofiles:\n  presets/ollama:\n    env: {LOCAL: yes}\n")
+	fetch := func(string, bool) ([]byte, error) { return []byte(goodRemoteContent), nil }
+	opts := f.options(t, true, fetch)
+	opts.ResolveGitHubRef = func(string, string, string) (source.RefKind, string, error) { return source.RefBranch, pinSHA, nil }
+	if _, err := PullUpdate("presets", opts); err != nil {
+		t.Fatal(err)
+	}
+	opts = f.options(t, true, fetch)
+	opts.Tags = func(string, string) ([]string, bool) { return []string{"v1.0.0"}, true }
+	if _, err := Pull("github:team/presets", "presets", opts); err == nil {
+		t.Fatal("automatic tag bypassed branch takeover confirmation")
+	} else {
+		carriesTakeOverStep(t, err)
+		for _, ref := range []string{"refs/heads/v1.0.0", "refs/tags/v1.0.0"} {
+			if !strings.Contains(err.Error(), ref) {
+				t.Error("missing namespace in takeover warning")
+			}
+		}
+	}
+	if st, _ := f.state(t, "presets"); st.RefKind != source.RefBranch {
+		t.Fatal("refusal replaced branch")
+	}
+	opts.Force = true
+	if _, err := Pull("github:team/presets", "presets", opts); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := f.state(t, "presets"); st.RefKind != source.RefTag || st.Ref != "v1.0.0" {
+		t.Fatal("force did not publish short tag")
+	}
+	opts = f.options(t, true, fetch)
+	opts.Tags = func(string, string) ([]string, bool) { return []string{"v1.0.0"}, true }
+	if _, err := Pull("github:team/presets", "presets", opts); err != nil {
+		t.Fatal("same tag required confirmation")
+	}
+}
+
+func TestCaseRenameTagPull(t *testing.T) {
+	const url = "https://raw.githubusercontent.com/team/presets/stable/enver.yaml"
+	for _, kind := range []string{"pending", "published"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newPullFixture(t)
+			f.write(t, f.globalPath, "remotes:\n  team: {url: github:team/presets, ref: stable}\n")
+			rs := store.DefaultRemotes()
+			meta := config.RemoteMetadata{TagSelections: source.TagSelections{TagURL: url, TagRef: "stable"}}
+			if kind == "published" {
+				meta = config.RemoteMetadata{RemoteState: config.RemoteState{URL: url, Ref: "stable", SourceForm: "github", RefKind: source.RefTag}}
+			}
+			if err := config.WriteRemoteMetadata(rs, "Team", meta); err != nil {
+				t.Fatal(err)
+			}
+			opts := f.options(t, true, func(string, bool) ([]byte, error) {
+				t.Error("downloaded replacement branch")
+				return []byte(goodRemoteContent), nil
+			})
+			opts.ResolveGitHubRef = func(_, _, ref string) (source.RefKind, string, error) {
+				if ref == "refs/tags/stable" {
+					return "", "", errors.New("tag disappeared")
+				}
+				return source.RefBranch, pinSHA, nil
+			}
+			if _, err := buildPlan("team", opts.Target.Remotes["team"], opts); err == nil || !strings.Contains(err.Error(), "tag disappeared") {
+				t.Error("plan lost old spelling's tag")
+			}
+			if _, err := PullUpdate("team", opts); err == nil || !strings.Contains(err.Error(), "tag disappeared") {
+				t.Error("update lost old spelling's tag")
+			}
+		})
+	}
+}

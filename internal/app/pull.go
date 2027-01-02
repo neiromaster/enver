@@ -31,7 +31,7 @@ type PullOptions struct {
 	ResolveGitHubRef source.RefResolver
 	autoTag          bool
 	unresolvedHead   bool
-	rootMetadata     *config.RemoteMetadata
+	rootMetadata     *rootSnapshot
 	// TargetIsGlobal selects the layer a registration writes: the global config
 	// by default, the project's .enver.yaml under --local.
 	TargetIsGlobal bool
@@ -597,13 +597,16 @@ func confirmTakeover(name string, rec config.RemoteRecord, opts *PullOptions) (c
 	if !declared {
 		return nil, true, nil
 	}
-	st := opts.snapshotRoot(name)
+	st, err := opts.snapshotRoot(name)
+	if err != nil {
+		return nil, false, err
+	}
 	before := storedSource(st, effective)
 	sourceChanged := !sameSource(before, rec)
 	url, ref, err := source.ResolveRecord(rec.URL, rec.Ref)
 	if err == nil && st.URL != "" {
 		sourceChanged = !st.MatchesSource(rec.URL, url, ref)
-		if source.IsGitHub(rec.URL) && st.TagSelected(url, ref) {
+		if st.SelectsTagFor(rec.URL, url, ref) || opts.autoTag && st.RefKind != source.RefTag {
 			sourceChanged = true
 			before.Ref = st.RefKind.Qualified(st.Ref)
 			rec.Ref = source.RefTag.Qualified(ref)
@@ -649,8 +652,11 @@ func confirmRefetch(name string, rec config.RemoteRecord, opts *PullOptions) (ch
 	if resolveErr != nil {
 		return nil, true, nil // pullTree reports the unusable source
 	}
-	st := opts.snapshotRoot(name)
-	selected := source.IsGitHub(rec.URL) && st.TagSelected(url, ref)
+	st, err := opts.snapshotRoot(name)
+	if err != nil {
+		return nil, false, err
+	}
+	selected := st.SelectsTagFor(rec.URL, url, ref)
 	if st.URL == "" || (st.MatchesSource(rec.URL, url, ref) && !selected) {
 		return nil, true, nil
 	}
@@ -850,6 +856,11 @@ func (o PullOptions) refResolver() source.RefResolver {
 // host no saved record knows stops the plan before it connects; a dry run
 // leaves it disarmed and lists the new hosts instead.
 func buildPlan(name string, rec config.RemoteRecord, opts PullOptions) (plan.Plan, error) {
+	if opts.rootMetadata == nil {
+		if _, err := opts.snapshotRoot(name); err != nil {
+			return plan.Plan{}, err
+		}
+	}
 	f := fetch.DefaultFetcher()
 	f.AllowPrivate = opts.AllowPrivate
 	fetchFn := opts.Fetch
@@ -1012,24 +1023,34 @@ func warningPath(warning string) (string, bool) {
 	return path, true
 }
 
-// Confirmation and planning must agree on which namespace was selected.
-func (o *PullOptions) snapshotRoot(name string) config.RemoteMetadata {
-	meta, _ := config.ReadRemoteMetadata(o.View.Store, name)
-	o.rootMetadata = &meta
-	return meta
+type rootSnapshot struct {
+	meta  config.RemoteMetadata
+	exact bool
+	old   string
+}
+
+// Confirmation, planning and the write guard must agree on the sidecar.
+func (o *PullOptions) snapshotRoot(name string) (config.RemoteMetadata, error) {
+	exact, old := storedSpelling(o.View.Store, name)
+	meta, err := remotes.ReadRootMetadata(o.View.Store, name, old)
+	if err != nil {
+		return config.RemoteMetadata{}, err
+	}
+	o.rootMetadata = &rootSnapshot{meta: meta, exact: exact, old: old}
+	return meta, nil
 }
 
 // storedRemotes is the remote store as the plan reads its saved side.
 type storedRemotes struct {
 	rs   store.Remotes
-	root *config.RemoteMetadata
+	root *rootSnapshot
 }
 
 // State returns the sidecar saved for path.
 func (s storedRemotes) State(path string) (plan.State, bool) {
 	var meta config.RemoteMetadata
 	if s.root != nil && !strings.Contains(path, "/") {
-		meta = *s.root
+		meta = s.root.meta
 	} else {
 		meta, _ = config.ReadRemoteMetadata(s.rs, path)
 	}
@@ -1055,6 +1076,9 @@ func (s storedRemotes) Content(path, checksum string) ([]byte, bool) {
 // Spelling reports whether path's saved files sit spelled exactly as path
 // spells them.
 func (s storedRemotes) Spelling(path string) (exact bool, old string) {
+	if s.root != nil && !strings.Contains(path, "/") {
+		return s.root.exact, s.root.old
+	}
 	return storedSpelling(s.rs, path)
 }
 

@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -381,5 +384,34 @@ func TestLegacyRemoteWarningOncePerCommand(t *testing.T) {
 		if strings.Count(buf.String(), "checksum") != 1 || !strings.Contains(buf.String(), "enver remote update") {
 			t.Fatal("expected one actionable legacy cache warning")
 		}
+	}
+}
+
+func TestDoctorUnknownRefOffline(t *testing.T) {
+	en, _ := newKeyCLI(t, &memKeychain{})
+	f := en.newPullCmdFixture(t)
+	en.pullResolveRef = nil
+	writePullFile(t, f.globalPath, "remotes:\n  team: {url: github:team/presets, ref: stable}\n")
+	rs := store.DefaultRemotes()
+	if err := config.WriteRemoteContent(rs, "team", []byte(loadWarningsBody)); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteRemoteState(rs, "team", config.RemoteState{URL: "https://raw.githubusercontent.com/team/presets/stable/enver.yaml", Ref: "stable"}); err != nil {
+		t.Fatal(err)
+	}
+	original := http.DefaultTransport
+	transport := original.(*http.Transport).Clone()
+	transport.Proxy = func(*http.Request) (*url.URL, error) {
+		t.Error("doctor attempted HTTP lookup")
+		return nil, errors.New("offline")
+	}
+	http.DefaultTransport = transport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	out, err := en.runCommand(t, "doctor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "unknown ref type") {
+		t.Fatal("missing unknown ref advisory")
 	}
 }

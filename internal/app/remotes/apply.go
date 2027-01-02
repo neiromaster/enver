@@ -105,20 +105,62 @@ func Apply(p plan.Plan, opts Options) error {
 }
 
 func StoredState(st config.RemoteMetadata) plan.State {
-	return plan.State{SourceForm: st.SourceForm, TagURL: st.TagURL, TagRef: st.TagRef, RefKind: st.RefKind, SHA256: st.SHA256, URL: st.URL, Ref: st.Ref, Commit: st.Commit}
+	return plan.State{RenameDigest: st.RenameDigest, SourceForm: st.SourceForm, TagSelections: st.TagSelections, RefKind: st.RefKind, SHA256: st.SHA256, URL: st.URL, Ref: st.Ref, Commit: st.Commit}
+}
+
+// ReadRootMetadata follows only the spelling captured by the plan. On a
+// folding volume the two paths can refer to the same sidecar.
+func ReadRootMetadata(rs store.Remotes, name, old string) (config.RemoteMetadata, error) {
+	if old == "" {
+		meta, err := config.ReadRemoteMetadata(rs, name)
+		if _, unreadable := errors.AsType[*os.PathError](err); unreadable {
+			return meta, err
+		}
+		return meta, nil
+	}
+	if !config.ValidRecordName(old) || !config.ValidRecordName(name) {
+		return config.RemoteMetadata{}, fmt.Errorf("invalid remote rename")
+	}
+	previous, err := os.Lstat(rs.StatePath(old))
+	if os.IsNotExist(err) {
+		return config.ReadRemoteMetadata(rs, name)
+	}
+	if err != nil {
+		return config.RemoteMetadata{}, err
+	}
+	current, err := os.Lstat(rs.StatePath(name))
+	if err != nil && !os.IsNotExist(err) {
+		return config.RemoteMetadata{}, err
+	}
+	if err == nil {
+		// Atomic replacement splits hard links, but not case-folding aliases.
+		entries, err := os.ReadDir(rs.Root())
+		if err != nil {
+			return config.RemoteMetadata{}, err
+		}
+		has := func(base string) bool {
+			return slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == base+".meta" })
+		}
+		if !os.SameFile(previous, current) || old != name && has(old) && has(name) {
+			return config.RemoteMetadata{}, fmt.Errorf("remote %q has conflicting metadata under %q", name, old)
+		}
+	}
+	return config.ReadRemoteMetadata(rs, old)
 }
 
 func publish(rs store.Remotes, fetched []plan.Step, p plan.Plan) error {
 	if p.RootState != nil {
-		meta, err := config.ReadRemoteMetadata(rs, p.Root)
-		if _, unreadable := errors.AsType[*os.PathError](err); unreadable {
+		meta, err := ReadRootMetadata(rs, p.Root, p.Steps[0].RenamedFrom)
+		if err != nil {
 			return err
 		}
 		current := StoredState(meta)
 		if current != *p.RootState {
 			// A retry may find the root published before a child failed.
-			expected, err := publication(p.Steps[0])
-			renaming := p.Steps[0].RenamedFrom != "" && current == (plan.State{}) && config.RemoteRenamePending(rs, p.Root, renameDigest(p.RootState, p.Steps[0], expected))
+			expected, err := publication(p.Steps[0], p.RootState)
+			step := p.Steps[0]
+			digest := renameDigest(p.RootState, step, expected)
+			renaming := step.RenamedFrom != "" && current == StoredState(renameMetadata(p.RootState, step, digest)) && config.RemoteRenamePending(rs, p.Root, digest)
 			if err != nil || current != expected && !renaming {
 				return fmt.Errorf("remote %q changed during download; retry the update", p.Root)
 			}
@@ -130,7 +172,7 @@ func publish(rs store.Remotes, fetched []plan.Step, p plan.Plan) error {
 		}
 	}
 	for _, step := range fetched {
-		if err := writeState(rs, step); err != nil {
+		if err := writeState(rs, step, p.RootState); err != nil {
 			return err
 		}
 	}
@@ -195,7 +237,7 @@ func writeContent(rs store.Remotes, step plan.Step, snapshot *plan.State) error 
 		if err != nil {
 			return err
 		}
-		next, err := publication(step)
+		next, err := publication(step, snapshot)
 		if err != nil {
 			return err
 		}
@@ -204,7 +246,7 @@ func writeContent(rs store.Remotes, step plan.Step, snapshot *plan.State) error 
 			if err := config.RemoveRemoteContent(rs, step.RenamedFrom); err != nil {
 				return err
 			}
-			if err := config.BeginRemoteRename(rs, step.RenamedFrom, step.Path, digest); err != nil {
+			if err := config.BeginRemoteRename(rs, step.RenamedFrom, step.Path, digest, renameMetadata(snapshot, step, digest)); err != nil {
 				return err
 			}
 		}
@@ -224,20 +266,40 @@ func writeContent(rs store.Remotes, step plan.Step, snapshot *plan.State) error 
 	return config.WriteRemoteContent(rs, step.Path, step.Content)
 }
 
-func publication(step plan.Step) (plan.State, error) {
+func retainedTags(snapshot *plan.State, step plan.Step) source.TagSelections {
+	if snapshot == nil || strings.Contains(step.Path, "/") {
+		return source.TagSelections{}
+	}
+	return snapshot.RetainPublishedTag(snapshot.SourceForm, snapshot.RefKind, snapshot.URL, snapshot.Ref)
+}
+
+func renameMetadata(snapshot *plan.State, step plan.Step, digest string) config.RemoteMetadata {
+	tags := retainedTags(snapshot, step)
+	if tags.TagURL == "" {
+		return config.RemoteMetadata{}
+	}
+	return config.RemoteMetadata{RenameDigest: digest, TagSelections: tags}
+}
+
+func publication(step plan.Step, snapshot *plan.State) (plan.State, error) {
 	url, ref, err := source.ResolveRecord(step.Record.URL, step.Record.Ref)
 	if err != nil {
 		return plan.State{}, err
 	}
-	return plan.State{SourceForm: source.Form(step.Record.URL), URL: url, Ref: ref, Commit: step.Commit, RefKind: step.RefKind, SHA256: config.RemoteChecksum(step.Content)}, nil
+	next := plan.State{SourceForm: source.Form(step.Record.URL), URL: url, Ref: ref, Commit: step.Commit, RefKind: step.RefKind, SHA256: config.RemoteChecksum(step.Content)}
+	next.TagSelections = retainedTags(snapshot, step)
+	if source.IsGitHub(step.Record.URL) && next.RefKind == source.RefTag {
+		next.TagSelections = next.WithoutTag(url, ref)
+	}
+	return next, nil
 }
 
 // writeState records one fetched record's provenance, naming the source the
 // record's declaration resolves to and the commit it resolved. A sidecar that
 // already records the same source, commit and checksum is not rewritten, so the
 // pulled-at time of a repeat apply stays as it was.
-func writeState(rs store.Remotes, step plan.Step) error {
-	next, err := publication(step)
+func writeState(rs store.Remotes, step plan.Step, snapshot *plan.State) error {
+	next, err := publication(step, snapshot)
 	if err != nil {
 		return err
 	}
@@ -247,12 +309,13 @@ func writeState(rs store.Remotes, step plan.Step) error {
 		}
 		return nil
 	}
-	if err := config.WriteRemoteState(rs, step.Path, config.RemoteState{
+	st := config.RemoteState{
 		SourceForm: next.SourceForm, SHA256: next.SHA256, URL: next.URL, Ref: next.Ref, Commit: next.Commit, RefKind: next.RefKind,
 
 		RevisionVerified: source.IsGitHub(step.Record.URL) && source.IsCommit(next.Commit),
 		PulledAt:         time.Now().UTC(),
-	}); err != nil {
+	}
+	if err := config.WriteRemoteMetadata(rs, step.Path, config.RemoteMetadata{RemoteState: st, TagSelections: next.TagSelections}); err != nil {
 		return err
 	}
 	return config.FinishRemoteWrite(rs, step.Path)
