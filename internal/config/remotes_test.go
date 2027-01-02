@@ -16,6 +16,68 @@ import (
 	"github.com/neiromaster/enver/internal/store"
 )
 
+func TestRemoteConfigCollisionEmptyDirectory(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "cache")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	probe := filepath.Join(dir, "probe")
+	if err := os.Mkdir(probe, 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := os.Stat(filepath.Join(dir, "PROBE"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	want := err == nil
+	if err := os.Remove(probe); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(parent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(parent, info.Mode().Perm()&^0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.Chmod(parent, info.Mode().Perm()); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	guard, err := ProtectConfigs(filepath.Join(dir, "TEAM.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := guard.overlaps(filepath.Join(dir, "team.yaml"))
+	if err != nil || got != want {
+		t.Fatalf("empty cache overlap = %v, %v; want %v", got, err, want)
+	}
+
+	numeric := filepath.Join(dir, "123")
+	if err := os.Mkdir(numeric, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if folded, err := foldsCase(numeric); err != nil || folded != want {
+		t.Fatalf("numeric cache folds case = %v, %v; want %v", folded, err, want)
+	}
+
+	// Only the existing directory differs in case, not the missing filename.
+	alias := filepath.Join(parent, "CACHE")
+	_, err = os.Stat(alias)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	want = err == nil
+	got, err = guard.overlaps(filepath.Join(alias, "TEAM.yaml"))
+	if err != nil || got != want {
+		t.Fatalf("parent alias overlap = %v, %v; want %v", got, err, want)
+	}
+}
+
 // wantStep fails the test unless got is the next step want names: one command,
 // verb, arguments and the file it is about, a choice of two commands, or one
 // sentence.

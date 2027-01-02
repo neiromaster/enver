@@ -110,6 +110,206 @@ func CheckRemoteContent(st RemoteState, data []byte) error {
 	return nil
 }
 
+// RemoteGuard protects the entries needed to reach either config, not just
+// the final targets: removing an intermediate link can also break a config.
+type RemoteGuard struct {
+	entries []os.FileInfo
+	missing []string
+}
+
+func ProtectConfigs(paths ...string) (RemoteGuard, error) {
+	var g RemoteGuard
+	seen := make(map[string]bool)
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		abs, err := absolutePath(path)
+		if err != nil {
+			return g, err
+		}
+		if err := g.track(abs, seen, 0); err != nil {
+			return g, err
+		}
+		if _, err := os.Stat(abs); os.IsNotExist(err) {
+			target, err := canonicalTarget(abs)
+			if err != nil {
+				return g, err
+			}
+			g.missing = append(g.missing, target)
+		}
+	}
+	return g, nil
+}
+
+func (g *RemoteGuard) track(path string, seen map[string]bool, depth int) error {
+	if depth > 40 {
+		return fmt.Errorf("too many levels of symbolic links: %s", path)
+	}
+	for len(path) > len(filepath.VolumeName(path))+1 {
+		if seen[path] {
+			break
+		}
+		seen[path] = true
+		dir, _ := filepath.Split(path)
+		info, err := os.Lstat(path)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if err == nil {
+			g.entries = append(g.entries, info)
+			if info.Mode()&os.ModeSymlink != 0 {
+				link, err := os.Readlink(path)
+				if err != nil {
+					return err
+				}
+				if !filepath.IsAbs(link) {
+					link = dir + link
+				}
+				if err := g.track(link, seen, depth+1); err != nil {
+					return err
+				}
+			}
+		}
+		path = dir
+		for len(path) > len(filepath.VolumeName(path))+1 && os.IsPathSeparator(path[len(path)-1]) {
+			path = path[:len(path)-1]
+		}
+	}
+	return nil
+}
+
+func (g RemoteGuard) Check(rs store.Remotes, name string, removeTree bool) error {
+	paths := []string{rs.ContentPath(name), rs.StatePath(name), rs.StatePath(name) + ".pending"}
+	if removeTree {
+		paths = append(paths, filepath.Join(rs.Root(), filepath.FromSlash(name)))
+	}
+	for _, path := range paths {
+		overlap, err := g.overlaps(path)
+		if err != nil {
+			return err
+		}
+		if overlap {
+			return apperr.New(apperr.Config, fmt.Sprintf("remote %q: config file overlaps its cache", name))
+		}
+	}
+	return nil
+}
+
+func (g RemoteGuard) overlaps(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		if len(g.missing) == 0 {
+			return false, nil
+		}
+		target, err := canonicalTarget(path)
+		if err != nil {
+			return false, err
+		}
+		// Missing parents are also destinations: the store creates them before writing.
+		for dir := target; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+			for _, missing := range g.missing {
+				if dir == missing {
+					return true, nil
+				}
+				if strings.EqualFold(dir, missing) {
+					folded, err := sameFoldedTarget(dir, missing)
+					if folded || err != nil {
+						return folded, err
+					}
+				}
+			}
+		}
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if g.contains(info) {
+		return true, nil
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Stat(path)
+		if err == nil && !target.IsDir() {
+			return g.contains(target), nil
+		}
+	}
+	return false, nil
+}
+
+// Existing parents may differ in case policy from the missing names below them.
+func sameFoldedTarget(a, b string) (bool, error) {
+	sameSuffix := true
+	for {
+		sameSuffix = sameSuffix && filepath.Base(a) == filepath.Base(b)
+		a, b = filepath.Dir(a), filepath.Dir(b)
+		if a == b {
+			return foldsCase(a)
+		}
+		left, err := os.Stat(a)
+		if err != nil && !os.IsNotExist(err) {
+			return false, err
+		}
+		right, err := os.Stat(b)
+		if err != nil && !os.IsNotExist(err) {
+			return false, err
+		}
+		if left == nil && right == nil && a != filepath.Dir(a) {
+			continue
+		}
+		if left == nil || right == nil || !os.SameFile(left, right) {
+			return false, nil
+		}
+		if sameSuffix {
+			return true, nil
+		}
+		return foldsCase(a)
+	}
+}
+
+// Missing directories inherit from the nearest existing directory. An empty
+// directory, however, can have a different case policy from its parent.
+func foldsCase(dir string) (bool, error) {
+	for {
+		entries, err := os.ReadDir(dir)
+		if os.IsNotExist(err) && dir != filepath.Dir(dir) {
+			dir = filepath.Dir(dir)
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			i := strings.IndexAny(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+			if i < 0 {
+				continue
+			}
+			alt := name[:i] + string(name[i]^0x20) + name[i+1:]
+			if slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == alt }) {
+				return false, nil
+			}
+			other, err := os.Lstat(filepath.Join(dir, alt))
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			original, err := entry.Info()
+			if err != nil {
+				return false, err
+			}
+			return os.SameFile(original, other), nil
+		}
+		return directoryFoldsCase(dir)
+	}
+}
+
+func (g RemoteGuard) contains(info os.FileInfo) bool {
+	return slices.ContainsFunc(g.entries, func(entry os.FileInfo) bool { return os.SameFile(info, entry) })
+}
+
 // A separate marker survives an interrupted first migration, when the old
 // sidecar still has no checksum to distinguish old bytes from new ones.
 func BeginRemoteWrite(rs store.Remotes, name string) error {

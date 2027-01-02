@@ -450,8 +450,8 @@ func Pin(name, ref string, opts PullOptions) (string, error) {
 		return "", err
 	}
 	rs := opts.View.Store
-	if sameFile(from.path, rs.ContentPath(name)) || sameFile(from.path, rs.StatePath(name)) {
-		return "", apperr.New(apperr.Config, fmt.Sprintf("remote %q: config file overlaps its cache", name))
+	if err := opts.checkRemoteConfig(name, false); err != nil {
+		return "", err
 	}
 	if ref == "" {
 		args := []string{name}

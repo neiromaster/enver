@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -956,5 +957,161 @@ func TestRemotePinCustomConfigInCache(t *testing.T) {
 	before := gh.count()
 	if s.run("--config", cfg, "remote", "pin", "presets").ExitCode != 0 || !strings.Contains(s.readFile(cfg), refOne) || gh.count() != before {
 		t.Fatal("failed to pin custom config offline inside the cache directory")
+	}
+}
+
+func TestRemoteConfigCollision(t *testing.T) {
+	for _, tc := range []struct{ name, path, op string }{
+		{"update marker", "team.meta.pending", "update"}, {"remove marker", "team.meta.pending", "rm"},
+		{"content", "team.yaml", "update"}, {"state", "team.meta", "rm"},
+		{"register", "team.meta.pending", "add"}, {"pin", "team.meta.pending", "pin"},
+		{"sweep", "team/sub/config.yaml", "rm"}, {"orphan", "team/sub/config.yaml", "update"},
+		{"other layer", "team.meta.pending", "update"}, {"file", "team.meta.pending", "rm"},
+		{"alias", "team.meta.pending", "update"}, {"linked directory", "team/link/config.yaml", "rm"},
+		{"custom", "custom.yaml", "update"},
+		{"surviving declaration", "team.meta.pending", "rm"},
+		{"missing root", "", "add"},
+		{"case sibling", "TEAM.yaml", "add"},
+		{"numeric cache entry", "TEAM.yaml", "add"},
+		{"hard link", "team.meta.pending", "update"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSandbox(t)
+			src := filepath.Join(s.project, "source.yaml")
+			s.writeFile(src, "profiles: {p: {env: {K: sample}}}\n")
+			decl := "remotes:\n  team:\n    url: file:" + filepath.ToSlash(src) + "\n"
+			s.writeLocal("profiles: {}\n")
+			cache := s.remotesDir()
+			flag := "--config"
+			cfg := filepath.Join(cache, tc.path)
+			link := func(target, path string) {
+				t.Helper()
+				if err := os.Symlink(target, path); err != nil {
+					if runtime.GOOS == "windows" {
+						t.Skip("symlinks unavailable")
+					}
+					t.Fatal(err)
+				}
+			}
+			distinct := false
+			switch tc.name {
+			case "missing root", "case sibling", "numeric cache entry":
+				s.writeGlobal("profiles: {}\n")
+				if tc.name == "numeric cache entry" {
+					s.writeFile(filepath.Join(cache, "123"), "")
+				}
+				if tc.name != "missing root" {
+					s.writeFile(filepath.Join(cache, "probe"), "")
+					_, err := os.Stat(filepath.Join(cache, "PROBE"))
+					if err != nil && !os.IsNotExist(err) {
+						t.Fatal(err)
+					}
+					distinct = os.IsNotExist(err)
+					if err := os.Remove(filepath.Join(cache, "probe")); err != nil {
+						t.Fatal(err)
+					}
+					t.Logf("case sensitive: %v", distinct)
+				}
+			case "surviving declaration":
+				s.writeLocal(decl)
+				s.writeFile(cfg, decl)
+			case "hard link":
+				s.writeFile(cfg, decl)
+				target := cfg
+				cfg = filepath.Join(s.project, "linked.yaml")
+				if err := os.Link(target, cfg); err != nil {
+					t.Fatal(err)
+				}
+			case "pin":
+				s.writeFile(cfg, "remotes:\n  team:\n    url: github:org/team\n")
+			case "file":
+				flag = "--file"
+				cfg = filepath.Join(s.project, "standalone.yaml")
+				cache = filepath.Join(s.project, ".enver", "standalone.yaml")
+				target := filepath.Join(cache, tc.path)
+				s.writeFile(target, decl)
+				link(target, cfg)
+			case "other layer":
+				s.writeFile(cfg, "profiles: {}\n")
+				cfg = s.localPath()
+				if err := os.Remove(cfg); err != nil {
+					t.Fatal(err)
+				}
+				link(filepath.Join(cache, tc.path), cfg)
+				cfg = s.configPath()
+				s.writeFile(cfg, decl)
+			case "alias":
+				s.writeFile(cfg, decl)
+				target := cfg
+				cfg = filepath.Join(s.project, "alias.yaml")
+				link(target, cfg)
+			case "linked directory":
+				s.writeFile(filepath.Join(s.project, "config.yaml"), decl)
+				if err := os.MkdirAll(filepath.Join(cache, "team"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				link(s.project, filepath.Join(cache, "team", "link"))
+			case "register":
+				s.writeFile(cfg, "profiles: {}\n")
+			default:
+				s.writeFile(cfg, decl)
+			}
+			if tc.name == "orphan" {
+				s.writeFile(filepath.Join(cache, "team", "sub.yaml"), "profiles: {}\n")
+			}
+			snapshot := func() map[string]string {
+				files := map[string]string{}
+				for _, root := range []string{filepath.Dir(s.configPath()), s.project} {
+					err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+						if err != nil {
+							return err
+						}
+						if info.Mode()&os.ModeSymlink != 0 {
+							files[path], err = os.Readlink(path)
+							return err
+						}
+						if info.IsDir() {
+							files[path] = "dir"
+						} else {
+							files[path] = s.readFile(path)
+						}
+						return nil
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				return files
+			}
+			args := []string{flag, cfg, "remote", tc.op, "team"}
+			if tc.name == "surviving declaration" {
+				args = append(args, "--no-local")
+			}
+			switch tc.op {
+			case "add":
+				args = []string{flag, cfg, "remote", "add", "file:" + src, "--as", "team"}
+			case "pin":
+				args = append(args, refOne)
+			}
+			before := snapshot()
+			r := s.run(args...)
+			code := r.ExitCode
+			if distinct && (code != 0 || !strings.Contains(s.readFile(cfg), "team:")) {
+				t.Fatal("distinct config not registered")
+			}
+			if tc.name == "custom" || distinct {
+				if code != 0 || s.readFile(filepath.Join(cache, "team.yaml")) != s.readFile(src) {
+					t.Fatal("noncolliding config refused")
+				}
+				return
+			}
+			intact := maps.Equal(before, snapshot())
+			if code == 0 || !intact {
+				t.Fatal("active configuration not protected")
+			}
+			if !strings.Contains(r.Stderr, "overlaps") {
+				t.Fatal("missing collision diagnostic")
+			}
+		})
 	}
 }

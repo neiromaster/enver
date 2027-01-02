@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,7 +24,8 @@ import (
 type Options struct {
 	// Store is the remote store: the directory holding each record's content
 	// and state sidecar.
-	Store store.Remotes
+	Store       store.Remotes
+	ConfigPaths []string
 	// Registration is the record a pull adds or updates in a config layer;
 	// nil when the plan only refreshes content.
 	Registration *Registration
@@ -35,11 +35,36 @@ type Options struct {
 // is written only when the layer does not already declare the same one.
 type Registration struct {
 	// Path is the config file whose remotes: section holds the record.
-	Path string
+	Path          string
+	TargetVersion config.Version
 	// Name is the record's name, its key in the remotes: section.
 	Name string
 	// Record is the declaration to store.
 	Record config.RemoteRecord
+}
+
+func (opts Options) checkConfigs(p plan.Plan) error {
+	paths := opts.ConfigPaths
+	if reg := opts.Registration; reg != nil && !slices.Contains(paths, reg.Path) {
+		paths = append(slices.Clone(paths), reg.Path)
+	}
+	guard, err := config.ProtectConfigs(paths...)
+	if err != nil {
+		return err
+	}
+	for _, step := range p.Steps {
+		if step.Kind == plan.Fetch || step.Kind == plan.Sweep || opts.Registration != nil {
+			if err := guard.Check(opts.Store, step.Path, step.Kind == plan.Sweep); err != nil {
+				return err
+			}
+		}
+		if step.RenamedFrom != "" {
+			if err := guard.Check(opts.Store, step.RenamedFrom, true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Apply writes the plan: every fetched record's content first, then every
@@ -50,6 +75,14 @@ type Registration struct {
 // the later ones untouched; the content already written stands, and applying
 // the plan again completes the remaining work.
 func Apply(p plan.Plan, opts Options) error {
+	if err := opts.checkConfigs(p); err != nil {
+		return err
+	}
+	if reg := opts.Registration; reg != nil {
+		if _, _, err := reg.pending(); err != nil {
+			return err
+		}
+	}
 	var fetched []plan.Step
 	sweep := false
 	for _, step := range p.Steps {
@@ -208,21 +241,30 @@ func writeState(rs store.Remotes, step plan.Step) error {
 	return config.FinishRemoteWrite(rs, step.Path)
 }
 
-// register stores the record in its config layer's remotes: section, leaving
-// the section's other records as they stand. A layer that already declares
-// the same record is not rewritten, so a repeat apply touches no config file.
-func register(reg *Registration) error {
-	current, err := config.LoadFile(reg.Path)
+// A retry may already have registered exactly this declaration.
+func (reg *Registration) pending() (map[string]config.RemoteRecord, config.Version, error) {
+	current, version, err := config.ReadTargetAt(reg.Path, false, config.Version{})
 	if err != nil {
-		return err
+		return nil, version, err
 	}
 	if existing, ok := current.Remotes[reg.Name]; ok && existing.Equal(reg.Record) {
-		return nil
+		return nil, version, nil
 	}
-	next := maps.Clone(current.Remotes)
+	if err := reg.TargetVersion.Check(reg.Path, version); err != nil {
+		return nil, version, err
+	}
+	next := current.Remotes
 	if next == nil {
-		next = map[string]config.RemoteRecord{}
+		next = make(map[string]config.RemoteRecord)
 	}
 	next[reg.Name] = reg.Record
-	return config.WriteRemotes(reg.Path, next)
+	return next, version, nil
+}
+
+func register(reg *Registration) error {
+	next, version, err := reg.pending()
+	if err != nil || next == nil {
+		return err
+	}
+	return config.WriteRemotesAt(reg.Path, next, version)
 }

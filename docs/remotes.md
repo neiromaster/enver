@@ -311,6 +311,23 @@ subtree again.
   KDF parameters parse within the caps (with a count cap on encrypted values).
   A refused upstream fails the fetch and leaves the record, the content and the
   sidecar exactly as they were.
+- **Config paths that overlap the remote store.** Before applying changes for
+  a record, `remote add`, `remote update` (including `pull`), `remote pin`,
+  and `remote rm` check for overlaps with the global or project config, or
+  with the standalone config selected by `--file`. The check covers stored
+  content, sidecars, `.pending` markers, and subtrees the operation would
+  remove. It checks filesystem aliases, including hard links and symlinks used
+  to reach the config. A detected overlap gives `config file overlaps its cache`
+  before that record's changes are written. A config such as `custom.yaml`
+  can still live inside the store if it does not overlap those paths. If you
+  see this error, select or move the config to a non-overlapping path before
+  retrying.
+- **Concurrent config edits.** If `remote add` or `remote rm` needs to rewrite
+  a declaration, it refuses the write if the target config has changed since
+  it was read. For example, an add that was downloading does not overwrite a
+  pin saved meanwhile. Review the current declaration before retrying. An add
+  can report the conflict after writing stored content or sidecars; those
+  writes are not rolled back.
 - **Interrupted writes and mismatched bytes.** enver marks a replacement as
   pending before writing it and clears the marker after saving the matching
   sidecar. A pending copy or one whose bytes do not match its saved checksum

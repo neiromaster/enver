@@ -137,6 +137,11 @@ func TestApplySecondRunTouchesNoFile(t *testing.T) {
 		Store:        rs,
 		Registration: &Registration{Path: cfgPath, Name: "a", Record: config.RemoteRecord{URL: "https://example.com/a.yaml", Ref: "v1"}},
 	}
+	_, version, err := config.ReadDocument(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.Registration.TargetVersion = version
 	if err := Apply(p, opts); err != nil {
 		t.Fatalf("first Apply: %v", err)
 	}
@@ -385,4 +390,70 @@ func TestApplyChecksRootAfterLock(t *testing.T) {
 	if err != nil || meta.TagRef != "stable" {
 		t.Fatal("lost tag selection")
 	}
+}
+
+func TestRemoteConfigCollisionRenamedTree(t *testing.T) {
+	rs := store.Remotes{Dir: t.TempDir()}
+	path := filepath.Join(rs.Root(), "Team", "sub", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteRemotes(path, map[string]config.RemoteRecord{"original": {URL: "https://example.com/original.yaml"}}); err != nil {
+		t.Fatal(err)
+	}
+	step := fetchStep("team", "https://example.com/team.yaml", "", "profiles: {}\n", "")
+	step.RenamedFrom = "Team"
+	opts := Options{Store: rs, Registration: &Registration{Path: path, Name: "team", Record: config.RemoteRecord{URL: step.Record.URL}}}
+	err := Apply(plan.Plan{Root: "team", Steps: []plan.Step{step}}, opts)
+	if err == nil || loadRemotes(t, path)["original"].URL == "" {
+		t.Fatal("rename removed active configuration")
+	}
+}
+
+func TestApplyRegistrationSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	rec := config.RemoteRecord{URL: "github:org/team", Ref: "HEAD"}
+	if err := config.WriteRemotes(path, map[string]config.RemoteRecord{"other": rec}); err != nil {
+		t.Fatal(err)
+	}
+	_, version, err := config.ReadDocument(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	reg := Registration{Path: path, Name: "added", Record: rec, TargetVersion: version}
+	t.Run("before publication", func(t *testing.T) {
+		rs := store.Remotes{Dir: filepath.Join(t.TempDir(), "cache")}
+		p := plan.Plan{Root: "added", Steps: []plan.Step{fetchStep("added", rec.URL, rec.Ref, "profiles: {}\n", "")}}
+		if err := Apply(p, Options{Store: rs, Registration: &reg}); err == nil {
+			t.Fatal("accepted transient registration snapshot")
+		}
+		requireGone(t, rs.Root())
+		requireGone(t, path)
+	})
+
+	next, _, pendingErr := reg.pending()
+	if err := config.WriteRemotes(path, map[string]config.RemoteRecord{"other": rec}); err != nil {
+		t.Fatal(err)
+	}
+	if _, restored, err := config.ReadDocument(path); err != nil || restored != version {
+		t.Fatal("original config was not restored")
+	}
+	if pendingErr == nil || next != nil {
+		t.Fatal("prepared replacement from a transient snapshot")
+	}
+}
+
+func TestRemoteConfigCollisionNestedDirectory(t *testing.T) {
+	rs := store.Remotes{Dir: filepath.Join(t.TempDir(), "cache")}
+	p := plan.Plan{Root: "team", Steps: []plan.Step{
+		fetchStep("team", "github:org/team", "HEAD", "profiles: {}\n", ""),
+		fetchStep("team/sub", "github:org/sub", "HEAD", "profiles: {}\n", ""),
+	}}
+	if err := Apply(p, Options{Store: rs, ConfigPaths: []string{filepath.Join(rs.Root(), "team")}}); err == nil {
+		t.Fatal("created directory at missing config path")
+	}
+	requireGone(t, rs.Root())
 }
