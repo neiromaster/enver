@@ -14,12 +14,12 @@ func directoryFoldsCase(dir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var fs unix.Statfs_t
 	if err := unix.Fstatfs(int(f.Fd()), &fs); err != nil {
 		return false, err
 	}
-	switch uint32(fs.Type) {
+	switch int64(fs.Type) & 0xffffffff {
 	case unix.XFS_SUPER_MAGIC:
 		return xfsFoldsCase(dir, int(f.Fd()))
 	case unix.BTRFS_SUPER_MAGIC, unix.RAMFS_MAGIC:
