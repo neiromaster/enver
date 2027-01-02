@@ -106,6 +106,18 @@ func (o PullOptions) command(verb string, args ...string) string {
 	return strings.Join(append([]string{"enver", verb}, args...), " ")
 }
 
+func (opts PullOptions) applyOptions(reg *remotes.Registration) remotes.Options {
+	return remotes.Options{Store: opts.View.Store, ConfigPaths: []string{opts.TargetPath, opts.OtherPath}, Registration: reg}
+}
+
+func (opts PullOptions) checkRemoteConfig(name string, removeTree bool) error {
+	guard, err := config.ProtectConfigs(opts.TargetPath, opts.OtherPath)
+	if err != nil {
+		return err
+	}
+	return guard.Check(opts.View.Store, name, removeTree)
+}
+
 // Pull registers a source under name in the target layer and fetches it. A name
 // the target already declares is re-registered: the summary prints the source it
 // pointed at and the one it points at now, and when user-layer patch profiles
@@ -182,7 +194,7 @@ func Pull(rawSource, name string, opts PullOptions) (string, error) {
 	if opts.DryRun {
 		return renderPlan(p)
 	}
-	if err := remotes.Apply(p, remotes.Options{Store: opts.View.Store, Registration: &remotes.Registration{Path: opts.TargetPath, Name: name, Record: rec}}); err != nil {
+	if err := remotes.Apply(p, opts.applyOptions(&remotes.Registration{Path: opts.TargetPath, TargetVersion: opts.TargetVersion, Name: name, Record: rec})); err != nil {
 		return "", err
 	}
 	res, err := summarizePlan(p)
@@ -423,20 +435,24 @@ func PullRemove(name string, opts PullOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	survivor, survives := into.cfg.Remotes[name]
+	if err := opts.checkRemoteConfig(name, !survives); err != nil {
+		return "", err
+	}
 	next := maps.Clone(from.cfg.Remotes)
 	delete(next, name)
-	if err := config.WriteRemotes(from.path, next); err != nil {
+	if err := config.WriteRemotesAt(from.path, next, from.version); err != nil {
 		return "", err
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n✓ removed remote %q from the %s\n", name, from.layerName())
-	if rec, ok := into.cfg.Remotes[name]; ok {
+	if survives {
 		fmt.Fprintf(&b, "  remote %q is still declared in the %s and now resolves to %s; run %s to refresh its content\n",
-			name, into.layerName(), recordSource(rec), opts.command("pull", name))
+			name, into.layerName(), recordSource(survivor), opts.command("pull", name))
 		return b.String(), nil
 	}
 	sweep := plan.Plan{Root: name, Steps: []plan.Step{{Path: name, Kind: plan.Sweep}}}
-	if err := remotes.Apply(sweep, remotes.Options{Store: opts.View.Store}); err != nil {
+	if err := remotes.Apply(sweep, opts.applyOptions(nil)); err != nil {
 		return "", err
 	}
 	b.WriteString("  its stored content and pull state are deleted\n")
@@ -790,7 +806,7 @@ func pullTree(name string, rec config.RemoteRecord, opts PullOptions, reg *remot
 	if err != nil {
 		return pullResult{}, err
 	}
-	if err := remotes.Apply(p, remotes.Options{Store: opts.View.Store, Registration: reg}); err != nil {
+	if err := remotes.Apply(p, opts.applyOptions(reg)); err != nil {
 		return pullResult{}, err
 	}
 	return summarizePlan(p)

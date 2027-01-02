@@ -351,6 +351,10 @@ func WriteRemotes(path string, remotes map[string]RemoteRecord) error {
 	return writeRemotesAt(path, remotes, Version{}, "")
 }
 
+func WriteRemotesAt(path string, remotes map[string]RemoteRecord, expected Version) error {
+	return writeRemotesAt(path, remotes, expected, "")
+}
+
 // RemotePin binds a declaration to the file opened before ref resolution.
 type RemotePin struct {
 	path, name string

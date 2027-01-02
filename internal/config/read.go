@@ -20,8 +20,7 @@ type Version struct {
 }
 
 // Keep .. intact until symlinks in the existing prefix have been followed.
-// A dangling link can itself name a missing tree, so peel only missing names.
-func canonicalTarget(path string) (string, error) {
+func absolutePath(path string) (string, error) {
 	if runtime.GOOS == "windows" {
 		abs, err := filepath.Abs(path)
 		if err != nil {
@@ -34,6 +33,15 @@ func canonicalTarget(path string) (string, error) {
 			return "", err
 		}
 		path = cwd + "/" + path
+	}
+	return path, nil
+}
+
+// A dangling link can itself name a missing tree, so peel only missing names.
+func canonicalTarget(path string) (string, error) {
+	path, err := absolutePath(path)
+	if err != nil {
+		return "", err
 	}
 	var tail string
 	for links := 0; ; {
@@ -105,10 +113,19 @@ func versionConflict(path string) error {
 	return apperr.New(apperr.Config, fmt.Sprintf("%s changed since it was opened; reopen it and try again", path))
 }
 
+func (v Version) Check(path string, current Version) error {
+	if v.target != "" && v != current {
+		return versionConflict(path)
+	}
+	return nil
+}
+
 func (v Version) read(path string) ([]byte, Version, error) {
 	data, current, err := ReadDocument(path)
-	if err == nil && v.target != "" && v != current {
-		return nil, Version{}, versionConflict(path)
+	if err == nil {
+		if err := v.Check(path, current); err != nil {
+			return nil, Version{}, err
+		}
 	}
 	return data, current, err
 }

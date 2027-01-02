@@ -2989,3 +2989,65 @@ func TestPullLegacyAutomaticTag(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoteRegistrationConflict(t *testing.T) {
+	for _, tc := range []string{"existing", "created during download", "ordinary"} {
+		t.Run(tc, func(t *testing.T) {
+			f := newPullFixture(t)
+			const decl = "remotes:\n  team:\n    url: github:org/team\n    ref: HEAD\n"
+			const pinned = "refs/heads/stable"
+			rs := store.DefaultRemotes()
+			const old = "profiles: {}\n"
+			if tc == "existing" {
+				step := plan.Step{Path: "team", Kind: plan.Fetch, Content: []byte(old)}
+				step.Record.URL = "github:org/team"
+				step.Record.Ref = "HEAD"
+				if err := remotes.Apply(plan.Plan{Root: "team", Steps: []plan.Step{step}}, remotes.Options{Store: rs}); err != nil {
+					t.Fatal(err)
+				}
+				f.write(t, f.globalPath, decl)
+			}
+			state, stateErr := os.ReadFile(rs.StatePath("team"))
+			if tc == "existing" && stateErr != nil {
+				t.Fatal(stateErr)
+			}
+			opts := f.options(t, true, func(string, string) ([]byte, string, error) {
+				if tc != "ordinary" {
+					if tc == "created during download" {
+						f.write(t, f.globalPath, decl)
+					}
+					if _, err := Pin("team", pinned, f.options(t, true, nil)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return []byte(goodRemoteContent), pinSHA, nil
+			})
+			var err error
+			opts.Target, opts.TargetVersion, err = config.ReadTargetAt(opts.TargetPath, false, config.Version{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts.Force = true
+			_, err = Pull("github:org/replacement@HEAD", "team", opts)
+			got := f.remotes(t, f.globalPath)["team"]
+			if tc == "ordinary" {
+				if err != nil || got.Ref != "HEAD" {
+					t.Fatalf("registration failed: %v", err)
+				}
+				return
+			}
+			if err == nil || got.Ref != pinned {
+				t.Fatal("lost concurrent pin")
+			}
+			if tc == "existing" {
+				content, err := os.ReadFile(rs.ContentPath("team"))
+				after, stateErr := os.ReadFile(rs.StatePath("team"))
+				if err != nil || stateErr != nil || string(content) != old || string(state) != string(after) || config.RemotePending(rs, "team") {
+					t.Fatal("published replacement before checking registration")
+				}
+			} else if _, err := os.Stat(rs.Root()); !os.IsNotExist(err) {
+				t.Fatal("created cache before checking registration")
+			}
+		})
+	}
+}

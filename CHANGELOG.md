@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Fixed:** `remote add`, `remote update` (including `pull`), `remote pin`,
+  and `remote rm` refuse changes for a record if its affected store paths
+  overlap a user config. This includes pending markers and subtrees being
+  removed; non-overlapping configs can still live inside the store. Add and
+  remove also refuse to overwrite a config changed since it was read, though
+  an add that detects a conflict may already have updated stored files.
+
 - **Fixed:** The remote guide now states the existing 8 MiB per-file limit
   for `file:` sources, separate from the 16 MiB network tree budget.
 
